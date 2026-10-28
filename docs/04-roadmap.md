@@ -1,0 +1,264 @@
+# 04 — Roadmap, quality measurement and risks
+
+Status: draft · 2026-10-27 · Built by the founder (solo) + Claude. Durations are estimates, not commitments.
+
+## Contents
+
+- [Build order](#build-order)
+- [Phase 0 — Foundations](#phase-0--foundations-weeks-12)
+- [Phase 1 — Quick Scan](#phase-1--quick-scan-weeks-36)
+- [Phase 2 — Audit (2a core, 2b complete)](#phase-2--audit)
+- [Phase 3 — Monitor](#phase-3--monitor-months-46)
+- [Phase 4 — CI gate and depth](#phase-4--ci-gate-and-depth-months-69)
+- [Phase 5 — Scale and regulated buyers](#phase-5--scale-and-regulated-buyers-later)
+- [Quality measurement](#quality-measurement)
+- [Who does what](#who-does-what)
+- [Risks](#risks)
+- [Decision log](#decision-log)
+
+## Build order
+
+Trust first, region second, scale third. Sell from Phase 1 — never build more than one phase ahead of paying customers.
+
+**Phases are the only timeline.** Older wording maps as: MVP = Phases 0–2 · "v1" = Phases 3–4 · "v2" = Phase 5.
+
+| Phase | Ships | Sells | Exit criterion |
+|---|---|---|---|
+| 0 Foundations | Repo, data model (incl. consent, verification, gatekeeper tables), runner, safety core, bug zoo v0 | — | A scan job runs end to end on the bug zoo and stores results; canary-secret and network-guard tests green |
+| 1 Quick Scan | Gatekeeper, profiler, inventory, light + full detectors, RTL v1, injection detector, two-file report | Free scans as outreach | 30 real sites scanned; detector precision measured; no security details leak to unverified requesters |
+| 2a Audit core | Auth kit (incl. roles), page pass deep, flow pass, verification gate, review console, safe mode + permissions + caps, WebKit, verdict | First paid pilots (P1/P2 sites) | ≥ 3 paid pilots; real-set precision ≥ 90% |
+| 2b Audit complete | Site brief confirm, active API, payments profile, re-test, platform verification apps, white-label owner PDF, mutations | Paid audits incl. P3/P4 | Cost per audit known per profile; first agency client |
+| 3 Monitor | Flow recording → Playwright replay, history diff, schedules, alerts, exports | Subscriptions | ≥ 3 paying monitors; replay runs with zero AI on green |
+| 4 CI gate & depth | PR checks, preview URLs, more payments, SMS OTP, Firefox, cross-role authz, specs, Figma | Higher plans | First SaaS customer using it in CI |
+| 5 Scale | Managed tier, SOC 2, multi-region, self-hosted runner + inference, mobile | Enterprise/government | First regulated deal |
+
+## Phase 0 — Foundations (weeks 1–2)
+
+- Monorepo (TypeScript, pnpm), lint, test, CI.
+- Postgres schema for the [data model](02-architecture.md#data-model) (incl. `consent_record`, `domain_verification`, `gatekeeper_check`); Postgres job queue.
+- Worker: Playwright in Docker, one fresh context per job, video/trace/HAR capture to object storage.
+- Domain verification (DNS TXT / meta in root head / exact file path), re-check before every active scan, scope rules, HTTPS-valid-cert requirement.
+- Verdict function in `core` (pure code) with tests.
+- **Global-ready core:** organisation region, locale config, packs folder, report language setting — nothing hard-codes Arabic, English, a currency or a region.
+- Safety layer core: action guard + **network guard default-deny for writes on production** + submission caps, with tests (icon-only buttons, API-only buttons, GraphQL mutations).
+- AI gateway skeleton: model routing, prompt caching, response cache, budget ledger, redaction.
+- **Bug zoo v0** (see [Quality measurement](#quality-measurement)): one small seeded site.
+- Finding schema + validator (the "rules enforced in code").
+- Package boundaries enforced in CI ([code structure](02-architecture.md#code-structure)).
+- `packages/tokens` + `packages/ui` skeleton with lint rules ([design system](05-design-system.md)).
+- Business protection basics ([07](07-legal-and-resilience.md#phase-plan)): hardware keys, registrar lock, separate scanner domain, spending limits + alerts, kill switch, backups.
+
+## Phase 1 — Quick Scan (weeks 3–6)
+
+- Profiler (P1–P4 signals, platform fingerprint, locales).
+- Page inventory (sitemap, crawl, SPA routes, templates, sibling locale hosts) + page pass: **light** checks on every page, **full** checks on representatives; report as a page tree (collapsed by cluster on big sites).
+- L0 detectors: axe, console/network, links (external via Gatekeeper HEAD), Lighthouse, passive headers, SEO, responsive, content, per-instance data checks, **RTL v1 (deterministic checks)**, design consistency, go-live hygiene, UGC-region exclusion.
+- **English/US pack v1** (formats, privacy links, accessibility priority, English copy suggestions) alongside RTL v1; reports in Arabic or English per organisation.
+- **Prompt-injection detector + stripping** before any judge prompt (site brief v0 and summaries already use a model in this phase).
+- Unverified requesters see a count of security issues, never the details.
+- Passive API checks on observed traffic (errors, speed, contract snapshot).
+- Site brief v0 from public pages (unconfirmed — ordering only).
+- Passive-only mode for unverified domains.
+- Report v1 as **two files**: owner PDF (Arabic first, business language) + developer report (HTML + PDF); scores per dimension, coverage map, not-covered list, generic fix hint per finding, **go-live checklist preview** (passive items only).
+- Compromise indicators + target reputation check; sandboxed browsers.
+- **Gatekeeper service** (first contact with every new site); email verification + CAPTCHA on signup and Quick Scan.
+- Consent records, report disclaimer, outreach notice + opt-out, status page, security.txt.
+- Report design first, on tokens; marketing site (Framer or code).
+- Minimal web app: enter URL → see report. Email capture.
+- Outreach: founder runs 30 scans on Gulf/Jordan sites, sends reports, and interviews ~10 site owners/agencies about their pain (customer discovery).
+
+## Phase 2 — Audit
+
+Too much for one block of weeks, so it is split. Durations are estimates for one founder + Claude.
+
+### Phase 2a — Audit core (weeks 7–14)
+
+- **Salla checks before starting** (see [Platform direction](#platform-direction-salla-first)): can our browser test a Salla store despite its bot protection; does checkout need shopper phone OTP; do app install permissions prove store ownership; app store rules and revenue share. Answers change 2b scope.
+- Auth kit: password, **multiple roles**, email inbox with generated test-user addresses, TOTP, session reuse, basic auth, per-project bot-protection bypass header.
+- Pre-flight with per-area blockers, page checkpoints, partial reports, fair-billing rules, AI-outage handling.
+- Page pass deep: element inventory + element-by-element on full pages; per-role inventory; modal/tab/wizard states; inventory confirmation (by cluster on big sites).
+- Input engine (equivalence, boundaries, decision tables, state transitions, error-guessing list) — production: client-side only.
+- Flow charter planner + flow pass with pre/post conditions.
+- Triage → reproduction → independent verifier (deterministic-oracle rejects → Needs review) → unconfirmed bucket.
+- Severity / priority / confidence / oracle / owner on every finding; evidence pack; downloads parsed in the isolated parser.
+- Production permissions (per action and per form), submission caps, environment attestation, created-records ledger + cleanup checkbox.
+- **Review console** (`apps/admin`) with tier rules; customer dispute / accepted-risk / won't-fix statuses.
+- Experience library **collection**: every approved/rejected/missed finding saved as a candidate pattern (founder approves with one click) — start collecting from the first pilot.
+- **Playwright WebKit** at phone width for L0 + critical flows.
+- UI-state rules; responsive critical flows at phone width.
+- **Verdict** (computed by code) with "not testable" states; health verdict wording for live sites.
+- Profile packs P1, P2 and the P4 basics (auth, CRUD round trips, validation).
+- Security items for Phase 2 in [06 Security § Phase plan](06-security.md#phase-plan).
+- **Before the first paid audit:** terms, privacy policy, **DPA** reviewed by a lawyer; insurance quotes; credential auto-delete at end of re-test window; restore test; runbooks.
+- Paid pilots (P1/P2 sites first); founder reviews every finding.
+
+### Phase 2b — Audit complete (weeks 15–20)
+
+- Site brief with customer confirmation; business rules → Claims checks; re-confirmation when rules' source pages change.
+- Active API checks on test environments (server-side validation, bad input → 5xx, double submit), API vs UI consistency, excess data exposure.
+- One Gulf payment aggregator profile (founder picks) + **Stripe test-mode profile**; payment expectations per egress country + browser; US sales-tax checks; P3 pack (Money tour) + platform packs.
+- **US region** stood up when the first US customer signs up (code is already region-ready).
+- **Re-test**: replay open findings, change detection (skeleton fingerprint), restructured areas from scratch, new-form permission prompts, flow re-recording, allowance + credits, fix report.
+- **Platform verification apps** (whichever the checks above allow) + "send to my web person" flow.
+- Agency basics: client sub-projects, per-client consent, per-account concurrency limits, **white-label owner PDF** (logo/colour from tokens; disclaimer fixed).
+- Phone OTP numbers here **if** the Salla-style check says shoppers need them.
+- Bug zoo v1: all four profiles, incl. API, design, UI-state and RTL seeded bugs.
+- Mutation runner (nightly) + first mutators per rulebook category; "known bugs" question in the audit intake.
+- **Experience round** (step 7b): pattern matching, ranking, run within budget; stats per pattern.
+
+### Platform direction: Salla first
+
+Decided 2026-10-28 (founder delegated the choice). Facts as of that date:
+
+| | Salla | Zid |
+|---|---|---|
+| Size | ~44% of Saudi stores, ~19.6k stores (AfterShip third-party estimate); Salla itself claims 60,000+ active retailers | ~12.5%, ~5.6k stores (AfterShip estimate); Zid claims 13,500+ active stores |
+| Developer access | Self-serve Partners Portal: create apps, **demo stores**, publish to the Salla App Store, OAuth 2.0, webhooks ([docs.salla.dev](https://docs.salla.dev/421410m0)) | Partner account, then a **signed partnership agreement**, then Zid's review before listing; private apps need the merchant on Pro/Enterprise ([docs.zid.sa](https://docs.zid.sa/zid-apps-overview)) |
+| Risk found | A third-party tool reports Salla sites use **bot protection** that blocks its crawler ([wmtips](https://www.wmtips.com/technologies/compare/salla-vs-zid/)) — must test first | Slower start (agreement + review) |
+
+**Why Salla first:** the biggest share of Saudi stores, a self-serve developer portal, demo stores (perfect for the P3 bug zoo), and its app store is a **sales channel** to tens of thousands of merchants — the right fit for a solo founder.
+
+**Order:** Salla → Zid → Shopify / WooCommerce / WordPress (global platforms, more competition, later).
+
+**Checks before building the Salla app** (1–2 days, Phase 2a start):
+1. Open a Salla Partners account and a demo store.
+2. Load the demo store and 3–5 public Salla stores with our Playwright setup — does bot protection block us? If yes: is there a way through for app-installed stores? If no way: Salla stores get light checks only, and we rethink.
+3. Walk the demo store's checkout — is shopper phone OTP required? (decides whether Gulf numbers move into 2b).
+4. Read app permissions — does an install prove store ownership, and what store data can we read (products, prices for per-instance checks)?
+5. Read app store rules: review process, pricing options, revenue share.
+
+The Salla app is built only if checks 2 and 4 pass.
+
+## Phase 3 — Monitor (months 4–6)
+
+- Compile explored paths into Playwright flow files (intent + locator chain + assertions).
+- Replayer with reviewable locator heals; money/auth steps and assertions never heal.
+- History oracle: new / existing / fixed / regressed; API contract drift.
+- Deploy webhook triggers Re-test automatically.
+- Experience library **promote/retire** automation; promoted patterns become rulebook items/detectors with mutators.
+- Schedules; Slack/email alerts on new/regressed only.
+- Jira / Linear / GitHub issue export; JSON/CSV export; Playwright project download.
+- Billing + plans with hard budgets.
+
+## Phase 4 — CI gate and depth (months 6–9)
+
+- GitHub/GitLab PR checks on preview URLs; one consolidated PR comment; silence on green.
+- Gulf SMS numbers (unless pulled into 2b); 3DS handling; KSA egress; more payment profiles (Tamara, Tabby, HyperPay, Moyasar — whichever not yet done).
+- Firefox; RTL visual baselines.
+- SSO test logins via customer-issued tokens.
+- Multi-role checks (authorized, customer-supplied accounts), incl. API object-level authorization.
+- Customer API specs: OpenAPI / Postman / GraphQL schema.
+- Design vs Figma comparison.
+- Pairwise generator; full agency plan (white-label dashboard, bulk scans).
+- **Fix guides add-on** (platform-specific).
+- MCP server so coding agents can request a scan.
+- Publish our precision number (from the real set) and how it is measured.
+
+## Phase 5 — Scale and regulated buyers (later)
+
+- Managed tier (human verifier with SLA — first hire when revenue allows).
+- SOC 2 Type II, audit-log export (the DPA already exists from Phase 2).
+- Multi-region with per-project region pin; self-hosted runner; in-region / self-hosted inference.
+- Native mobile (iOS/Android).
+- Government readiness: local entity, Arabic proposals, partners.
+
+## Quality measurement
+
+We do not claim quality — we measure it.
+
+### Three test sets + random planted bugs
+
+Bugs we plant by hand are biased: we know where they are and tend to make them the kind our checks catch. So quality is measured on three sets, plus automatic random bugs.
+
+| Set | What it is | Measures | Used for |
+|---|---|---|---|
+| **1. Bug zoo** | Small sites **we build** (one per profile P1–P4), with hand-planted bugs across every category + clean "tricky" pages (legit 2029 dates, A/B variants, slow loads, unusual valid inputs) | Precision + recall on known bugs | Regression gate: a change to prompts/rules/models must not lower the score |
+| **2. Real set** | Every finding approved or rejected in the [review console](02-architecture.md#review-console-internal) on real sites | **Precision** on bugs nobody planted | The number we trust and publish |
+| **3. Missed set** | Before each pilot/audit, the customer lists bugs they already know about; after the scan we check which ones we found | **Recall** on real bugs | Shows what we miss → new rules and detectors |
+| **+ Random mutations** | A script injects random bugs into clean copies of bug-zoo sites (and of sites we're allowed to copy): remove `dir="rtl"`, break a link, change a price in an API response, drop a form's server-side validation, hide a button at 375px, inject a spam link, add an unknown script on checkout… Location and type chosen randomly, logged, unknown to whoever tunes the rules | Recall without our bias | Run nightly; recall per category tracked over time |
+
+Mutation catalogue lives in `bugzoo/mutations/` — one mutator per bug type, each tied to the rulebook item it should trigger. Every new rule must come with at least one mutator that proves it fires.
+
+### Metrics
+
+| Metric | Definition | Target (hypothesis) |
+|---|---|---|
+| Precision (real set) | approved ÷ (approved + rejected) in the review console | ≥ 90% before paid launch; ≥ 95% target |
+| Precision (bug zoo) | real ÷ reported on the bug zoo | No drop allowed between releases |
+| Recall (missed set) | customer-known bugs we found ÷ customer-known bugs | Tracked per pilot; target ≥ 80% (hypothesis) |
+| Recall (mutations) | random planted bugs found ÷ planted | Per category, nightly; no drop allowed between releases |
+| Raw FP rate | candidates rejected by verification ÷ candidates | Tracked — shows how much the gate saves |
+| Dispute rate | findings customers dispute and we then reject ÷ findings sent | Tracked; feeds the real set |
+| AI cost per scan | ledger total per profile | P1 ≈ cents; P4 audit ≪ audit price |
+| Time to report | scan start → report | P1 minutes; P4 under a few hours |
+| Coverage | pages/states/forms tested ÷ discovered | Reported, never hidden |
+
+### Gate
+
+Any change to prompts, rulebook, detectors or models runs the bug zoo and mutations in CI **several times** (AI is not deterministic). A drop beyond a tolerance band blocks the merge; a fallback or new model must pass the same gate before it is enabled.
+
+**The published number** is real-set precision only. After pilots, S1/S2 are reviewed when possible and a random weekly sample of S3/S4 is reviewed, so every severity stays measured.
+
+## Who does what
+
+| Area | Founder | Claude |
+|---|---|---|
+| Product calls (scope, pricing, what to cut) | ✅ decides | proposes options with evidence |
+| Architecture and code | reviews, approves | designs, writes, tests |
+| Rulebook and prompts | reviews | writes, measures on bug zoo |
+| Bug zoo | reviews | builds |
+| Sales, pilots, customer calls | ✅ owns | prepares reports, emails (AR/EN), demos |
+| Human verification in pilots | ✅ owns | prepares evidence packs |
+| Infra accounts, billing, legal | ✅ owns | documents setup |
+| Continuity between sessions | — | keeps docs and memory current |
+
+## Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Customers don't pay the prices we hope | Unknown — no regional data | High | Paid pilots in Phase 2 before building Phase 3+; agencies as channel |
+| False positives destroy trust | High without the gate | High | Verification gate, three test sets, founder review in pilots |
+| Founder becomes the review bottleneck | High once volume grows | Medium | Review only in pilots; afterwards sampling; deterministic findings never wait; Managed tier funds a reviewer |
+| Our agent damages a customer's live site | Low with controls | Very high | Default-deny writes on production, permissions + caps, environment attestation, ledger and request log as proof |
+| Most small businesses can't verify ownership | High | High | Platform apps + "send to my web person"; verify platform programmes early in Phase 2a |
+| Phase 2 takes longer than planned | High | Medium | Split into 2a/2b; sell P1/P2 audits after 2a |
+| AI cost per scan too high | Medium | High | AI ladder, hard budgets, ledger per stage, replay without AI |
+| Legal issues scanning sites without consent | Medium | High | Unverified = passive public pages only; clear user agent; opt-out |
+| Bot protection blocks scans | High on big sites | Medium | "Unverifiable" status; customer allowlists our IPs |
+| Solo bandwidth | High | High | Strict phases; sell before building ahead; Claude builds, founder sells |
+| A funded competitor adds Arabic/RTL | Medium (e.g. Thunders, Tunisia/Paris) | Medium | Move fast in the Gulf; depth in RTL + payments + local relationships |
+| Data residency rules tighten (draft Saudi amendment, unconfirmed) | Unknown | Medium–High | Single Gulf region from MVP; AI-off mode; in-region inference in Phase 5 |
+| Model behaviour changes on upgrades | Medium | Medium | Prompt versions + bug zoo gate before switching models |
+
+## Decision log
+
+| Date | Decision | Status |
+|---|---|---|
+| 2026-10-27 | Sell verified findings, not generated tests | Proposed |
+| 2026-10-27 | Deterministic first, AI last (L0–L3 ladder) | Proposed |
+| 2026-10-27 | TypeScript + Playwright + Postgres (incl. queue) | Proposed |
+| 2026-10-27 | Unverified domains are passive-only | Proposed |
+| 2026-10-27 | Arabic/RTL, MENA payments, Gulf region are MVP scope | Proposed |
+| 2026-10-28 | Site brief step; business rules become tests after customer confirmation | Proposed |
+| 2026-10-28 | APIs tested: passive on every scan, active on verified test envs, specs in Phase 4 | Proposed |
+| 2026-10-28 | Go-live verdict against a published checklist — a readiness review, never a guarantee | Proposed |
+| 2026-10-28 | Re-test: replay open findings; restructured areas retested from scratch; full rescan on redesign | Proposed |
+| 2026-10-28 | Design direction: Linear (app, report), Framer (marketing); one token source; RTL-first | Proposed |
+| 2026-10-28 | pnpm monorepo with CI-enforced package boundaries | Proposed |
+| 2026-10-28 | Page-by-page backbone: full inventory first, every page a status, element coverage; flow pass after pages | Proposed |
+| 2026-10-28 | Production permission checkboxes (off by default; real payments never) + cleanup checkbox with created-records ledger | Proposed |
+| 2026-10-28 | Security doc: secrets never reach the model or artifacts; prompt-injection, SSRF and tenant-isolation controls from Phase 0 | Proposed |
+| 2026-10-28 | Two report files: owner PDF + developer report | **Approved** |
+| 2026-10-28 | One-line generic fix hint in core; detailed fix guides are a paid add-on | **Approved** |
+| 2026-10-28 | Review console for the founder before release | **Approved** |
+| 2026-10-28 | Failed scans: pre-flight, checkpoints, partial report, fair billing; hacked/malicious site protection + compromise indicators | **Approved** |
+| 2026-10-28 | Quality: three sets — bug zoo (regressions), real set from review console (published precision), missed set from customers (recall) — plus nightly random mutations; every new rule ships with a mutator | **Approved** |
+| 2026-10-28 | Manual paid audits before building ("sell before build") | **Declined for now** — revisit later |
+| 2026-10-28 | Email verification + invisible CAPTCHA + 2FA (passkeys/authenticator, required for owners/admins, step-up for sensitive actions; no SMS) | **Approved** |
+| 2026-10-28 | Gatekeeper: isolated first-contact service; nothing else touches a new site before its verdict | **Approved** |
+| 2026-10-28 | Legal and resilience: terms/privacy/DPA via lawyer, consent records, insurance, founder hardware keys, separate scanner domain/IPs, spending limits + kill switch, tested backups, status page, responsible disclosure, data minimisation | **Approved** |
+| 2026-10-28 | Global core + regional packs: English/US and Arabic/RTL + MENA at launch; multi-region-ready code from Phase 0, US region when first US customers arrive; reports in the customer's language. Recommended market order: MENA first, US self-serve open | **Approved** (market order: founder to confirm) |
+| 2026-10-28 | Experience library: approved/missed/rejected findings → anonymous patterns → extra experience round on new sites → proven patterns promoted to permanent checks, weak ones retired | **Approved** |
+| 2026-10-28 | Platform direction: Salla first, Zid second, global platforms later; Salla app only after the 5 checks pass | **Approved** (founder delegated) |
+| 2026-10-28 | Deep security testing (real attacks) documented but **parked** — not built, sold or shown; gated behind signed authorization + verified owner + staging only + licensed partner + insurance if ever enabled | **Parked** (founder: not selling it) |
+| 2026-10-28 | Full review (own pass + independent scenario walkthrough, ~60 issues): default-deny writes on prod, submission caps, environment attestation, verification rework (platform apps, re-check, scope, HTTPS), no security details to unverified requesters, verdict in code with "not testable" states, injection stripping before judges, light/full check depths, WebKit in Phase 2, Phase 2 split into 2a/2b, review tiers, finding owner + customer statuses, locale config per site, AI-off mode, phase numbers as the only timeline | Proposed |

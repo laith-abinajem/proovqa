@@ -1,0 +1,74 @@
+# 05 — Design system (our own product)
+
+Status: draft · 2026-10-28
+
+How **our** app, reports and marketing site look and stay in sync. (How we test customers' design is in [03 § Design and UI rules](03-rulebook.md#13-design-and-ui-rules).)
+
+## Contents
+
+- [Direction](#direction)
+- [Tokens: one source, every surface](#tokens-one-source-every-surface)
+- [Arabic and RTL first](#arabic-and-rtl-first)
+- [Surfaces and priorities](#surfaces-and-priorities)
+- [Rules enforced in code](#rules-enforced-in-code)
+
+## Direction
+
+| Surface | Reference | What we take |
+|---|---|---|
+| App (dashboard, findings, settings) | linear.app | Dense but calm lists, fast keyboard navigation, subtle borders over heavy shadows, strong dark mode, restrained accent color, command palette |
+| Report (HTML/PDF) | Linear issue view + editorial print layouts | Clear severity hierarchy, scannable cards, evidence side by side, prints cleanly |
+| Marketing site | framer.com | Bold typography, generous space, motion that explains (scan → findings → verdict), live sample report |
+
+We take **principles**, not their brand: no copied logos, colors, layouts or assets.
+
+Our own site and app must pass our own scanner with a "Ready" verdict — it is our best demo.
+
+## Tokens: one source, every surface
+
+```
+packages/tokens/src/*.json          ← the only place values live
+        │  build (Style Dictionary or a small script)
+        ├─▶ CSS variables (:root, [data-theme="dark"], [dir="rtl"])
+        ├─▶ Tailwind theme (maps utilities to the variables)
+        ├─▶ TypeScript constants (charts, canvas, PDF)
+        └─▶ Brand overrides (white-label: one JSON per agency)
+```
+
+Three layers:
+
+| Layer | Example | Used by |
+|---|---|---|
+| **Primitive** | `gray.900`, `blue.500`, `space.4`, `radius.md`, `font.size.14` | Only by semantic tokens |
+| **Semantic** | `surface.base`, `surface.raised`, `text.primary`, `text.muted`, `border.subtle`, `accent`, `focus.ring` | Components |
+| **Domain** | `severity.s1`…`s4`, `verdict.ready` / `risks` / `not-ready`, `status.fixed` / `open` / `regressed` | Report + findings UI |
+
+- Change a primitive or semantic token → app, report, PDF and charts all change together.
+- Light and dark themes are two sets of semantic values; components never know which theme is active.
+- **White-label:** an agency's brand is a small override file (accent, logo, font) — no code change.
+
+## Both directions, equally polished
+
+English (LTR) and Arabic (RTL) are both first-class; neither is a mirrored afterthought. The app, reports and marketing site ship in English and Arabic from launch.
+
+- Layout uses logical CSS only: `margin-inline-start`, `padding-inline-end`, `inset-inline-start`, `text-align: start`. No `left`/`right` in component styles.
+- Direction-aware icons (arrows, chevrons) flip via a token/utility; icons that must not flip (play, logos, checkmarks) are marked.
+- Fonts *(to choose and test)*: an Arabic family with a matching Latin face, e.g. IBM Plex Sans Arabic + IBM Plex Sans, or Noto Kufi/Naskh Arabic + Inter. Check Arabic line-height and diacritics in the type scale.
+- Numbers, phone numbers, URLs and code in Arabic UI are isolated (`<bdi>` / `dir="ltr"` spans) by shared components, not by hand.
+- Every screen is reviewed in Arabic and English, light and dark.
+
+## Surfaces and priorities
+
+1. **Report** (Phase 1) — the product customers see, share and pay for. Designed first.
+2. **Marketing site** (Phase 1) — built in Framer if its Arabic/RTL support is good enough (to verify), otherwise in code with the same tokens.
+3. **App** (Phase 2+) — minimal at first: projects, scans, findings, brief confirmation, re-test.
+
+## Rules enforced in code
+
+| Rule | Check |
+|---|---|
+| No raw colors, sizes, radii or shadows in components | Lint rule (stylelint / eslint) on `packages/ui` and `apps/web` |
+| No physical direction properties (`left`, `margin-left`…) | Lint rule |
+| Tokens build is the only source of CSS variables | CI fails if generated files are edited by hand |
+| Every component renders in ar + en, light + dark | Visual snapshot tests (Playwright) |
+| Our own pages pass our scanner | CI runs a Quick Scan on the marketing site and app shell |
