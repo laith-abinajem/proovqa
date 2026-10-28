@@ -23,6 +23,13 @@ export interface PageScanOptions extends ContextOptions {
   elementShots?: boolean;
   /** Element-by-element exercise (dead clicks). Only on verified / local targets. */
   exercise?: ExerciseOptions | false;
+  /** Hard deadline for the whole page (load + every check). One slow or hostile page must
+   *  never stall a scan. Default 150 s (45 s for a light pass). */
+  deadlineMs?: number;
+  /** Light pass for pages that share a template with a fully tested page: load, console and
+   *  network errors, responsive overflow, phone + desktop screenshots. No axe, performance,
+   *  contrast or clicking. */
+  light?: boolean;
 }
 
 export interface PageScanResult {
@@ -35,36 +42,83 @@ export interface PageScanResult {
   shots: PageShot[];
   metrics: PerfMetrics | null;
   elements: { tested: number; total: number; skipped: { label: string; reason: string }[] };
+  /** Checks that failed on this page — the page result is partial, and the report says so. */
+  checkErrors: string[];
   error?: string;
+}
+
+const firstLine = (e: unknown) => ((e as Error)?.message ?? String(e)).split('\n')[0] ?? 'browser error';
+
+async function closeWithin(ctx: { close(): Promise<void> }, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closed = await Promise.race([
+    ctx.close().then(
+      () => true,
+      () => false,
+    ),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  return closed;
 }
 
 /** Full browser pass for ONE page in a fresh context: perf, axe, responsive, console/network,
  *  mixed content, element screenshots, page screenshots, then (optionally) element exercise. */
 export async function scanPageInBrowser(session: BrowserSession, url: string, opts: PageScanOptions = {}): Promise<PageScanResult> {
+  const deadline = opts.deadlineMs ?? (opts.light ? 45_000 : 150_000);
   const ctx = await session.newContext(opts);
-  try {
+  let step = 'load';
+  const checkErrors: string[] = [];
+  const check = async <T>(name: string, run: () => Promise<T>, fallback: T): Promise<T> => {
+    step = name;
+    try {
+      return await run();
+    } catch (e) {
+      checkErrors.push(`${name}: ${firstLine(e)}`);
+      return fallback;
+    }
+  };
+
+  const work = (async (): Promise<PageScanResult> => {
     const { page, capture } = await session.loadWithCapture(ctx, url);
-    const metrics = await measurePerformance(page).catch(() => null);
-    const axe = await runAxe(page).catch(() => [] as DetectorCandidate[]);
-    const contrast = await checkNonLatinContrast(page).catch(() => [] as DetectorCandidate[]);
+    if (opts.light) {
+      const candidates = [...captureToCandidates(capture, url), ...(await check('responsive', () => checkResponsive(page), [] as DetectorCandidate[]))];
+      const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false }), [] as PageShot[]);
+      const html = await check('read html', () => page.content(), '');
+      const none = { tested: 0, total: 0, skipped: [] };
+      return { url, finalUrl: page.url(), httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics: null, elements: none, checkErrors };
+    }
+    const metrics = await check('performance', () => measurePerformance(page), null);
+    const axe = await check('accessibility', () => runAxe(page), [] as DetectorCandidate[]);
+    const contrast = await check('contrast', () => checkNonLatinContrast(page), [] as DetectorCandidate[]);
     const consoleNet = captureToCandidates(capture, url);
-    const responsive = await checkResponsive(page).catch(() => [] as DetectorCandidate[]);
+    const responsive = await check('responsive', () => checkResponsive(page), [] as DetectorCandidate[]);
     const candidates: DetectorCandidate[] = [...axe, ...contrast, ...responsive, ...consoleNet, ...(metrics ? perfCandidates(metrics) : [])];
-    if (opts.elementShots !== false) await attachElementShots(page, candidates).catch(() => {});
-    const shots = opts.screenshots === false ? [] : await capturePageScreenshots(page).catch(() => [] as PageShot[]);
-    const html = await page.content().catch(() => '');
+    if (opts.elementShots !== false) await check('element screenshots', () => attachElementShots(page, candidates), undefined);
+    const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
+    const html = await check('read html', () => page.content(), '');
     const finalUrl = page.url();
     let elements: PageScanResult['elements'] = { tested: 0, total: 0, skipped: [] };
     if (opts.exercise) {
-      const ex = await exerciseElements(page, finalUrl, { ...opts.exercise, ...(opts.allowPrivate ? { allowPrivate: true } : {}) }).catch(
-        () => null,
-      );
+      const exercise = opts.exercise;
+      const ex = await check('element exercise', () => exerciseElements(page, finalUrl, { ...exercise, ...(opts.allowPrivate ? { allowPrivate: true } : {}) }), null);
       if (ex) {
         elements = { tested: ex.tested, total: ex.total, skipped: ex.skipped };
         candidates.push(...ex.candidates);
       }
     }
-    return { url, finalUrl, httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics, elements };
+    return { url, finalUrl, httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics, elements, checkErrors };
+  })();
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`page timed out after ${Math.round(deadline / 1000)}s during ${step}`)), deadline);
+  });
+  try {
+    // Promise.race also handles a late rejection of `work` (it rejects once the context closes).
+    return await Promise.race([work, timeout]);
   } catch (e) {
     return {
       url,
@@ -76,10 +130,13 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       shots: [],
       metrics: null,
       elements: { tested: 0, total: 0, skipped: [] },
-      error: (e as Error).message.split('\n')[0] ?? 'browser error',
+      checkErrors,
+      error: firstLine(e),
     };
   } finally {
-    await ctx.close().catch(() => {});
+    clearTimeout(timer);
+    // A context that will not close means the browser is wedged: relaunch it for the next page.
+    if (!(await closeWithin(ctx, 15_000))) await session.restart();
   }
 }
 

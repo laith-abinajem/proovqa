@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
+import { inPage } from './in-page.js';
 
 const require = createRequire(import.meta.url);
 const AXE_SOURCE = readFileSync(require.resolve('axe-core'), 'utf8');
@@ -16,15 +17,17 @@ const IMPACT_SEVERITY: Record<string, DetectorCandidate['severity']> = {
   minor: 'S4',
 };
 
+const runAxeInPage = inPage(async () => {
+  // @ts-expect-error axe is injected by runAxe before this runs
+  return await axe.run(document, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+    rules: { 'target-size': { enabled: true } },
+  });
+});
+
 export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
   await page.evaluate(AXE_SOURCE);
-  const results = (await page.evaluate(async () => {
-    // @ts-expect-error axe is injected above
-    return await axe.run(document, {
-      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
-      rules: { 'target-size': { enabled: true } },
-    });
-  })) as { violations: AxeResult[]; incomplete: AxeResult[] };
+  const results = (await page.evaluate(runAxeInPage)) as { violations: AxeResult[]; incomplete: AxeResult[] };
 
   const out: DetectorCandidate[] = [];
   // Rules our own detectors already cover (avoid reporting the same issue twice).

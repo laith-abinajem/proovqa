@@ -1,0 +1,57 @@
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProovClient } from '@proov/client';
+import { describe, expect, it, vi } from 'vitest';
+import { main, parseArgs } from './proov.js';
+
+describe('parseArgs', () => {
+  it('reads flags, env and defaults', () => {
+    expect(parseArgs(['ci', 'https://s.shop.sa', '--fail-on', 'S2', '--junit', 'r.xml'], { PROOV_API_URL: 'http://proov:3001' })).toEqual({
+      cmd: 'ci',
+      target: 'https://s.shop.sa',
+      api: 'http://proov:3001',
+      preset: 'standard',
+      failOn: 'S2',
+      timeoutMin: 30,
+      junit: 'r.xml',
+    });
+  });
+  it('rejects bad input', () => {
+    expect(parseArgs(['ci', 'shop.sa'])).toHaveProperty('error');
+    expect(parseArgs(['ci', 'https://a.b', '--fail-on', 'S9'])).toHaveProperty('error');
+    expect(parseArgs(['deploy', 'https://a.b'])).toHaveProperty('error');
+  });
+});
+
+function fakeApi(scan: Record<string, unknown>, findings: unknown[]) {
+  return (async (url: string) => {
+    if (url.endsWith('/api/scans')) return new Response(JSON.stringify({ scanId: 'scan-1' }));
+    if (url.endsWith('/junit.xml')) return new Response('<testsuites/>');
+    if (url.endsWith('/export.json')) return new Response('{"schema":"proov.report.v1"}');
+    return new Response(JSON.stringify({ scan: { id: 'scan-1', ...scan }, findings, pages: [] }));
+  }) as unknown as typeof fetch;
+}
+
+describe('proov ci exit codes', () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const bug = { id: 'f', type: 'bug', severity: 'S2', category: 'functional', title: 'Dead checkout button', url: 'u', fixHint: 'h', customerStatus: 'open' };
+
+  it('0 when the gate passes, and writes JUnit + JSON', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'proov-cli-'));
+    const c = new ProovClient('http://x', fakeApi({ status: 'done', verdict: 'ready-with-risks' }, [bug]));
+    const code = await main(['ci', 'https://a.b', '--junit', join(dir, 'j.xml'), '--json', join(dir, 'r.json')], {}, c);
+    expect(code).toBe(0);
+    expect(readFileSync(join(dir, 'j.xml'), 'utf8')).toBe('<testsuites/>');
+    expect(readFileSync(join(dir, 'r.json'), 'utf8')).toContain('proov.report.v1');
+  });
+  it('1 when an open bug crosses --fail-on', async () => {
+    const c = new ProovClient('http://x', fakeApi({ status: 'done', verdict: 'ready-with-risks' }, [bug]));
+    expect(await main(['ci', 'https://a.b', '--fail-on', 'S2'], {}, c)).toBe(1);
+  });
+  it('2 when the scan fails', async () => {
+    const c = new ProovClient('http://x', fakeApi({ status: 'failed', error: 'Could not scan: bot-protection' }, []));
+    expect(await main(['ci', 'https://a.b'], {}, c)).toBe(2);
+  });
+});

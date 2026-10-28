@@ -11,25 +11,27 @@
 //   POST /api/projects/:id/verify {method}   check meta tag / file / DNS TXT
 //   GET  /api/patterns                       recurring issues across scans
 //   GET  /artifacts/*                        screenshots from object storage
+//   GET  /bot                                ProovBot identity page (user agent, robots.txt, allowlisting)
+// More routes: routes/exports.ts (JSON, JUnit, fix prompts, evidence zip), routes/share.ts
+// (expiring share links), routes/monitors.ts (scheduled monitoring), routes/preview.ts (plan preview).
 
 import { resolveTxt } from 'node:dns/promises';
 import { loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
-import {
-  buildReportData,
-  isVerified,
-  queueScan,
-  recomputeVerdict,
-  startWorker,
-  type ScanOptions,
-} from '@proov/pipeline';
+import { createNotifier } from '@proov/notify';
+import { buildReportData, isVerified, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import Fastify from 'fastify';
 import { chromium, type Browser } from 'playwright';
-import { DASHBOARD_HTML } from './dashboard.js';
+import { artifactPath as art, cleanTarget, hideSecurityFor, isUuid, type ApiContext } from './context.js';
+import { BOT_HTML, DASHBOARD_HTML } from './dashboard.js';
+import { registerExportRoutes } from './routes/exports.js';
+import { registerMonitorRoutes } from './routes/monitors.js';
+import { registerPreviewRoutes } from './routes/preview.js';
+import { registerShareRoutes } from './routes/share.js';
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
@@ -40,6 +42,8 @@ const storage = createStorage({
 });
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
 const port = cfg.API_PORT;
+const ctx: ApiContext = { cfg, db, storage };
+const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
 
 const runOpts = {
   db,
@@ -49,8 +53,6 @@ const runOpts = {
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
 };
 
-const art = (key: string) => `/artifacts/${key}`;
-const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
 // Security headers on everything we serve (we must pass our own scanner).
 app.addHook('onSend', async (_req, reply, payload) => {
@@ -65,19 +67,21 @@ app.addHook('onSend', async (_req, reply, payload) => {
 });
 
 app.get('/', async (_req, reply) => reply.type('text/html').send(DASHBOARD_HTML));
+app.get('/bot', async (_req, reply) => reply.type('text/html').send(BOT_HTML));
 app.get('/api/health', async () => ({ ok: true, trust: cfg.LOCAL_DEV_TRUST_TARGETS, ai: !!cfg.ANTHROPIC_API_KEY }));
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean };
-  const target = (b.target ?? '').trim();
-  if (!target) return reply.code(400).send({ error: 'target is required' });
-  if (target.length > 2000) return reply.code(400).send({ error: 'target too long' });
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean };
+  const t = cleanTarget(b.target);
+  if ('error' in t) return reply.code(400).send(t);
+  const target = t.target;
   const options: ScanOptions = {};
   if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
   if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
   if (b.envType === 'test') options.envType = 'test';
   if (b.browser === false) options.browser = false;
+  if (b.lightBrowser === false) options.lightBrowser = false;
   const scanId = await queueScan(db, target, options);
   return { scanId };
 });
@@ -127,18 +131,16 @@ app.get('/api/scans/:id', async (req, reply) => {
   const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, id));
   if (!scan) return reply.code(404).send({ error: 'not found' });
   if (scan.status !== 'done') return { scan, findings: [], pages: [] };
-  const hide = !cfg.LOCAL_DEV_TRUST_TARGETS && !(await isVerified(db, scan.projectId)) && !(scan.target ?? '').startsWith('/') && /^https?:/.test(scan.target ?? '');
-  const data = await buildReportData(db, id, { assetSrc: art, hideSecurity: hide });
-  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0 };
+  const data = await buildReportData(db, id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan) });
+  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [] };
 });
 
 async function reportHtml(id: string, lang: ReportLang, mode: ReportMode, absolute: boolean, theme: 'dark' | 'light') {
   const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, id));
   if (!scan) return null;
-  const hide = !cfg.LOCAL_DEV_TRUST_TARGETS && !(await isVerified(db, scan.projectId)) && /^https?:/.test(scan.target ?? '');
   const data = await buildReportData(db, id, {
     assetSrc: (k) => (absolute ? `http://127.0.0.1:${port}${art(k)}` : art(k)),
-    hideSecurity: hide,
+    hideSecurity: await hideSecurityFor(ctx, scan),
   });
   return data ? renderReportHtml(data, lang, { mode, theme }) : null;
 }
@@ -303,8 +305,14 @@ app.get('/artifacts/*', async (req, reply) => {
   return reply.type(obj.contentType).header('cache-control', 'private, max-age=86400').send(obj.body);
 });
 
+registerExportRoutes(app, ctx);
+registerShareRoutes(app, ctx);
+registerMonitorRoutes(app, ctx, alerts);
+registerPreviewRoutes(app, ctx);
+
 // ---- start ------------------------------------------------------------------------------------
 const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, log: (m) => console.log(m) }) : null;
+const monitors = cfg.EMBEDDED_WORKER ? startMonitorScheduler({ db, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) }) : null;
 
 app.listen({ port, host: '0.0.0.0' }).then(() => {
   console.log(`\n  Proov dashboard → http://localhost:${port}`);
@@ -312,6 +320,7 @@ app.listen({ port, host: '0.0.0.0' }).then(() => {
 });
 
 const shutdown = async () => {
+  monitors?.stop();
   await worker?.stop();
   await pdfBrowser?.close();
   await app.close();

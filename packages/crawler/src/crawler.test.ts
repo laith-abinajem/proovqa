@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crawlSite, normalizeUrl, parseRobots, parseSitemap, routePattern, sameSite } from './index.js';
+import { crawlSite, isDisallowed, normalizeUrl, parseRobots, parseSitemap, routePattern, sameSite } from './index.js';
 
 // A tiny fake website served by a fake fetch.
 const SITE: Record<string, { status: number; body: string; ct?: string }> = {
@@ -55,10 +55,24 @@ describe('url helpers', () => {
   it('parses robots and sitemaps', () => {
     const r = parseRobots('User-agent: *\nDisallow: /\nSitemap: https://x.com/s.xml');
     expect(r.disallowAll).toBe(true);
+    expect(r.blocksProov).toBe(false);
     expect(r.sitemaps).toEqual(['https://x.com/s.xml']);
     expect(parseSitemap('<sitemapindex><sitemap><loc>https://x.com/a.xml</loc></sitemap></sitemapindex>').sitemaps).toEqual([
       'https://x.com/a.xml',
     ]);
+  });
+
+  it('applies the ProovBot group over the * group, and honours a ProovBot opt-out', () => {
+    const shared = parseRobots('User-agent: Googlebot\nUser-agent: *\nDisallow: /admin\n\nUser-agent: Bingbot\nDisallow: /');
+    expect(shared.disallow).toEqual(['/admin']); // both agents in one group share its rules
+    expect(shared.disallowAll).toBe(false);
+    const ours = parseRobots('User-agent: *\nDisallow: /private\n\nUser-agent: ProovBot\nDisallow: /beta');
+    expect(ours.disallow).toEqual(['/beta']);
+    expect(parseRobots('User-agent: ProovBot\nDisallow: /').blocksProov).toBe(true);
+    // narrower rules are obeyed even when * blocks everything
+    const both = parseRobots('User-agent: *\nDisallow: /\nDisallow: /tmp');
+    expect(isDisallowed('https://x.com/tmp/a', both)).toBe(true);
+    expect(isDisallowed('https://x.com/about', both)).toBe(false);
   });
 });
 

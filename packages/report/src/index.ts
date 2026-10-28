@@ -23,6 +23,8 @@ export interface ReportFinding {
   shotSrc?: string | null;
   steps?: string[];
   actual?: string;
+  /** Honest counter-argument: why this might not be a bug. */
+  whyNotBug?: { en: string; ar: string };
 }
 
 export interface ReportPage {
@@ -35,6 +37,8 @@ export interface ReportPage {
   shots: { viewport: string; src: string }[];
   metrics?: Record<string, number> | null;
   notTestedReason?: string | null;
+  /** Checks that could not run on this page. */
+  checkErrors?: string[] | null;
 }
 
 export interface ReportChecklistRow {
@@ -67,6 +71,8 @@ export interface ReportData {
   profile?: { primary?: string; profiles?: string[]; platform?: string | null; frameworks?: string[]; locales?: string[] } | null;
   /** Security findings hidden because the domain is not verified (count only). */
   securityHidden?: number;
+  /** Coverage gaps the customer can close ("What we need from you"). */
+  todos?: { key: string; en: string; ar: string }[];
 }
 
 export type ReportLang = 'en' | 'ar';
@@ -130,6 +136,9 @@ const T = {
     platform: 'Platform',
     profile: 'Site type',
     notTested: 'not tested',
+    whyNot: 'Why this might not be a bug',
+    todos: 'What we need from you',
+    checksFailed: 'Checks that could not run',
   },
   ar: {
     verdict: { ready: 'جاهز', 'ready-with-risks': 'جاهز مع مخاطر', 'not-ready': 'غير جاهز' } as Record<Verdict, string>,
@@ -165,6 +174,9 @@ const T = {
     platform: 'المنصة',
     profile: 'نوع الموقع',
     notTested: 'لم يُفحص',
+    whyNot: 'لماذا قد لا يكون خطأً',
+    todos: 'ما نحتاجه منك',
+    checksFailed: 'فحوص لم تكتمل',
   },
 };
 
@@ -238,6 +250,8 @@ th{color:var(--text-faint);font-weight:500;font-size:12px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-inline-end:6px}
 .dot.pass{background:var(--verdict-ready)}.dot.issues{background:var(--verdict-not-ready)}.dot.not-tested,.dot.blocked{background:var(--text-faint)}
 .note{color:var(--text-faint);font-size:12px;margin-top:34px;border-top:1px solid var(--border);padding-top:12px}
+.why{font-size:12.5px;color:var(--text-faint);margin-top:6px}.why b{font-weight:600}
+ul.todo{margin:0;padding-inline-start:18px;font-size:13.5px}ul.todo li{margin-bottom:6px}
 .warn{border:1px solid var(--verdict-risks);color:var(--verdict-risks);border-radius:10px;padding:10px 12px;font-size:13px;margin-top:14px}
 ul.nc{margin:0;padding-inline-start:18px;color:var(--text-muted);font-size:13px}
 @media print{.f,.pg{break-inside:avoid}.wrap{padding:0}}
@@ -262,10 +276,11 @@ function findingCard(f: ReportFinding, lang: ReportLang, withDetail: boolean): s
   const steps = withDetail && f.steps?.length ? `<ol class="steps">${f.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>` : '';
   const src = safeSrc(f.shotSrc);
   const img = src ? `<img class="shot" src="${src}" alt="">` : '';
+  const why = withDetail && f.whyNotBug ? `<div class="why"><b>${t.whyNot}:</b> ${escapeHtml(f.whyNotBug[lang])}</div>` : '';
   return `<div class="f"><div class="fh"><span class="sev s${escapeHtml(f.severity[1] ?? '4')}">${escapeHtml(f.severity)}</span><div style="flex:1;min-width:0">
     <div class="ft">${escapeHtml(f.title)}${hist}${pages}</div>
     <div class="fm">${escapeHtml(f.url)} · ${escapeHtml(f.category)} · oracle: ${escapeHtml(f.oracle)}</div>
-    <div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div>${steps}${img}</div></div></div>`;
+    <div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div>${why}${steps}${img}</div></div></div>`;
 }
 
 export function renderReportHtml(data: ReportData, lang: ReportLang = 'en', opts: RenderOptions = {}): string {
@@ -292,7 +307,9 @@ body{font-family:${fam}}${CSS}</style></head><body><div class="wrap">
   }</div>
 <div class="verdict" style="color:${vColor};border-color:${vColor}">● ${t.verdict[data.verdict]}</div>
 <div class="reasons">${data.verdictReasons.map((r) => escapeHtml(r)).join('<br>')}</div>
-${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}`;
+${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}${
+    data.todos?.length ? `<div class="sec">${t.todos}</div><ul class="todo">${data.todos.map((x) => `<li>${escapeHtml(x[lang])}</li>`).join('')}</ul>` : ''
+  }`;
 
   const scores = data.scores ? `<div class="sec">${t.scores}</div>${scoreTiles(data.scores, lang)}` : '';
   const cov = data.coverage;
@@ -350,7 +367,9 @@ ${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCo
           return `<div class="pg">${src ? `<img src="${src}" alt="">` : '<div></div>'}<div>
 <div><span class="dot ${escapeHtml(p.status)}"></span><b>${escapeHtml(p.title || p.url)}</b><span class="tag">${escapeHtml(p.depth)}</span></div>
 <div class="fm">${escapeHtml(p.url)} · HTTP ${p.httpStatus ?? '—'} · ${p.findings} finding(s)${perf}</div>
-${p.notTestedReason ? `<div class="fm">${escapeHtml(p.notTestedReason)}</div>` : ''}</div></div>`;
+${p.notTestedReason ? `<div class="fm">${escapeHtml(p.notTestedReason)}</div>` : ''}${
+            p.checkErrors?.length ? `<div class="fm">${t.checksFailed}: ${escapeHtml(p.checkErrors.join(' · '))}</div>` : ''
+          }</div></div>`;
         })
         .join('')}`
     : '';

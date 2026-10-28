@@ -143,7 +143,7 @@ The first and only part of our system allowed to touch a site we have not seen b
 - Active testing requires **HTTPS with a valid certificate for the verified hostname** (stops pointing a verified domain's DNS at someone else's server).
 - Sibling locale hosts (`ar.example.com`) are added to the project's allowed domains and verified with the parent.
 
-**Unverified domain** (Quick Scan, outreach): passive only — load pages, read DOM, run light/full detectors, no form submits, no logins, polite crawl rate, honour `robots.txt` disallow, our user agent with a contact URL. **Security indicators and compromise details are never shown to an unverified requester** — only a count ("3 security issues found — verify ownership to see them"). Full details go only to a verified owner or through the private outreach channel.
+**Unverified domain** (Quick Scan, outreach): passive only — load pages, read DOM, run light/full detectors, no form submits, no logins, polite crawl rate (≤ 4 parallel requests), honour `robots.txt` (a `User-agent: ProovBot` group wins over `*`; every `Disallow` path is obeyed; `User-agent: ProovBot` + `Disallow: /` makes us refuse the scan; a blanket `Disallow: /` for all bots is reported as a staging leftover rather than obeyed, because the requester asked for a check of that site), our user agent with a contact URL (`/bot` explains it). **Security indicators and compromise details are never shown to an unverified requester** — only a count ("3 security issues found — verify ownership to see them"). Full details go only to a verified owner or through the private outreach channel.
 
 **Environment type:**
 - `production` (safe mode forced on) or `test/staging` (safe mode configurable).
@@ -235,7 +235,11 @@ Rules in [03 § Verification](03-rulebook.md#5-verification-nothing-reaches-the-
 - **Two files per Quick Scan, Audit and Re-test:** an **owner report** (≈2-page PDF, Arabic first, business language, verdict + top 5 problems + business impact; white-label for agencies — the disclaimer cannot be removed) and a **developer report** (full interactive HTML + PDF). Monitor runs send alerts and update the live report.
 - The **verdict is computed by code** from checklist results and findings ([03 § 14](03-rulebook.md#14-go-live-readiness-checklist)); no model decides it.
 - Large inventories are shown **collapsed by template cluster** in the page tree.
-- Developer outputs: interactive HTML, PDF, JSON (open schema, versioned), CSV; Jira/Linear/GitHub issue export; Slack/email summary.
+- Developer outputs: interactive HTML, PDF, JSON (open schema `proov.report.v1`), JUnit XML (CI test reports), a Markdown issue per finding (GitHub/Jira/Linear), a **fix prompt** per finding and a bundle of all of them (for Cursor / Claude Code / Copilot), and an **evidence zip** whose `manifest.json` lists the SHA-256 of every file; CSV later; Slack/email summary on monitors.
+- Every finding also carries **"why this might not be a bug"** — one honest counter-argument per rule, in Arabic and English, fixed text so it cannot be invented.
+- **"What we need from you"**: every coverage gap the customer can close (test account, staging with test payments, domain verification, a Deep scan, robots.txt allowance) is listed as a to-do.
+- **Share links**: read-only report for people without an account; expire (1–90 days), revocable, view-counted; only an HMAC of the token is stored; security details are never included.
+- **Developer integrations:** `proov ci` (exit codes 0 pass / 1 gate failed / 2 scan failed / 3 timed out; `--fail-on not-ready|S1…S4|never`) and an MCP server (`start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`). Both talk to the API only.
 - Every finding carries a one-line generic fix hint from templates; detailed platform-specific fix guides are a paid add-on module.
 - Bilingual: Arabic and English side by side or toggled. Findings text is generated from structured fields with templates first; the LLM only writes the executive summary and plain-language explanation (batch, small model).
 - Sections: summary score per dimension, verified bugs by severity, needs review, suggestions, coverage map, **not covered**, session sheets, budget used.
@@ -597,6 +601,9 @@ Core tables (Postgres):
 | `env_permission` | environment, action type or form, allowed, set by, set at |
 | `created_record` | scan, environment, type, page, identifier, marker, cleanup status |
 | `budget_ledger` | scan, model, tokens in/out, cached tokens, browser minutes, cost |
+| `monitor` | project, target, interval (hours), scan options, alert email, Slack webhook, only-on-changes flag, enabled, next run, last scan, last alerted scan |
+| `share_link` | scan, **token hash** (HMAC; the token itself is never stored), report mode + language, expires at, revoked at, views |
+| `job` | type, payload, status, attempts, run after, locked at (heartbeat), last error — the Postgres queue |
 | `audit_log` | actor (user/agent), action, target, timestamp |
 
 ## Tech stack
@@ -611,8 +618,9 @@ Core tables (Postgres):
 | API | Node (Fastify or NestJS) | Simple, typed |
 | Web app | Next.js or Vite + React | Founder already knows React |
 | DB | PostgreSQL | One database for metadata **and** the job queue |
-| Queue | Postgres-backed (pg-boss / graphile-worker) | No Redis to run |
-| Object storage | S3-compatible in chosen region | Videos, traces, screenshots |
+| Queue | Postgres-backed, own (`jobs` table, `FOR UPDATE SKIP LOCKED`, heartbeat + stale reclaim) — built 2026-10-28 instead of pg-boss: ~60 lines, no extra dependency | No Redis to run |
+| Object storage | S3-compatible in chosen region (DigitalOcean Spaces in production; SeaweedFS in local Docker) | Videos, traces, screenshots |
+| Outbound alerts | SMTP via nodemailer (Mailpit locally) + Slack incoming webhooks only | Change-only monitoring alerts |
 | AI | Claude API via one internal gateway module | Caching, routing, redaction, ledger in one place |
 | Email inbox | Own catch-all domain (mail server or inbound-email API) | OTP / magic links / confirmation emails |
 | PDF | Headless Chromium print of the HTML report | One template, two outputs |
@@ -633,10 +641,19 @@ ai-qa/
 │  ├─ gatekeeper/     Isolated first-contact service: URL validation, reputation, one sandboxed load → verdict
 │  ├─ admin/          Internal only: review console, kill switches, abuse review (separate from the customer app)
 │  ├─ parser/         Isolated no-network worker: parses uploads and downloads (PDF, CSV, XLSX, OpenAPI)
-│  └─ worker/         Job runner: wires packages into the scan pipeline
+│  ├─ worker/         Job runner (queue worker + monitor scheduler) and one-off `scan` command
+│  ├─ cli/            `proov ci` / `proov preview` — CI gate with exit codes and JUnit; talks to the API only
+│  └─ mcp/            MCP server (stdio) so coding agents can start scans and pull fix prompts
 ├─ packages/
 │  ├─ core/           Domain types, finding schema + validator, oracle/severity enums  (no deps)
+│  ├─ config/         The one env reader (zod-validated); refuses unsafe settings in production
 │  ├─ db/             Postgres schema, migrations, repositories, job queue
+│  ├─ storage/        Object storage (S3 / local folder) with traversal-safe keys
+│  ├─ gatekeeper/     First-contact checks used by the pipeline until apps/gatekeeper is isolated
+│  ├─ verify/         Domain-ownership rules (token, methods, scope, HTTPS gate)
+│  ├─ pipeline/       The scan: gatekeeper → crawl → profile → site checks → page pass → group → verdict → store; plan preview, exports, monitors, share links
+│  ├─ notify/         Email (SMTP) + Slack webhook sender
+│  ├─ client/         Zero-dependency API client shared by apps/cli and apps/mcp (presets, CI gate)
 │  ├─ browser/        Playwright session factory, capture (video/trace/HAR), action executor
 │  ├─ safety/         Action guard, network guard (default-deny writes on prod), denylist, caps, rate limiter
 │  ├─ auth-kit/       Vault access, test inboxes, TOTP, session reuse, bypass headers
@@ -672,6 +689,8 @@ Dependency rules (enforced):
 | `report` | `core`, `tokens`, `ai-gateway` (summaries only) | `browser`, `safety` |
 | `browser`, `auth-kit` | `core`, `safety` | `ai-gateway` |
 | `apps/gatekeeper` | `core`, `browser`, `safety` | `db`, `auth-kit`, `ai-gateway` (it holds no data and no secrets) |
+| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage` | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
+| `notify`, `client`, `storage`, `config` | nothing from `@proov/*` | — |
 | `ui` | `tokens` | raw colors/sizes (lint rule) |
 | `apps/*` | any package | each other |
 

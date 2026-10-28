@@ -12,6 +12,7 @@
     "@proov/config": "workspace:*",
     "@proov/core": "workspace:*",
     "@proov/db": "workspace:*",
+    "@proov/notify": "workspace:*",
     "@proov/pipeline": "workspace:*",
     "@proov/report": "workspace:*",
     "@proov/storage": "workspace:*",

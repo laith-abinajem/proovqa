@@ -13,7 +13,8 @@
     "lint": "pnpm -r lint",
     "dev": "bash scripts/dev.sh",
     "worker": "pnpm --filter @proov/worker start",
-    "scan": "pnpm --filter @proov/worker scan"
+    "scan": "pnpm --filter @proov/worker scan",
+    "proov": "pnpm --filter @proov/cli proov"
   },
   "devDependencies": {
     "@types/node": "20.16.11",

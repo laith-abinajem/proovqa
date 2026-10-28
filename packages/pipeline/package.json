@@ -4,7 +4,9 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
@@ -20,6 +22,7 @@
     "@proov/report": "workspace:*",
     "@proov/safety": "workspace:*",
     "@proov/storage": "workspace:*",
-    "drizzle-orm": "0.36.0"
+    "drizzle-orm": "0.36.0",
+    "fflate": "0.8.2"
   }
 }

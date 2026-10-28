@@ -110,7 +110,11 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const robots: Robots =
     robotsRes.status === 200 && robotsRes.body && !/<html/i.test(robotsRes.body)
       ? parseRobots(robotsRes.body)
-      : { found: false, disallowAll: false, disallow: [], sitemaps: [] };
+      : { found: false, disallowAll: false, disallow: [], sitemaps: [], blocksProov: false };
+  if (robots.blocksProov) {
+    // The owner opted out of ProovBot: discover nothing.
+    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, discoveredTotal: 0 };
+  }
 
   const sitemapQueue = [...new Set([...robots.sitemaps, origin + '/sitemap.xml'])];
   const sitemapUrls = new Set<string>();

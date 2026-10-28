@@ -8,6 +8,17 @@ describe('hygieneDetector', () => {
     const c = hygieneDetector('<html><head><meta name="robots" content="noindex,nofollow"></head></html>', ctx);
     expect(c.find((x) => x.ruleId === 'golive-noindex')?.severity).toBe('S2');
   });
+  it('does not flag noindex on sign-up, login, checkout or thank-you pages (intended)', () => {
+    const html = '<html><head><meta name="robots" content="noindex,follow"></head></html>';
+    for (const url of ['https://shop.example.com/pricing/start?plan=growth', 'https://shop.example.com/login', 'https://shop.example.com/checkout/step-2', 'https://shop.example.com/thank-you']) {
+      expect(hygieneDetector(html, { url, locale: 'en' }).filter((x) => /noindex/.test(x.ruleId))).toEqual([]);
+    }
+  });
+  it('asks to confirm noindex on an ordinary content page, without blocking go-live', () => {
+    const c = hygieneDetector('<html><head><meta name="robots" content="noindex"></head></html>', { url: 'https://shop.example.com/about', locale: 'en' });
+    expect(c.find((x) => x.ruleId === 'seo-noindex-page')?.severity).toBe('S3');
+    expect(c.some((x) => x.ruleId === 'golive-noindex')).toBe(false);
+  });
   it('flags a missing viewport meta and missing OG tags', () => {
     const ids = hygieneDetector('<html><head><title>x</title></head><body>hi</body></html>', ctx).map((c) => c.ruleId);
     expect(ids).toContain('responsive-no-viewport-meta');

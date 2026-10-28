@@ -3,6 +3,28 @@
 import type { DetectorCandidate } from './browser-types.js';
 import type { PageCapture } from './session.js';
 
+// Requests that fail by design: bot-check / CAPTCHA flows answer some probes with 401/400
+// (Cloudflare Turnstile's Private Access Token probe returns 401 when the browser has no token).
+const EXPECTED_FAILURES = [/\/cdn-cgi\/challenge-platform\//, /^https:\/\/challenges\.cloudflare\.com\//, /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\//, /^https:\/\/[\w.-]*hcaptcha\.com\//];
+
+export function isExpectedFailure(url: string): boolean {
+  return EXPECTED_FAILURES.some((re) => re.test(url));
+}
+
+/** Same resource, different one-time tokens → one finding: drop the query and long token-like path segments. */
+export function resourceKey(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = u.pathname
+      .split('/')
+      .map((seg) => (seg.length > 24 && /[0-9]/.test(seg) ? ':token' : seg))
+      .join('/');
+    return `${u.origin}${path}`;
+  } catch {
+    return url;
+  }
+}
+
 export function captureToCandidates(capture: PageCapture, pageUrl: string): DetectorCandidate[] {
   const out: DetectorCandidate[] = [];
   const host = (() => {
@@ -29,10 +51,12 @@ export function captureToCandidates(capture: PageCapture, pageUrl: string): Dete
 
   const seen = new Set<string>();
   for (const r of capture.failedRequests) {
-    if (seen.has(r.url)) continue;
-    seen.add(r.url);
+    const key = resourceKey(r.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
     // 403/429 are usually bot protection, not a broken resource.
     if (r.status === 403 || r.status === 429) continue;
+    if (isExpectedFailure(r.url)) continue;
     if (r.url === pageUrl) continue; // the page's own status is reported separately
     let sameHost = false;
     try {
@@ -47,8 +71,9 @@ export function captureToCandidates(capture: PageCapture, pageUrl: string): Dete
       severity: sameHost && r.status >= 500 ? 'S2' : sameHost ? 'S3' : 'S4',
       oracle: 'purpose',
       deterministic: true,
-      title: `${sameHost ? 'First-party' : 'Third-party'} resource failed (${r.status}): ${r.url.slice(0, 100)}`,
-      locator: r.url,
+      title: `${sameHost ? 'First-party' : 'Third-party'} resource failed (${r.status}): ${key.slice(0, 100)}`,
+      locator: key,
+      detail: r.url.slice(0, 500),
     });
   }
 

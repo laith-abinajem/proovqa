@@ -4,19 +4,114 @@
   "locale": "ar",
   "description": "Smallest seeded site: one Arabic landing page with planted bugs across categories, plus clean 'tricky' elements that must NOT be reported.",
   "plantedBugs": [
-    { "id": "seo-title-missing", "category": "seo", "severity": "S3", "oracle": "standards", "deterministic": true, "where": "<head>" },
-    { "id": "rtl-dir-missing", "category": "rtl-i18n", "severity": "S3", "oracle": "standards", "deterministic": true, "where": "<html>" },
-    { "id": "responsive-overflow", "category": "responsive", "severity": "S3", "oracle": "purpose", "deterministic": true, "where": ".wide" },
-    { "id": "a11y-contrast", "category": "accessibility", "severity": "S3", "oracle": "standards", "deterministic": true, "where": ".muted" },
-    { "id": "content-placeholder", "category": "content", "severity": "S4", "oracle": "image", "deterministic": true, "where": "hero p (lorem ipsum)" },
-    { "id": "broken-link", "category": "functional", "severity": "S3", "oracle": "purpose", "deterministic": true, "where": "nav a[href='/does-not-exist']" },
-    { "id": "input-keyboard", "category": "responsive", "severity": "S4", "oracle": "purpose", "deterministic": true, "where": "input[name='phone']" },
-    { "id": "ui-dead-button", "category": "functional", "severity": "S3", "oracle": "purpose", "deterministic": false, "where": "form button" },
-    { "id": "bidi-phone", "category": "rtl-i18n", "severity": "S3", "oracle": "standards", "deterministic": true, "where": "main p (phone)" }
+    {
+      "id": "seo-title-missing",
+      "category": "seo",
+      "severity": "S3",
+      "oracle": "standards",
+      "deterministic": true,
+      "where": "<head>",
+      "ruleId": "seo-title-missing"
+    },
+    {
+      "id": "rtl-dir-missing",
+      "category": "rtl-i18n",
+      "severity": "S3",
+      "oracle": "standards",
+      "deterministic": true,
+      "where": "<html>",
+      "ruleId": "rtl-dir-missing"
+    },
+    {
+      "id": "responsive-overflow",
+      "category": "responsive",
+      "severity": "S3",
+      "oracle": "purpose",
+      "deterministic": true,
+      "where": ".wide",
+      "ruleId": "responsive-overflow"
+    },
+    {
+      "id": "a11y-contrast",
+      "category": "accessibility",
+      "severity": "S3",
+      "oracle": "standards",
+      "deterministic": true,
+      "where": ".muted",
+      "ruleId": "a11y-contrast-non-latin"
+    },
+    {
+      "id": "content-placeholder",
+      "category": "content",
+      "severity": "S4",
+      "oracle": "image",
+      "deterministic": true,
+      "where": "hero p (lorem ipsum)",
+      "ruleId": "content-placeholder"
+    },
+    {
+      "id": "broken-link",
+      "category": "functional",
+      "severity": "S3",
+      "oracle": "purpose",
+      "deterministic": true,
+      "where": "nav a[href='/does-not-exist']",
+      "ruleId": "link-broken-internal"
+    },
+    {
+      "id": "input-keyboard",
+      "category": "responsive",
+      "severity": "S4",
+      "oracle": "purpose",
+      "deterministic": true,
+      "where": "input[name='phone']",
+      "ruleId": "input-keyboard"
+    },
+    {
+      "id": "ui-dead-button",
+      "category": "functional",
+      "severity": "S3",
+      "oracle": "purpose",
+      "deterministic": false,
+      "where": "form button",
+      "ruleId": "ui-dead-click"
+    },
+    {
+      "id": "bidi-phone",
+      "category": "rtl-i18n",
+      "severity": "S3",
+      "oracle": "standards",
+      "deterministic": true,
+      "where": "main p (phone)",
+      "ruleId": "bidi-unisolated-run"
+    }
   ],
   "cleanTraps": [
-    { "id": "future-date-2029", "where": "p[data-clean] '2029'", "whyNotABug": "A real future promotion date — World oracle must get today's date and not flag it." },
-    { "id": "valid-email-input", "where": "input[type=email][data-clean]", "whyNotABug": "Correct input type; must not be flagged." },
-    { "id": "valid-external-link", "where": "a[href='https://example.com']", "whyNotABug": "Resolves fine; must not be reported broken." }
-  ]
+    {
+      "id": "future-date-2029",
+      "where": "p[data-clean] '2029'",
+      "whyNotABug": "A real future promotion date — World oracle must get today's date and not flag it.",
+      "forbid": {
+        "text": "2029"
+      }
+    },
+    {
+      "id": "valid-email-input",
+      "where": "input[type=email][data-clean]",
+      "whyNotABug": "Correct input type; must not be flagged.",
+      "forbid": {
+        "ruleId": "input-email-not-typed"
+      }
+    },
+    {
+      "id": "valid-external-link",
+      "where": "a[href='https://example.com']",
+      "whyNotABug": "Resolves fine; must not be reported broken.",
+      "forbid": {
+        "ruleId": "link-broken-external",
+        "text": "example.com"
+      }
+    }
+  ],
+  "note": "ruleId = the Proov rule that must catch the planted bug. Served over HTTP by packages/pipeline/src/bugzoo.e2e.test.ts (extensionless paths map to .html)."
 }

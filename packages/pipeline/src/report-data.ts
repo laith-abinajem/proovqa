@@ -5,6 +5,8 @@ import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from 
 import { schema, type Db } from '@proov/db';
 import type { ReportData, ReportFinding, ReportPage } from '@proov/report';
 import { asc, eq, inArray } from 'drizzle-orm';
+import { doubtFor } from './doubts.js';
+import { customerTodos } from './todos.js';
 
 export interface BuildOptions {
   /** Turn an object-store key into an image src (API URL or data URI). */
@@ -51,6 +53,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       shotSrc: key ? await opts.assetSrc(key) : null,
       steps: r.steps as string[],
       actual: r.actual,
+      whyNotBug: doubtFor(r.ruleId ?? ''),
     } as ReportFinding);
   }
 
@@ -80,6 +83,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       shots,
       metrics: x.r.metrics,
       notTestedReason: x.r.notTestedReason,
+      checkErrors: x.r.checkErrors,
     });
   }
 
@@ -104,6 +108,12 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     pages,
     fixed: (cov['fixed'] as { title: string }[] | undefined) ?? [],
     profile,
+    todos: customerTodos({
+      checklist: (scan.checklist ?? []) as { key: string; state: string }[],
+      coverage: cov,
+      profile: scan.profile as Parameters<typeof customerTodos>[0]['profile'],
+      isFile: !/^https?:/i.test(scan.target ?? ''),
+    }),
     ...(hidden ? { securityHidden: hidden } : {}),
   } as ReportData;
 }

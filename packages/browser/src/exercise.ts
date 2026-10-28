@@ -8,12 +8,15 @@
 import type { Page, Route } from 'playwright';
 import { guardAction, guardRequest, type ActionContext } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
+import { inPage } from './in-page.js';
 
 export interface ExerciseOptions {
   envType: 'production' | 'test';
   permittedForms?: string[];
   denylist?: string[];
   maxElements?: number;
+  /** Time budget for the whole exercise; controls left when it runs out are listed as skipped. Default 60 s. */
+  budgetMs?: number;
   /** Local development of your own site on localhost/private addresses. */
   allowPrivate?: boolean;
 }
@@ -33,47 +36,53 @@ interface Tagged {
   selector: string;
 }
 
-async function tagClickables(page: Page): Promise<Tagged[]> {
-  return page.evaluate(() => {
-    const out: { idx: number; label: string; selector: string }[] = [];
-    const nodes = Array.from(
-      document.querySelectorAll<HTMLElement>('button, [role="button"], [aria-haspopup], summary, a:not([href]), [onclick]'),
-    );
-    let i = 0;
-    for (const el of nodes) {
-      const r = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      if (r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') continue;
-      if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
-      const inForm = !!el.closest('form');
-      const type = (el.getAttribute('type') ?? (el.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
-      if (inForm && type === 'submit') continue; // submits are never exercised
-      const label = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-      el.setAttribute('data-proov-idx', String(i));
-      out.push({ idx: i, label: label || `(${el.tagName.toLowerCase()} without label)`, selector: `[data-proov-idx="${i}"]` });
-      i++;
-    }
-    return out;
+const tagInPage = inPage((): Tagged[] => {
+  const out: Tagged[] = [];
+  const nodes = Array.from(
+    document.querySelectorAll<HTMLElement>('button, [role="button"], [aria-haspopup], summary, a:not([href]), [onclick]'),
+  );
+  let i = 0;
+  for (const el of nodes) {
+    const r = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') continue;
+    if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    const inForm = !!el.closest('form');
+    const type = (el.getAttribute('type') ?? (el.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
+    if (inForm && type === 'submit') continue; // submits are never exercised
+    const label = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    el.setAttribute('data-proov-idx', String(i));
+    out.push({ idx: i, label: label || `(${el.tagName.toLowerCase()} without label)`, selector: `[data-proov-idx="${i}"]` });
+    i++;
+  }
+  return out;
+});
+
+const watchMutations = inPage(() => {
+  const w = window as unknown as { __proovMut: number; __proovObs?: MutationObserver };
+  w.__proovMut = 0;
+  w.__proovObs?.disconnect();
+  w.__proovObs = new MutationObserver((m) => {
+    w.__proovMut += m.length;
   });
+  w.__proovObs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+});
+const mutationCount = inPage(() => (window as unknown as { __proovMut: number }).__proovMut);
+const activeElement = inPage(() => document.activeElement?.outerHTML.slice(0, 80) ?? '');
+
+async function tagClickables(page: Page): Promise<Tagged[]> {
+  return page.evaluate(tagInPage);
 }
 
 async function didSomething(page: Page, selector: string, startUrl: string, net: { count: number }): Promise<boolean> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __proovMut: number; __proovObs?: MutationObserver };
-    w.__proovMut = 0;
-    w.__proovObs?.disconnect();
-    w.__proovObs = new MutationObserver((m) => {
-      w.__proovMut += m.length;
-    });
-    w.__proovObs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-  });
+  await page.evaluate(watchMutations);
   const before = net.count;
-  const focusBefore = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80) ?? '');
+  const focusBefore = await page.evaluate(activeElement);
   await page.locator(selector).first().click({ timeout: 2500 });
   await page.waitForTimeout(900);
   if (page.url() !== startUrl) return true;
-  const mut = await page.evaluate(() => (window as unknown as { __proovMut: number }).__proovMut).catch(() => 1);
-  const focusAfter = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80) ?? '').catch(() => '');
+  const mut = await page.evaluate(mutationCount).catch(() => 1);
+  const focusAfter = await page.evaluate(activeElement).catch(() => '');
   // A click that only moves focus onto the element itself does not count as doing something.
   const focusMovedElsewhere = focusAfter !== focusBefore && !focusAfter.includes('data-proov-idx');
   return mut > 0 || net.count > before || focusMovedElsewhere;
@@ -120,8 +129,13 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
     let tagged = await tagClickables(page);
     result.total = tagged.length;
     const max = opts.maxElements ?? 15;
+    const stopAt = Date.now() + (opts.budgetMs ?? 60_000);
     for (let k = 0; k < Math.min(tagged.length, max); k++) {
       const t = tagged[k]!;
+      if (Date.now() > stopAt) {
+        for (const rest of tagged.slice(k, max)) result.skipped.push({ label: rest.label, reason: 'time-budget' });
+        break;
+      }
       const decision = guardAction({ verb: 'click', targetLabel: t.label }, actionCtx);
       if (!decision.allow) {
         result.skipped.push({ label: t.label, reason: decision.reason });
@@ -137,7 +151,7 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
         result.tested++;
         if (!active) {
           // Reproduce once more before calling it dead.
-          shot = await page.locator(t.selector).first().screenshot({ type: 'jpeg', quality: 70 }).catch(() => undefined);
+          shot = await page.locator(t.selector).first().screenshot({ type: 'jpeg', quality: 70, timeout: 3000 }).catch(() => undefined);
           const again = await didSomething(page, t.selector, page.url(), net).catch(() => true);
           if (!again) {
             result.candidates.push({

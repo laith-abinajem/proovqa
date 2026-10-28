@@ -2,6 +2,29 @@ import { parse } from 'node-html-parser';
 import type { Detector, DetectorCandidate } from './types.js';
 
 // Go-live hygiene at page level: staging leftovers and launch basics (rulebook § 14).
+
+// Pages that are hidden from search on purpose (sign-in, sign-up and checkout steps, account,
+// thank-you, search results). noindex there is good practice, not a leftover.
+const UTILITY_SEGMENT =
+  /^(log-?in|sign-?in|sign-?up|sign-?out|log-?out|register|signup|start|get-started|onboarding|checkout|cart|basket|bag|account|my-account|profile|orders?|thank-?you|thanks|success|confirm(ation)?|verify|reset|forgot(-password)?|password|search|admin|dashboard|preview|unsubscribe|cdn-cgi|wp-admin|wp-login\.php)$/i;
+
+export function isUtilityPage(url: string): boolean {
+  try {
+    return new URL(url).pathname.split('/').some((seg) => UTILITY_SEGMENT.test(seg));
+  } catch {
+    return false;
+  }
+}
+
+function isHomePage(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'file:' || u.pathname === '/' || u.pathname === '' || /^\/(index\.html?|[a-z]{2}(-[a-z]{2})?\/?)$/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 export const hygieneDetector: Detector = (html, ctx) => {
   const root = parse(html);
   const out: DetectorCandidate[] = [];
@@ -9,15 +32,28 @@ export const hygieneDetector: Detector = (html, ctx) => {
 
   const robotsMeta = (root.querySelector('meta[name="robots"]')?.getAttribute('content') ?? '').toLowerCase();
   const xRobots = (ctx.headers?.['x-robots-tag'] ?? '').toLowerCase();
-  if (/noindex/.test(robotsMeta) || /noindex/.test(xRobots)) {
-    add({
-      ruleId: 'golive-noindex',
-      category: 'seo',
-      severity: ctx.url.startsWith('file://') ? 'S4' : 'S2',
-      oracle: 'claims',
-      title: 'Page tells search engines not to index it (noindex) — often a staging leftover',
-      locator: robotsMeta ? 'meta[name="robots"]' : 'response header: x-robots-tag',
-    });
+  if ((/noindex/.test(robotsMeta) || /noindex/.test(xRobots)) && !isUtilityPage(ctx.url)) {
+    const locator = robotsMeta ? 'meta[name="robots"]' : 'response header: x-robots-tag';
+    if (isHomePage(ctx.url)) {
+      // A hidden home page is the classic staging leftover: the whole site drops out of search.
+      add({
+        ruleId: 'golive-noindex',
+        category: 'seo',
+        severity: ctx.url.startsWith('file://') ? 'S4' : 'S2',
+        oracle: 'claims',
+        title: 'Home page tells search engines not to index it (noindex) — often a staging leftover',
+        locator,
+      });
+    } else {
+      add({
+        ruleId: 'seo-noindex-page',
+        category: 'seo',
+        severity: 'S3',
+        oracle: 'claims',
+        title: 'Page is hidden from search engines (noindex) — confirm this is intended',
+        locator,
+      });
+    }
   }
 
   if (!root.querySelector('meta[name="viewport"]')) {

@@ -48,40 +48,59 @@ Trust first, region second, scale third. Sell from Phase 1 — never build more 
 - `packages/tokens` + `packages/ui` skeleton with lint rules ([design system](05-design-system.md)).
 - Business protection basics ([07](07-legal-and-resilience.md#phase-plan)): hardware keys, registrar lock, separate scanner domain, spending limits + alerts, kill switch, backups.
 
-### Phase 0 progress (updated 2026-10-28)
+### Build progress (updated 2026-10-29)
 
-Reviewed against the plan after each milestone (plan stays source of truth).
+Reviewed against the plan after each milestone; the plan stays the source of truth. Gate today: **22 workspace projects typecheck, 166 tests pass, package boundaries OK** (`pnpm -r typecheck && pnpm -r test && pnpm boundaries`; CI runs the same with Postgres + Chromium).
+
+**Phase 0 — done** (exit criterion met: a scan runs end to end on the bug zoo and stores results).
 
 | Item | Status | Where |
 |---|---|---|
-| Monorepo (pnpm, strict TS, vitest) | ✅ done | root, `pnpm-workspace.yaml` |
-| `@proov/core`: enums, Finding schema + validator | ✅ done | `packages/core` (15 tests) |
-| Verdict function in code | ✅ done | `packages/core/src/verdict.ts` (7 tests) |
-| `@proov/safety`: network guard (SSRF + default-deny prod writes, GraphQL mutations, icon/API buttons) | ✅ done | `packages/safety` (10 tests) |
-| `@proov/db`: Postgres schema (orgs, projects, env, gatekeeper, consent, scans, pages, findings, evidence, audit) + enum drift guard | ✅ done | `packages/db` (4 tests) |
-| `@proov/ai-gateway`: redaction (canary-safe), budget ledger, AI-off mode, stub client | ✅ done | `packages/ai-gateway` (13 tests) |
-| `@proov/tokens`: single source → CSS vars (dark+light) | ✅ done | `packages/tokens` (3 tests) |
-| Bug zoo v0 (P1 seeded site + expected) | ✅ done | `bugzoo/p1-small` |
-| Package boundaries enforced | ✅ done | `scripts/check-boundaries.mjs` |
-| CI (typecheck + test + boundaries) | ✅ done | `.github/workflows/ci.yml` |
-| Global-ready core (org region, locale config, report locale, packs folder) | ✅ done | in `@proov/db` org/project + packs rule |
-| Action guard + submission caps (beyond network guard) | ✅ done | `@proov/safety` (17 tests) |
-| Domain verification (DNS/meta/file) logic, re-check, scope, HTTPS-cert gate | ✅ done | `@proov/verify` (8 tests); DNS/HTTP lookups injected, wired in `api` later |
-| Local Docker stack (Postgres + MinIO + Mailpit) | ✅ done | `docker-compose.yml`, [RUNNING.md](../../RUNNING.md) |
-| `@proov/config` — single env reader (zod-validated) | ✅ done | `packages/config` (2 tests) |
-| Postgres migrations generated + applied to local DB | ✅ done | `packages/db/migrations` (14 tables) |
-| **Exit criterion:** a scan runs end-to-end on the bug zoo and stores results | ✅ **met locally** | `apps/worker` — HTML path: detect → verdict → Postgres → bilingual report |
-| Browser runner: Playwright + capture + browser detectors (axe a11y, responsive, console/network) | ✅ done | `@proov/browser` (Chromium installed; 1 real-browser test) |
-| `@proov/pipeline` — full scan (HTML + browser → findings → verdict → Postgres → report) | ✅ done | `packages/pipeline` |
-| `apps/api` + local **dashboard** (enter URL → scan → verdict/findings → bilingual report) | ✅ done | `apps/api` on :3001 |
-| Lighthouse (performance) detector | ⬜ next | `@proov/browser` |
-| Postgres job queue (pg-boss) — scans run inline for now | ⬜ next | `@proov/db` |
-| Agent flow pass (crawl + explore + verify) | ⬜ needs AI key | `@proov/crawler` + `@proov/agent` |
+| Monorepo (pnpm, strict TS, vitest), CI, package boundaries | ✅ | root, `.github/workflows/ci.yml` (Postgres service + Chromium), `scripts/check-boundaries.mjs` |
+| `core` (enums, Finding schema + validator, `computeVerdict`) | ✅ | `packages/core` |
+| `safety` (SSRF, default-deny prod writes, GraphQL mutations, action guard, caps) | ✅ | `packages/safety` |
+| `db` (schema, 3 migrations, **own Postgres queue** with `SKIP LOCKED` + heartbeat + stale reclaim) | ✅ | `packages/db` |
+| `ai-gateway` (redaction, budget ledger, AI-off, stub) | ✅ | `packages/ai-gateway` |
+| `tokens`, `config` (one env reader; refuses unsafe prod settings) | ✅ | `packages/tokens`, `packages/config` |
+| Domain verification (meta / file / DNS, re-check, HTTPS gate) — logic + API | ✅ | `packages/verify`, `apps/api` |
+| Local Docker stack: Postgres, **SeaweedFS (S3)**, Mailpit | ✅ | `docker-compose.yml`, [RUNNING.md](../../RUNNING.md) |
+| Bug zoo v0 + **end-to-end regression gate** (every planted bug caught, every clean trap silent, clean page stays clean) | ✅ | `bugzoo/p1-small`, `packages/pipeline/src/bugzoo.e2e.test.ts` |
+| Agent flow pass (crawl + explore + verify) | ⬜ needs AI key | Phase 2a |
 | Business protection basics (keys, domains, spend caps, kill switch) | ⬜ founder ops | — |
 
-**Also built early (Phase 1–2 logic):** HTML L0 detectors proven against the bug zoo (`@proov/detectors`), ISTQB input engine (`@proov/inputs`), bilingual XSS-safe report renderer (`@proov/report`). See [STATUS.md](../../STATUS.md).
+**Phase 1 — mostly built early** (everything that needs no AI key):
 
-**Review note (2026-10-28):** running the first end-to-end scan surfaced a verdict bug — a non-blocking failed check wasn't making the verdict "Ready with risks" as the rulebook (§14) requires. Fixed `computeVerdict` + tests; the plan stays the source of truth. **Now done:** 12 workspace projects, 82 tests, **real browser scan + local dashboard working** — a scan runs HTML + browser detectors (axe, responsive, console/network), yields 12 findings on the bug zoo, stores them in Postgres, and renders the bilingual report, all via http://localhost:3001 or the CLI. **Remaining Phase 0:** Lighthouse detector, a real job queue (scans run inline for now), and the agent flow pass (needs an AI key). No drift from the [code structure](02-architecture.md#code-structure).
+| Item | Status | Where |
+|---|---|---|
+| Gatekeeper (URL validation, DNS → private IP block, reachability, bot wall / CAPTCHA) | ✅ (in-process; isolated service later) | `packages/gatekeeper` |
+| Profiler (P1–P4, platform, frameworks, payments, locales/RTL) | ✅ | `packages/profiler` |
+| Page inventory (robots incl. ProovBot group + opt-out, sitemaps, BFS links, templates, representatives) | ✅ | `packages/crawler` |
+| Page pass: **full** browser pass on key pages, **light browser pass with screenshots on every other page** | ✅ | `packages/browser`, `packages/pipeline` |
+| L0 detectors: axe (WCAG 2.2 AA) + **own Arabic/non-Latin contrast**, perf (lab CWV), responsive, console/network, SEO, content, RTL + bidi, forms, headers, hygiene, compromise, broken links, TLS, soft-404 | ✅ | `packages/detectors`, `packages/browser`, `packages/pipeline/src/site-checks.ts` |
+| Dead-click detection (verified domains only, write-guarded, time-budgeted) | ✅ | `packages/browser/src/exercise.ts` |
+| Robustness: per-page deadline (150 s full / 45 s light), wedged-browser restart, one retry on load failure, failed checks listed as **untested**, never passed | ✅ | `packages/browser/src/index.ts`, `packages/pipeline/src/scan.ts` |
+| Unverified requesters see a count of security issues, not details | ✅ | `apps/api` |
+| Reports: developer + owner, AR/EN, HTML + PDF, scores, checklist, coverage, not-covered, fix hint, **why-it-might-not-be-a-bug**, **what we need from you** | ✅ | `packages/report`, `packages/pipeline` |
+| History (new / existing / fixed / came back) + recurring-issue library (counts) | ✅ | `packages/pipeline/src/history.ts`, `issue_patterns` |
+| Local dashboard: presets, **plan preview with estimate**, live progress, findings with screenshots + review actions, page gallery, projects + verification, monitors, share, exports | ✅ | `apps/api/public/dashboard.html` |
+| Bot identity page | ✅ | `/bot` |
+| Lighthouse | ⬜ replaced for now by own lab Core Web Vitals (PerformanceObserver); revisit | `packages/browser/src/perf.ts` |
+| Prompt-injection stripping, site brief v0, passive API contract snapshot | ⬜ need the AI layer / Phase 1 rest | — |
+| Marketing site, signup, email verification + CAPTCHA, status page | ⬜ with hosting | — |
+
+**Built early from later phases** (competitor features that need no AI key — see [competitor synthesis](research/competitors/README.md)):
+
+| Item | Planned for | Where |
+|---|---|---|
+| Scheduled monitoring, Slack/email alerts **only on changes** | Phase 3 | `packages/pipeline/src/monitor.ts`, `apps/api/src/routes/monitors.ts` |
+| Exports: JSON, JUnit, Markdown issue per finding, fix prompts, signed evidence zip | Phase 3 | `packages/pipeline/src/exports.ts` |
+| CI command with exit codes + JUnit (`proov ci`) | Phase 4 | `apps/cli`, `packages/client` |
+| MCP server for coding agents | Phase 4 | `apps/mcp` |
+| Expiring, revocable share links (no security details) | — (new) | `packages/pipeline/src/share.ts` |
+
+**Review notes.**
+- *2026-10-28:* the first end-to-end scan surfaced a verdict bug (non-blocking failures did not give "Ready with risks"); fixed `computeVerdict` + tests.
+- *2026-10-29:* scanning a real 41-page site found five problems in Proov itself, all fixed with tests: (1) the Arabic contrast check silently failed under the dev runner (esbuild `__name` helper leaked into the page) — every in-page function now goes through `inPage()`, enforced by a source-scan test; (2) one slow page could stall a whole scan — per-page deadlines + browser restart; (3) Cloudflare Turnstile's normal 401 probe was reported as a bug — known bot-check endpoints ignored, resources grouped by URL without one-time tokens; (4) `noindex` on sign-up pages blocked the verdict — only the home page is a blocker now; (5) light pages had no screenshots — light browser pass. Long scans could also be reclaimed by a second worker — job heartbeat added. Result on the same site: verdict changed from a false "Not ready" to the correct "Ready with risks", screenshots on 35 of 39 pages.
 
 ## Phase 1 — Quick Scan (weeks 3–6)
 
@@ -172,8 +191,8 @@ The Salla app is built only if checks 2 and 4 pass.
 - History oracle: new / existing / fixed / regressed; API contract drift.
 - Deploy webhook triggers Re-test automatically.
 - Experience library **promote/retire** automation; promoted patterns become rulebook items/detectors with mutators.
-- Schedules; Slack/email alerts on new/regressed only.
-- Jira / Linear / GitHub issue export; JSON/CSV export; Playwright project download.
+- Schedules; Slack/email alerts on new/regressed only. **(built early 2026-10-29)**
+- Jira / Linear / GitHub issue export; JSON/CSV export; Playwright project download. **(Markdown issue, JSON, JUnit, fix prompts, evidence zip built early 2026-10-29; CSV, direct Jira/Linear/GitHub API push and Playwright download still to do)**
 - Billing + plans with hard budgets.
 
 ## Phase 4 — CI gate and depth (months 6–9)
@@ -187,7 +206,7 @@ The Salla app is built only if checks 2 and 4 pass.
 - Design vs Figma comparison.
 - Pairwise generator; full agency plan (white-label dashboard, bulk scans).
 - **Fix guides add-on** (platform-specific).
-- MCP server so coding agents can request a scan.
+- MCP server so coding agents can request a scan. **(built early 2026-10-29: `apps/mcp`; `proov ci` CLI too)**
 - Publish our precision number (from the real set) and how it is measured.
 
 ## Phase 5 — Scale and regulated buyers (later)
@@ -301,3 +320,10 @@ Any change to prompts, rulebook, detectors or models runs the bug zoo and mutati
 | 2026-10-28 | Platform direction: Salla first, Zid second, global platforms later; Salla app only after the 5 checks pass | **Approved** (founder delegated) |
 | 2026-10-28 | Deep security testing (real attacks) documented but **parked** — not built, sold or shown; gated behind signed authorization + verified owner + staging only + licensed partner + insurance if ever enabled | **Parked** (founder: not selling it) |
 | 2026-10-28 | Full review (own pass + independent scenario walkthrough, ~60 issues): default-deny writes on prod, submission caps, environment attestation, verification rework (platform apps, re-check, scope, HTTPS), no security details to unverified requesters, verdict in code with "not testable" states, injection stripping before judges, light/full check depths, WebKit in Phase 2, Phase 2 split into 2a/2b, review tiers, finding owner + customer statuses, locale config per site, AI-off mode, phase numbers as the only timeline | **Approved** 2026-10-28 |
+| 2026-10-29 | Adopt every competitor feature that needs no AI key: fix prompts (per bug + bundle), "why this might not be a bug", exports (JSON, JUnit, Markdown issue, SHA-256 evidence zip), `proov ci`, MCP server, change-only monitoring, share links, plan preview + estimate, effort presets, bot page, customer to-dos ([synthesis](research/competitors/README.md)) | **Approved** (founder: "take any great feature") |
+| 2026-10-29 | Fix AI (YC F24) is not a competitor — pivoted to travel (Vaya) | Recorded |
+| 2026-10-29 | robots.txt: `User-agent: ProovBot` group wins over `*`; every `Disallow` path obeyed; `ProovBot` + `Disallow: /` = we refuse the scan; a blanket `*` `Disallow: /` is reported (staging leftover), not obeyed | **Decided under founder delegation — founder to confirm** |
+| 2026-10-29 | `noindex` is a go-live blocker only on the home page; sign-in / sign-up / checkout / account / thank-you / search pages are expected to be `noindex`; other pages → non-blocking "confirm intended" | **Decided** (false blocker found on a real site) |
+| 2026-10-29 | Share links: expire (max 90 days), revocable, token hash only, **never include security details** | **Decided** |
+| 2026-10-29 | Light pass loads every page in a real browser (screenshots, console/network errors, overflow); Quick preset keeps HTML-only light checks for speed | **Decided** (founder asked for screenshots of every page) |
+| 2026-10-29 | A check that could not run is reported as **untested**, never as passed; pages get a hard deadline and one retry on load failure | **Decided** |

@@ -23,6 +23,8 @@ const POLICY = {
   profiler: ['core'],
   crawler: ['core', 'safety'],
   storage: [],
+  notify: [],
+  client: [],
   gatekeeper: ['core', 'safety'],
   detectors: ['core', 'browser'],
   inputs: ['core'],
@@ -40,7 +42,7 @@ const APP_POLICY = {
   gatekeeper: ['core', 'browser', 'safety'], // no db, no secrets, no ai-gateway
   parser: ['core'],
 };
-const APPS_ALLOW_ANY = new Set(['web', 'api', 'worker', 'admin', 'marketing']);
+const APPS_ALLOW_ANY = new Set(['web', 'api', 'worker', 'admin', 'marketing', 'mcp', 'cli']);
 
 const violations = [];
 const unknown = [];

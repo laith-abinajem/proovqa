@@ -1,46 +1,58 @@
 # Build status
 
-Updated 2026-10-28. The [plan](docs/) is the source of truth; this maps it to code.
+Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** all the *pure logic* that needs no browser, database or API key is **built and tested** (9 packages, 78 tests, CI green). The parts that are only real against **Playwright + Postgres + a Claude key + real sites** are **scaffolded with interfaces** and get wired on the server. Moving to the server is *wiring and validation*, not writing from scratch.
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 22 projects typecheck, 166 tests pass, boundaries OK. What is missing is the **AI flow agent** (logins, checkout, plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
-## Built and tested (no cloud/keys needed)
+## What a scan does today
 
-| Package | What it does | Tests |
+1. **Gatekeeper** — URL validation, private-address block, reachability, bot-wall / CAPTCHA detection.
+2. **Discover every page** — robots.txt (ProovBot group, opt-out honoured), sitemaps, links; route templates; representatives.
+3. **Profile** — site type P1–P4, platform, frameworks, payments seen, languages / RTL.
+4. **Site checks** — TLS + expiry, http→https, soft-404, robots, sitemap, favicon, broken internal/external links, security headers.
+5. **Page pass** — *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive at 3 widths, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
+6. **Group + verify** — same issue across pages = one finding; weak oracles and under-reproduced results go to *Needs review*.
+7. **History** — new / existing / fixed / came back vs the last scan; recurring-issue library.
+8. **Verdict in code** against the go-live checklist; scores per area; coverage + not-covered; customer to-dos.
+9. **Store** — Postgres + object storage; reports in Arabic and English, developer and owner, HTML and PDF.
+
+## Packages and apps
+
+| | What it does | Tests |
 |---|---|---|
-| `@proov/core` | Enums, Finding schema + validator (weak-oracle, reproductions, evidence rules), `computeVerdict` | 15 |
-| `@proov/safety` | Network guard (SSRF + default-deny prod writes + GraphQL mutations), action guard (destructive EN/AR, per-form permission), submission caps | 17 |
-| `@proov/ai-gateway` | Redaction (canary-safe), budget ledger (never-exceeded), AI-off mode, stub client | 13 |
-| `@proov/detectors` | HTML L0 detectors: SEO, content/placeholder, RTL+bidi, forms/keyboard+labels, passive-security headers — **proven against the bug zoo** | 8 |
-| `@proov/inputs` | ISTQB input engine (equivalence + boundary value analysis) | 6 |
-| `@proov/verify` | Domain-ownership logic: token, method/scope rules, shared-host refusal, active-test gate (re-check + HTTPS cert) | 8 |
-| `@proov/report` | Bilingual (AR/EN) HTML report renderer, **escapes all site content** (no stored XSS) | 4 |
-| `@proov/db` | Postgres schema (Drizzle) for Phases 0–2 + enum drift guard | 4 |
-| `@proov/tokens` | One token source → CSS variables (dark + light) | 3 |
-| `bugzoo/p1-small` | First seeded site + expected findings | — |
-| CI + boundaries | GitHub Actions (typecheck+test+boundaries), package-dependency guard | — |
+| `packages/core` | Enums, Finding schema + validator, `computeVerdict` | 16 |
+| `packages/safety` | SSRF guard, default-deny production writes, action guard, caps | 17 |
+| `packages/config` | One env reader (zod); refuses unsafe production settings | 5 |
+| `packages/db` | Schema, 3 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
+| `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys | 4 |
+| `packages/gatekeeper` | First-contact checks | 7 |
+| `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out), sitemaps, BFS, templates | 6 |
+| `packages/profiler` | P1–P4, platform, payments, locales | 5 |
+| `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 19 |
+| `packages/browser` | Playwright session, axe, Arabic contrast, perf, responsive, screenshots, dead clicks, deadlines | 9 |
+| `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
+| `packages/pipeline` | The scan, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** | 21 |
+| `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
+| `packages/client` | API client for CLI + MCP, presets, CI gate | 4 |
+| `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
+| `apps/api` | Fastify API + dashboard + embedded worker + monitor scheduler | — |
+| `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
+| `apps/cli` | `proov ci` (exit codes, JUnit, JSON) and `proov preview` | 5 |
+| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan | 3 |
 
-## Scaffolded / pending server (needs browser, DB, key, or real sites)
+## Still to build
 
 | Area | Needs | Plan ref |
 |---|---|---|
-| `@proov/browser` — Playwright session, capture (video/trace/HAR), action executor with placeholder secret injection | Playwright (browser binaries) | 02 § agent loop |
-| Browser-only detectors — axe (a11y), Lighthouse (perf), responsive matrix, design consistency, visual/RTL mirroring | Playwright + axe-core + Lighthouse | 03 § 7 |
-| `@proov/crawler` — discovery, template clustering, SPA routes, element inventory | Browser | 02 § page-by-page |
-| `@proov/agent` — charter planner + explorer loop (observe→decide→guard→act→check) | Browser + AI key | 02 § agent loop |
-| `@proov/verifier` — reproduction in fresh contexts, independent verifier, dedup, history | Browser + AI key | 03 § 5 |
-| `@proov/api-testing` — observed-traffic inventory, passive + active API checks | Browser (HAR) | 02 § API |
-| `@proov/experience` — pattern abstraction, matching, promote/retire | AI key + data | 02 § experience |
-| `@proov/replay` — flow compile + replay + heals | Browser | 02 § record/replay |
-| `apps/gatekeeper` — isolated first-contact service | Isolated network + reputation API | 02 § gatekeeper |
-| `apps/parser` — isolated upload/download parser | Isolated worker | 06 § C10 |
-| `apps/api`, `apps/worker`, `apps/web`, `apps/admin`, `apps/marketing` | Postgres, object storage, hosting | 02 § code structure |
-| Postgres job queue + migrations | Live Postgres (`DATABASE_URL`) | 04 Phase 0 |
-| Real Claude client (replaces the stub) | Claude API key | claude-api |
-| Payments, SMS OTP, SSO, platform apps, CI gate, monitor, managed | Sandboxes, providers, platform programmes | Phases 2–5 |
+| Agent flow pass (login, signup, checkout, forms; feature-test mode) | Claude key | 04 Phase 2a / 2b |
+| Site brief, prompt-injection stripping, plain-language summaries | Claude key | 04 Phase 1 |
+| Auth kit (test inboxes, TOTP, roles), payments profiles | Providers, staging sites | 04 Phase 2a / 2b |
+| WebKit (Safari engine), Firefox | Playwright browsers in CI | 04 Phase 2a / 4 |
+| Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
+| Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |
+| Direct Jira / Linear / GitHub issue push, CSV, Playwright project download | — | 04 Phase 3 |
+| PR checks on preview deployments (beyond `proov ci`) | Hosted API | 04 Phase 4 |
 
-## To move to the server
+## Moving to the server (later)
 
-1. **Local first:** `DATABASE_URL` to a Postgres → generate + run migrations; `pnpm --filter @proov/browser exec playwright install chromium` → wire `@proov/browser`; a Claude key → swap the stub client. Then build `apps/worker` to run the pipeline end-to-end on the bug zoo (the Phase 0 exit criterion).
-2. **Then DigitalOcean (Frankfurt):** managed Postgres, Spaces (object storage), containers for api/worker/gatekeeper; domains (proovqa.com + scanner domain); secrets in a manager.
-3. Everything above is built so these steps are configuration + wiring, with the logic already tested.
+DigitalOcean Frankfurt: managed Postgres, Spaces (S3), containers for api / worker; secrets in the platform's secret store; `NODE_ENV=production` makes config refuse dev trust and the default share secret. Everything runs from the same `docker-compose`-tested code.

@@ -1,0 +1,178 @@
+// Exports: fix prompts for coding agents, Markdown issues, JSON, JUnit (CI), and a signed
+// evidence zip (every file listed with its SHA-256 so the bundle is tamper-evident).
+
+import { createHash } from 'node:crypto';
+import type { ReportData, ReportFinding } from '@proov/report';
+import { renderReportHtml } from '@proov/report';
+import { strToU8, zipSync } from 'fflate';
+import { doubtFor } from './doubts.js';
+
+const sevName: Record<string, string> = { S1: 'Blocker', S2: 'Critical', S3: 'Minor', S4: 'Cosmetic' };
+
+/** Paste-ready prompt for Cursor / Claude Code / Copilot to fix one finding. */
+export function fixPrompt(f: ReportFinding, target: string): string {
+  const steps = (f.steps ?? []).map((s, i) => `${i + 1}. ${s}`).join('\n');
+  const sections = [
+    `Fix this website bug found by Proov QA on ${target}.`,
+    [
+      `Bug: ${f.title}`,
+      `Severity: ${f.severity} (${sevName[f.severity] ?? ''}) · Category: ${f.category} · Why it is a bug: ${f.oracle} oracle`,
+      `Page: ${f.url}`,
+    ].join('\n'),
+    `What Proov saw:\n${(f.actual ?? f.title).trim()}`,
+    steps ? `How to reproduce:\n${steps}` : '',
+    `Suggested fix: ${f.fixHint}`,
+    [
+      'Requirements:',
+      '- Make the smallest change that fixes the root cause; do not hide the symptom.',
+      '- Keep Arabic/RTL and mobile layouts working.',
+      '- After the change, reload the page and confirm the issue is gone (or re-run the Proov scan).',
+    ].join('\n'),
+  ];
+  return sections.filter(Boolean).join('\n\n');
+}
+
+/** Markdown issue for GitHub / Jira / Linear. */
+export function markdownIssue(f: ReportFinding, target: string): string {
+  const steps = (f.steps ?? []).map((s, i) => `${i + 1}. ${s}`).join('\n');
+  return `## ${f.title}
+
+**Severity:** ${f.severity} (${sevName[f.severity] ?? ''}) · **Category:** ${f.category} · **Oracle:** ${f.oracle}${
+    f.affectedPages && f.affectedPages > 1 ? ` · **Pages affected:** ${f.affectedPages}` : ''
+  }
+**Page:** ${f.url}
+**Site:** ${target}
+
+### Steps to reproduce
+${steps || '1. Open the page above'}
+
+### Actual
+\`\`\`
+${(f.actual ?? f.title).replace(/```/g, "'''")}
+\`\`\`
+
+### Suggested fix
+${f.fixHint}
+
+### Why this might not be a bug
+${doubtFor(f.ruleId ?? '').en}
+
+_Found by [Proov](https://proovqa.com) — reproduced in a fresh browser before reporting._
+`;
+}
+
+export function exportJson(data: ReportData, scanId: string): string {
+  return JSON.stringify(
+    {
+      schema: 'proov.report.v1',
+      scanId,
+      target: data.target,
+      scannedAt: data.scanDate,
+      verdict: data.verdict,
+      verdictReasons: data.verdictReasons,
+      scores: data.scores ?? {},
+      checklist: data.checklist ?? [],
+      coverage: data.coverage,
+      todos: data.todos ?? [],
+      findings: data.findings.map((f) => ({
+        id: f.id,
+        ruleId: f.ruleId,
+        type: f.type,
+        severity: f.severity,
+        category: f.category,
+        oracle: f.oracle,
+        title: f.title,
+        url: f.url,
+        affectedPages: f.affectedPages,
+        history: f.historyStatus,
+        status: f.customerStatus,
+        steps: f.steps,
+        actual: f.actual,
+        fixHint: f.fixHint,
+        whyMaybeNotABug: doubtFor(f.ruleId ?? ''),
+      })),
+      pages: (data.pages ?? []).map((p) => ({ url: p.url, status: p.status, depth: p.depth, httpStatus: p.httpStatus, findings: p.findings, metrics: p.metrics })),
+    },
+    null,
+    2,
+  );
+}
+
+const x = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** JUnit XML: one test case per checklist item + one failing case per verified bug. CI tools render it natively. */
+export function exportJunit(data: ReportData): string {
+  const items = data.checklist ?? [];
+  const bugs = data.findings.filter((f) => (f.type ?? 'bug') === 'bug' && f.customerStatus !== 'accepted-risk' && f.customerStatus !== 'wont-fix');
+  const checkCases = items
+    .map((c) => {
+      const body =
+        c.state === 'failed'
+          ? `<failure message="${x(c.label)} failed"/>`
+          : c.state === 'not-testable' || c.state === 'not-applicable'
+            ? `<skipped message="${x(c.state)}${c.note ? ': ' + x(c.note) : ''}"/>`
+            : '';
+      return `    <testcase classname="proov.checklist" name="${x(c.label)}">${body}</testcase>`;
+    })
+    .join('\n');
+  const bugCases = bugs
+    .map(
+      (f) =>
+        `    <testcase classname="proov.${x(f.category)}" name="${x(f.title)}"><failure type="${x(f.severity)}" message="${x(f.title)}">${x(
+          `${f.url}\n${f.actual ?? ''}\nFix: ${f.fixHint}`,
+        )}</failure></testcase>`,
+    )
+    .join('\n');
+  const failures = items.filter((c) => c.state === 'failed').length + bugs.length;
+  const skipped = items.filter((c) => c.state === 'not-testable' || c.state === 'not-applicable').length;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Proov" tests="${items.length + bugs.length}" failures="${failures}">
+  <testsuite name="${x(data.target)}" tests="${items.length + bugs.length}" failures="${failures}" skipped="${skipped}">
+${checkCases}
+${bugCases}
+  </testsuite>
+</testsuites>
+`;
+}
+
+export function fixPromptBundle(data: ReportData): string {
+  const bugs = data.findings.filter((f) => (f.type ?? 'bug') === 'bug' && f.customerStatus === 'open');
+  return `# Proov fix prompts — ${data.target}\n\nVerdict: ${data.verdict}. ${bugs.length} open verified bug(s). Paste one section at a time into your coding agent.\n\n${bugs
+    .map((f, i) => `---\n\n## ${i + 1}. ${f.title}\n\n\`\`\`text\n${fixPrompt(f, data.target)}\n\`\`\``)
+    .join('\n\n')}\n`;
+}
+
+/** Evidence bundle: reports, exports, screenshots + manifest.json with SHA-256 of every file. */
+export async function evidenceZip(
+  data: ReportData,
+  scanId: string,
+  loadAsset: (key: string) => Promise<{ body: Buffer; contentType: string } | null>,
+  dataWithEmbeddedImages: ReportData,
+): Promise<Uint8Array> {
+  const files: Record<string, Uint8Array> = {
+    'report-en.html': strToU8(renderReportHtml(dataWithEmbeddedImages, 'en')),
+    'report-ar.html': strToU8(renderReportHtml(dataWithEmbeddedImages, 'ar')),
+    'owner-en.html': strToU8(renderReportHtml(dataWithEmbeddedImages, 'en', { mode: 'owner', theme: 'light' })),
+    'owner-ar.html': strToU8(renderReportHtml(dataWithEmbeddedImages, 'ar', { mode: 'owner', theme: 'light' })),
+    'findings.json': strToU8(exportJson(data, scanId)),
+    'junit.xml': strToU8(exportJunit(data)),
+    'fix-prompts.md': strToU8(fixPromptBundle(data)),
+  };
+  // Screenshots referenced by the report.
+  const keys = new Set<string>();
+  for (const f of data.findings) if (f.shotSrc?.startsWith('/artifacts/')) keys.add(f.shotSrc.slice('/artifacts/'.length));
+  for (const p of data.pages ?? []) for (const s of p.shots) if (s.src.startsWith('/artifacts/')) keys.add(s.src.slice('/artifacts/'.length));
+  for (const k of keys) {
+    const o = await loadAsset(k);
+    if (o) files[`screenshots/${k.split('/').slice(-2).join('-')}`] = new Uint8Array(o.body);
+  }
+  const manifest = {
+    schema: 'proov.evidence.v1',
+    scanId,
+    target: data.target,
+    createdAt: new Date().toISOString(),
+    files: Object.fromEntries(Object.entries(files).map(([name, body]) => [name, createHash('sha256').update(body).digest('hex')])),
+  };
+  files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));
+  return zipSync(files, { level: 6 });
+}

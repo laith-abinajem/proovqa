@@ -160,6 +160,8 @@ export const scans = pgTable(
     cost: jsonb('cost').$type<Record<string, number>>(),
     buildId: text('build_id'), // commit/build tested, per run
     target: text('target'),
+    /** Set when the scan was started by a scheduled monitor. */
+    monitorId: uuid('monitor_id'),
     options: jsonb('options').$type<Record<string, unknown>>(),
     /** Live progress: { stage, pagesDone, pagesTotal, message }. */
     progress: jsonb('progress').$type<Record<string, unknown>>(),
@@ -219,6 +221,8 @@ export const pageResults = pgTable('page_results', {
   /** Performance (lab): lcp, cls, ttfb, load, bytes, requests. */
   metrics: jsonb('metrics').$type<Record<string, number>>(),
   notTestedReason: text('not_tested_reason'),
+  /** Checks that failed on this page ("contrast: …") — the result is partial. */
+  checkErrors: jsonb('check_errors').$type<string[]>(),
   createdAt: createdAt(),
 });
 
@@ -295,6 +299,44 @@ export const issuePatterns = pgTable('issue_patterns', {
   approved: integer('approved').notNull().default(0),
   rejected: integer('rejected').notNull().default(0),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---- scheduled monitoring ----
+export const monitors = pgTable(
+  'monitors',
+  {
+    id: pk(),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    target: text('target').notNull(),
+    /** Hours between runs (24 = daily, 168 = weekly). */
+    intervalHours: integer('interval_hours').notNull().default(24),
+    options: jsonb('options').$type<Record<string, unknown>>(),
+    notifyEmail: text('notify_email'),
+    slackWebhook: text('slack_webhook'),
+    /** Alert only when something changed (new/regressed bugs, verdict change) — default. */
+    onlyChanges: boolean('only_changes').notNull().default(true),
+    enabled: boolean('enabled').notNull().default(true),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }).notNull().defaultNow(),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    lastScanId: uuid('last_scan_id'),
+    /** Scan whose result was last alerted on (so each finished scan alerts once). */
+    lastNotifiedScanId: uuid('last_notified_scan_id'),
+    createdAt: createdAt(),
+  },
+  (t) => ({ due: index('monitors_due').on(t.enabled, t.nextRunAt) }),
+);
+
+// ---- share links (expiring, revocable; only the token's hash is stored) ----
+export const shareLinks = pgTable('share_links', {
+  id: pk(),
+  scanId: uuid('scan_id').notNull().references(() => scans.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull().unique(),
+  mode: text('mode').notNull().default('owner'), // owner | developer
+  lang: text('lang').notNull().default('en'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  views: integer('views').notNull().default(0),
+  createdAt: createdAt(),
 });
 
 // ---- audit log ----

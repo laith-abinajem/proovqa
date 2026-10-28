@@ -18,8 +18,9 @@ export async function enqueue(db: Db, type: string, payload: Record<string, unkn
 }
 
 /** Atomically claim the oldest runnable job of a type. Returns null when the queue is empty.
- *  Jobs left "running" for longer than `staleMs` (a crashed worker) are reclaimed. */
-export async function claim(db: Db, type: string, staleMs = 15 * 60_000): Promise<Job | null> {
+ *  A running job whose lock has not been refreshed for `staleMs` belongs to a crashed worker
+ *  and is reclaimed; live workers refresh it with heartbeat() (see HEARTBEAT_MS). */
+export async function claim(db: Db, type: string, staleMs = 5 * 60_000): Promise<Job | null> {
   const staleBefore = new Date(Date.now() - staleMs).toISOString();
   const rows = await db.execute(sql`
     UPDATE jobs SET status = 'running', locked_at = now(), attempts = attempts + 1
@@ -36,6 +37,14 @@ export async function claim(db: Db, type: string, staleMs = 15 * 60_000): Promis
   `);
   const r = (rows as unknown as Job[])[0];
   return r ?? null;
+}
+
+/** How often a worker refreshes the lock of the job it is running (well under claim's staleMs). */
+export const HEARTBEAT_MS = 60_000;
+
+/** Refresh the lock of a running job so long scans are not reclaimed by another worker. */
+export async function heartbeat(db: Db, id: string): Promise<void> {
+  await db.update(jobs).set({ lockedAt: new Date() }).where(sql`${jobs.id} = ${id} AND ${jobs.status} = 'running'`);
 }
 
 export async function complete(db: Db, id: string): Promise<void> {

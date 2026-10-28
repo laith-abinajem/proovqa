@@ -93,6 +93,9 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Strict CSP, secure cookies, all the headers we check on customers — **our app must pass our own scanner**.
 - All customer-site content (titles, text, URLs, API bodies) rendered escaped/sanitized; never as raw HTML.
 - Audit log of every user and agent action, exportable.
+- **Share links** (built): random 24-byte token in the URL, only its HMAC (keyed by `SHARE_SECRET`, which config refuses to leave at the dev default in production) is stored; every link expires (≤ 90 days), can be revoked, counts views, is served `no-store` + `noindex` + `no-referrer`, and **never contains security or compromise details**.
+- **Outbound alerts** (built): Slack alerts go only to `https://hooks.slack.com/services/…` URLs (no arbitrary outbound requests from our servers); webhook URLs are secrets and are never returned to the browser in full. *Before hosting:* alert emails only to verified addresses of the organisation's members, so monitors cannot be used to send mail to strangers.
+- **Exports**: the evidence zip carries a `manifest.json` with the SHA-256 of every file, so a customer can show the report was not altered.
 
 ### C7. Operations
 

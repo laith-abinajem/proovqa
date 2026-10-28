@@ -3,6 +3,7 @@
 
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
+import { inPage } from './in-page.js';
 import { VIEWPORTS } from './session.js';
 
 export interface PageShot {
@@ -12,15 +13,26 @@ export interface PageShot {
 
 const MAX_FULL_HEIGHT = 7000;
 
-export async function capturePageScreenshots(page: Page): Promise<PageShot[]> {
+const pageHeight = inPage(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0));
+const outline = inPage((el: Element) => {
+  (el as HTMLElement).dataset['proovOutline'] = (el as HTMLElement).style.outline;
+  (el as HTMLElement).style.outline = '3px solid #ff3b5c';
+  (el as HTMLElement).style.outlineOffset = '2px';
+});
+const restoreOutline = inPage((el: Element) => {
+  (el as HTMLElement).style.outline = (el as HTMLElement).dataset['proovOutline'] ?? '';
+});
+
+export async function capturePageScreenshots(page: Page, opts: { fullPage?: boolean } = {}): Promise<PageShot[]> {
   const shots: PageShot[] = [];
   for (const v of [VIEWPORTS[0]!, VIEWPORTS[2]!]) {
     await page.setViewportSize({ width: v.width, height: v.height });
     await page.waitForTimeout(250);
     shots.push({ viewport: v.name, body: await page.screenshot({ type: 'jpeg', quality: 70 }) });
   }
+  if (opts.fullPage === false) return shots;
   // Full page on desktop, capped so very long pages stay small.
-  const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0));
+  const height = await page.evaluate(pageHeight);
   const clipHeight = Math.min(height, MAX_FULL_HEIGHT);
   shots.push({
     viewport: 'desktop-full',
@@ -47,11 +59,7 @@ export async function attachElementShots(page: Page, candidates: DetectorCandida
       await loc.scrollIntoViewIfNeeded({ timeout: 2000 });
       const box = await loc.boundingBox();
       if (!box || box.width === 0 || box.height === 0) continue;
-      await loc.evaluate((el) => {
-        (el as HTMLElement).dataset['proovOutline'] = (el as HTMLElement).style.outline;
-        (el as HTMLElement).style.outline = '3px solid #ff3b5c';
-        (el as HTMLElement).style.outlineOffset = '2px';
-      });
+      await loc.evaluate(outline);
       const vp = page.viewportSize() ?? { width: 1280, height: 800 };
       const pad = 60;
       const x = Math.max(0, box.x - pad);
@@ -59,9 +67,7 @@ export async function attachElementShots(page: Page, candidates: DetectorCandida
       const width = Math.min(vp.width - x, box.width + pad * 2);
       const height = Math.min(Math.max(80, box.height + pad * 2), 900);
       c.shot = await page.screenshot({ type: 'jpeg', quality: 70, clip: { x, y, width: Math.max(width, 40), height } });
-      await loc.evaluate((el) => {
-        (el as HTMLElement).style.outline = (el as HTMLElement).dataset['proovOutline'] ?? '';
-      });
+      await loc.evaluate(restoreOutline);
       taken++;
     } catch {
       /* element not screenshot-able (hidden, detached, invalid selector) — keep the finding */

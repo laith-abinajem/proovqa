@@ -4,6 +4,7 @@
 
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
+import { inPage } from './in-page.js';
 
 export interface PerfMetrics {
   lcp: number; // ms
@@ -15,48 +16,50 @@ export interface PerfMetrics {
   requests: number;
 }
 
+const collectMetrics = inPage(
+  () =>
+    new Promise<PerfMetrics>((resolve) => {
+      let lcp = 0;
+      let cls = 0;
+      try {
+        new PerformanceObserver((l) => {
+          for (const e of l.getEntries()) {
+            const x = e as PerformanceEntry & { renderTime?: number; loadTime?: number };
+            lcp = Math.max(lcp, x.renderTime || x.loadTime || e.startTime);
+          }
+        }).observe({ type: 'largest-contentful-paint', buffered: true });
+      } catch {
+        /* unsupported */
+      }
+      try {
+        new PerformanceObserver((l) => {
+          for (const e of l.getEntries()) {
+            const x = e as PerformanceEntry & { value: number; hadRecentInput: boolean };
+            if (!x.hadRecentInput) cls += x.value;
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      } catch {
+        /* unsupported */
+      }
+      setTimeout(() => {
+        const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+        const res = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+        const bytes = (nav?.transferSize ?? 0) + res.reduce((s, r) => s + (r.transferSize || 0), 0);
+        resolve({
+          lcp: Math.round(lcp),
+          cls: Math.round(cls * 1000) / 1000,
+          ttfb: Math.round(nav?.responseStart ?? 0),
+          domContentLoaded: Math.round(nav?.domContentLoadedEventEnd ?? 0),
+          load: Math.round(nav?.loadEventEnd ?? 0),
+          bytes,
+          requests: res.length + 1,
+        });
+      }, 1500);
+    }),
+);
+
 export async function measurePerformance(page: Page): Promise<PerfMetrics> {
-  return page.evaluate(
-    () =>
-      new Promise<PerfMetrics>((resolve) => {
-        let lcp = 0;
-        let cls = 0;
-        try {
-          new PerformanceObserver((l) => {
-            for (const e of l.getEntries()) {
-              const x = e as PerformanceEntry & { renderTime?: number; loadTime?: number };
-              lcp = Math.max(lcp, x.renderTime || x.loadTime || e.startTime);
-            }
-          }).observe({ type: 'largest-contentful-paint', buffered: true });
-        } catch {
-          /* unsupported */
-        }
-        try {
-          new PerformanceObserver((l) => {
-            for (const e of l.getEntries()) {
-              const x = e as PerformanceEntry & { value: number; hadRecentInput: boolean };
-              if (!x.hadRecentInput) cls += x.value;
-            }
-          }).observe({ type: 'layout-shift', buffered: true });
-        } catch {
-          /* unsupported */
-        }
-        setTimeout(() => {
-          const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-          const res = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
-          const bytes = (nav?.transferSize ?? 0) + res.reduce((s, r) => s + (r.transferSize || 0), 0);
-          resolve({
-            lcp: Math.round(lcp),
-            cls: Math.round(cls * 1000) / 1000,
-            ttfb: Math.round(nav?.responseStart ?? 0),
-            domContentLoaded: Math.round(nav?.domContentLoadedEventEnd ?? 0),
-            load: Math.round(nav?.loadEventEnd ?? 0),
-            bytes,
-            requests: res.length + 1,
-          });
-        }, 1500);
-      }),
-  );
+  return page.evaluate(collectMetrics);
 }
 
 export function perfCandidates(m: PerfMetrics): DetectorCandidate[] {

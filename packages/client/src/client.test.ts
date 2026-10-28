@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { ciGate, ProovApiError, ProovClient, type ScanDetail } from './index.js';
+
+const detail = (verdict: ScanDetail['scan']['verdict'], findings: Partial<ScanDetail['findings'][number]>[]): ScanDetail => ({
+  scan: { id: 's', status: 'done', verdict, verdictReasons: ['Blocking check failed: https.'], target: 'x', error: null, progress: null, scores: null, coverage: null },
+  findings: findings.map((f, i) => ({ id: `f${i}`, severity: 'S3', category: 'seo', title: `bug ${i}`, url: 'u', fixHint: 'h', ...f })),
+  pages: [],
+});
+
+describe('ciGate', () => {
+  it('fails on not-ready by default semantics', () => {
+    expect(ciGate(detail('not-ready', []), 'not-ready')).toMatchObject({ failed: true });
+    expect(ciGate(detail('ready-with-risks', []), 'not-ready')).toMatchObject({ failed: false });
+  });
+  it('fails on open bugs at or above the threshold only', () => {
+    const d = detail('ready-with-risks', [{ severity: 'S3' }, { severity: 'S2', customerStatus: 'accepted-risk' }, { severity: 'S1', type: 'needs-review' }]);
+    expect(ciGate(d, 'S2').failed).toBe(false); // the S2 is an accepted risk, the S1 is not a verified bug
+    expect(ciGate(d, 'S3').failed).toBe(true);
+    expect(ciGate(d, 'never').failed).toBe(false);
+  });
+});
+
+describe('ProovClient', () => {
+  it('sends presets and surfaces API errors with the server message', async () => {
+    const calls: { url: string; body: string | undefined }[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: init?.body as string | undefined });
+      if (url.endsWith('/api/scans')) return new Response(JSON.stringify({ scanId: 'abc' }), { status: 200 });
+      return new Response(JSON.stringify({ error: 'scan not found' }), { status: 404 });
+    }) as unknown as typeof fetch;
+    const c = new ProovClient('http://localhost:3001/', fake);
+    expect(await c.startScan('https://shop.sa', { preset: 'quick' })).toBe('abc');
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ target: 'https://shop.sa', maxPages: 10, maxFullPages: 3, lightBrowser: false });
+    await expect(c.getScan('nope')).rejects.toThrow(ProovApiError);
+    await expect(c.getScan('nope')).rejects.toThrow('scan not found');
+  });
+
+  it('times out waiting for a scan that never finishes', async () => {
+    const fake = (async () =>
+      new Response(JSON.stringify({ scan: { status: 'running', progress: { message: 'Checking 3/9' } }, findings: [], pages: [] }), { status: 200 })) as unknown as typeof fetch;
+    const c = new ProovClient('http://x', fake);
+    await expect(c.waitForScan('s', { timeoutMs: 1, pollMs: 1 })).rejects.toThrow('Checking 3/9');
+  });
+});

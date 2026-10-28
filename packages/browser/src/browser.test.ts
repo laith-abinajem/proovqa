@@ -25,6 +25,7 @@ describe('page scan: screenshots, perf, dead clicks', () => {
   it('captures screenshots + metrics and finds the planted dead button', async () => {
     const r = await scanPageInBrowser(session, fileUrl, { locale: 'ar', allowPrivate: true, exercise: { envType: 'test' } });
     expect(r.error).toBeUndefined();
+    expect(r.checkErrors).toEqual([]); // every check actually ran
     expect(r.shots.map((s) => s.viewport)).toEqual(['mobile', 'desktop', 'desktop-full']);
     expect(r.metrics).not.toBeNull();
     expect(r.elements.tested).toBeGreaterThan(0);
@@ -32,6 +33,14 @@ describe('page scan: screenshots, perf, dead clicks', () => {
     // element screenshots are attached as evidence
     expect(r.candidates.some((c) => c.shot && c.shot.length > 100)).toBe(true);
   }, 120_000);
+
+  it('a page that never finishes hits the deadline and the session keeps working', async () => {
+    const hang = 'data:text/html,<p>stuck</p><script>setTimeout(() => { while (true) {} }, 50)</script>';
+    const r = await scanPageInBrowser(session, hang, { allowPrivate: true, deadlineMs: 4000 });
+    expect(r.error).toMatch(/^page timed out after 4s during /);
+    const next = await scanPageInBrowser(session, fileUrl, { allowPrivate: true, screenshots: false });
+    expect(next.error).toBeUndefined();
+  }, 90_000);
 
   it('does not flag Arabic text with good contrast', async () => {
     const ctx = await session.newContext({ allowPrivate: true });

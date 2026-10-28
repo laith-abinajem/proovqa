@@ -68,6 +68,27 @@ describe('report renderer', () => {
     expect(html).not.toContain('evil.com');
   });
 
+  it('shows the to-do list, the counter-argument and failed checks, in the report language and escaped', () => {
+    const d: ReportData = {
+      ...data,
+      todos: [{ key: 'test-account', en: 'Create a test account <now>', ar: 'أنشئ حساباً تجريبياً' }],
+      findings: data.findings.map((f) => ({ ...f, whyNotBug: { en: 'Might be intended.', ar: 'قد يكون مقصوداً.' } })),
+      pages: [{ url: 'https://x.sa/', title: 'Home', status: 'pass', depth: 'light', httpStatus: 200, findings: 0, shots: [], checkErrors: ['contrast: timed out'] }],
+    };
+    const en = renderReportHtml(d, 'en');
+    expect(en).toContain('What we need from you');
+    expect(en).toContain('Create a test account &lt;now&gt;');
+    expect(en).toContain('Why this might not be a bug:</b> Might be intended.');
+    expect(en).toContain('Checks that could not run: contrast: timed out');
+    const ar = renderReportHtml(d, 'ar');
+    expect(ar).toContain('ما نحتاجه منك');
+    expect(ar).toContain('قد يكون مقصوداً.');
+    // the owner summary keeps the to-dos (owners close them) but not the developer details
+    const owner = renderReportHtml(d, 'en', { mode: 'owner' });
+    expect(owner).toContain('Create a test account');
+    expect(owner).not.toContain('Why this might not be a bug');
+  });
+
   it('escapeHtml handles the dangerous characters', () => {
     expect(escapeHtml(`<a href="x" & 'y'>`)).toBe('&lt;a href=&quot;x&quot; &amp; &#39;y&#39;&gt;');
   });

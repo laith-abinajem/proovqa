@@ -59,7 +59,7 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--fain
 .head{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
 .vbig{font-size:18px;padding:7px 16px}
 .reasons{margin-top:10px;color:var(--muted);font-size:13.5px}
-.reports{display:flex;gap:6px;flex-wrap:wrap;margin-inline-start:auto}
+.reports{display:flex;gap:6px;flex-wrap:wrap;margin-inline-start:auto;align-self:flex-start}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
 .tile{padding:12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface)}
 .tile .l{font-size:12px;color:var(--muted)}.tile .n{font-size:24px;font-weight:700;margin-top:2px}
@@ -113,6 +113,29 @@ ul.clean{margin:0;padding-inline-start:18px;color:var(--muted)}
 .empty{padding:40px;text-align:center;color:var(--muted)}
 .err{color:var(--bad)}
 .code{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;word-break:break-all;margin-top:6px}
+/* presets */
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.seg button{background:transparent;border:0;color:var(--muted);padding:5px 12px;font-size:12.5px;border-inline-end:1px solid var(--border)}
+.seg button:last-child{border-inline-end:0}
+.seg button.on{background:var(--raised);color:var(--text)}
+.hint{color:var(--faint);font-size:12px}
+/* menus */
+.menu{position:relative;display:inline-block}
+.menu .pop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);min-width:230px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:6px;display:none;z-index:30;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.menu.on .pop{display:block}
+.pop a,.pop button{display:block;width:100%;text-align:start;background:transparent;border:0;color:var(--text);padding:7px 10px;border-radius:7px;font-size:13px}
+.pop a:hover,.pop button:hover{background:var(--raised)}
+.pop .d{color:var(--faint);font-size:11.5px;display:block}
+/* to-dos */
+.todo{border:1px solid color-mix(in srgb,var(--risk) 35%,var(--border));border-radius:var(--r);padding:12px 16px;margin-top:18px;background:color-mix(in srgb,var(--risk) 5%,var(--surface))}
+.todo b{font-size:13px}.todo ul{margin:8px 0 0;padding-inline-start:18px;color:var(--muted);font-size:13.5px}.todo li{margin-bottom:4px}
+.why{color:var(--faint);font-size:12.5px;margin-top:10px}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.field input,.field select{background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:7px 10px;font:inherit;font-size:13.5px;outline:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--text);color:#000;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:500;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(max-width:720px){.top{gap:10px;padding:0 12px}.nav{overflow-x:auto;scrollbar-width:none}.nav a{padding:6px 8px;white-space:nowrap}#health,.top>a.faint,.brand span+span{display:none}main{padding:20px 14px 60px}.newscan{flex-wrap:wrap}.newscan input{flex:1 1 100%}.newscan .btn{flex:1}}
 </style>
 </head>
 <body>
@@ -121,13 +144,16 @@ ul.clean{margin:0;padding-inline-start:18px;color:var(--muted)}
   <nav class="nav">
     <a href="#/" id="nav-scans">Scans</a>
     <a href="#/projects" id="nav-projects">Projects</a>
+    <a href="#/monitors" id="nav-monitors">Monitors</a>
     <a href="#/patterns" id="nav-patterns">Recurring issues</a>
   </nav>
   <span class="sp"></span>
+  <a class="faint" href="/bot" target="_blank" style="font-size:12.5px">ProovBot</a>
   <span id="health"></span>
 </div>
 <main id="app"></main>
 <div class="modal" id="modal"><div class="box" id="modalbox"></div></div>
+<div class="toast" id="toast"></div>
 
 <script>
 const $ = (s, r = document) => r.querySelector(s);
@@ -148,6 +174,15 @@ let pollTimer = null;
 function stopPoll() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
 
 function openModal(html) { $('#modalbox').innerHTML = html; $('#modal').classList.add('on'); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 1800); }
+async function copyText(text, label) {
+  try { await navigator.clipboard.writeText(text); toast(label + ' copied'); }
+  catch { openModal(`<div style="display:flex;align-items:center"><b>${esc(label)}</b><span class="sp"></span><button class="btn sm" data-close>Close</button></div><div class="hint" style="margin:6px 0">Copy it from here:</div><pre class="code" style="white-space:pre-wrap;max-height:60vh;overflow:auto">${esc(text)}</pre>`); }
+}
+async function apiText(path) { const r = await fetch(path); const t = await r.text(); if (!r.ok) { let m = t; try { m = JSON.parse(t).error || t; } catch {} throw new Error(m); } return t; }
+// Same numbers as PRESETS in packages/client.
+const PRESETS = { quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false, note: '≈10 pages · fastest' }, standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true, note: '≈40 pages · screenshots of every page' }, deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true, note: '≈150 pages · most coverage' } };
+document.addEventListener('click', (e) => { for (const m of document.querySelectorAll('.menu.on')) if (!m.contains(e.target)) m.classList.remove('on'); });
 function closeModal() { $('#modal').classList.remove('on'); }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.dataset.close != null) closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
@@ -170,23 +205,53 @@ async function viewScans() {
   <div class="muted" style="margin-top:4px">Crawls every page, tests each one, and reports only verified bugs — with screenshots and a go-live verdict.</div>
   <div class="card" style="margin-top:16px">
     <form class="newscan" id="f"><input id="target" placeholder="https://yourstore.com  or  ./bugzoo/p1-small/index.html" autocomplete="off" required>
+    <button class="btn" type="button" id="preview">Preview plan</button>
     <button class="btn primary" id="go">Scan</button></form>
     <div class="opts">
-      <label>Pages <select id="maxPages"><option>10</option><option selected>40</option><option>100</option><option>250</option></select></label>
-      <label>Full browser tests <select id="maxFull"><option>3</option><option selected>10</option><option>20</option><option>40</option></select></label>
+      <span class="seg" id="presets">${['quick', 'standard', 'deep', 'custom'].map((p) => `<button type="button" data-p="${p}" class="${p === 'standard' ? 'on' : ''}">${p[0].toUpperCase() + p.slice(1)}</button>`).join('')}</span>
+      <span class="hint" id="pnote">${PRESETS.standard.note}</span>
+      <span id="custom" style="display:none;gap:12px"><label>Pages <select id="maxPages"><option>10</option><option selected>40</option><option>100</option><option>250</option><option>500</option></select></label>
+      <label>Full browser tests <select id="maxFull"><option>3</option><option selected>10</option><option>20</option><option>40</option></select></label></span>
       <label>Environment <select id="env"><option value="production">Production (safe mode)</option><option value="test">Test / staging</option></select></label>
     </div>
   </div>
   <h2>Recent scans</h2>
   <div class="card" id="list"><div class="empty">Loading…</div></div>`;
-  $('#f').onsubmit = async (e) => {
-    e.preventDefault();
+  let preset = 'standard';
+  for (const b of document.querySelectorAll('#presets button')) b.onclick = () => {
+    preset = b.dataset.p;
+    for (const x of document.querySelectorAll('#presets button')) x.classList.toggle('on', x === b);
+    $('#custom').style.display = preset === 'custom' ? 'inline-flex' : 'none';
+    $('#pnote').textContent = preset === 'custom' ? '' : PRESETS[preset].note;
+  };
+  const scanBody = (target) => {
+    const p = preset === 'custom' ? { maxPages: +$('#maxPages').value, maxFullPages: +$('#maxFull').value, lightBrowser: true } : PRESETS[preset];
+    return { target, maxPages: p.maxPages, maxFullPages: p.maxFullPages, lightBrowser: p.lightBrowser, envType: $('#env').value };
+  };
+  const start = async () => {
     const target = $('#target').value.trim(); if (!target) return;
     $('#go').disabled = true;
     try {
-      const r = await api('/api/scans', { method: 'POST', body: JSON.stringify({ target, maxPages: +$('#maxPages').value, maxFullPages: +$('#maxFull').value, envType: $('#env').value }) });
-      location.hash = '#/scan/' + r.scanId;
+      const r = await api('/api/scans', { method: 'POST', body: JSON.stringify(scanBody(target)) });
+      closeModal(); location.hash = '#/scan/' + r.scanId;
     } catch (err) { alert(err.message); $('#go').disabled = false; }
+  };
+  $('#f').onsubmit = (e) => { e.preventDefault(); start(); };
+  $('#preview').onclick = async () => {
+    const target = $('#target').value.trim(); if (!target) return $('#target').focus();
+    $('#preview').disabled = true;
+    openModal('<div class="empty">Discovering pages (robots.txt, sitemap, links)…</div>');
+    try {
+      const b = scanBody(target);
+      const p = await api('/api/preview', { method: 'POST', body: JSON.stringify(b) });
+      if (!p.ok) { openModal(`<div style="display:flex"><b>Cannot scan this site</b><span class="sp"></span><button class="btn sm" data-close>Close</button></div><div class="err" style="margin-top:10px">${esc(p.reason)}</div>`); return; }
+      const n = (k) => p.pages.filter((x) => x.pass === k).length;
+      openModal(`<div style="display:flex;gap:10px;align-items:center"><b>Test plan for ${esc(p.startUrl)}</b><span class="sp"></span><button class="btn sm" data-close>Close</button><button class="btn primary sm" id="startplan">Start this scan</button></div>
+        <div class="muted" style="margin-top:6px">${p.pages.length} pages (${esc(p.discoveredTotal)} discovered${p.capped ? ', capped' : ''}) · ${esc(p.templates)} templates · ${n('full')} full browser tests · ${n('light')} light · about ${Math.max(1, Math.ceil(p.estimateSeconds / 60))} min${p.profile ? ' · ' + esc((p.profile.profiles || []).join(' + ')) + (p.profile.platform ? ' · ' + esc(p.profile.platform) : '') : ''}${p.skippedByRobots ? ' · ' + esc(p.skippedByRobots) + ' blocked by robots.txt' : ''}</div>
+        <table style="margin-top:12px"><thead><tr><th>Page</th><th>Template</th><th>Test</th></tr></thead><tbody>${p.pages.map((x) => `<tr><td style="word-break:break-all">${esc(x.title || x.url)}<div class="faint" style="font-size:12px">${esc(x.url)}</div></td><td class="mono faint" style="font-size:12px">${esc(x.pattern)}</td><td class="${x.pass === 'full' ? 'st-passed' : x.pass === 'light' ? 'muted' : 'st-failed'}">${x.pass === 'full' ? 'Full browser' + (x.critical ? ' · critical' : '') : x.pass === 'light' ? 'Light' : 'Not testable (HTTP ' + esc(x.status) + ')'}</td></tr>`).join('')}</tbody></table>`);
+      $('#startplan').onclick = start;
+    } catch (err) { openModal(`<div class="err">${esc(err.message)}</div>`); }
+    finally { $('#preview').disabled = false; }
   };
   const refresh = async () => {
     let scans = [];
@@ -246,7 +311,7 @@ function renderScan(d) {
   const rep = (mode, lang, pdf) => `/api/scans/${s.id}/report${pdf ? '.pdf' : ''}?mode=${mode}&lang=${lang}`;
   $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a>
   <div class="head" style="margin-top:14px">
-    <div style="min-width:0;flex:1"><h1>${esc(s.target)}</h1>
+    <div style="flex:1 1 420px;min-width:0"><h1>${esc(s.target)}</h1>
       <div class="muted" style="margin-top:3px">${esc(new Date(s.finishedAt || s.createdAt).toLocaleString())}
         ${prof.platform ? ' · ' + esc(prof.platform) : ''}${prof.profiles ? ' · ' + esc(prof.profiles.join(' + ')) : ''}${prof.locales ? ' · ' + esc(prof.locales.join(', ')) : ''}</div>
       <div style="margin-top:14px">${vchip(s.verdict || 'ready-with-risks', 'vbig')}</div>
@@ -260,8 +325,18 @@ function renderScan(d) {
       <a class="btn sm" target="_blank" href="${rep('owner', 'ar')}">ملخّص المالك</a>
       <a class="btn sm" target="_blank" href="${rep('developer', 'en', 1)}">PDF</a>
       <a class="btn sm" target="_blank" href="${rep('owner', 'ar', 1)}">PDF عربي</a>
+      <span class="menu" id="exp"><button class="btn sm" id="expbtn">Export ▾</button><div class="pop">
+        <button id="cpall">Copy all fix prompts<span class="d">for Cursor / Claude Code / Copilot</span></button>
+        <a href="/api/scans/${esc(s.id)}/fix-prompts.md">Fix prompts (.md)</a>
+        <a href="/api/scans/${esc(s.id)}/export.json">Findings (JSON)</a>
+        <a href="/api/scans/${esc(s.id)}/junit.xml">JUnit XML<span class="d">for CI test reports</span></a>
+        <a href="/api/scans/${esc(s.id)}/evidence.zip">Evidence bundle (.zip)<span class="d">reports + screenshots + SHA-256 manifest</span></a>
+      </div></span>
+      <button class="btn sm" id="sharebtn">Share</button>
+      <button class="btn sm" id="monbtn">Monitor</button>
     </div>
   </div>
+  ${(d.todos || []).length ? `<div class="todo"><b>What we need from you</b><ul>${d.todos.map((t) => `<li>${esc(t.en)}</li>`).join('')}</ul></div>` : ''}
   <h2>Scores</h2>
   <div class="tiles">${Object.entries(scores).map(([k, v]) => `<div class="tile"><div class="l">${esc(k)}</div><div class="n" style="color:${scoreColor(v)}">${v == null ? '—' : esc(v)}</div><div class="bar"><i style="width:${v || 0}%;background:${scoreColor(v)}"></i></div></div>`).join('')}
     <div class="tile"><div class="l">Pages tested</div><div class="n">${esc(cov.pagesTested ?? '—')}</div><div class="faint" style="font-size:12px">${esc(cov.pagesFull ?? 0)} in a real browser</div></div>
@@ -275,7 +350,56 @@ function renderScan(d) {
   </div>
   <div id="tab"></div>`;
   for (const a of document.querySelectorAll('#tabs a')) a.onclick = () => { state.tab = a.dataset.t; renderTab(d); };
+  $('#expbtn').onclick = (e) => { e.stopPropagation(); $('#exp').classList.toggle('on'); };
+  $('#cpall').onclick = async () => { $('#exp').classList.remove('on'); try { await copyText(await apiText(`/api/scans/${s.id}/fix-prompts.md`), 'Fix prompts'); } catch (err) { alert(err.message); } };
+  $('#sharebtn').onclick = () => openShare(s);
+  $('#monbtn').onclick = () => openMonitorForm(s.target);
   renderTab(d, counts);
+}
+
+async function openShare(s) {
+  const draw = async (created) => {
+    let links = [];
+    try { links = await api(`/api/scans/${s.id}/shares`); } catch {}
+    openModal(`<div style="display:flex;align-items:center"><b>Share this report</b><span class="sp"></span><button class="btn sm" data-close>Close</button></div>
+      <div class="muted" style="margin-top:4px;font-size:13px">Anyone with the link can read the report — no account needed. Links expire, can be revoked, and never include security details.</div>
+      <div class="grid2" style="margin-top:14px">
+        <label class="field">Report<select id="sh-mode"><option value="owner">Owner summary</option><option value="developer">Developer report</option></select></label>
+        <label class="field">Language<select id="sh-lang"><option value="en">English</option><option value="ar">العربية</option></select></label>
+        <label class="field">Expires after<select id="sh-days"><option value="1">1 day</option><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+      </div>
+      <div class="actions"><button class="btn primary sm" id="sh-go">Create link</button></div>
+      ${created ? `<div class="code" style="margin-top:12px">${esc(created.url)}</div><div class="actions"><button class="btn sm" id="sh-copy">Copy link</button><a class="btn sm" target="_blank" href="${esc(created.url)}">Open</a></div>` : ''}
+      ${links.length ? `<h2>Links</h2><table><thead><tr><th>Report</th><th>Expires</th><th>Views</th><th></th></tr></thead><tbody>${links.map((l) => `<tr><td>${esc(l.mode)} · ${esc(l.lang)}</td><td class="muted">${l.revokedAt ? 'revoked' : new Date(l.expiresAt) < new Date() ? 'expired' : esc(new Date(l.expiresAt).toLocaleDateString())}</td><td>${esc(l.views)}</td><td>${l.revokedAt ? '' : `<button class="btn sm" data-revoke="${esc(l.id)}">Revoke</button>`}</td></tr>`).join('')}</tbody></table>` : ''}`);
+    $('#sh-go').onclick = async () => {
+      try { const r = await api(`/api/scans/${s.id}/share`, { method: 'POST', body: JSON.stringify({ mode: $('#sh-mode').value, lang: $('#sh-lang').value, days: +$('#sh-days').value }) }); await draw(r); }
+      catch (err) { alert(err.message); }
+    };
+    if (created) $('#sh-copy').onclick = () => copyText(created.url, 'Link');
+    for (const b of document.querySelectorAll('[data-revoke]')) b.onclick = async () => { await api('/api/shares/' + b.dataset.revoke, { method: 'DELETE' }); await draw(null); };
+  };
+  await draw(null);
+}
+
+function openMonitorForm(target) {
+  openModal(`<div style="display:flex;align-items:center"><b>Monitor ${esc(target)}</b><span class="sp"></span><button class="btn sm" data-close>Close</button></div>
+    <div class="muted" style="margin-top:4px;font-size:13px">Proov re-scans on a schedule and alerts you only when something changes — new or returning bugs, or a verdict change.</div>
+    <div class="grid2" style="margin-top:14px">
+      <label class="field">Website<input id="mo-target" value="${esc(target || '')}" placeholder="https://yourstore.com"></label>
+      <label class="field">Every<select id="mo-int"><option value="6">6 hours</option><option value="24" selected>day</option><option value="168">week</option></select></label>
+      <label class="field">Scan size<select id="mo-preset"><option value="quick">Quick</option><option value="standard" selected>Standard</option><option value="deep">Deep</option></select></label>
+      <label class="field">Email alerts to<input id="mo-email" placeholder="you@company.com"></label>
+      <label class="field">Slack webhook (optional)<input id="mo-slack" placeholder="https://hooks.slack.com/services/…"></label>
+      <label class="field">Alert when<select id="mo-only"><option value="1">Something changed</option><option value="0">Every scan</option></select></label>
+    </div>
+    <div class="actions"><button class="btn primary sm" id="mo-go">Create monitor</button></div><div id="mo-err" class="err" style="margin-top:8px"></div>`);
+  $('#mo-go').onclick = async () => {
+    const p = PRESETS[$('#mo-preset').value];
+    try {
+      await api('/api/monitors', { method: 'POST', body: JSON.stringify({ target: $('#mo-target').value.trim(), intervalHours: +$('#mo-int').value, maxPages: p.maxPages, maxFullPages: p.maxFullPages, notifyEmail: $('#mo-email').value.trim() || null, slackWebhook: $('#mo-slack').value.trim() || null, onlyChanges: $('#mo-only').value === '1' }) });
+      closeModal(); location.hash = '#/monitors';
+    } catch (err) { $('#mo-err').textContent = err.message; }
+  };
 }
 
 function renderTab(d, counts) {
@@ -326,6 +450,7 @@ function renderFindings(d) {
   $('#cat').onchange = (e) => { state.cat = e.target.value; renderFindings(d); };
   $('#q').oninput = (e) => { state.q = e.target.value; const p = e.target.selectionStart; renderFindings(d); const i = $('#q'); i.focus(); i.setSelectionRange(p, p); };
   for (const h of document.querySelectorAll('.fh')) h.onclick = (e) => { if (e.target.closest('img,button')) return; h.parentElement.classList.toggle('open'); };
+  bindCopy();
   for (const b of document.querySelectorAll('[data-act]')) b.onclick = async (e) => {
     e.stopPropagation();
     try {
@@ -334,6 +459,13 @@ function renderFindings(d) {
       d.scan.verdict = r.verdict; d.scan.verdictReasons = r.reasons;
       renderScan(d);
     } catch (err) { alert(err.message); }
+  };
+}
+
+function bindCopy(root = document) {
+  for (const b of root.querySelectorAll('[data-copy]')) b.onclick = async (e) => {
+    e.stopPropagation();
+    try { await copyText(await apiText(`/api/findings/${b.dataset.id}/${b.dataset.copy}`), b.dataset.copy === 'fix-prompt' ? 'Fix prompt' : 'Issue'); } catch (err) { alert(err.message); }
   };
 }
 
@@ -353,8 +485,10 @@ function findingCard(f) {
     <div class="fb">
       <div class="k">Steps to see it</div><ol>${(f.steps || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       <div class="k">What we saw</div><pre>${esc(f.actual || '')}</pre>
+      ${f.whyNotBug ? `<div class="why"><b>Why this might not be a bug:</b> ${esc(f.whyNotBug.en)}</div>` : ''}
       ${src ? `<img data-zoom src="${src}" alt="">` : ''}
-      <div class="actions">${f.customerStatus && f.customerStatus !== 'open' ? act('open', 'Reopen') : act('accepted-risk', 'Accept risk') + act('wont-fix', "Won't fix") + act('disputed', 'Not a bug')}</div>
+      <div class="actions"><button class="btn sm" data-copy="fix-prompt" data-id="${esc(f.id)}">Copy fix prompt</button><button class="btn sm" data-copy="issue.md" data-id="${esc(f.id)}">Copy as issue</button>
+        <span class="sp"></span>${f.customerStatus && f.customerStatus !== 'open' ? act('open', 'Reopen') : act('accepted-risk', 'Accept risk') + act('wont-fix', "Won't fix") + act('disputed', 'Not a bug')}</div>
     </div></div>`;
 }
 
@@ -364,7 +498,7 @@ function renderPages(d) {
     const shot = (p.shots || []).find((s) => s.viewport === 'desktop') || (p.shots || [])[0];
     const m = p.metrics || {};
     return `<div class="pcard" data-i="${d.pages.indexOf(p)}">
-      <div class="img">${shot && okSrc(shot.src) ? `<img src="${okSrc(shot.src)}" alt="" loading="lazy">` : `<div class="empty faint" style="padding:56px 10px">${esc(p.depth === 'light' ? 'Light check (no screenshot)' : p.notTestedReason || 'No screenshot')}</div>`}</div>
+      <div class="img">${shot && okSrc(shot.src) ? `<img src="${okSrc(shot.src)}" alt="" loading="lazy">` : `<div class="empty faint" style="padding:56px 10px">${esc(p.notTestedReason || 'No screenshot')}</div>`}</div>
       <div class="b"><div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span class="dot ${esc(p.status)}"></span>${esc(p.title || p.url)}</div>
         <div class="fm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.url)}</div>
         <div class="fm">${esc(p.depth)} · HTTP ${esc(p.httpStatus ?? '—')} · ${esc(p.findings)} finding(s)${m.lcp ? ' · LCP ' + (m.lcp / 1000).toFixed(1) + 's' : ''}</div></div></div>`;
@@ -377,10 +511,12 @@ function openPage(d, p) {
   const m = p.metrics || {};
   openModal(`<div style="display:flex;gap:10px;align-items:center"><span class="dot ${esc(p.status)}"></span><b style="word-break:break-all">${esc(p.title || p.url)}</b><span class="sp"></span><button class="btn sm" data-close>Close</button></div>
     <div class="fm"><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.url)}</a> · ${esc(p.depth)} · HTTP ${esc(p.httpStatus ?? '—')}${p.notTestedReason ? ' · ' + esc(p.notTestedReason) : ''}</div>
+    ${(p.checkErrors || []).length ? `<div class="fm" style="color:var(--risk)">Checks that could not run here: ${esc(p.checkErrors.join(' · '))}</div>` : ''}
     ${m.lcp != null ? `<div class="fm">LCP ${(m.lcp / 1000).toFixed(2)}s · CLS ${esc(m.cls)} · TTFB ${esc(m.ttfb)}ms · ${(m.bytes / 1e6).toFixed(2)} MB · ${esc(m.requests)} requests (lab)</div>` : ''}
     <div class="shots">${(p.shots || []).filter((s) => okSrc(s.src)).map((s) => `<div><div class="faint" style="font-size:12px">${esc(s.viewport)}</div><img data-zoom src="${okSrc(s.src)}" alt="" style="max-height:380px;max-width:${s.viewport === 'mobile' ? '220' : '520'}px;border-radius:8px;border:1px solid var(--border);cursor:zoom-in"></div>`).join('') || '<div class="faint">No screenshots (light check).</div>'}</div>
     <h2>Findings on this page · ${fs.length}</h2>${fs.map(findingCard).join('') || '<div class="faint">None.</div>'}`);
   for (const h of document.querySelectorAll('#modalbox .fh')) h.onclick = (e) => { if (e.target.closest('img,button')) return; h.parentElement.classList.toggle('open'); };
+  bindCopy($('#modalbox'));
 }
 
 // ------------------------------------------------------------------ projects
@@ -415,6 +551,34 @@ async function openVerify(id) {
   } catch (e) { box.innerHTML = `<div class="err" style="margin-top:10px">${esc(e.message)}</div>`; }
 }
 
+// ------------------------------------------------------------------ monitors
+async function viewMonitors() {
+  $('#app').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h1>Monitors</h1><span class="sp"></span><button class="btn primary sm" id="newmon">New monitor</button></div>
+    <div class="muted" style="margin-top:4px">Scheduled re-scans. You get an email or Slack message only when something changes.</div><div id="mlist" style="margin-top:16px"><div class="empty">Loading…</div></div>`;
+  $('#newmon').onclick = () => openMonitorForm('');
+  const ms = await api('/api/monitors');
+  const every = (h) => h % 168 === 0 ? (h / 168 === 1 ? 'weekly' : `every ${h / 168} weeks`) : h % 24 === 0 ? (h / 24 === 1 ? 'daily' : `every ${h / 24} days`) : `every ${h} h`;
+  $('#mlist').innerHTML = ms.length ? ms.map((m) => `<div class="card pad" style="margin-bottom:10px">
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="word-break:break-all">${esc(m.target)}</b>
+        <span class="chip ${m.enabled ? 'on' : ''}">${m.enabled ? esc(every(m.intervalHours)) : 'paused'}</span>
+        ${m.lastScan ? vchip(m.lastScan.status === 'done' ? (m.lastScan.verdict || 'ready-with-risks') : m.lastScan.status) : ''}
+        <span class="sp"></span>
+        ${m.lastScan ? `<a class="btn sm" href="#/scan/${esc(m.lastScan.id)}">Last scan</a>` : ''}
+        <button class="btn sm" data-run="${esc(m.id)}">Run now</button>
+        <button class="btn sm" data-test="${esc(m.id)}">Test alert</button>
+        <button class="btn sm" data-toggle="${esc(m.id)}" data-en="${m.enabled ? 1 : 0}">${m.enabled ? 'Pause' : 'Resume'}</button>
+        <button class="btn sm" data-del="${esc(m.id)}">Delete</button></div>
+      <div class="faint" style="font-size:12.5px;margin-top:6px">Next run ${esc(new Date(m.nextRunAt).toLocaleString())} · alerts: ${[m.notifyEmail && esc(m.notifyEmail), m.slackWebhook && 'Slack'].filter(Boolean).join(' + ') || 'none'} · ${m.onlyChanges ? 'only on changes' : 'every scan'}</div>
+      <div id="mr-${esc(m.id)}" class="muted" style="font-size:12.5px;margin-top:6px"></div></div>`).join('') : '<div class="empty">No monitors yet. Open a scan and press Monitor, or create one here.</div>';
+  for (const b of document.querySelectorAll('[data-run]')) b.onclick = async () => { const r = await api(`/api/monitors/${b.dataset.run}/run`, { method: 'POST' }); if (r.scanId) location.hash = '#/scan/' + r.scanId; };
+  for (const b of document.querySelectorAll('[data-test]')) b.onclick = async () => {
+    try { const r = await api(`/api/monitors/${b.dataset.test}/test-alert`, { method: 'POST' }); $('#mr-' + b.dataset.test).textContent = Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(' · '); }
+    catch (err) { $('#mr-' + b.dataset.test).innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  for (const b of document.querySelectorAll('[data-toggle]')) b.onclick = async () => { await api('/api/monitors/' + b.dataset.toggle, { method: 'PATCH', body: JSON.stringify({ enabled: b.dataset.en !== '1' }) }); viewMonitors(); };
+  for (const b of document.querySelectorAll('[data-del]')) b.onclick = async () => { if (!confirm('Delete this monitor? Past scans are kept.')) return; await api('/api/monitors/' + b.dataset.del, { method: 'DELETE' }); viewMonitors(); };
+}
+
 // ------------------------------------------------------------------ patterns
 async function viewPatterns() {
   $('#app').innerHTML = '<h1>Recurring issues</h1><div class="muted" style="margin-top:4px">What Proov keeps finding across every site it scans — the experience library grows with each scan.</div><div class="card" style="margin-top:16px" id="pt"><div class="empty">Loading…</div></div>';
@@ -426,10 +590,11 @@ async function viewPatterns() {
 function route() {
   stopPoll(); closeModal();
   const h = location.hash || '#/';
-  for (const id of ['scans', 'projects', 'patterns']) $('#nav-' + id).classList.remove('on');
+  for (const id of ['scans', 'projects', 'monitors', 'patterns']) $('#nav-' + id).classList.remove('on');
   let m;
   if ((m = h.match(/^#\/scan\/([0-9a-f-]{36})$/))) { $('#nav-scans').classList.add('on'); state = { tab: 'findings', type: 'bug', sev: '', cat: '', q: '' }; viewScan(m[1]); }
   else if (h === '#/projects') { $('#nav-projects').classList.add('on'); viewProjects(); }
+  else if (h === '#/monitors') { $('#nav-monitors').classList.add('on'); viewMonitors(); }
   else if (h === '#/patterns') { $('#nav-patterns').classList.add('on'); viewPatterns(); }
   else { $('#nav-scans').classList.add('on'); viewScans(); }
 }

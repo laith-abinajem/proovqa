@@ -15,6 +15,13 @@
       "when": 1793226037553,
       "tag": "0001_curved_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793227327361,
+      "tag": "0002_keen_fabian_cortez",
+      "breakpoints": true
     }
   ]
 }

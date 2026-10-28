@@ -8,6 +8,9 @@ export interface ScanOptions {
   maxPages?: number;
   maxFullPages?: number;
   browser?: boolean;
+  /** Quick browser pass (screenshots, console/network, overflow) for pages that don't get the
+   *  full pass. Default true; false = HTML-only checks for those pages (faster). */
+  lightBrowser?: boolean;
   exercise?: boolean;
   envType?: 'production' | 'test';
 }
@@ -46,14 +49,15 @@ export async function getOrCreateProject(db: Db, target: string): Promise<{ proj
 }
 
 /** Create a queued scan record (the API returns its id immediately; a worker runs it). */
-export async function createScan(db: Db, target: string, options: ScanOptions = {}): Promise<string> {
+export async function createScan(db: Db, target: string, options: ScanOptions = {}, from: { monitorId?: string; type?: 'audit' | 'monitor' | 'ci' } = {}): Promise<string> {
   const p = await getOrCreateProject(db, target);
   const [scan] = await db
     .insert(schema.scans)
     .values({
       projectId: p.projectId,
       environmentId: p.environmentId,
-      type: 'audit',
+      type: from.type ?? (from.monitorId ? 'monitor' : 'audit'),
+      monitorId: from.monitorId ?? null,
       status: 'queued',
       target,
       options: options as Record<string, unknown>,

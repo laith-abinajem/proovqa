@@ -22,6 +22,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
+import { pickFullPages } from './plan.js';
 import { isVerified, type ScanOptions } from './project.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 
@@ -74,6 +75,16 @@ interface PageWork {
 const langOf = (html: string | null, fallback: string) =>
   (html?.match(/<html[^>]*\blang=["']?([a-zA-Z-]+)/i)?.[1]?.toLowerCase().split('-')[0]) ?? fallback;
 
+// A page that failed to load once (timeout, connection reset) gets one more try in a fresh
+// context before it is reported as not tested — the same "reproduce before you report" rule.
+const LOAD_FAILURE = /page\.goto|net::|timed out after \d+s during load/;
+async function scanWithRetry(session: BrowserSession, url: string, o: Parameters<typeof scanPageInBrowser>[2]): Promise<PageScanResult> {
+  const first = await scanPageInBrowser(session, url, o);
+  if (!first.error || !LOAD_FAILURE.test(first.error)) return first;
+  const second = await scanPageInBrowser(session, url, o);
+  return second.error ? { ...second, error: `${second.error} (also failed on retry)` } : second;
+}
+
 const viewportOf = (c: DetectorCandidate) => (/at mobile/.test(c.title) ? 'mobile' : /at tablet/.test(c.title) ? 'tablet' : 'desktop');
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
@@ -85,6 +96,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   const maxPages = so.maxPages ?? opts.defaults.maxPages;
   const maxFull = so.maxFullPages ?? opts.defaults.maxFullPages;
   const useBrowser = so.browser !== false;
+  const lightBrowser = useBrowser && so.lightBrowser !== false;
   const envType = so.envType ?? 'production';
   const isFile = !/^https?:\/\//i.test(target);
 
@@ -174,6 +186,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         tested: false,
       }));
     }
+    if (crawl?.robots.blocksProov) return await fail("The site's robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /). Remove that rule to scan it.");
     if (pages.length === 0) return await fail('No pages could be loaded.');
     const home = pages[0]!;
     const homeHtml = home.html ?? '';
@@ -185,10 +198,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     await db.update(schema.scans).set({ profile: profile as unknown as Record<string, unknown>, profiles: profile.profiles }).where(eq(schema.scans.id, scanId));
 
     // Which pages get the full browser pass: home, then critical, then template representatives.
-    const fullOrder = pages
-      .filter((p) => p.status === 200 && p.html && (p.representative || p.critical))
-      .sort((a, b) => Number(b === home) - Number(a === home) || Number(b.critical) - Number(a.critical) || a.depth - b.depth);
-    const fullKeys = new Set(fullOrder.slice(0, useBrowser ? maxFull : 0).map((p) => p.key));
+    const fullKeys = new Set(pickFullPages(pages, home, useBrowser ? maxFull : 0).map((p) => p.key));
     for (const p of pages) p.full = fullKeys.has(p.key);
 
     const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
@@ -222,7 +232,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     // ---- 4. page pass --------------------------------------------------------------------
-    if (fullKeys.size > 0) {
+    if (fullKeys.size > 0 || lightBrowser) {
       try {
         session = new BrowserSession();
         await session.open();
@@ -250,7 +260,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         p.full,
       );
       if (p.full && session) {
-        const r = await scanPageInBrowser(session, p.url, {
+        const r = await scanWithRetry(session, p.url, {
           locale: p.locale,
           allowPrivate: allowPrivate || isFile,
           screenshots: true,
@@ -264,6 +274,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         } else {
           const rendered = r.html || p.html;
           for (const c of runPageDetectors(rendered, { url: p.url, locale: p.locale, headers: r.headers })) cands.push(scope(c, p, 'chromium'));
+          for (const c of r.candidates) cands.push(scope(c, p, 'chromium', viewportOf(c)));
+        }
+      } else if (lightBrowser && session) {
+        const r = await scanWithRetry(session, p.url, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true });
+        p.result = r;
+        if (r.error) {
+          p.notTestedReason = `browser: ${r.error}`;
+          for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
+        } else {
+          for (const c of runPageDetectors(r.html || p.html, { url: p.url, locale: p.locale, headers: r.headers })) cands.push(scope(c, p, 'chromium'));
           for (const c of r.candidates) cands.push(scope(c, p, 'chromium', viewportOf(c)));
         }
       } else {
@@ -349,6 +369,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         screenshots: shots,
         metrics: (p.result?.metrics ?? null) as unknown as Record<string, number> | null,
         notTestedReason: p.notTestedReason ?? (p.result?.elements.skipped.length ? `skipped ${p.result.elements.skipped.length} control(s) by safety rules` : null),
+        checkErrors: p.result?.checkErrors.length ? p.result.checkErrors : null,
       });
     }
 
@@ -425,7 +446,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (crawl?.capped) notCovered.push(`${crawl.discoveredTotal - pages.length} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;
-    if (lightOnly) notCovered.push(`${lightOnly} page(s) got light checks only (same template as a fully tested page, or over the full-test cap of ${maxFull}).`);
+    if (lightOnly) {
+      notCovered.push(
+        `${lightOnly} page(s) got light checks only (${lightBrowser ? 'screenshots, errors, overflow and HTML checks' : 'HTML checks'}; same template as a fully tested page, or over the full-test cap of ${maxFull}).`,
+      );
+    }
+    const failedChecks = new Map<string, number>();
+    for (const p of pages) for (const e of p.result?.checkErrors ?? []) failedChecks.set(e.split(':')[0]!, (failedChecks.get(e.split(':')[0]!) ?? 0) + 1);
+    if (failedChecks.size) {
+      notCovered.push(`Some checks could not run: ${[...failedChecks].map(([name, n]) => `${name} on ${n} page(s)`).join(', ')} — those areas are untested there, not passed.`);
+    }
+    const timedOut = pages.filter((p) => p.result?.error?.startsWith('page timed out')).length;
+    if (timedOut) notCovered.push(`${timedOut} page(s) hit the per-page time limit and got light checks only.`);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) notCovered.push('Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).');
     if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');

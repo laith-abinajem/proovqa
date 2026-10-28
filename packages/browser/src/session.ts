@@ -113,4 +113,25 @@ export class BrowserSession {
     await this.browser?.close();
     this.browser = null;
   }
+
+  /** Replace a wedged browser with a fresh one. The old one gets 15 s to close; the new one
+   *  is launched either way, so the scan continues. */
+  async restart(): Promise<void> {
+    const old = this.browser;
+    this.browser = null;
+    if (old) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        old.close().catch((e: unknown) => console.warn(`[browser] closing a wedged browser failed: ${(e as Error).message}`)),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            console.warn('[browser] wedged browser did not close within 15 s; launching a new one');
+            resolve();
+          }, 15_000);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+    await this.open();
+  }
 }

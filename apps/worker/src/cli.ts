@@ -1,12 +1,13 @@
 // Proov worker / CLI.
 //   pnpm --filter @proov/worker scan <url|file> [--pages 40] [--full 10]   run one scan now
-//   pnpm --filter @proov/worker start                                        queue worker loop
+//   pnpm --filter @proov/worker start                                        queue worker + monitor scheduler
 // Results go to Postgres + object storage; `scan` also writes reports to ./out/.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
-import { buildReportData, createScan, runScan, startWorker, type ScanOptions } from '@proov/pipeline';
+import { createNotifier } from '@proov/notify';
+import { buildReportData, createScan, runScan, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml } from '@proov/report';
 import { createStorage } from '@proov/storage';
 
@@ -35,7 +36,10 @@ function flag(name: string): number | undefined {
 if (cmd === 'start') {
   console.log(`\n  Proov worker started (storage: ${cfg.STORAGE_DRIVER}) — waiting for scans…\n`);
   const w = startWorker(runOpts);
+  const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
+  const monitors = startMonitorScheduler({ db, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) });
   const stop = async () => {
+    monitors.stop();
     await w.stop();
     process.exit(0);
   };
@@ -78,6 +82,6 @@ if (cmd === 'start') {
   console.log(`\n  reports:   out/report-en.html · report-ar.html · owner-en.html · owner-ar.html\n`);
   process.exit(0);
 } else {
-  console.log('usage:\n  scan <url|file> [--pages N] [--full N]\n  start            (queue worker)');
+  console.log('usage:\n  scan <url|file> [--pages N] [--full N]\n  start            (queue worker + monitor scheduler)');
   process.exit(1);
 }

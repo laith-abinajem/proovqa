@@ -32,6 +32,9 @@ importers:
       '@proov/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@proov/notify':
+        specifier: workspace:*
+        version: link:../../packages/notify
       '@proov/pipeline':
         specifier: workspace:*
         version: link:../../packages/pipeline
@@ -54,6 +57,18 @@ importers:
         specifier: 1.48.0
         version: 1.48.0
 
+  apps/cli:
+    dependencies:
+      '@proov/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+
+  apps/mcp:
+    dependencies:
+      '@proov/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+
   apps/worker:
     dependencies:
       '@proov/config':
@@ -62,6 +77,9 @@ importers:
       '@proov/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@proov/notify':
+        specifier: workspace:*
+        version: link:../../packages/notify
       '@proov/pipeline':
         specifier: workspace:*
         version: link:../../packages/pipeline
@@ -92,6 +110,8 @@ importers:
       playwright:
         specifier: 1.48.0
         version: 1.48.0
+
+  packages/client: {}
 
   packages/config:
     dependencies:
@@ -157,6 +177,16 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/notify:
+    dependencies:
+      nodemailer:
+        specifier: 6.9.16
+        version: 6.9.16
+    devDependencies:
+      '@types/nodemailer':
+        specifier: 6.4.17
+        version: 6.4.17
+
   packages/pipeline:
     dependencies:
       '@proov/browser':
@@ -192,6 +222,9 @@ importers:
       drizzle-orm:
         specifier: 0.36.0
         version: 0.36.0(postgres@3.4.5)
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
 
   packages/profiler:
     dependencies:
@@ -951,6 +984,9 @@ packages:
   '@types/node@20.16.11':
     resolution: {integrity: sha512-y+cTCACu92FyA5fgQSAI8A1H429g7aSK2HsO7K4XYUWc4dY5IUz55JSDIYT6/VsOLfGy8vmvQYC2hfb0iF16Uw==}
 
+  '@types/nodemailer@6.4.17':
+    resolution: {integrity: sha512-I9CCaIp6DTldEg7vyUTZi8+9Vo0hi1/T8gv3C89yk1rSAAzoKQ8H8ki/jBYJSFoH/BisgLP8tkZMlQ91CIquww==}
+
   '@vitest/expect@2.1.4':
     resolution: {integrity: sha512-DOETT0Oh1avie/D/o2sgMHGrzYUFFo3zqESB2Hn70z6QB1HrS2IQ9z5DfyTqU8sg4Bpu13zZe9V4+UTNQlUeQA==}
 
@@ -1297,6 +1333,9 @@ packages:
   fastq@1.20.3:
     resolution: {integrity: sha512-XKv5nnLs6nLF71NgiKJLIZFLkPyIEuOselLG7ujZnGrRfQK8HpvY+WqKhAJUAdLomwVHErVS4LfxFlPq0/FTAw==}
 
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
   filter-obj@1.1.0:
     resolution: {integrity: sha512-8rXg1ZnX7xzy2NGDVkBVaAy+lSlPNwad13BtgSlLuxfIslyt5Vg64U7tFcCt4WS1R0hvtnQybT/IyCkGZ3DpXQ==}
     engines: {node: '>=0.10.0'}
@@ -1439,6 +1478,10 @@ packages:
 
   node-html-parser@6.1.13:
     resolution: {integrity: sha512-qIsTMOY4C/dAa5Q5vsobRpOOvPfC4pB61UVW2uSwZNUp0QU/jCekTal1vMmbO0DgdHeLUJpv/ARmDqErVxA3Sg==}
+
+  nodemailer@6.9.16:
+    resolution: {integrity: sha512-psAuZdTIRN08HKVd/E8ObdV6NO7NTBY3KsC30F7M4H1OnmLCUNaS56FpYxyb26zWLSyYF9Ozch9KYHhHegsiOQ==}
+    engines: {node: '>=6.0.0'}
 
   nth-check@2.1.1:
     resolution: {integrity: sha512-lqjrjmaOoAnWfMmBPL+XNnynZh2+swxiX3WUE0s4yEHI6m+AwrK2UZOimIRl3X/4QctVqS8AiZjFqyOGrMXb/w==}
@@ -2142,6 +2185,10 @@ snapshots:
     dependencies:
       undici-types: 6.19.8
 
+  '@types/nodemailer@6.4.17':
+    dependencies:
+      '@types/node': 20.16.11
+
   '@vitest/expect@2.1.4':
     dependencies:
       '@vitest/spy': 2.1.4
@@ -2507,6 +2554,8 @@ snapshots:
     dependencies:
       reusify: 1.1.0
 
+  fflate@0.8.2: {}
+
   filter-obj@1.1.0: {}
 
   find-my-way@8.2.2:
@@ -2656,6 +2705,8 @@ snapshots:
     dependencies:
       css-select: 5.2.2
       he: 1.2.0
+
+  nodemailer@6.9.16: {}
 
   nth-check@2.1.1:
     dependencies:

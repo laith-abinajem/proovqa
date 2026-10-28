@@ -1,0 +1,114 @@
+// "Why this might NOT be a bug" — an honest counter-argument shown with every finding
+// (idea from Testers.ai; we keep it deterministic, per rule, so it can't hallucinate).
+
+export interface Doubt {
+  en: string;
+  ar: string;
+}
+
+const DOUBTS: Array<[RegExp, Doubt]> = [
+  [
+    /^sec-(hsts|csp|nosniff|clickjacking)/,
+    {
+      en: 'A CDN or proxy in front of the site may add this header on some paths only; check the live response headers of your main pages.',
+      ar: 'قد تضيف شبكة CDN أو وسيط أمام الموقع هذه الترويسة لبعض المسارات فقط؛ افحص ترويسات صفحاتك الرئيسية.',
+    },
+  ],
+  [/^sec-cookie-/, { en: 'If this cookie never carries a session or personal data, the risk is low.', ar: 'إن لم يحمل ملف تعريف الارتباط جلسة أو بيانات شخصية فالخطر منخفض.' }],
+  [
+    /^perf-/,
+    {
+      en: 'Lab numbers from one run on our machine; real visitors can be faster or slower. Re-test before treating it as a regression.',
+      ar: 'أرقام مختبرية من تشغيل واحد على أجهزتنا؛ قد يكون الزوار الحقيقيون أسرع أو أبطأ. أعد الفحص قبل اعتباره تراجعاً.',
+    },
+  ],
+  [
+    /^responsive-overflow$/,
+    {
+      en: 'Intentional horizontal scrollers (carousels, tables) are fine if they scroll inside their own box, not the whole page.',
+      ar: 'العناصر المتمررة أفقياً عن قصد (السلايدر والجداول) مقبولة إن تمررت داخل إطارها لا الصفحة كلها.',
+    },
+  ],
+  [
+    /^ui-dead-click$/,
+    {
+      en: 'Some controls act silently (copy to clipboard, analytics-only buttons). If it is meant to do nothing visible, give it a visible confirmation.',
+      ar: 'بعض العناصر تعمل بصمت (نسخ، أزرار تحليلات). إن كان مقصوداً فأضف تأكيداً مرئياً للمستخدم.',
+    },
+  ],
+  [/^content-placeholder$/, { en: 'The match may be intended text (e.g. the word "null" in a sentence).', ar: 'قد يكون النص مقصوداً (مثل كلمة "null" ضمن جملة).' }],
+  [/^link-broken-external$/, { en: 'The external site may block bots; open the link in a browser to confirm.', ar: 'قد يحجب الموقع الخارجي البوتات؛ افتح الرابط في متصفح للتأكد.' }],
+  [
+    /^link-broken-internal$/,
+    { en: 'If the page was removed on purpose, update the links pointing to it or redirect it.', ar: 'إن حُذفت الصفحة عن قصد فحدّث الروابط التي تشير إليها أو حوّلها.' },
+  ],
+  [/^golive-no-sitemap$/, { en: 'Small sites rank fine without a sitemap; it mainly helps large sites.', ar: 'المواقع الصغيرة تُفهرس جيداً بدون خريطة موقع؛ تفيد المواقع الكبيرة أكثر.' }],
+  [
+    /^golive-soft-404$/,
+    {
+      en: 'Some single-page apps return 200 for every route by design; serving a real 404 status is still better for search engines.',
+      ar: 'بعض التطبيقات أحادية الصفحة تعيد 200 لكل مسار بالتصميم؛ لكن إرجاع 404 حقيقي أفضل لمحركات البحث.',
+    },
+  ],
+  [/^seo-og-missing$/, { en: 'Only matters if people share this page on WhatsApp or social media.', ar: 'يهم فقط إن كان الناس يشاركون هذه الصفحة على واتساب أو التواصل الاجتماعي.' }],
+  [
+    /^seo-meta-description-missing$/,
+    { en: 'Search engines can write a snippet themselves, but you lose control of it.', ar: 'تستطيع محركات البحث كتابة وصف بنفسها، لكنك تفقد التحكم به.' },
+  ],
+  [/^a11y-review-/, { en: 'The automated test could not decide — a person should check it.', ar: 'لم يستطع الفحص الآلي الحسم — يجب أن يتحقق منه شخص.' }],
+  [
+    /^a11y-contrast-non-latin$/,
+    { en: 'Text over images or with a text shadow can read better than the formula suggests.', ar: 'النص فوق الصور أو مع ظل قد يكون أوضح مما تشير إليه المعادلة.' },
+  ],
+  [
+    /^a11y-/,
+    {
+      en: 'Automated accessibility tests catch about half of real issues and can misjudge custom widgets; confirm with a keyboard or screen reader.',
+      ar: 'الفحوص الآلية لإمكانية الوصول تلتقط نحو نصف المشاكل وقد تخطئ في العناصر المخصصة؛ تأكد بلوحة المفاتيح أو قارئ الشاشة.',
+    },
+  ],
+  [
+    /^bidi-unisolated-run$/,
+    {
+      en: 'It may look right in some browsers by luck; isolating the run makes it right everywhere.',
+      ar: 'قد يظهر صحيحاً في بعض المتصفحات بالصدفة؛ عزل النص يجعله صحيحاً في كل مكان.',
+    },
+  ],
+  [
+    /^rtl-dir-missing$/,
+    {
+      en: 'If direction is set on a wrapper instead of <html>, the layout may look right — but screen readers still read it wrong.',
+      ar: 'إن ضُبط الاتجاه على عنصر داخلي بدل <html> فقد يبدو التخطيط صحيحاً، لكن قارئات الشاشة تقرؤه خطأ.',
+    },
+  ],
+  [/^input-/, { en: 'Desktop users are not affected; this mainly hurts phone users.', ar: 'لا يتأثر مستخدمو الحاسوب؛ يضر بشكل أساسي مستخدمي الجوال.' }],
+  [
+    /^golive-noindex$/,
+    { en: 'Only correct if the whole site is meant to stay out of search results (for example a private beta).', ar: 'صحيح فقط إن كان الموقع كله يجب أن يبقى خارج نتائج البحث (مثل نسخة تجريبية خاصة).' },
+  ],
+  [
+    /^seo-noindex-page$/,
+    {
+      en: 'Many sites hide pages like campaign landing pages or legal pages on purpose; if so, mark it as intended.',
+      ar: 'كثير من المواقع تخفي صفحات الحملات أو الصفحات القانونية عن قصد؛ إن كان كذلك فعلّمها كمقصودة.',
+    },
+  ],
+  [
+    /^js-uncaught-error$/,
+    {
+      en: 'Errors from browser extensions or third-party widgets can appear here; check whether your own code throws it.',
+      ar: 'قد تظهر هنا أخطاء من إضافات المتصفح أو أدوات خارجية؛ تحقق إن كان مصدرها كودك.',
+    },
+  ],
+  [/^net-4xx$/, { en: 'A tracker or ad-blocker-sensitive resource may fail only for bots.', ar: 'قد يفشل مورد تتبّع أو إعلانات مع البوتات فقط.' }],
+];
+
+const FALLBACK: Doubt = {
+  en: 'Reproduced by Proov in a fresh browser. If your team believes it is intended, mark it "Not a bug" and Proov learns from it.',
+  ar: 'أعاد Proov إنتاجه في متصفح جديد. إن رأى فريقك أنه مقصود فعلّمه "ليس خطأ" وسيتعلّم Proov من ذلك.',
+};
+
+export function doubtFor(ruleId: string): Doubt {
+  for (const [re, d] of DOUBTS) if (re.test(ruleId)) return d;
+  return FALLBACK;
+}

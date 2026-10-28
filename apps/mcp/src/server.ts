@@ -1,0 +1,170 @@
+// Proov MCP server — lets coding agents (Claude Code, Cursor, Windsurf…) run a Proov scan of
+// the site they are building and pull verified bugs + fix prompts, without leaving the editor.
+// Transport: stdio, newline-delimited JSON-RPC 2.0 (the MCP stdio transport). Talks to the
+// Proov API at PROOV_API_URL. stdout carries protocol messages only; logs go to stderr.
+
+import { PRESETS, ProovApiError, ProovClient, type FindingSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
+
+const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const SEV_RANK: Record<Severity, number> = { S1: 1, S2: 2, S3: 3, S4: 4 };
+
+interface JsonRpcRequest {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+type ToolArgs = Record<string, unknown>;
+
+const presetSchema = { type: 'string', enum: Object.keys(PRESETS), description: 'quick (≈10 pages), standard (≈40 pages, default) or deep (≈150 pages)' };
+
+export const TOOLS = [
+  {
+    name: 'start_scan',
+    description: 'Start a Proov QA scan of a website (staging or production URL). Returns a scanId; then call wait_for_scan.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'http(s) address of the site' }, preset: presetSchema }, required: ['url'] },
+  },
+  {
+    name: 'wait_for_scan',
+    description: 'Wait for a scan to finish (up to timeoutSeconds, max 600) and return the verdict and verified bugs.',
+    inputSchema: { type: 'object', properties: { scanId: { type: 'string' }, timeoutSeconds: { type: 'number' } }, required: ['scanId'] },
+  },
+  {
+    name: 'get_scan',
+    description: 'Current status of a scan, or its verdict and bugs when finished.',
+    inputSchema: { type: 'object', properties: { scanId: { type: 'string' } }, required: ['scanId'] },
+  },
+  {
+    name: 'list_findings',
+    description: 'Findings of a finished scan, most severe first. Each has an id for get_fix_prompt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scanId: { type: 'string' },
+        minSeverity: { type: 'string', enum: ['S1', 'S2', 'S3', 'S4'], description: 'only this severity or worse (S1 = blocker)' },
+        includeNeedsReview: { type: 'boolean', description: 'also list doubtful results that need a human look (default false)' },
+      },
+      required: ['scanId'],
+    },
+  },
+  {
+    name: 'get_fix_prompt',
+    description: 'A precise, paste-ready instruction for fixing one finding (what was seen, how to reproduce, the fix, how to verify).',
+    inputSchema: { type: 'object', properties: { findingId: { type: 'string' } }, required: ['findingId'] },
+  },
+  {
+    name: 'preview_plan',
+    description: 'Discover the pages of a site and show which will be tested and how long a scan takes, without scanning.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string' }, preset: presetSchema }, required: ['url'] },
+  },
+];
+
+const str = (a: ToolArgs, k: string) => {
+  const v = a[k];
+  if (typeof v !== 'string' || !v.trim()) throw new Error(`"${k}" is required`);
+  return v.trim();
+};
+
+function findingLine(f: FindingSummary): string {
+  return `- [${f.severity}] ${f.title} — ${f.url}${f.affectedPages && f.affectedPages > 1 ? ` (${f.affectedPages} pages)` : ''}\n  id: ${f.id} · fix: ${f.fixHint}`;
+}
+
+function summarize(d: ScanDetail): string {
+  const s = d.scan;
+  if (s.status === 'failed') return `Scan ${s.id} failed: ${s.error ?? 'unknown error'}`;
+  if (s.status !== 'done') return `Scan ${s.id} is ${s.status}: ${s.progress?.message ?? ''} (${s.progress?.percent ?? 0}%)`;
+  const bugs = d.findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open');
+  const review = d.findings.filter((f) => f.type === 'needs-review').length;
+  return [
+    `Verdict: ${s.verdict}${s.verdictReasons?.length ? ` — ${s.verdictReasons.join('; ')}` : ''}`,
+    `${bugs.length} verified open bug(s), ${review} result(s) need a human look, ${d.pages.length} page(s) tested.`,
+    ...(bugs.length ? ['', 'Bugs (call get_fix_prompt with an id for exact fix instructions):', ...bugs.slice(0, 15).map(findingLine)] : []),
+    ...(bugs.length > 15 ? [`… ${bugs.length - 15} more — use list_findings.`] : []),
+  ].join('\n');
+}
+
+export async function callTool(client: ProovClient, name: string, args: ToolArgs): Promise<string> {
+  switch (name) {
+    case 'start_scan': {
+      const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;
+      const id = await client.startScan(str(args, 'url'), { preset });
+      return `Scan started: ${id} (${preset}). Call wait_for_scan with this scanId.`;
+    }
+    case 'wait_for_scan': {
+      const t = Math.min(Math.max(Number(args['timeoutSeconds'] ?? 300), 5), 600);
+      try {
+        return summarize(await client.waitForScan(str(args, 'scanId'), { timeoutMs: t * 1000, pollMs: 4000 }));
+      } catch (e) {
+        // Only a timeout means "still running"; anything else (unknown id, API down) is a real error.
+        if (e instanceof ProovApiError && e.status === 408) return `${e.message}. The scan keeps running — call wait_for_scan again.`;
+        throw e;
+      }
+    }
+    case 'get_scan':
+      return summarize(await client.getScan(str(args, 'scanId')));
+    case 'list_findings': {
+      const d = await client.getScan(str(args, 'scanId'));
+      if (d.scan.status !== 'done') return summarize(d);
+      const min = (['S1', 'S2', 'S3', 'S4'].includes(String(args['minSeverity'])) ? args['minSeverity'] : 'S4') as Severity;
+      const types = new Set(['bug', ...(args['includeNeedsReview'] ? ['needs-review'] : [])]);
+      const list = d.findings.filter((f) => types.has(f.type ?? 'bug') && SEV_RANK[f.severity] <= SEV_RANK[min]);
+      return list.length ? list.map(findingLine).join('\n') : `No findings at ${min} or worse.`;
+    }
+    case 'get_fix_prompt':
+      return client.fixPrompt(str(args, 'findingId'));
+    case 'preview_plan': {
+      const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;
+      const p = (await client.preview(str(args, 'url'), preset)) as {
+        ok: boolean;
+        reason?: string;
+        pages: { url: string; pass: string }[];
+        templates: number;
+        estimateSeconds: number;
+        discoveredTotal: number;
+      };
+      if (!p.ok) return `Cannot scan: ${p.reason}`;
+      const full = p.pages.filter((x) => x.pass === 'full');
+      return [
+        `${p.pages.length} page(s) planned (${p.discoveredTotal} discovered, ${p.templates} templates), about ${Math.ceil(p.estimateSeconds / 60)} min.`,
+        `Full browser tests: ${full.map((x) => x.url).join(', ') || 'none'}`,
+      ].join('\n');
+    }
+    default:
+      throw new Error(`unknown tool: ${name}`);
+  }
+}
+
+/** Handle one JSON-RPC message. Returns the response, or null for notifications. */
+export async function handleMessage(client: ProovClient, msg: JsonRpcRequest): Promise<Record<string, unknown> | null> {
+  const reply = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id ?? null, result });
+  const error = (code: number, message: string) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
+  if (msg.id === undefined || msg.id === null) return null; // notification (e.g. notifications/initialized)
+  switch (msg.method) {
+    case 'initialize': {
+      const asked = String(msg.params?.['protocolVersion'] ?? '');
+      return reply({
+        protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
+        capabilities: { tools: {} },
+        serverInfo: { name: 'proov', version: '0.1.0' },
+        instructions: 'Proov tests websites like a senior QA engineer and reports only verified bugs. Typical flow: start_scan → wait_for_scan → get_fix_prompt for each bug → fix → start_scan again to confirm.',
+      });
+    }
+    case 'ping':
+      return reply({});
+    case 'tools/list':
+      return reply({ tools: TOOLS });
+    case 'tools/call': {
+      const name = String(msg.params?.['name'] ?? '');
+      const args = (msg.params?.['arguments'] ?? {}) as ToolArgs;
+      try {
+        return reply({ content: [{ type: 'text', text: await callTool(client, name, args) }] });
+      } catch (e) {
+        // Tool failures are results the model can read and react to, not protocol errors.
+        return reply({ content: [{ type: 'text', text: `Error: ${(e as Error).message}` }], isError: true });
+      }
+    }
+    default:
+      return error(-32601, `method not found: ${msg.method}`);
+  }
+}

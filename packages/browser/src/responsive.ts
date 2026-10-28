@@ -3,27 +3,30 @@
 
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
+import { inPage } from './in-page.js';
 import { VIEWPORTS } from './session.js';
+
+const findOverflow = inPage((w: number) => {
+  const doc = document.documentElement;
+  const scrollW = Math.max(doc.scrollWidth, document.body.scrollWidth);
+  if (scrollW <= w + 1) return null;
+  // find a culprit: the first element wider than the viewport
+  let culprit = 'body';
+  for (const el of Array.from(document.querySelectorAll('*'))) {
+    const r = (el as HTMLElement).getBoundingClientRect();
+    if (r.width > w + 1 && r.left >= 0) {
+      culprit = (el as HTMLElement).tagName.toLowerCase() + ((el as HTMLElement).className ? '.' + String((el as HTMLElement).className).split(' ')[0] : '');
+      break;
+    }
+  }
+  return { scrollW, culprit };
+});
 
 export async function checkResponsive(page: Page): Promise<DetectorCandidate[]> {
   const out: DetectorCandidate[] = [];
   for (const v of VIEWPORTS) {
     await page.setViewportSize({ width: v.width, height: v.height });
-    const overflow = await page.evaluate((w) => {
-      const doc = document.documentElement;
-      const scrollW = Math.max(doc.scrollWidth, document.body.scrollWidth);
-      if (scrollW <= w + 1) return null;
-      // find a culprit: the first element wider than the viewport
-      let culprit = 'body';
-      for (const el of Array.from(document.querySelectorAll('*'))) {
-        const r = (el as HTMLElement).getBoundingClientRect();
-        if (r.width > w + 1 && r.left >= 0) {
-          culprit = (el as HTMLElement).tagName.toLowerCase() + ((el as HTMLElement).className ? '.' + String((el as HTMLElement).className).split(' ')[0] : '');
-          break;
-        }
-      }
-      return { scrollW, culprit };
-    }, v.width);
+    const overflow = await page.evaluate(findOverflow, v.width);
 
     if (overflow) {
       out.push({

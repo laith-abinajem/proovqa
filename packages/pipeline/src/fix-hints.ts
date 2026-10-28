@@ -22,6 +22,7 @@ const HINTS: Record<string, string> = {
   'sec-cookie-secure': 'Set the Secure flag on session cookies.',
   'sec-mixed-content': 'Load every resource over https (update hard-coded http:// URLs).',
   'golive-noindex': 'Remove noindex (meta robots / X-Robots-Tag) from the production site.',
+  'seo-noindex-page': 'If this page should appear in Google, remove its noindex (meta robots / X-Robots-Tag); otherwise mark it as intended.',
   'golive-robots-disallow-all': 'robots.txt blocks the whole site — remove "Disallow: /" on production.',
   'golive-staging-text': 'Remove staging/test/debug wording from production pages.',
   'golive-no-sitemap': 'Publish /sitemap.xml and reference it from robots.txt.',

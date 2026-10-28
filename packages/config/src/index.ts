@@ -57,6 +57,11 @@ const Schema = z
     S3_BUCKET: z.string().default('proov-artifacts'),
     SMTP_HOST: z.string().default('localhost'),
     SMTP_PORT: z.coerce.number().default(1025),
+    SMTP_FROM: z.string().default('Proov <alerts@proovqa.com>'),
+    /** Public base URL used in alert emails and share links. */
+    PUBLIC_BASE_URL: z.string().url().default('http://localhost:3001'),
+    /** Secret for hashing share-link tokens. Required (>= 32 chars) in production. */
+    SHARE_SECRET: z.string().default('dev-only-share-secret-change-me-0000000000'),
     ANTHROPIC_API_KEY: z.string().optional(),
     SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
     API_PORT: z.coerce.number().default(3001),
@@ -74,6 +79,9 @@ const Schema = z
   .superRefine((c, ctx) => {
     if (c.NODE_ENV === 'production' && c.LOCAL_DEV_TRUST_TARGETS) {
       ctx.addIssue({ code: 'custom', path: ['LOCAL_DEV_TRUST_TARGETS'], message: 'must be false in production' });
+    }
+    if (c.NODE_ENV === 'production' && (c.SHARE_SECRET.startsWith('dev-only') || c.SHARE_SECRET.length < 32)) {
+      ctx.addIssue({ code: 'custom', path: ['SHARE_SECRET'], message: 'set a random secret of at least 32 characters in production' });
     }
   });
 

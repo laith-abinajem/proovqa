@@ -1,0 +1,63 @@
+import { strFromU8, unzipSync } from 'fflate';
+import { createHash } from 'node:crypto';
+import type { ReportData } from '@proov/report';
+import { describe, expect, it } from 'vitest';
+import { evidenceZip, exportJunit, fixPrompt, markdownIssue } from './exports.js';
+
+const finding = {
+  id: 'f1',
+  ruleId: 'ui-dead-click',
+  severity: 'S2' as const,
+  title: 'Checkout button does nothing',
+  url: 'https://shop.sa/cart',
+  oracle: 'purpose',
+  category: 'functional',
+  fixHint: 'Wire the click handler.',
+  type: 'bug' as const,
+  customerStatus: 'open',
+  steps: ['Open https://shop.sa/cart', 'Click "Checkout"'],
+  actual: 'No DOM change, navigation or request after 2 clicks.',
+  shotSrc: '/artifacts/scans/00000000-0000-0000-0000-000000000000/findings/0.jpg',
+};
+const data: ReportData = {
+  target: 'shop.sa',
+  scanDate: '2026-10-29 01:00',
+  verdict: 'not-ready',
+  verdictReasons: ['Blocking check failed: business-flows.'],
+  findings: [finding, { ...finding, id: 'f2', severity: 'S4', title: 'Accepted one', customerStatus: 'accepted-risk' }],
+  coverage: { pagesTested: 1, pagesTotal: 1, notCovered: [] },
+  checklist: [
+    { key: 'https', label: 'HTTPS works', blocking: true, state: 'passed' },
+    { key: 'payments', label: 'Payments <work>', blocking: true, state: 'not-testable', note: 'needs staging' },
+  ],
+};
+
+describe('exports', () => {
+  it('fix prompt carries the bug, the reproduction and the fix, in readable sections', () => {
+    const p = fixPrompt(finding, 'shop.sa');
+    expect(p).toContain('Bug: Checkout button does nothing');
+    expect(p).toContain('How to reproduce:\n1. Open https://shop.sa/cart\n2. Click "Checkout"');
+    expect(p).toContain('\n\nSuggested fix: Wire the click handler.');
+  });
+
+  it('markdown issue includes the honest counter-argument', () => {
+    expect(markdownIssue(finding, 'shop.sa')).toContain('### Why this might not be a bug\nSome controls act silently');
+  });
+
+  it('JUnit: failures for open bugs and failed checks, skips for untested checks, XML escaped', () => {
+    const x = exportJunit(data);
+    expect(x).toContain('tests="3" failures="1"'); // 2 checklist rows + 1 open bug (accepted risk excluded)
+    expect(x).toContain('<skipped message="not-testable: needs staging"/>');
+    expect(x).toContain('Payments &lt;work&gt;');
+  });
+
+  it('evidence zip: every file is listed in the manifest with its SHA-256', async () => {
+    const zip = await evidenceZip(data, 'scan-1', async () => ({ body: Buffer.from('jpegbytes'), contentType: 'image/jpeg' }), data);
+    const files = unzipSync(zip);
+    const manifest = JSON.parse(strFromU8(files['manifest.json']!)) as { files: Record<string, string> };
+    expect(Object.keys(manifest.files)).toContain('screenshots/findings-0.jpg');
+    for (const [name, hash] of Object.entries(manifest.files)) {
+      expect(createHash('sha256').update(files[name]!).digest('hex')).toBe(hash);
+    }
+  });
+});
