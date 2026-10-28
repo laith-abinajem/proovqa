@@ -1,0 +1,283 @@
+// Postgres schema (Drizzle). Core tables for Phases 0–2 of the scan pipeline.
+// Enum values are imported from @proov/core so the DB and the domain model never drift.
+// Later-phase tables (charters, flows, patterns, billing…) are added as their phase arrives.
+
+import {
+  CATEGORIES,
+  CHECK_STATES,
+  CONFIDENCES,
+  CUSTOMER_STATUSES,
+  ENVIRONMENT_TYPES,
+  FINDING_OWNERS,
+  FINDING_TYPES,
+  HISTORY_STATUSES,
+  ORACLES,
+  SEVERITIES,
+  VERDICTS,
+} from '@proov/core';
+import { relations, sql } from 'drizzle-orm';
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+// Drizzle pgEnum needs a non-empty string tuple; the core arrays are `as const` tuples.
+const tuple = <T extends readonly string[]>(a: T) => a as unknown as [string, ...string[]];
+
+export const environmentType = pgEnum('environment_type', tuple(ENVIRONMENT_TYPES));
+export const severity = pgEnum('severity', tuple(SEVERITIES));
+export const category = pgEnum('category', tuple(CATEGORIES));
+export const oracle = pgEnum('oracle', tuple(ORACLES));
+export const findingType = pgEnum('finding_type', tuple(FINDING_TYPES));
+export const confidence = pgEnum('confidence', tuple(CONFIDENCES));
+export const findingOwner = pgEnum('finding_owner', tuple(FINDING_OWNERS));
+export const historyStatus = pgEnum('history_status', tuple(HISTORY_STATUSES));
+export const customerStatus = pgEnum('customer_status', tuple(CUSTOMER_STATUSES));
+export const verdict = pgEnum('verdict', tuple(VERDICTS));
+export const checkState = pgEnum('check_state', tuple(CHECK_STATES));
+
+export const scanType = pgEnum('scan_type', ['quick', 'audit', 'feature', 'monitor', 'ci']);
+export const scanStatus = pgEnum('scan_status', ['queued', 'running', 'partial', 'done', 'failed']);
+export const verificationMethod = pgEnum('verification_method', ['dns', 'meta', 'file', 'platform-app', 'delegated']);
+export const gatekeeperVerdict = pgEnum('gatekeeper_verdict', ['safe', 'unsafe', 'blocked']);
+export const pageDepth = pgEnum('page_depth', ['light', 'full', 'via-template']);
+export const pageStatus = pgEnum('page_status', ['pass', 'issues', 'blocked', 'not-tested']);
+export const orgRole = pgEnum('org_role', ['owner', 'admin', 'member', 'viewer']);
+
+const pk = () => uuid('id').primaryKey().defaultRandom();
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+
+// ---- tenancy ----
+export const organizations = pgTable('organizations', {
+  id: pk(),
+  name: text('name').notNull(),
+  region: text('region').notNull().default('fra1'),
+  plan: text('plan').notNull().default('free'),
+  reportLocale: text('report_locale').notNull().default('en'), // report language per org
+  concurrencyLimit: integer('concurrency_limit').notNull().default(2),
+  aiOff: boolean('ai_off').notNull().default(false), // contract mode: no model calls
+  createdAt: createdAt(),
+});
+
+export const users = pgTable('users', {
+  id: pk(),
+  email: text('email').notNull().unique(),
+  name: text('name'),
+  emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    id: pk(),
+    orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    role: orgRole('role').notNull().default('member'),
+    createdAt: createdAt(),
+  },
+  (t) => ({ uniq: uniqueIndex('membership_org_user').on(t.orgId, t.userId) }),
+);
+
+// ---- projects & environments ----
+export const projects = pgTable(
+  'projects',
+  {
+    id: pk(),
+    orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    baseUrls: jsonb('base_urls').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    allowedHosts: jsonb('allowed_hosts').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    localeConfig: jsonb('locale_config').$type<Record<string, unknown>>(), // locales, weekend, currency…
+    region: text('region').notNull().default('fra1'),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byOrg: index('projects_org').on(t.orgId) }),
+);
+
+export const domainVerifications = pgTable('domain_verifications', {
+  id: pk(),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  host: text('host').notNull(),
+  method: verificationMethod('method').notNull(),
+  token: text('token').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+  lastResult: boolean('last_result'),
+  createdAt: createdAt(),
+});
+
+export const environments = pgTable('environments', {
+  id: pk(),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  type: environmentType('type').notNull(),
+  baseUrl: text('base_url').notNull(),
+  headers: jsonb('headers').$type<Record<string, string>>(),
+  bypassHeader: text('bypass_header'), // per-project WAF skip header
+  safeMode: jsonb('safe_mode').$type<Record<string, unknown>>(),
+  denylist: jsonb('denylist').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  mutationCaps: jsonb('mutation_caps').$type<Record<string, number>>(),
+  attestedProdByUser: uuid('attested_prod_by_user').references(() => users.id),
+  createdAt: createdAt(),
+});
+
+// ---- gatekeeper & consent ----
+export const gatekeeperChecks = pgTable('gatekeeper_checks', {
+  id: pk(),
+  url: text('url').notNull(),
+  result: gatekeeperVerdict('result').notNull(),
+  reason: text('reason'),
+  facts: jsonb('facts').$type<Record<string, unknown>>(),
+  createdAt: createdAt(),
+});
+
+export const consentRecords = pgTable('consent_records', {
+  id: pk(),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'restrict' }),
+  scanId: uuid('scan_id'),
+  verifications: jsonb('verifications').$type<unknown>().notNull(),
+  permissions: jsonb('permissions').$type<unknown>().notNull(),
+  envAttestation: text('env_attestation'),
+  termsVersion: text('terms_version').notNull(),
+  byUser: uuid('by_user').references(() => users.id),
+  ip: text('ip'),
+  createdAt: createdAt(), // immutable: no updatedAt
+});
+
+// ---- scans ----
+export const scans = pgTable(
+  'scans',
+  {
+    id: pk(),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id').references(() => environments.id),
+    type: scanType('type').notNull(),
+    status: scanStatus('status').notNull().default('queued'),
+    profiles: jsonb('profiles').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    budget: jsonb('budget').$type<Record<string, number>>(),
+    cost: jsonb('cost').$type<Record<string, number>>(),
+    buildId: text('build_id'), // commit/build tested, per run
+    verdict: verdict('verdict'),
+    verdictReasons: jsonb('verdict_reasons').$type<string[]>(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byProject: index('scans_project').on(t.projectId) }),
+);
+
+// ---- pages ----
+export const pages = pgTable(
+  'pages',
+  {
+    id: pk(),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    host: text('host').notNull(),
+    routePattern: text('route_pattern').notNull(),
+    state: text('state'),
+    role: text('role'),
+    locale: text('locale'),
+    foundBy: text('found_by'),
+    parentId: uuid('parent_id'),
+    templateFingerprint: text('template_fingerprint'),
+    representative: boolean('representative').notNull().default(false),
+    contentHash: text('content_hash'),
+    confirmedByCustomer: boolean('confirmed_by_customer').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byProject: index('pages_project').on(t.projectId) }),
+);
+
+export const pageResults = pgTable('page_results', {
+  id: pk(),
+  scanId: uuid('scan_id').notNull().references(() => scans.id, { onDelete: 'cascade' }),
+  pageId: uuid('page_id').notNull().references(() => pages.id, { onDelete: 'cascade' }),
+  depth: pageDepth('depth').notNull(),
+  status: pageStatus('status').notNull(),
+  elementsTested: integer('elements_tested').notNull().default(0),
+  elementsTotal: integer('elements_total').notNull().default(0),
+  createdAt: createdAt(),
+});
+
+// ---- findings & evidence ----
+export const findings = pgTable(
+  'findings',
+  {
+    id: pk(),
+    scanId: uuid('scan_id').notNull().references(() => scans.id, { onDelete: 'cascade' }),
+    pageId: uuid('page_id').references(() => pages.id),
+    fingerprint: text('fingerprint').notNull(),
+    type: findingType('type').notNull(),
+    title: text('title').notNull(),
+    url: text('url').notNull(),
+    category: category('category').notNull(),
+    severity: severity('severity').notNull(),
+    confidence: confidence('confidence').notNull(),
+    oracle: oracle('oracle').notNull(),
+    owner: findingOwner('owner').notNull().default('site'),
+    onCriticalFlow: boolean('on_critical_flow').notNull().default(false),
+    env: jsonb('env').$type<Record<string, unknown>>().notNull(),
+    steps: jsonb('steps').$type<string[]>().notNull(),
+    expected: text('expected').notNull(),
+    actual: text('actual').notNull(),
+    reproductions: integer('reproductions').notNull().default(0),
+    fixHint: text('fix_hint').notNull(),
+    historyStatus: historyStatus('history_status').notNull().default('new'),
+    customerStatus: customerStatus('customer_status').notNull().default('open'),
+    deterministic: boolean('deterministic').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    byScan: index('findings_scan').on(t.scanId),
+    byFingerprint: index('findings_fingerprint').on(t.fingerprint),
+  }),
+);
+
+export const evidence = pgTable('evidence', {
+  id: pk(),
+  findingId: uuid('finding_id').notNull().references(() => findings.id, { onDelete: 'cascade' }),
+  type: text('type').notNull(), // video | trace | har | screenshot | dom | curl | network
+  objectKey: text('object_key').notNull(),
+  createdAt: createdAt(),
+});
+
+// ---- audit log ----
+export const auditLog = pgTable('audit_log', {
+  id: pk(),
+  orgId: uuid('org_id').references(() => organizations.id),
+  actorType: text('actor_type').notNull(), // user | agent | system
+  actorId: text('actor_id'),
+  action: text('action').notNull(),
+  target: text('target'),
+  meta: jsonb('meta').$type<Record<string, unknown>>(),
+  createdAt: createdAt(),
+});
+
+// ---- a few relations (enough for the early queries) ----
+export const orgRelations = relations(organizations, ({ many }) => ({
+  memberships: many(memberships),
+  projects: many(projects),
+}));
+export const projectRelations = relations(projects, ({ one, many }) => ({
+  org: one(organizations, { fields: [projects.orgId], references: [organizations.id] }),
+  environments: many(environments),
+  scans: many(scans),
+  pages: many(pages),
+}));
+export const scanRelations = relations(scans, ({ one, many }) => ({
+  project: one(projects, { fields: [scans.projectId], references: [projects.id] }),
+  findings: many(findings),
+  pageResults: many(pageResults),
+}));
+export const findingRelations = relations(findings, ({ one, many }) => ({
+  scan: one(scans, { fields: [findings.scanId], references: [scans.id] }),
+  evidence: many(evidence),
+}));
