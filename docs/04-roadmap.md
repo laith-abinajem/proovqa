@@ -65,14 +65,16 @@ Reviewed against the plan after each milestone (plan stays source of truth).
 | Package boundaries enforced | ✅ done | `scripts/check-boundaries.mjs` |
 | CI (typecheck + test + boundaries) | ✅ done | `.github/workflows/ci.yml` |
 | Global-ready core (org region, locale config, report locale, packs folder) | ✅ done | in `@proov/db` org/project + packs rule |
-| Action guard + submission caps (beyond network guard) | ⬜ remaining | `@proov/safety` |
-| Domain verification (DNS/meta/file), re-check, scope, HTTPS-cert | ⬜ remaining | new `@proov/verify` or in `api` |
+| Action guard + submission caps (beyond network guard) | ✅ done | `@proov/safety` (17 tests) |
+| Domain verification (DNS/meta/file) logic, re-check, scope, HTTPS-cert gate | ✅ done | `@proov/verify` (8 tests); DNS/HTTP lookups injected, wired in `api` later |
 | Postgres job queue (pg-boss/graphile-worker) | ⬜ needs DB | `@proov/db` |
 | Browser runner: Playwright in Docker, capture | ⬜ needs Playwright | `@proov/browser` + `apps/worker` |
 | **Exit criterion:** a scan job runs end-to-end on the bug zoo and stores results | ⬜ needs DB + browser | `apps/worker` |
 | Business protection basics (keys, domains, spend caps, kill switch) | ⬜ founder ops | — |
 
-**Done:** 6 packages, 45 tests, typecheck + boundaries green, pushed. **Remaining needs** a local Postgres and Playwright (or the DigitalOcean + domains set up) to wire the end-to-end scan and prove the exit criterion. No drift from the plan: built packages and the boundary policy match the [code structure](02-architecture.md#code-structure).
+**Also built early (Phase 1–2 logic, no cloud needed):** HTML L0 detectors proven against the bug zoo (`@proov/detectors`), ISTQB input engine (`@proov/inputs`), bilingual XSS-safe report renderer (`@proov/report`). See [STATUS.md](../../STATUS.md) for the full built-vs-pending map.
+
+**Done:** 9 packages, 78 tests, typecheck + boundaries green, pushed. **Remaining Phase 0** (queue, browser runner, end-to-end scan) needs a local Postgres + Playwright, or the DigitalOcean + domains set up. No drift: built packages and the boundary policy match the [code structure](02-architecture.md#code-structure).
 
 ## Phase 1 — Quick Scan (weeks 3–6)
 
