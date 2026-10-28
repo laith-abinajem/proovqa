@@ -18,6 +18,7 @@ const POLICY = {
   'auth-kit': ['core', 'safety'],
   payments: ['core'],
   'ai-gateway': ['core'],
+  verify: ['core'],
   profiler: ['core', 'browser'],
   crawler: ['core', 'browser'],
   detectors: ['core', 'browser'],
