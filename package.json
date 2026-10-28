@@ -9,6 +9,7 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
+    "boundaries": "node scripts/check-boundaries.mjs",
     "lint": "pnpm -r lint"
   },
   "devDependencies": {

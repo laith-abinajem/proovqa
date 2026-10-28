@@ -18,6 +18,12 @@ importers:
         specifier: 2.1.4
         version: 2.1.4(@types/node@20.16.11)
 
+  packages/ai-gateway:
+    dependencies:
+      '@proov/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/core:
     dependencies:
       zod:
@@ -45,6 +51,8 @@ importers:
       '@proov/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/tokens: {}
 
 packages:
 
