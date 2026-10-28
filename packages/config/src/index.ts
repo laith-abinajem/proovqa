@@ -1,35 +1,98 @@
 // The ONE place the codebase reads environment variables. Every other package takes config
 // as an argument. Validated with zod so a missing/malformed value fails fast and clearly.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 
-const Schema = z.object({
-  DATABASE_URL: z.string().url().default('postgres://proov:proov@localhost:5433/proov'),
-  S3_ENDPOINT: z.string().url().default('http://localhost:9102'),
-  S3_ACCESS_KEY: z.string().default('proov'),
-  S3_SECRET_KEY: z.string().default('proovproov'),
-  S3_BUCKET: z.string().default('proov-artifacts'),
-  SMTP_HOST: z.string().default('localhost'),
-  SMTP_PORT: z.coerce.number().default(1025),
-  ANTHROPIC_API_KEY: z.string().optional(),
-  SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-});
+/** Parse KEY=VALUE lines (no interpolation). Quotes around values are stripped. */
+export function parseDotEnv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq < 1) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+    out[key] = val;
+  }
+  return out;
+}
+
+/** Find the nearest .env walking up from `from` (stops at the repo root / 5 levels). */
+function findDotEnv(from: string): string | null {
+  let dir = resolve(from);
+  for (let i = 0; i < 5; i++) {
+    const p = join(dir, '.env');
+    if (existsSync(p)) return p;
+    if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return null;
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+  return null;
+}
+
+/** process.env layered over the nearest .env file (real env vars always win). */
+export function envWithDotFile(cwd = process.cwd()): NodeJS.ProcessEnv {
+  const p = findDotEnv(cwd);
+  if (!p) return process.env;
+  return { ...parseDotEnv(readFileSync(p, 'utf8')), ...process.env };
+}
+
+const bool = z
+  .union([z.boolean(), z.string()])
+  .transform((v) => (typeof v === 'boolean' ? v : ['1', 'true', 'yes', 'on'].includes(v.toLowerCase())));
+
+const Schema = z
+  .object({
+    DATABASE_URL: z.string().url().default('postgres://proov:proov@localhost:5433/proov'),
+    STORAGE_DRIVER: z.enum(['s3', 'fs']).default('s3'),
+    STORAGE_FS_ROOT: z.string().default('./data/artifacts'),
+    S3_ENDPOINT: z.string().url().default('http://localhost:9102'),
+    S3_ACCESS_KEY: z.string().default('proov'),
+    S3_SECRET_KEY: z.string().default('proovproov'),
+    S3_BUCKET: z.string().default('proov-artifacts'),
+    SMTP_HOST: z.string().default('localhost'),
+    SMTP_PORT: z.coerce.number().default(1025),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
+    API_PORT: z.coerce.number().default(3001),
+    /** Run the scan worker inside the API process (one command for local dev). */
+    EMBEDDED_WORKER: bool.default(true),
+    /** Local development only: treat every target as owner-verified so active checks
+     *  (element exercise) run and security details are shown. Refused in production. */
+    LOCAL_DEV_TRUST_TARGETS: bool.default(false),
+    /** Default page cap per scan. */
+    SCAN_MAX_PAGES: z.coerce.number().default(40),
+    /** Default cap of pages that get the full (browser) pass. */
+    SCAN_MAX_FULL_PAGES: z.coerce.number().default(10),
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  })
+  .superRefine((c, ctx) => {
+    if (c.NODE_ENV === 'production' && c.LOCAL_DEV_TRUST_TARGETS) {
+      ctx.addIssue({ code: 'custom', path: ['LOCAL_DEV_TRUST_TARGETS'], message: 'must be false in production' });
+    }
+  });
 
 export type Config = z.infer<typeof Schema>;
 
 let cached: Config | null = null;
 
-/** Load + validate config from process.env (cached). Throws a readable error if invalid. */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  if (cached) return cached;
-  const parsed = Schema.safeParse(env);
+/** Load + validate config (cached). With no argument it reads process.env layered over the
+ *  nearest .env file. Throws a readable error if invalid. */
+export function loadConfig(env?: NodeJS.ProcessEnv): Config {
+  if (!env && cached) return cached;
+  const source = env ?? envWithDotFile();
+  const parsed = Schema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid configuration:\n${issues}`);
   }
-  cached = parsed.data;
-  return cached;
+  if (!env) cached = parsed.data;
+  return parsed.data;
 }
 
 /** True when a real Claude key is present (otherwise the stub model client is used). */

@@ -1,0 +1,109 @@
+import { computeVerdict } from '@proov/core';
+import { profileSite } from '@proov/profiler';
+import { describe, expect, it } from 'vitest';
+import { buildChecklist, computeScores } from './checklist.js';
+import { groupCandidates, type ScopedCandidate } from './findings.js';
+import { classify, fixedSince, type HistoryBase } from './history.js';
+
+const base = (o: Partial<ScopedCandidate>): ScopedCandidate => ({
+  detector: 'seo',
+  ruleId: 'seo-title-missing',
+  category: 'seo',
+  severity: 'S3',
+  oracle: 'standards',
+  deterministic: true,
+  title: 'Page has no <title>',
+  locator: 'head > title',
+  pageUrl: 'https://x.com/',
+  pageKey: 'p0',
+  critical: true,
+  viewport: 'desktop',
+  browser: 'html',
+  locale: 'en',
+  ...o,
+});
+
+describe('groupCandidates', () => {
+  it('groups the same rule + element across pages into one finding with a page count', () => {
+    const g = groupCandidates([
+      base({ pageUrl: 'https://x.com/', pageKey: 'p0' }),
+      base({ pageUrl: 'https://x.com/a', pageKey: 'p1', critical: false }),
+      base({ pageUrl: 'https://x.com/b', pageKey: 'p2', critical: false }),
+    ]);
+    expect(g).toHaveLength(1);
+    expect(g[0]!.pageUrls).toHaveLength(3);
+    expect(g[0]!.finding.title).toContain('(3 pages)');
+    expect(g[0]!.finding.type).toBe('bug');
+  });
+
+  it('turns weak-oracle candidates into notes, not bugs', () => {
+    const g = groupCandidates([base({ ruleId: 'content-placeholder', category: 'content', oracle: 'image', severity: 'S4', title: 'lorem', locator: 'body' })]);
+    expect(g[0]!.finding.type).toBe('observation');
+  });
+
+  it('downgrades an under-reproduced non-deterministic candidate to needs-review', () => {
+    const g = groupCandidates([base({ ruleId: 'ui-dead-click', category: 'functional', oracle: 'purpose', deterministic: false, reproductions: 1, title: 'dead' })]);
+    expect(g[0]!.finding.type).toBe('needs-review');
+  });
+
+  it('keeps a twice-reproduced dead click as a bug', () => {
+    const g = groupCandidates([base({ ruleId: 'ui-dead-click', category: 'functional', oracle: 'purpose', deterministic: false, reproductions: 2, title: 'dead' })]);
+    expect(g[0]!.finding.type).toBe('bug');
+  });
+
+  it('marks axe "incomplete" (needsReview) as needs-review', () => {
+    const g = groupCandidates([base({ ruleId: 'a11y-review-color-contrast', category: 'accessibility', needsReview: true, deterministic: false })]);
+    expect(g[0]!.finding.type).toBe('needs-review');
+  });
+
+  it('sorts most severe first', () => {
+    const g = groupCandidates([base({ severity: 'S4', ruleId: 'a', locator: 'a' }), base({ severity: 'S1', ruleId: 'b', locator: 'b', category: 'compromise', oracle: 'world' })]);
+    expect(g[0]!.finding.severity).toBe('S1');
+  });
+});
+
+describe('checklist + verdict', () => {
+  const profile = profileSite('<html lang="en"><body>hi</body></html>');
+  const facts = { https: true, ssl: { valid: true, daysLeft: 90 }, httpRedirectsToHttps: true, soft404: false, robotsFound: true, robotsDisallowAll: false, sitemapFound: true, favicon: true };
+
+  it('a clean small site is Ready', () => {
+    const items = buildChecklist([], { profile, facts, homeOk: true, browserRan: true, isFile: false });
+    expect(computeVerdict(items, []).verdict).toBe('ready');
+  });
+
+  it('noindex left on production makes it Not ready (blocking staging leftover)', () => {
+    const g = groupCandidates([base({ ruleId: 'golive-noindex', severity: 'S2', oracle: 'claims', title: 'noindex', locator: 'meta' })]);
+    const items = buildChecklist(g, { profile, facts, homeOk: true, browserRan: true, isFile: false });
+    expect(items.find((i) => i.key === 'staging-leftovers')?.state).toBe('failed');
+    expect(computeVerdict(items, []).verdict).toBe('not-ready');
+  });
+
+  it('an e-commerce site caps at Ready with risks (flows not testable without the agent)', () => {
+    const shop = profileSite('<html><a href="/cart">Cart</a><script src="https://cdn.shopify.com/x.js"></script></html>');
+    const items = buildChecklist([], { profile: shop, facts, homeOk: true, browserRan: true, isFile: false });
+    expect(items.find((i) => i.key === 'business-flows')?.state).toBe('not-testable');
+    expect(computeVerdict(items, []).verdict).toBe('ready-with-risks');
+  });
+});
+
+describe('scores', () => {
+  it('penalises by severity and marks untested areas as null', () => {
+    const g = groupCandidates([base({ severity: 'S2', ruleId: 'x', locator: 'x' })]);
+    const s = computeScores(g, { browserRan: false, rtl: false });
+    expect(s['SEO']).toBe(80);
+    expect(s['Accessibility']).toBeNull();
+    expect(s['Arabic / RTL']).toBeNull();
+  });
+});
+
+describe('history', () => {
+  const h: HistoryBase = { previousScanId: 's1', previous: new Map([['a', 'A'], ['b', 'B']]), older: new Set(['c']) };
+  it('classifies new / existing / regressed', () => {
+    expect(classify('a', h)).toBe('existing');
+    expect(classify('c', h)).toBe('regressed');
+    expect(classify('z', h)).toBe('new');
+  });
+  it('lists what was fixed since the previous scan', () => {
+    expect(fixedSince(new Set(['a']), h)).toEqual([{ fingerprint: 'b', title: 'B' }]);
+  });
+});

@@ -14,17 +14,32 @@ const data: ReportData = {
       oracle: 'purpose',
       category: 'functional',
       fixHint: 'Add a Safari handler to the pay button.',
+      type: 'bug',
+      affectedPages: 3,
+      historyStatus: 'new',
+      steps: ['Open /checkout', 'Pay with mada'],
+      shotSrc: '/artifacts/scans/x/findings/0.jpg',
     },
+    { severity: 'S4', title: 'Needs review: contrast', url: 'https://e.com/', oracle: 'standards', category: 'accessibility', fixHint: 'Check by hand', type: 'needs-review' },
   ],
-  coverage: { pagesTested: 142, pagesTotal: 158, notCovered: ['Blog (16 pages)'] },
+  coverage: { pagesTested: 142, pagesTotal: 158, notCovered: ['Blog (16 pages)'], pagesFull: 10 },
+  scores: { Functional: 60, Accessibility: null },
+  checklist: [{ key: 'https', label: 'HTTPS', blocking: true, state: 'passed' }],
+  pages: [{ url: 'https://e.com/', title: 'Home', status: 'issues', depth: 'full', httpStatus: 200, findings: 2, shots: [{ viewport: 'mobile', src: '/artifacts/scans/x/pages/0-mobile.jpg' }], metrics: { lcp: 2100, cls: 0.02 } }],
+  fixed: [{ title: 'Old bug' }],
 };
 
 describe('report renderer', () => {
-  it('renders the verdict and a finding', () => {
+  it('renders the verdict, findings, scores, checklist, pages and history', () => {
     const html = renderReportHtml(data, 'en');
     expect(html).toContain('Not ready');
     expect(html).toContain('Checkout fails with mada');
     expect(html).toContain('142 / 158');
+    expect(html).toContain('Seen on 3 pages');
+    expect(html).toContain('Needs review');
+    expect(html).toContain('/artifacts/scans/x/findings/0.jpg');
+    expect(html).toContain('Old bug');
+    expect(html).toContain('LCP 2.1s');
   });
 
   it('renders Arabic with dir=rtl', () => {
@@ -33,14 +48,24 @@ describe('report renderer', () => {
     expect(html).toContain('غير جاهز');
   });
 
+  it('owner summary is short and in business language', () => {
+    const html = renderReportHtml(data, 'en', { mode: 'owner' });
+    expect(html).toContain('Owner summary');
+    expect(html).toContain('Why it matters');
+    expect(html).not.toContain('Needs review: contrast');
+  });
+
   it('escapes HTML in site-derived text (no stored XSS)', () => {
-    const malicious: ReportData = {
-      ...data,
-      findings: [{ ...data.findings[0]!, title: '<script>alert(1)</script>' }],
-    };
+    const malicious: ReportData = { ...data, findings: [{ ...data.findings[0]!, title: '<script>alert(1)</script>' }] };
     const html = renderReportHtml(malicious, 'en');
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('refuses foreign image URLs (only our artifacts or data URIs)', () => {
+    const evil: ReportData = { ...data, findings: [{ ...data.findings[0]!, shotSrc: 'https://evil.com/x.png" onerror="alert(1)' }] };
+    const html = renderReportHtml(evil, 'en');
+    expect(html).not.toContain('evil.com');
   });
 
   it('escapeHtml handles the dangerous characters', () => {

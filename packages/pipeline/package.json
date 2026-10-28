@@ -6,14 +6,20 @@
   "types": "./src/index.ts",
   "exports": { ".": "./src/index.ts" },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@proov/browser": "workspace:*",
     "@proov/core": "workspace:*",
+    "@proov/crawler": "workspace:*",
     "@proov/db": "workspace:*",
     "@proov/detectors": "workspace:*",
+    "@proov/gatekeeper": "workspace:*",
+    "@proov/profiler": "workspace:*",
     "@proov/report": "workspace:*",
+    "@proov/safety": "workspace:*",
+    "@proov/storage": "workspace:*",
     "drizzle-orm": "0.36.0"
   }
 }

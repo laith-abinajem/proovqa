@@ -1,0 +1,78 @@
+// Projects are reused across scans by origin, so history (new / fixed / regressed) works.
+
+import { resolve } from 'node:path';
+import { schema, type Db } from '@proov/db';
+import { and, eq, isNotNull, desc } from 'drizzle-orm';
+
+export interface ScanOptions {
+  maxPages?: number;
+  maxFullPages?: number;
+  browser?: boolean;
+  exercise?: boolean;
+  envType?: 'production' | 'test';
+}
+
+export function originOf(target: string): { origin: string; name: string; isFile: boolean } {
+  if (/^https?:\/\//i.test(target)) {
+    const u = new URL(target);
+    return { origin: u.origin.toLowerCase(), name: u.hostname.replace(/^www\./, ''), isFile: false };
+  }
+  const abs = resolve(target);
+  return { origin: 'file://' + abs, name: abs.split('/').slice(-2).join('/'), isFile: true };
+}
+
+async function workspaceOrg(db: Db): Promise<string> {
+  const [org] = await db.select({ id: schema.organizations.id }).from(schema.organizations).where(eq(schema.organizations.name, 'Local workspace')).limit(1);
+  if (org) return org.id;
+  const [created] = await db.insert(schema.organizations).values({ name: 'Local workspace' }).returning({ id: schema.organizations.id });
+  return created!.id;
+}
+
+export async function getOrCreateProject(db: Db, target: string): Promise<{ projectId: string; environmentId: string; origin: string; isFile: boolean }> {
+  const { origin, name, isFile } = originOf(target);
+  const orgId = await workspaceOrg(db);
+  let [project] = await db.select().from(schema.projects).where(eq(schema.projects.origin, origin)).limit(1);
+  if (!project) {
+    [project] = await db
+      .insert(schema.projects)
+      .values({ orgId, name, origin, baseUrls: [target], allowedHosts: isFile ? [] : [new URL(origin).hostname] })
+      .returning();
+  }
+  let [env] = await db.select().from(schema.environments).where(eq(schema.environments.projectId, project!.id)).limit(1);
+  if (!env) {
+    [env] = await db.insert(schema.environments).values({ projectId: project!.id, type: 'production', baseUrl: isFile ? origin : target }).returning();
+  }
+  return { projectId: project!.id, environmentId: env!.id, origin, isFile };
+}
+
+/** Create a queued scan record (the API returns its id immediately; a worker runs it). */
+export async function createScan(db: Db, target: string, options: ScanOptions = {}): Promise<string> {
+  const p = await getOrCreateProject(db, target);
+  const [scan] = await db
+    .insert(schema.scans)
+    .values({
+      projectId: p.projectId,
+      environmentId: p.environmentId,
+      type: 'audit',
+      status: 'queued',
+      target,
+      options: options as Record<string, unknown>,
+      progress: { stage: 'queued', percent: 0, message: 'Waiting for a worker…' },
+    })
+    .returning({ id: schema.scans.id });
+  return scan!.id;
+}
+
+/** Is the project's host owner-verified (recently)? */
+export async function isVerified(db: Db, projectId: string, maxAgeMs = 7 * 24 * 3600_000): Promise<boolean> {
+  const rows = await db
+    .select()
+    .from(schema.domainVerifications)
+    .where(and(eq(schema.domainVerifications.projectId, projectId), isNotNull(schema.domainVerifications.verifiedAt)))
+    .orderBy(desc(schema.domainVerifications.lastCheckedAt))
+    .limit(1);
+  const v = rows[0];
+  if (!v?.verifiedAt) return false;
+  const checked = (v.lastCheckedAt ?? v.verifiedAt).getTime();
+  return v.lastResult !== false && Date.now() - checked < maxAgeMs;
+}

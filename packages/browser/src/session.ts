@@ -1,12 +1,18 @@
 // Browser session — a thin wrapper over Playwright that captures what we need for evidence
-// (console errors, failed requests) and always uses a fresh, isolated context per scan.
+// (console errors, failed requests, every request URL) and always uses a fresh, isolated
+// context per page. Dialogs are dismissed, popups closed, and requests to private/reserved
+// addresses are blocked inside the browser (a scanned page can't reach our network).
 
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { isPrivateOrReservedHost } from '@proov/safety';
 
 export interface PageCapture {
   consoleErrors: string[];
   pageErrors: string[];
   failedRequests: { url: string; status: number }[];
+  requests: { url: string; method: string; resourceType: string }[];
+  mainStatus: number | null;
+  mainHeaders: Record<string, string>;
 }
 
 export interface Viewport {
@@ -21,6 +27,14 @@ export const VIEWPORTS: Viewport[] = [
   { name: 'desktop', width: 1280, height: 800 },
 ];
 
+export interface ContextOptions {
+  locale?: string;
+  viewport?: Viewport;
+  /** Allow localhost/private targets (local development of your own site only). */
+  allowPrivate?: boolean;
+  userAgent?: string;
+}
+
 export class BrowserSession {
   private browser: Browser | null = null;
 
@@ -28,30 +42,70 @@ export class BrowserSession {
     this.browser = await chromium.launch({ headless: true });
   }
 
-  /** Fresh, isolated context (no shared cookies/storage between scans or customers). */
-  async newContext(opts: { locale?: string; viewport?: Viewport } = {}): Promise<BrowserContext> {
+  get isOpen(): boolean {
+    return this.browser !== null;
+  }
+
+  /** Fresh, isolated context (no shared cookies/storage between pages, scans or customers). */
+  async newContext(opts: ContextOptions = {}): Promise<BrowserContext> {
     if (!this.browser) throw new Error('session not open');
     const v = opts.viewport ?? VIEWPORTS[2]!;
-    return this.browser.newContext({
+    const ctx = await this.browser.newContext({
       locale: opts.locale ?? 'en',
       viewport: { width: v.width, height: v.height },
-      userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)',
+      userAgent: opts.userAgent ?? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ProovBot/0.1',
+      acceptDownloads: false,
+      serviceWorkers: 'block',
     });
+    // Popups/new tabs opened by the page are closed immediately.
+    ctx.on('page', (p) => {
+      void p
+        .opener()
+        .then((o) => (o ? p.close() : undefined))
+        .catch(() => {});
+    });
+    if (!opts.allowPrivate) {
+      await ctx.route('**/*', (route) => {
+        const u = route.request().url();
+        try {
+          if (/^https?:/i.test(u) && isPrivateOrReservedHost(new URL(u).hostname)) return route.abort('blockedbyclient');
+        } catch {
+          /* not a URL — let it through */
+        }
+        return route.continue();
+      });
+    }
+    return ctx;
   }
 
   /** Load a page with capture attached. Returns the page + a live capture object. */
   async loadWithCapture(ctx: BrowserContext, url: string): Promise<{ page: Page; capture: PageCapture }> {
     const page = await ctx.newPage();
-    const capture: PageCapture = { consoleErrors: [], pageErrors: [], failedRequests: [] };
+    const capture: PageCapture = {
+      consoleErrors: [],
+      pageErrors: [],
+      failedRequests: [],
+      requests: [],
+      mainStatus: null,
+      mainHeaders: {},
+    };
+    page.on('dialog', (d) => void d.dismiss().catch(() => {}));
     page.on('console', (m) => {
       if (m.type() === 'error') capture.consoleErrors.push(m.text());
     });
     page.on('pageerror', (e) => capture.pageErrors.push(e.message));
+    page.on('request', (r) => {
+      if (capture.requests.length < 2000) capture.requests.push({ url: r.url(), method: r.method(), resourceType: r.resourceType() });
+    });
     page.on('response', (r) => {
       const s = r.status();
       if (s >= 400) capture.failedRequests.push({ url: r.url(), status: s });
     });
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    capture.mainStatus = res?.status() ?? null;
+    capture.mainHeaders = (await res?.allHeaders().catch(() => ({}))) ?? {};
+    await page.waitForLoadState('load', { timeout: 20_000 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: 6_000 }).catch(() => {});
     return { page, capture };
   }
 

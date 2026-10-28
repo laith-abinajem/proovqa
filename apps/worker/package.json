@@ -5,10 +5,14 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "scan": "tsx src/cli.ts"
+    "scan": "tsx src/cli.ts scan",
+    "start": "tsx src/cli.ts start"
   },
   "dependencies": {
     "@proov/config": "workspace:*",
-    "@proov/pipeline": "workspace:*"
+    "@proov/db": "workspace:*",
+    "@proov/pipeline": "workspace:*",
+    "@proov/report": "workspace:*",
+    "@proov/storage": "workspace:*"
   }
 }

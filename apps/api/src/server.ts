@@ -1,99 +1,321 @@
-// Local API + dashboard. Run: pnpm --filter @proov/api start  (needs the Docker stack up).
-//   GET  /                        -> dashboard
-//   POST /api/scans {target}      -> run a scan, return verdict + findings
-//   GET  /api/scans               -> recent scans
-//   GET  /api/scans/:id           -> one scan + findings
-//   GET  /api/scans/:id/report    -> bilingual HTML report (?lang=en|ar)
+// Local API + dashboard. Run: pnpm dev  (or pnpm --filter @proov/api start).
+//   GET  /                                  dashboard
+//   POST /api/scans {target,maxPages,...}   queue a scan -> {scanId}
+//   GET  /api/scans                          recent scans (with live progress)
+//   GET  /api/scans/:id                      scan detail: verdict, scores, checklist, findings, pages
+//   GET  /api/scans/:id/report               HTML report (?lang=en|ar&mode=developer|owner)
+//   GET  /api/scans/:id/report.pdf           PDF report (same query)
+//   PATCH /api/findings/:id {customerStatus} review action -> verdict recomputed
+//   GET  /api/projects                       projects + verification status
+//   GET  /api/projects/:id/verification      token + instructions
+//   POST /api/projects/:id/verify {method}   check meta tag / file / DNS TXT
+//   GET  /api/patterns                       recurring issues across scans
+//   GET  /artifacts/*                        screenshots from object storage
 
+import { resolveTxt } from 'node:dns/promises';
 import { loadConfig } from '@proov/config';
-import type { Severity, Verdict } from '@proov/core';
 import { createDb, schema } from '@proov/db';
-import { runScan } from '@proov/pipeline';
-import { renderReportHtml, type ReportData } from '@proov/report';
-import { desc, eq } from 'drizzle-orm';
+import {
+  buildReportData,
+  isVerified,
+  queueScan,
+  recomputeVerdict,
+  startWorker,
+  type ScanOptions,
+} from '@proov/pipeline';
+import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
+import { createStorage } from '@proov/storage';
+import { generateToken } from '@proov/verify';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import Fastify from 'fastify';
+import { chromium, type Browser } from 'playwright';
 import { DASHBOARD_HTML } from './dashboard.js';
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
-const app = Fastify({ logger: false });
+const storage = createStorage({
+  driver: cfg.STORAGE_DRIVER,
+  fsRoot: cfg.STORAGE_FS_ROOT,
+  s3: { endpoint: cfg.S3_ENDPOINT, accessKey: cfg.S3_ACCESS_KEY, secretKey: cfg.S3_SECRET_KEY, bucket: cfg.S3_BUCKET },
+});
+const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+const port = cfg.API_PORT;
+
+const runOpts = {
+  db,
+  storage,
+  trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS,
+  userAgent: cfg.SCANNER_USER_AGENT,
+  defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
+};
+
+const art = (key: string) => `/artifacts/${key}`;
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+// Security headers on everything we serve (we must pass our own scanner).
+app.addHook('onSend', async (_req, reply, payload) => {
+  reply.header('x-content-type-options', 'nosniff');
+  reply.header('referrer-policy', 'strict-origin-when-cross-origin');
+  reply.header('x-frame-options', 'DENY');
+  reply.header(
+    'content-security-policy',
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+  );
+  return payload;
+});
 
 app.get('/', async (_req, reply) => reply.type('text/html').send(DASHBOARD_HTML));
+app.get('/api/health', async () => ({ ok: true, trust: cfg.LOCAL_DEV_TRUST_TARGETS, ai: !!cfg.ANTHROPIC_API_KEY }));
 
+// ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const body = req.body as { target?: string };
-  if (!body?.target) return reply.code(400).send({ error: 'target is required' });
-  try {
-    const out = await runScan({ target: body.target, databaseUrl: cfg.DATABASE_URL });
-    return {
-      scanId: out.scanId,
-      verdict: out.verdict.verdict,
-      findingCount: out.findingCount,
-      findings: await findingsFor(out.scanId),
-    };
-  } catch (e) {
-    return reply.code(500).send({ error: (e as Error).message });
-  }
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean };
+  const target = (b.target ?? '').trim();
+  if (!target) return reply.code(400).send({ error: 'target is required' });
+  if (target.length > 2000) return reply.code(400).send({ error: 'target too long' });
+  const options: ScanOptions = {};
+  if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
+  if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
+  if (b.envType === 'test') options.envType = 'test';
+  if (b.browser === false) options.browser = false;
+  const scanId = await queueScan(db, target, options);
+  return { scanId };
 });
 
 app.get('/api/scans', async () => {
   const rows = await db
-    .select({ id: schema.scans.id, verdict: schema.scans.verdict, projectId: schema.scans.projectId, createdAt: schema.scans.createdAt })
+    .select({
+      id: schema.scans.id,
+      status: schema.scans.status,
+      verdict: schema.scans.verdict,
+      target: schema.scans.target,
+      progress: schema.scans.progress,
+      error: schema.scans.error,
+      createdAt: schema.scans.createdAt,
+      finishedAt: schema.scans.finishedAt,
+      coverage: schema.scans.coverage,
+      projectName: schema.projects.name,
+    })
     .from(schema.scans)
+    .innerJoin(schema.projects, eq(schema.projects.id, schema.scans.projectId))
     .orderBy(desc(schema.scans.createdAt))
-    .limit(25);
+    .limit(40);
+  const ids = rows.map((r) => r.id);
+  const counts = ids.length
+    ? await db
+        .select({ scanId: schema.findings.scanId, type: schema.findings.type, n: sql<number>`count(*)::int` })
+        .from(schema.findings)
+        .where(inArray(schema.findings.scanId, ids))
+        .groupBy(schema.findings.scanId, schema.findings.type)
+    : [];
+  return rows.map((r) => {
+    const c = counts.filter((x) => x.scanId === r.id);
+    const cov = (r.coverage ?? {}) as Record<string, unknown>;
+    return {
+      ...r,
+      target: r.target ?? r.projectName,
+      bugs: c.find((x) => x.type === 'bug')?.n ?? 0,
+      total: c.reduce((s, x) => s + x.n, 0),
+      pagesTested: cov['pagesTested'] ?? null,
+    };
+  });
+});
+
+app.get('/api/scans/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, id));
+  if (!scan) return reply.code(404).send({ error: 'not found' });
+  if (scan.status !== 'done') return { scan, findings: [], pages: [] };
+  const hide = !cfg.LOCAL_DEV_TRUST_TARGETS && !(await isVerified(db, scan.projectId)) && !(scan.target ?? '').startsWith('/') && /^https?:/.test(scan.target ?? '');
+  const data = await buildReportData(db, id, { assetSrc: art, hideSecurity: hide });
+  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0 };
+});
+
+async function reportHtml(id: string, lang: ReportLang, mode: ReportMode, absolute: boolean, theme: 'dark' | 'light') {
+  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, id));
+  if (!scan) return null;
+  const hide = !cfg.LOCAL_DEV_TRUST_TARGETS && !(await isVerified(db, scan.projectId)) && /^https?:/.test(scan.target ?? '');
+  const data = await buildReportData(db, id, {
+    assetSrc: (k) => (absolute ? `http://127.0.0.1:${port}${art(k)}` : art(k)),
+    hideSecurity: hide,
+  });
+  return data ? renderReportHtml(data, lang, { mode, theme }) : null;
+}
+
+const q = (req: { query: unknown }) => {
+  const x = req.query as { lang?: string; mode?: string; theme?: string };
+  return {
+    lang: (x.lang === 'ar' ? 'ar' : 'en') as ReportLang,
+    mode: (x.mode === 'owner' ? 'owner' : 'developer') as ReportMode,
+    theme: (x.theme === 'light' ? 'light' : 'dark') as 'dark' | 'light',
+  };
+};
+
+app.get('/api/scans/:id/report', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const { lang, mode, theme } = q(req);
+  const html = await reportHtml(id, lang, mode, false, theme);
+  if (!html) return reply.code(404).send({ error: 'scan not found' });
+  return reply.type('text/html').send(html);
+});
+
+let pdfBrowser: Browser | null = null;
+app.get('/api/scans/:id/report.pdf', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const { lang, mode } = q(req);
+  const html = await reportHtml(id, lang, mode, true, 'light');
+  if (!html) return reply.code(404).send({ error: 'scan not found' });
+  pdfBrowser ??= await chromium.launch({ headless: true });
+  const ctx = await pdfBrowser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.setContent(html, { waitUntil: 'networkidle', timeout: 60_000 });
+    const pdf = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '12mm', right: '12mm' } });
+    return reply
+      .type('application/pdf')
+      .header('content-disposition', `inline; filename="proov-${mode}-${lang}-${id.slice(0, 8)}.pdf"`)
+      .send(Buffer.from(pdf));
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ---- review actions ---------------------------------------------------------------------------
+app.patch('/api/findings/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const b = (req.body ?? {}) as { customerStatus?: string };
+  const allowed = ['open', 'disputed', 'accepted-risk', 'wont-fix'] as const;
+  const status = allowed.find((s) => s === b.customerStatus);
+  if (!status) return reply.code(400).send({ error: `customerStatus must be one of ${allowed.join(', ')}` });
+  const [f] = await db.update(schema.findings).set({ customerStatus: status }).where(eq(schema.findings.id, id)).returning();
+  if (!f) return reply.code(404).send({ error: 'not found' });
+  if (f.ruleId) {
+    if (status === 'disputed') await db.update(schema.issuePatterns).set({ rejected: sql`${schema.issuePatterns.rejected} + 1` }).where(eq(schema.issuePatterns.ruleId, f.ruleId));
+    if (status === 'accepted-risk' || status === 'wont-fix') {
+      await db.update(schema.issuePatterns).set({ approved: sql`${schema.issuePatterns.approved} + 1` }).where(eq(schema.issuePatterns.ruleId, f.ruleId));
+    }
+  }
+  await db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'finding.status', target: id, meta: { status } });
+  await recomputeVerdict(db, f.scanId);
+  const [scan] = await db.select({ verdict: schema.scans.verdict, reasons: schema.scans.verdictReasons }).from(schema.scans).where(eq(schema.scans.id, f.scanId));
+  return { ok: true, verdict: scan?.verdict, reasons: scan?.reasons };
+});
+
+// ---- projects & verification -------------------------------------------------------------------
+app.get('/api/projects', async () => {
+  const projects = await db.select().from(schema.projects).orderBy(desc(schema.projects.createdAt));
   const out = [];
-  for (const r of rows) {
-    const [proj] = await db.select({ name: schema.projects.name }).from(schema.projects).where(eq(schema.projects.id, r.projectId));
-    out.push({ id: r.id, verdict: r.verdict, target: proj?.name ?? '' });
+  for (const p of projects) {
+    const [last] = await db
+      .select({ id: schema.scans.id, verdict: schema.scans.verdict, status: schema.scans.status, createdAt: schema.scans.createdAt })
+      .from(schema.scans)
+      .where(eq(schema.scans.projectId, p.id))
+      .orderBy(desc(schema.scans.createdAt))
+      .limit(1);
+    out.push({ id: p.id, name: p.name, origin: p.origin, verified: await isVerified(db, p.id), lastScan: last ?? null });
   }
   return out;
 });
 
-app.get('/api/scans/:id', async (req) => {
-  const { id } = req.params as { id: string };
-  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, id));
-  return { scan, findings: await findingsFor(id) };
-});
-
-app.get('/api/scans/:id/report', async (req, reply) => {
-  const { id } = req.params as { id: string };
-  const lang = ((req.query as { lang?: string }).lang === 'ar' ? 'ar' : 'en') as 'en' | 'ar';
-  const data = await reportDataFor(id);
-  if (!data) return reply.code(404).send({ error: 'scan not found' });
-  return reply.type('text/html').send(renderReportHtml(data, lang));
-});
-
-async function findingsFor(scanId: string) {
-  return db
-    .select({
-      severity: schema.findings.severity,
-      title: schema.findings.title,
-      url: schema.findings.url,
-      oracle: schema.findings.oracle,
-      category: schema.findings.category,
-      fixHint: schema.findings.fixHint,
-    })
-    .from(schema.findings)
-    .where(eq(schema.findings.scanId, scanId));
+async function verificationRow(projectId: string) {
+  const [p] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
+  if (!p?.origin || !/^https?:/.test(p.origin)) return null;
+  const host = new URL(p.origin).hostname;
+  let [v] = await db.select().from(schema.domainVerifications).where(eq(schema.domainVerifications.projectId, projectId)).orderBy(desc(schema.domainVerifications.createdAt)).limit(1);
+  if (!v) {
+    [v] = await db.insert(schema.domainVerifications).values({ projectId, host, method: 'meta', token: generateToken() }).returning();
+  }
+  return { project: p, v: v!, host };
 }
 
-async function reportDataFor(scanId: string): Promise<ReportData | null> {
-  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
-  if (!scan) return null;
-  const [proj] = await db.select().from(schema.projects).where(eq(schema.projects.id, scan.projectId));
-  const findings = await findingsFor(scanId);
+app.get('/api/projects/:id/verification', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const r = await verificationRow(id);
+  if (!r) return reply.code(400).send({ error: 'only websites (http/https) can be verified' });
   return {
-    target: proj?.name ?? scanId,
-    scanDate: (scan.createdAt ?? new Date()).toISOString().slice(0, 10),
-    verdict: (scan.verdict ?? 'ready-with-risks') as Verdict,
-    verdictReasons: (scan.verdictReasons as string[] | null) ?? [],
-    findings: findings.map((f) => ({ ...f, severity: f.severity as Severity })),
-    coverage: { pagesTested: 1, pagesTotal: 1, notCovered: [] },
+    host: r.host,
+    token: r.v.token,
+    verifiedAt: r.v.verifiedAt,
+    lastCheckedAt: r.v.lastCheckedAt,
+    lastResult: r.v.lastResult,
+    methods: {
+      meta: `<meta name="proov-verification" content="${r.v.token}"> inside <head> of ${r.project.origin}/`,
+      file: `${r.project.origin}/.well-known/proov-verification.txt containing ${r.v.token}`,
+      dns: `TXT record on ${r.host}: proov-verification=${r.v.token}`,
+    },
   };
-}
-
-const port = 3001;
-app.listen({ port, host: '0.0.0.0' }).then(() => {
-  console.log(`\n  Proov dashboard → http://localhost:${port}\n`);
 });
+
+app.post('/api/projects/:id/verify', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const method = ((req.body ?? {}) as { method?: string }).method;
+  if (method !== 'meta' && method !== 'file' && method !== 'dns') return reply.code(400).send({ error: 'method must be meta, file or dns' });
+  const r = await verificationRow(id);
+  if (!r) return reply.code(400).send({ error: 'only websites can be verified' });
+  const origin = r.project.origin!;
+  let ok = false;
+  let detail = '';
+  try {
+    if (method === 'meta') {
+      const res = await fetch(origin + '/', { redirect: 'follow', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': cfg.SCANNER_USER_AGENT } });
+      const head = ((await res.text()).split(/<\/head>/i)[0] ?? '').slice(0, 300_000);
+      ok = new RegExp(`<meta[^>]+name=["']proov-verification["'][^>]+content=["']${r.v.token}["']`, 'i').test(head);
+      detail = ok ? 'meta tag found in <head>' : 'meta tag not found in the root page <head>';
+    } else if (method === 'file') {
+      const res = await fetch(origin + '/.well-known/proov-verification.txt', { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+      ok = res.status === 200 && (await res.text()).includes(r.v.token);
+      detail = ok ? 'file found' : `file not found at the exact path (HTTP ${res.status}, redirects not allowed)`;
+    } else {
+      const txt = (await resolveTxt(r.host)).map((x) => x.join(''));
+      ok = txt.includes(`proov-verification=${r.v.token}`);
+      detail = ok ? 'TXT record found' : 'TXT record not found (DNS can take a few minutes)';
+    }
+  } catch (e) {
+    detail = (e as Error).message;
+  }
+  // Active testing also requires HTTPS with a valid certificate.
+  if (ok && !origin.startsWith('https://')) {
+    ok = false;
+    detail = 'verification found, but active testing requires HTTPS';
+  }
+  await db
+    .update(schema.domainVerifications)
+    .set({ method, lastCheckedAt: new Date(), lastResult: ok, ...(ok ? { verifiedAt: new Date() } : {}) })
+    .where(eq(schema.domainVerifications.id, r.v.id));
+  await db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'domain.verify', target: id, meta: { method, ok } });
+  return { ok, detail };
+});
+
+app.get('/api/patterns', async () => db.select().from(schema.issuePatterns).orderBy(desc(schema.issuePatterns.sitesSeen), desc(schema.issuePatterns.occurrences)).limit(50));
+
+// ---- artifacts --------------------------------------------------------------------------------
+app.get('/artifacts/*', async (req, reply) => {
+  const key = (req.params as { '*': string })['*'];
+  if (!/^scans\/[0-9a-f-]{36}\/(pages|findings)\/[\w.-]+\.jpg$/i.test(key)) return reply.code(400).send({ error: 'bad key' });
+  const obj = await storage.get(key);
+  if (!obj) return reply.code(404).send({ error: 'not found' });
+  return reply.type(obj.contentType).header('cache-control', 'private, max-age=86400').send(obj.body);
+});
+
+// ---- start ------------------------------------------------------------------------------------
+const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, log: (m) => console.log(m) }) : null;
+
+app.listen({ port, host: '0.0.0.0' }).then(() => {
+  console.log(`\n  Proov dashboard → http://localhost:${port}`);
+  console.log(`  worker: ${worker ? 'embedded' : 'external (run pnpm worker)'} · storage: ${cfg.STORAGE_DRIVER} · dev trust: ${cfg.LOCAL_DEV_TRUST_TARGETS}\n`);
+});
+
+const shutdown = async () => {
+  await worker?.stop();
+  await pdfBrowser?.close();
+  await app.close();
+  process.exit(0);
+};
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());

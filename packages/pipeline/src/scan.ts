@@ -1,233 +1,468 @@
-// The scan pipeline (HTML path — no browser yet). Proves Phase 0 end to end:
-//   get HTML -> detectors -> findings (validated) -> verdict -> store in Postgres -> report.
-// The browser path (axe/Lighthouse/responsive + the agent) plugs in here when Playwright is wired.
+// The full scan pipeline (AI-free part of the plan, end to end):
+//   0 gatekeeper  -> 1 discover pages (robots, sitemap, links) -> 2 profile the site
+//   3 site-level checks (TLS, redirects, soft-404, robots, sitemap, favicon, broken links, headers)
+//   4 page pass: LIGHT checks on every page + FULL browser pass on representative/critical
+//     pages (screenshots, axe, responsive, performance, console/network, dead clicks)
+//   5 group findings across pages -> 6 history (new/existing/regressed/fixed)
+//   7 checklist -> verdict (code) -> scores -> 8 store pages, screenshots, findings, evidence
+// The AI flow agent (login/checkout journeys) plugs in after step 4 when a key exists.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import {
-  computeVerdict,
-  isPublishableAsBug,
-  validateFinding,
-  type ChecklistItem,
-  type Finding,
-  type VerdictResult,
-} from '@proov/core';
-import { createDb, schema } from '@proov/db';
-import { runBrowserDetectors } from '@proov/browser';
-import { runHtmlDetectors, type DetectorCandidate } from '@proov/detectors';
-import { renderReportHtml, type ReportData } from '@proov/report';
+import { computeVerdict, type VerdictResult } from '@proov/core';
+import { BrowserSession, scanPageInBrowser, type PageScanResult } from '@proov/browser';
+import { crawlSite, isCriticalPath, routePattern, type CrawlResult } from '@proov/crawler';
+import { schema, type Db } from '@proov/db';
+import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
+import { gatekeeperCheck } from '@proov/gatekeeper';
+import { profileSite } from '@proov/profiler';
+import { isPrivateOrReservedHost } from '@proov/safety';
+import type { Storage } from '@proov/storage';
+import { and, eq, sql } from 'drizzle-orm';
+import { buildChecklist, computeScores } from './checklist.js';
+import { groupCandidates, type ScopedCandidate } from './findings.js';
+import { classify, fixedSince, loadHistory } from './history.js';
+import { isVerified, type ScanOptions } from './project.js';
+import { runSiteChecks, type SiteFacts } from './site-checks.js';
 
-export interface ScanInput {
-  /** A URL to fetch, or a local file path (for the bug zoo). */
-  target: string;
-  databaseUrl: string;
-  /** Run the real browser detectors (axe, responsive, console/network). Default true. */
-  browser?: boolean;
+export interface RunOptions {
+  db: Db;
+  storage: Storage;
+  /** LOCAL_DEV_TRUST_TARGETS — treat targets as owner-verified (local dev only). */
+  trustTargets: boolean;
+  userAgent: string;
+  defaults: { maxPages: number; maxFullPages: number };
 }
 
-export interface ScanOutput {
+export interface ScanSummary {
   scanId: string;
-  verdict: VerdictResult;
+  status: 'done' | 'failed';
+  verdict: VerdictResult | null;
   findingCount: number;
-  reportEn: string;
-  reportAr: string;
+  pagesTested: number;
+  error?: string;
 }
 
-const FIX_HINTS: Record<string, string> = {
-  'seo-title-missing': 'Add a unique <title> to the page <head>.',
-  'seo-meta-description-missing': 'Add a <meta name="description"> summarising the page.',
-  'rtl-dir-missing': 'Add dir="rtl" to <html> on Arabic pages.',
-  'bidi-unisolated-run': 'Wrap Latin/number runs in <bdi> or dir="ltr".',
-  'content-placeholder': 'Replace placeholder text with real content before launch.',
-  'input-keyboard': 'Set inputmode="numeric" (or type="tel") on phone/number fields.',
-  'input-no-label': 'Associate a <label> with the input.',
-  'sec-hsts-missing': 'Send a Strict-Transport-Security header.',
-  'sec-csp-missing': 'Add a Content-Security-Policy header.',
-  'sec-nosniff-missing': 'Send X-Content-Type-Options: nosniff.',
-};
-
-async function getHtml(target: string): Promise<{ html: string; headers: Record<string, string> }> {
-  if (/^https?:\/\//.test(target)) {
-    const res = await fetch(target, { headers: { 'user-agent': 'ProovBot/0.1 (+https://proovqa.com/bot)' } });
-    const headers: Record<string, string> = {};
-    res.headers.forEach((v, k) => (headers[k] = v));
-    return { html: await res.text(), headers };
-  }
-  return { html: readFileSync(target, 'utf8'), headers: {} };
+export interface Progress {
+  stage: string;
+  percent: number;
+  message: string;
+  pagesDone?: number;
+  pagesTotal?: number;
 }
 
-function detectLocale(html: string): string {
-  const m = html.match(/<html[^>]*\blang=["']?([a-zA-Z-]+)/);
-  return m?.[1]?.toLowerCase().split('-')[0] ?? 'en';
+interface PageWork {
+  key: string;
+  url: string;
+  status: number;
+  html: string | null;
+  headers: Record<string, string>;
+  title: string | null;
+  pattern: string;
+  skeleton: string;
+  critical: boolean;
+  representative: boolean;
+  depth: number;
+  foundBy: string;
+  locale: string;
+  full: boolean;
+  result?: PageScanResult;
+  notTestedReason?: string;
+  tested: boolean;
 }
 
-/** Map a detector candidate to a full, validated Finding. */
-function toFinding(c: DetectorCandidate, url: string, locale: string, i: number): Finding | null {
-  const type = c.deterministic && isPublishableAsBug(c.oracle) ? 'bug' : isPublishableAsBug(c.oracle) ? 'bug' : 'observation';
-  const finding: Finding = {
-    id: `f_${i}`,
-    fingerprint: `${c.ruleId}:${c.locator}`,
-    type,
-    title: c.title,
-    url,
-    category: c.category,
-    severity: c.severity,
-    confidence: c.deterministic ? 'high' : 'medium',
-    oracle: c.oracle,
-    owner: 'site',
-    onCriticalFlow: false,
-    env: {
-      browser: 'html-fetch',
-      browserVersion: '0',
-      viewport: 'n/a',
-      locale,
-      timezone: 'UTC',
-      egressCountry: 'local',
-      timestamp: new Date().toISOString(),
-    },
-    steps: [`Load ${url}`, `Inspect ${c.locator}`],
-    expected: 'Conforms to the rule',
-    actual: c.detail ? `${c.title} (${c.detail})` : c.title,
-    reproductions: 1,
-    evidence: [{ type: 'dom', ref: c.locator }],
-    fixHint: FIX_HINTS[c.ruleId] ?? 'See the finding detail.',
-    historyStatus: 'new',
-    customerStatus: 'open',
-    deterministic: c.deterministic,
+const langOf = (html: string | null, fallback: string) =>
+  (html?.match(/<html[^>]*\blang=["']?([a-zA-Z-]+)/i)?.[1]?.toLowerCase().split('-')[0]) ?? fallback;
+
+const viewportOf = (c: DetectorCandidate) => (/at mobile/.test(c.title) ? 'mobile' : /at tablet/.test(c.title) ? 'tablet' : 'desktop');
+
+export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
+  const { db, storage } = opts;
+  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+  if (!scan || !scan.target) throw new Error(`scan ${scanId} not found`);
+  const target = scan.target;
+  const so = (scan.options ?? {}) as ScanOptions;
+  const maxPages = so.maxPages ?? opts.defaults.maxPages;
+  const maxFull = so.maxFullPages ?? opts.defaults.maxFullPages;
+  const useBrowser = so.browser !== false;
+  const envType = so.envType ?? 'production';
+  const isFile = !/^https?:\/\//i.test(target);
+
+  let lastWrite = 0;
+  const progress = async (p: Progress, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastWrite < 600) return;
+    lastWrite = now;
+    await db.update(schema.scans).set({ progress: p as unknown as Record<string, unknown> }).where(eq(schema.scans.id, scanId));
   };
-  return validateFinding(finding).length === 0 ? finding : null;
-}
+  const fail = async (msg: string): Promise<ScanSummary> => {
+    await db
+      .update(schema.scans)
+      .set({ status: 'failed', error: msg, finishedAt: new Date(), progress: { stage: 'failed', percent: 100, message: msg } })
+      .where(eq(schema.scans.id, scanId));
+    return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: msg };
+  };
 
-/** Derive a few checklist items from the findings so the verdict is meaningful. */
-function checklistFrom(findings: Finding[]): ChecklistItem[] {
-  const has = (rule: string) => findings.some((f) => f.fingerprint.startsWith(rule));
-  return [
-    { key: 'seo-basics', blocking: false, state: has('seo-title-missing') ? 'failed' : 'passed' },
-    { key: 'content-clean', blocking: false, state: has('content-placeholder') ? 'failed' : 'passed' },
-    { key: 'rtl-basics', blocking: false, state: has('rtl-dir-missing') ? 'failed' : 'passed' },
-    { key: 'passive-security', blocking: false, state: has('sec-') ? 'failed' : 'passed' },
-    { key: 'accessibility', blocking: false, state: has('a11y-') ? 'failed' : 'passed' },
-    { key: 'responsive', blocking: false, state: has('responsive-') ? 'failed' : 'passed' },
-  ];
-}
+  await db.update(schema.scans).set({ status: 'running', startedAt: new Date(), error: null }).where(eq(schema.scans.id, scanId));
 
-export async function runScan(input: ScanInput): Promise<ScanOutput> {
-  const db = createDb(input.databaseUrl);
-  const { html, headers } = await getHtml(input.target);
-  const locale = detectLocale(html);
-  const url = /^https?:\/\//.test(input.target) ? input.target : `file://${input.target}`;
+  let session: BrowserSession | null = null;
+  try {
+    // ---- 0. gatekeeper -------------------------------------------------------------------
+    await progress({ stage: 'gatekeeper', percent: 2, message: 'Checking the site is safe and reachable…' }, true);
+    const host = isFile ? '' : new URL(target).hostname;
+    const privateTarget = !isFile && (host === 'localhost' || isPrivateOrReservedHost(host));
+    const allowPrivate = privateTarget && opts.trustTargets;
+    const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent });
+    await db.insert(schema.gatekeeperChecks).values({
+      url: target,
+      result: gate.verdict,
+      reason: gate.reason ?? null,
+      facts: gate as unknown as Record<string, unknown>,
+    });
+    if (gate.verdict === 'unsafe') return await fail(`Refused by the gatekeeper: ${gate.reason}`);
+    if (gate.verdict === 'blocked') return await fail(`Could not scan: ${gate.reason}${gate.reason === 'bot-protection' ? ' — add our bypass header to your WAF or allowlist the scanner' : ''}`);
+    const startUrl = isFile ? target : (gate.finalUrl ?? target);
 
-  // 1. detect — HTML/header detectors always; browser detectors (axe, responsive, console/net)
-  //    when enabled (needs Chromium). file:// works for the bug zoo; http(s) for real sites.
-  const candidates: DetectorCandidate[] = [...runHtmlDetectors(html, { url, locale, headers })];
-  if (input.browser !== false) {
-    const browserUrl = /^https?:\/\//.test(input.target) ? input.target : `file://${resolve(input.target)}`;
-    try {
-      const browserCandidates = await runBrowserDetectors(browserUrl, { locale });
-      candidates.push(...browserCandidates);
-    } catch (e) {
-      console.warn(`  (browser detectors skipped: ${(e as Error).message})`);
+    // ---- 1. discover pages ---------------------------------------------------------------
+    let crawl: CrawlResult | null = null;
+    let pages: PageWork[];
+    if (isFile) {
+      const abs = resolve(target);
+      const html = readFileSync(abs, 'utf8');
+      pages = [
+        {
+          key: 'p0',
+          url: 'file://' + abs,
+          status: 200,
+          html,
+          headers: {},
+          title: html.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim() ?? null,
+          pattern: '/',
+          skeleton: '',
+          critical: true,
+          representative: true,
+          depth: 0,
+          foundBy: 'start',
+          locale: langOf(html, 'en'),
+          full: false,
+          tested: false,
+        },
+      ];
+    } else {
+      await progress({ stage: 'crawl', percent: 5, message: 'Discovering pages (robots.txt, sitemap, links)…' }, true);
+      crawl = await crawlSite(startUrl, {
+        maxPages,
+        userAgent: opts.userAgent,
+        onProgress: (d, t) =>
+          void progress({ stage: 'crawl', percent: 5 + Math.round((25 * d) / Math.max(t, 1)), message: `Discovering pages… ${d} found`, pagesDone: d, pagesTotal: t }),
+      });
+      pages = crawl.pages.map((p, i) => ({
+        key: `p${i}`,
+        url: p.url,
+        status: p.status,
+        html: p.html,
+        headers: p.headers,
+        title: p.title,
+        pattern: p.pattern,
+        skeleton: p.skeleton,
+        critical: p.critical,
+        representative: p.representative,
+        depth: p.depth,
+        foundBy: p.foundBy,
+        locale: 'en',
+        full: false,
+        tested: false,
+      }));
     }
-  }
+    if (pages.length === 0) return await fail('No pages could be loaded.');
+    const home = pages[0]!;
+    const homeHtml = home.html ?? '';
+    const homeOk = home.status === 200 && !!home.html;
 
-  // 2. findings (validated)
-  const findings = candidates
-    .map((c, i) => toFinding(c, url, locale, i))
-    .filter((f): f is Finding => f !== null);
+    // ---- 2. profile ----------------------------------------------------------------------
+    const profile = profileSite(homeHtml, pages.map((p) => p.url));
+    for (const p of pages) p.locale = langOf(p.html, profile.primaryLocale);
+    await db.update(schema.scans).set({ profile: profile as unknown as Record<string, unknown>, profiles: profile.profiles }).where(eq(schema.scans.id, scanId));
 
-  // 3. verdict (computed by code)
-  const items = checklistFrom(findings);
-  const verdict = computeVerdict(
-    items,
-    findings.map((f) => ({
-      severity: f.severity,
-      owner: f.owner,
-      onCriticalFlow: f.onCriticalFlow,
-      customerStatus: f.customerStatus,
-    })),
-  );
+    // Which pages get the full browser pass: home, then critical, then template representatives.
+    const fullOrder = pages
+      .filter((p) => p.status === 200 && p.html && (p.representative || p.critical))
+      .sort((a, b) => Number(b === home) - Number(a === home) || Number(b.critical) - Number(a.critical) || a.depth - b.depth);
+    const fullKeys = new Set(fullOrder.slice(0, useBrowser ? maxFull : 0).map((p) => p.key));
+    for (const p of pages) p.full = fullKeys.has(p.key);
 
-  // 4. store (org -> project -> environment -> scan -> findings -> page_result)
-  const [org] = await db.insert(schema.organizations).values({ name: 'Local dev org' }).returning();
-  const [project] = await db
-    .insert(schema.projects)
-    .values({ orgId: org!.id, name: input.target, baseUrls: [url], allowedHosts: [] })
-    .returning();
-  const [env] = await db
-    .insert(schema.environments)
-    .values({ projectId: project!.id, type: 'production', baseUrl: url })
-    .returning();
-  const [scan] = await db
-    .insert(schema.scans)
-    .values({
-      projectId: project!.id,
-      environmentId: env!.id,
-      type: 'quick',
-      status: 'done',
-      profiles: ['P1'],
-      verdict: verdict.verdict,
-      verdictReasons: verdict.reasons,
-      finishedAt: new Date(),
-    })
-    .returning();
-  const [page] = await db
-    .insert(schema.pages)
-    .values({ projectId: project!.id, host: new URL(url.replace('file://', 'file://local/')).host || 'local', routePattern: '/', locale })
-    .returning();
-  await db.insert(schema.pageResults).values({
-    scanId: scan!.id,
-    pageId: page!.id,
-    depth: 'full',
-    status: findings.some((f) => f.severity === 'S1' || f.severity === 'S2') ? 'issues' : 'pass',
-  });
-  if (findings.length) {
-    await db.insert(schema.findings).values(
-      findings.map((f) => ({
-        scanId: scan!.id,
-        pageId: page!.id,
-        fingerprint: f.fingerprint,
-        type: f.type,
-        title: f.title,
-        url: f.url,
-        category: f.category,
-        severity: f.severity,
-        confidence: f.confidence,
-        oracle: f.oracle,
-        owner: f.owner,
-        onCriticalFlow: f.onCriticalFlow,
-        env: f.env,
-        steps: f.steps,
-        expected: f.expected,
-        actual: f.actual,
-        reproductions: f.reproductions,
-        fixHint: f.fixHint,
-        deterministic: f.deterministic,
-      })),
+    const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
+    const cands: ScopedCandidate[] = [];
+    const scope = (c: DetectorCandidate, p: { url: string; key: string; critical: boolean; locale: string }, browser: string, viewport = 'desktop'): ScopedCandidate => ({
+      ...c,
+      pageUrl: p.url,
+      pageKey: p.key,
+      critical: p.critical,
+      viewport,
+      browser,
+      locale: p.locale,
+    });
+
+    // ---- 3. site-level checks ------------------------------------------------------------
+    let facts: SiteFacts | null = null;
+    if (!isFile && crawl) {
+      await progress({ stage: 'site', percent: 32, message: 'Checking TLS, redirects, robots, sitemap and links…' }, true);
+      const sc = await runSiteChecks(startUrl, crawl, homeHtml, opts.userAgent);
+      facts = sc.facts;
+      for (const c of sc.candidates) {
+        const brokenUrl = c.ruleId === 'link-broken-internal' ? c.locator : null;
+        const pw = brokenUrl ? pages.find((p) => p.url === brokenUrl) : null;
+        cands.push(
+          scope(c, { url: brokenUrl ?? home.url, key: pw?.key ?? home.key, critical: brokenUrl ? isCriticalPath(brokenUrl) : true, locale: home.locale }, 'http'),
+        );
+      }
+      for (const c of runSiteDetectors(homeHtml, { url: startUrl, locale: home.locale, headers: home.headers })) {
+        cands.push(scope(c, home, 'http'));
+      }
+    }
+
+    // ---- 4. page pass --------------------------------------------------------------------
+    if (fullKeys.size > 0) {
+      try {
+        session = new BrowserSession();
+        await session.open();
+      } catch (e) {
+        session = null;
+        for (const p of pages) p.full = false;
+      }
+    }
+    const testable = pages.filter((p) => p.status === 200 && p.html);
+    let done = 0;
+    for (const p of pages) {
+      if (!(p.status === 200 && p.html)) {
+        p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
+        continue;
+      }
+      done++;
+      await progress(
+        {
+          stage: p.full ? 'browser' : 'light',
+          percent: 35 + Math.round((50 * done) / Math.max(1, testable.length)),
+          message: `${p.full ? 'Full browser test' : 'Checking'} ${done}/${testable.length}: ${p.url}`,
+          pagesDone: done,
+          pagesTotal: testable.length,
+        },
+        p.full,
+      );
+      if (p.full && session) {
+        const r = await scanPageInBrowser(session, p.url, {
+          locale: p.locale,
+          allowPrivate: allowPrivate || isFile,
+          screenshots: true,
+          exercise: verified ? { envType } : false,
+        });
+        p.result = r;
+        if (r.error) {
+          p.notTestedReason = `browser: ${r.error}`;
+          p.full = false;
+          for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
+        } else {
+          const rendered = r.html || p.html;
+          for (const c of runPageDetectors(rendered, { url: p.url, locale: p.locale, headers: r.headers })) cands.push(scope(c, p, 'chromium'));
+          for (const c of r.candidates) cands.push(scope(c, p, 'chromium', viewportOf(c)));
+        }
+      } else {
+        for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
+      }
+      p.tested = true;
+    }
+    if (session) {
+      await session.close().catch(() => {});
+      session = null;
+    }
+    const browserRan = pages.some((p) => p.full && p.result && !p.result.error);
+
+    // ---- 5. group, 6. history ------------------------------------------------------------
+    await progress({ stage: 'verify', percent: 88, message: 'Grouping and verifying findings…' }, true);
+    const groups = groupCandidates(cands);
+    const hist = await loadHistory(db, scan.projectId, scanId);
+    for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
+    const currentFps = new Set(groups.filter((g) => g.finding.type !== 'needs-review').map((g) => g.finding.fingerprint));
+    const fixed = fixedSince(currentFps, hist);
+
+    // ---- 7. checklist, verdict, scores --------------------------------------------------
+    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile });
+    const verdict = computeVerdict(
+      checklist,
+      groups
+        .filter((g) => g.finding.type === 'bug')
+        .map((g) => ({ severity: g.finding.severity, owner: g.finding.owner, onCriticalFlow: g.finding.onCriticalFlow, customerStatus: g.finding.customerStatus })),
     );
+    const scores = computeScores(groups, { browserRan, rtl: profile.rtl || profile.locales.includes('ar') });
+
+    // ---- 8. store pages + results + screenshots ------------------------------------------
+    await progress({ stage: 'store', percent: 93, message: 'Saving screenshots and results…' }, true);
+    const pageIds = new Map<string, string>();
+    const pageShotKey = new Map<string, string>();
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i]!;
+      const hostOf = isFile ? 'local' : new URL(p.url).host;
+      const [existing] = await db
+        .select({ id: schema.pages.id })
+        .from(schema.pages)
+        .where(and(eq(schema.pages.projectId, scan.projectId), eq(schema.pages.url, p.url)))
+        .limit(1);
+      let pageId = existing?.id;
+      if (pageId) {
+        await db.update(schema.pages).set({ title: p.title, routePattern: p.pattern, representative: p.representative, templateFingerprint: p.skeleton }).where(eq(schema.pages.id, pageId));
+      } else {
+        const [row] = await db
+          .insert(schema.pages)
+          .values({
+            projectId: scan.projectId,
+            host: hostOf,
+            url: p.url,
+            title: p.title,
+            routePattern: isFile ? '/' : p.pattern || routePattern(p.url),
+            locale: p.locale,
+            foundBy: p.foundBy,
+            representative: p.representative,
+            templateFingerprint: p.skeleton,
+          })
+          .returning({ id: schema.pages.id });
+        pageId = row!.id;
+      }
+      pageIds.set(p.key, pageId);
+
+      const shots: { viewport: string; key: string }[] = [];
+      for (const s of p.result?.shots ?? []) {
+        const key = `scans/${scanId}/pages/${i}-${s.viewport}.jpg`;
+        await storage.put(key, Buffer.from(s.body), 'image/jpeg');
+        shots.push({ viewport: s.viewport, key });
+        if (s.viewport === 'desktop') pageShotKey.set(p.key, key);
+      }
+      const bugsHere = groups.filter((g) => g.pageKeys.includes(p.key) && g.finding.type === 'bug');
+      const status = !p.tested ? (p.status >= 400 ? 'issues' : 'not-tested') : bugsHere.length ? 'issues' : 'pass';
+      await db.insert(schema.pageResults).values({
+        scanId,
+        pageId,
+        depth: p.full ? 'full' : 'light',
+        status,
+        httpStatus: p.result?.httpStatus ?? p.status,
+        elementsTested: p.result?.elements.tested ?? 0,
+        elementsTotal: p.result?.elements.total ?? 0,
+        screenshots: shots,
+        metrics: (p.result?.metrics ?? null) as unknown as Record<string, number> | null,
+        notTestedReason: p.notTestedReason ?? (p.result?.elements.skipped.length ? `skipped ${p.result.elements.skipped.length} control(s) by safety rules` : null),
+      });
+    }
+
+    // ---- findings + evidence ----
+    if (groups.length) {
+      const rows = await db
+        .insert(schema.findings)
+        .values(
+          groups.map((g) => ({
+            scanId,
+            pageId: pageIds.get(g.pageKeys[0] ?? '') ?? null,
+            fingerprint: g.finding.fingerprint,
+            ruleId: g.ruleId,
+            affectedPages: g.pageUrls.length,
+            type: g.finding.type,
+            title: g.finding.title,
+            url: g.finding.url,
+            category: g.finding.category,
+            severity: g.finding.severity,
+            confidence: g.finding.confidence,
+            oracle: g.finding.oracle,
+            owner: g.finding.owner,
+            onCriticalFlow: g.finding.onCriticalFlow,
+            env: g.finding.env as unknown as Record<string, unknown>,
+            steps: [...g.finding.steps, ...(g.pageUrls.length > 1 ? [`All affected pages: ${g.pageUrls.slice(0, 25).join(' , ')}`] : [])],
+            expected: g.finding.expected,
+            actual: g.finding.actual,
+            reproductions: g.finding.reproductions,
+            fixHint: g.finding.fixHint,
+            historyStatus: g.finding.historyStatus,
+            customerStatus: g.finding.customerStatus,
+            deterministic: g.finding.deterministic,
+          })),
+        )
+        .returning({ id: schema.findings.id });
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i]!;
+        const findingId = rows[i]?.id;
+        if (!findingId) continue;
+        if (g.shot) {
+          const key = `scans/${scanId}/findings/${i}.jpg`;
+          await storage.put(key, Buffer.from(g.shot), 'image/jpeg');
+          await db.insert(schema.evidence).values({ findingId, type: 'screenshot', objectKey: key });
+        }
+        const pageShot = pageShotKey.get(g.pageKeys[0] ?? '');
+        if (pageShot) await db.insert(schema.evidence).values({ findingId, type: 'page-screenshot', objectKey: pageShot });
+      }
+    }
+
+    // ---- recurring issues (deterministic experience library) ----
+    const byRule = new Map<string, { n: number; g: (typeof groups)[number] }>();
+    for (const g of groups) {
+      if (g.finding.type !== 'bug') continue;
+      const cur = byRule.get(g.ruleId);
+      byRule.set(g.ruleId, { n: (cur?.n ?? 0) + 1, g: cur?.g ?? g });
+    }
+    for (const [ruleId, { n, g }] of byRule) {
+      await db
+        .insert(schema.issuePatterns)
+        .values({ ruleId, category: g.finding.category, severity: g.finding.severity, title: g.finding.title.replace(/ \(\d+ pages\)$/, ''), sitesSeen: 1, occurrences: n })
+        .onConflictDoUpdate({
+          target: schema.issuePatterns.ruleId,
+          set: {
+            sitesSeen: sql`${schema.issuePatterns.sitesSeen} + 1`,
+            occurrences: sql`${schema.issuePatterns.occurrences} + ${n}`,
+            lastSeenAt: new Date(),
+          },
+        });
+    }
+
+    // ---- coverage + finish ----
+    const tested = pages.filter((p) => p.tested);
+    const notCovered: string[] = [];
+    if (crawl?.capped) notCovered.push(`${crawl.discoveredTotal - pages.length} more page(s) were discovered but not tested (page cap ${maxPages}).`);
+    if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
+    const lightOnly = tested.filter((p) => !p.full).length;
+    if (lightOnly) notCovered.push(`${lightOnly} page(s) got light checks only (same template as a fully tested page, or over the full-test cap of ${maxFull}).`);
+    const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
+    if (needsFlows) notCovered.push('Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).');
+    if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');
+    notCovered.push('Real iPhone Safari / Android devices — Chromium only for now.');
+    const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
+    const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
+    const coverage = {
+      pagesDiscovered: crawl?.discoveredTotal ?? 1,
+      pagesTested: tested.length,
+      pagesFull: pages.filter((p) => p.full).length,
+      pagesLight: lightOnly,
+      templates: new Set(pages.map((p) => p.pattern)).size,
+      elementsTested,
+      elementsTotal,
+      verified,
+      notCovered,
+      fixed,
+      previousScanId: hist.previousScanId,
+      facts,
+    };
+    await db
+      .update(schema.scans)
+      .set({
+        status: 'done',
+        finishedAt: new Date(),
+        verdict: verdict.verdict,
+        verdictReasons: verdict.reasons,
+        checklist: checklist as unknown as unknown[],
+        scores: scores as unknown as Record<string, number>,
+        coverage: coverage as unknown as Record<string, unknown>,
+        progress: { stage: 'done', percent: 100, message: 'Done' },
+      })
+      .where(eq(schema.scans.id, scanId));
+
+    return { scanId, status: 'done', verdict, findingCount: groups.length, pagesTested: tested.length };
+  } catch (e) {
+    if (session) await session.close().catch(() => {});
+    return await fail(`Scan error: ${(e as Error).message}`);
   }
-
-  // 5. report
-  const reportData: ReportData = {
-    target: input.target,
-    scanDate: new Date().toISOString().slice(0, 10),
-    verdict: verdict.verdict,
-    verdictReasons: verdict.reasons,
-    findings: findings.map((f) => ({
-      severity: f.severity,
-      title: f.title,
-      url: f.url,
-      oracle: f.oracle,
-      category: f.category,
-      fixHint: f.fixHint,
-    })),
-    coverage: { pagesTested: 1, pagesTotal: 1, notCovered: ['browser-only checks (axe, Lighthouse, responsive) — pending Playwright'] },
-  };
-
-  return {
-    scanId: scan!.id,
-    verdict,
-    findingCount: findings.length,
-    reportEn: renderReportHtml(reportData, 'en'),
-    reportAr: renderReportHtml(reportData, 'ar'),
-  };
 }

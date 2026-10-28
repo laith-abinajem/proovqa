@@ -1,20 +1,45 @@
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { runBrowserDetectors } from './index.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BrowserSession, checkNonLatinContrast, runBrowserDetectors, scanPageInBrowser } from './index.js';
 
 const fileUrl = 'file://' + fileURLToPath(new URL('../../../bugzoo/p1-small/index.html', import.meta.url));
 
 // These run a real headless Chromium, so give them room.
 describe('browser detectors vs bug zoo P1', () => {
-  it('catches accessibility and responsive issues HTML-only detectors miss', async () => {
+  it('catches accessibility, Arabic contrast and responsive issues HTML-only detectors miss', async () => {
     const candidates = await runBrowserDetectors(fileUrl, { locale: 'ar' });
     const ids = new Set(candidates.map((c) => c.ruleId));
-
-    // axe should flag the low-contrast text (.muted = #bbb on white).
-    const hasA11y = [...ids].some((id) => id.startsWith('a11y-'));
-    expect(hasA11y).toBe(true);
-
-    // the 900px .wide element overflows the 390px mobile viewport.
+    expect([...ids].some((id) => id.startsWith('a11y-'))).toBe(true);
+    // the planted #bbb Arabic text — skipped by axe-core, caught by our checker
+    expect(ids.has('a11y-contrast-non-latin')).toBe(true);
+    // the 900px .wide element overflows the 390px mobile viewport
     expect(ids.has('responsive-overflow')).toBe(true);
+  }, 90_000);
+});
+
+describe('page scan: screenshots, perf, dead clicks', () => {
+  const session = new BrowserSession();
+  beforeAll(async () => session.open(), 60_000);
+  afterAll(async () => session.close());
+
+  it('captures screenshots + metrics and finds the planted dead button', async () => {
+    const r = await scanPageInBrowser(session, fileUrl, { locale: 'ar', allowPrivate: true, exercise: { envType: 'test' } });
+    expect(r.error).toBeUndefined();
+    expect(r.shots.map((s) => s.viewport)).toEqual(['mobile', 'desktop', 'desktop-full']);
+    expect(r.metrics).not.toBeNull();
+    expect(r.elements.tested).toBeGreaterThan(0);
+    expect(r.candidates.some((c) => c.ruleId === 'ui-dead-click' && c.reproductions === 2)).toBe(true);
+    // element screenshots are attached as evidence
+    expect(r.candidates.some((c) => c.shot && c.shot.length > 100)).toBe(true);
+  }, 120_000);
+
+  it('does not flag Arabic text with good contrast', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    const page = await ctx.newPage();
+    await page.setContent('<html lang="ar" dir="rtl"><body style="background:#fff"><p style="color:#222">نص واضح بتباين جيد</p><p style="color:#bbb">نص باهت</p></body></html>');
+    const c = await checkNonLatinContrast(page);
+    await ctx.close();
+    expect(c).toHaveLength(1);
+    expect(c[0]!.detail).toContain('نص باهت');
   }, 60_000);
-}, { timeout: 90_000 });
+});

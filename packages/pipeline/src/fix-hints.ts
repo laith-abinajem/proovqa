@@ -1,0 +1,60 @@
+// One-line generic fix hint per rule (core report). Detailed platform guides are the add-on.
+
+const HINTS: Record<string, string> = {
+  'seo-title-missing': 'Add a unique, descriptive <title> to the page <head>.',
+  'seo-meta-description-missing': 'Add a <meta name="description"> summarising the page (~150 characters).',
+  'seo-h1-missing': 'Give the page exactly one <h1> describing its main topic.',
+  'seo-h1-multiple': 'Keep one <h1> per page; demote the others to <h2>.',
+  'seo-og-missing': 'Add og:title, og:description and og:image so shared links show a preview card.',
+  'rtl-dir-missing': 'Add dir="rtl" to <html> on Arabic pages.',
+  'bidi-unisolated-run': 'Wrap Latin/number runs inside Arabic text in <bdi> or a span with dir="ltr".',
+  'content-placeholder': 'Replace placeholder text with real content before launch.',
+  'input-keyboard': 'Set inputmode="numeric" (or type="tel") on phone/number fields.',
+  'input-no-label': 'Associate a visible <label> (or aria-label) with the field.',
+  'input-email-not-typed': 'Use type="email" on email fields.',
+  'form-no-submit': 'Add a real submit button inside the form.',
+  'sec-insecure-form-action': 'Point the form action at an https:// URL.',
+  'sec-hsts-missing': 'Send Strict-Transport-Security: max-age=31536000; includeSubDomains.',
+  'sec-csp-missing': 'Add a Content-Security-Policy header (start in report-only mode).',
+  'sec-nosniff-missing': 'Send X-Content-Type-Options: nosniff.',
+  'sec-clickjacking': "Send X-Frame-Options: DENY or CSP frame-ancestors 'self'.",
+  'sec-cookie-httponly': 'Set the HttpOnly flag on session cookies.',
+  'sec-cookie-secure': 'Set the Secure flag on session cookies.',
+  'sec-mixed-content': 'Load every resource over https (update hard-coded http:// URLs).',
+  'golive-noindex': 'Remove noindex (meta robots / X-Robots-Tag) from the production site.',
+  'golive-robots-disallow-all': 'robots.txt blocks the whole site — remove "Disallow: /" on production.',
+  'golive-staging-text': 'Remove staging/test/debug wording from production pages.',
+  'golive-no-sitemap': 'Publish /sitemap.xml and reference it from robots.txt.',
+  'golive-soft-404': 'Return HTTP 404 for unknown URLs (not 200) and show a helpful 404 page.',
+  'golive-no-https-redirect': 'Redirect every http:// request to https:// (301).',
+  'golive-not-https': "Serve the whole site over https with a valid certificate (free via Let's Encrypt).",
+  'golive-ssl-expiring': 'Renew the TLS certificate (enable auto-renewal).',
+  'golive-ssl-expired': 'The TLS certificate has expired — renew it now.',
+  'golive-ssl-invalid': 'Fix the TLS certificate (it does not validate for this hostname).',
+  'golive-no-favicon': 'Add a favicon (link rel="icon") so tabs and bookmarks show your logo.',
+  'responsive-no-viewport-meta': 'Add <meta name="viewport" content="width=device-width, initial-scale=1">.',
+  'responsive-overflow': 'Find the element wider than the screen (fixed widths, wide tables/images) and make it fluid.',
+  'link-broken-internal': 'Fix or remove the link, or redirect the old URL (301).',
+  'link-broken-external': 'Update or remove the dead external link.',
+  'page-error-status': 'This page returns an error status — fix the page or remove links to it.',
+  'js-uncaught-error': 'Fix the script error shown in the browser console.',
+  'net-4xx': 'A resource the page loads is missing — fix the URL or remove the reference.',
+  'net-5xx': 'A request the page makes fails on the server — check server logs.',
+  'ui-dead-click': 'Wire the control to an action, or remove it / make it look non-interactive.',
+  'perf-lcp-poor': 'Optimise the largest image/text block: compress images, preload it, cut render-blocking CSS/JS.',
+  'perf-lcp-needs-improvement': 'Compress and preload the hero image; defer non-critical scripts.',
+  'perf-cls-poor': 'Reserve space for images/ads/embeds (width/height or aspect-ratio) to stop layout jumps.',
+  'perf-cls-needs-improvement': 'Set width/height on images and embeds to reduce layout shift.',
+  'perf-ttfb-slow': 'Speed up the server response (caching, CDN, slow queries).',
+  'perf-page-heavy': 'Reduce page weight: compress images (WebP/AVIF), remove unused JS/CSS.',
+  'perf-many-requests': 'Bundle/inline small assets and drop unused third-party scripts.',
+  'compromise-cryptominer': 'Remove the miner script now, then find how it got in (CMS plugins, credentials).',
+  'compromise-hidden-spam-links': 'Remove the injected links now, then audit the CMS/theme for the infection.',
+};
+
+export function fixHintFor(ruleId: string): string {
+  if (HINTS[ruleId]) return HINTS[ruleId]!;
+  if (ruleId.startsWith('a11y-review-')) return 'Check this by hand — the automated test could not decide.';
+  if (ruleId.startsWith('a11y-')) return 'Fix per the WCAG rule linked in the finding detail.';
+  return 'See the finding detail.';
+}

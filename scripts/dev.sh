@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# One command for local development:
+#   docker stack -> wait for Postgres -> migrations -> Chromium -> API + dashboard (+ worker)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ ! -f .env ]; then
+  cp .env.example .env
+  echo "• created .env from .env.example"
+fi
+
+echo "• starting docker stack (postgres, storage, mailpit)…"
+docker compose up -d postgres storage mailpit
+
+echo -n "• waiting for postgres"
+for _ in $(seq 1 60); do
+  if docker exec proov_postgres pg_isready -U proov >/dev/null 2>&1; then echo " ✓"; break; fi
+  echo -n "."; sleep 1
+done
+
+set -a; . ./.env; set +a
+
+echo "• applying database migrations…"
+pnpm --filter @proov/db db:migrate
+
+if [ ! -d "${HOME}/.cache/ms-playwright" ] || ! ls "${HOME}/.cache/ms-playwright" | grep -q chromium; then
+  echo "• installing Chromium for the browser checks…"
+  pnpm --filter @proov/browser install-browser
+fi
+
+echo "• starting API + dashboard on http://localhost:${API_PORT:-3001}"
+exec pnpm --filter @proov/api start

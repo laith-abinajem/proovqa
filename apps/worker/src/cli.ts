@@ -1,31 +1,83 @@
-// Local scan CLI:  pnpm --filter @proov/worker scan <url|file>
-// Runs the pipeline, stores results in the local Postgres, writes reports to ./out/.
+// Proov worker / CLI.
+//   pnpm --filter @proov/worker scan <url|file> [--pages 40] [--full 10]   run one scan now
+//   pnpm --filter @proov/worker start                                        queue worker loop
+// Results go to Postgres + object storage; `scan` also writes reports to ./out/.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadConfig } from '@proov/config';
-import { runScan } from '@proov/pipeline';
-
-const target = process.argv[2];
-if (!target) {
-  console.error('usage: scan <url|file>');
-  process.exit(1);
-}
+import { createDb } from '@proov/db';
+import { buildReportData, createScan, runScan, startWorker, type ScanOptions } from '@proov/pipeline';
+import { renderReportHtml } from '@proov/report';
+import { createStorage } from '@proov/storage';
 
 const cfg = loadConfig();
-console.log(`\n▶ scanning: ${target}`);
+const db = createDb(cfg.DATABASE_URL);
+const storage = createStorage({
+  driver: cfg.STORAGE_DRIVER,
+  fsRoot: cfg.STORAGE_FS_ROOT,
+  s3: { endpoint: cfg.S3_ENDPOINT, accessKey: cfg.S3_ACCESS_KEY, secretKey: cfg.S3_SECRET_KEY, bucket: cfg.S3_BUCKET },
+});
+const runOpts = {
+  db,
+  storage,
+  trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS,
+  userAgent: cfg.SCANNER_USER_AGENT,
+  defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
+};
 
-const out = await runScan({ target, databaseUrl: cfg.DATABASE_URL });
+const [cmd, ...rest] = process.argv.slice(2);
 
-mkdirSync('out', { recursive: true });
-writeFileSync('out/report-en.html', out.reportEn);
-writeFileSync('out/report-ar.html', out.reportAr);
+function flag(name: string): number | undefined {
+  const i = rest.indexOf(`--${name}`);
+  return i >= 0 && rest[i + 1] ? Number(rest[i + 1]) : undefined;
+}
 
-const V = { ready: '🟢 Ready', 'ready-with-risks': '🟡 Ready with risks', 'not-ready': '🔴 Not ready' };
-console.log(`\n  scan id:   ${out.scanId}`);
-console.log(`  verdict:   ${V[out.verdict.verdict]}`);
-console.log(`  findings:  ${out.findingCount}`);
-for (const r of out.verdict.reasons) console.log(`             · ${r}`);
-console.log(`\n  reports:   out/report-en.html · out/report-ar.html`);
-console.log(`  stored in: Postgres (scans, findings, page_results)\n`);
-
-process.exit(0); // the postgres.js pool keeps the event loop alive; exit cleanly
+if (cmd === 'start') {
+  console.log(`\n  Proov worker started (storage: ${cfg.STORAGE_DRIVER}) — waiting for scans…\n`);
+  const w = startWorker(runOpts);
+  const stop = async () => {
+    await w.stop();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void stop());
+  process.on('SIGTERM', () => void stop());
+} else if (cmd === 'scan' && rest[0]) {
+  const target = rest[0];
+  const options: ScanOptions = {};
+  const pages = flag('pages');
+  const full = flag('full');
+  if (pages) options.maxPages = pages;
+  if (full !== undefined) options.maxFullPages = full;
+  console.log(`\n▶ scanning: ${target}`);
+  const scanId = await createScan(db, target, options);
+  const t0 = Date.now();
+  const out = await runScan(scanId, runOpts);
+  if (out.status === 'failed') {
+    console.error(`\n  ✗ ${out.error}\n`);
+    process.exit(1);
+  }
+  // Reports with screenshots embedded, so the files work on their own.
+  const toDataUri = async (key: string) => {
+    const o = await storage.get(key);
+    return o ? `data:${o.contentType};base64,${o.body.toString('base64')}` : '';
+  };
+  const data = await buildReportData(db, scanId, { assetSrc: toDataUri });
+  mkdirSync('out', { recursive: true });
+  if (data) {
+    writeFileSync('out/report-en.html', renderReportHtml(data, 'en'));
+    writeFileSync('out/report-ar.html', renderReportHtml(data, 'ar'));
+    writeFileSync('out/owner-en.html', renderReportHtml(data, 'en', { mode: 'owner', theme: 'light' }));
+    writeFileSync('out/owner-ar.html', renderReportHtml(data, 'ar', { mode: 'owner', theme: 'light' }));
+  }
+  const V = { ready: '🟢 Ready', 'ready-with-risks': '🟡 Ready with risks', 'not-ready': '🔴 Not ready' } as const;
+  console.log(`\n  scan id:   ${scanId}  (${Math.round((Date.now() - t0) / 1000)}s)`);
+  console.log(`  verdict:   ${out.verdict ? V[out.verdict.verdict] : '—'}`);
+  console.log(`  pages:     ${out.pagesTested} tested`);
+  console.log(`  findings:  ${out.findingCount}`);
+  for (const r of out.verdict?.reasons ?? []) console.log(`             · ${r}`);
+  console.log(`\n  reports:   out/report-en.html · report-ar.html · owner-en.html · owner-ar.html\n`);
+  process.exit(0);
+} else {
+  console.log('usage:\n  scan <url|file> [--pages N] [--full N]\n  start            (queue worker)');
+  process.exit(1);
+}

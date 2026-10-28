@@ -10,7 +10,10 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "boundaries": "node scripts/check-boundaries.mjs",
-    "lint": "pnpm -r lint"
+    "lint": "pnpm -r lint",
+    "dev": "bash scripts/dev.sh",
+    "worker": "pnpm --filter @proov/worker start",
+    "scan": "pnpm --filter @proov/worker scan"
   },
   "devDependencies": {
     "@types/node": "20.16.11",

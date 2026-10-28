@@ -12,6 +12,12 @@ export interface DetectorCandidate {
   title: string;
   locator: string; // CSS-ish pointer to where it was found
   detail?: string;
+  /** Fresh-context reproductions already performed by the detector (default 1). */
+  reproductions?: number;
+  /** Doubtful result: published under "Needs review", never as a bug. */
+  needsReview?: boolean;
+  /** Highlighted element screenshot (JPEG), attached by browser detectors. */
+  shot?: Uint8Array;
 }
 
 export interface DetectorContext {

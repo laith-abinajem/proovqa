@@ -1,0 +1,122 @@
+// Candidate -> Finding: validation, grouping across pages, reproduction rules.
+
+import {
+  isPublishableAsBug,
+  ORACLE_STRENGTH,
+  validateFinding,
+  type Finding,
+  type FindingType,
+  type Severity,
+} from '@proov/core';
+import type { DetectorCandidate } from '@proov/detectors';
+import { fixHintFor } from './fix-hints.js';
+
+export interface ScopedCandidate extends DetectorCandidate {
+  pageUrl: string;
+  pageKey: string; // stable key of the page within this scan
+  critical: boolean;
+  viewport: string; // where it was seen
+  browser: string; // 'chromium' | 'html'
+  locale: string;
+}
+
+export interface GroupedFinding {
+  finding: Finding;
+  ruleId: string;
+  pageKeys: string[];
+  pageUrls: string[];
+  shot?: Uint8Array;
+}
+
+const SEV_ORDER: Severity[] = ['S1', 'S2', 'S3', 'S4'];
+const worst = (a: Severity, b: Severity): Severity => (SEV_ORDER.indexOf(a) <= SEV_ORDER.indexOf(b) ? a : b);
+
+/** Group key: same rule on the same element/target = the same issue (shared component). */
+export function groupKey(c: DetectorCandidate): string {
+  const loc = c.ruleId === 'ui-dead-click' ? c.title : c.locator.replace(/\s+/g, ' ').trim();
+  return `${c.ruleId}|${loc}`;
+}
+
+function typeFor(c: DetectorCandidate): FindingType {
+  if (c.needsReview) return 'needs-review';
+  if (isPublishableAsBug(c.oracle)) return 'bug';
+  return ORACLE_STRENGTH[c.oracle] === 'weak' && c.category === 'content' ? 'observation' : 'suggestion';
+}
+
+export function groupCandidates(cands: ScopedCandidate[], now = new Date()): GroupedFinding[] {
+  const groups = new Map<string, ScopedCandidate[]>();
+  for (const c of cands) {
+    const k = groupKey(c);
+    const g = groups.get(k);
+    if (g) g.push(c);
+    else groups.set(k, [c]);
+  }
+
+  const out: GroupedFinding[] = [];
+  let i = 0;
+  for (const [key, list] of groups) {
+    // Representative: prefer a critical page, then one with a screenshot.
+    const rep = list.find((c) => c.critical && c.shot) ?? list.find((c) => c.shot) ?? list.find((c) => c.critical) ?? list[0]!;
+    const severity = list.reduce<Severity>((s, c) => worst(s, c.severity), rep.severity);
+    const pageUrls = [...new Set(list.map((c) => c.pageUrl))];
+    const pageKeys = [...new Set(list.map((c) => c.pageKey))];
+    const affected = pageUrls.length;
+
+    let type = typeFor(rep);
+    const reproductions = Math.max(...list.map((c) => c.reproductions ?? 1), rep.deterministic ? 1 : 0);
+    const steps = [
+      `Open ${rep.pageUrl}${rep.viewport && rep.viewport !== 'desktop' ? ` at ${rep.viewport} width` : ''}`,
+      rep.locator && rep.locator !== 'page' ? `Look at: ${rep.locator}` : 'Inspect the page',
+      ...(affected > 1 ? [`Same issue on ${affected} pages, e.g. ${pageUrls.slice(1, 4).join(', ')}`] : []),
+    ];
+
+    const build = (t: FindingType): Finding => ({
+      id: `f_${i}`,
+      fingerprint: key,
+      type: t,
+      title: affected > 1 ? `${rep.title} (${affected} pages)` : rep.title,
+      url: rep.pageUrl,
+      category: rep.category,
+      severity,
+      confidence: rep.deterministic ? 'high' : rep.needsReview ? 'low' : 'medium',
+      oracle: rep.oracle,
+      owner: 'site',
+      onCriticalFlow: list.some((c) => c.critical),
+      env: {
+        browser: rep.browser,
+        browserVersion: rep.browser === 'chromium' ? 'headless' : 'n/a',
+        viewport: rep.viewport || 'n/a',
+        locale: rep.locale,
+        timezone: 'UTC',
+        egressCountry: 'local',
+        timestamp: now.toISOString(),
+      },
+      steps,
+      expected: 'Conforms to the rule',
+      actual: rep.detail ? `${rep.title}\n${rep.detail}` : rep.title,
+      reproductions,
+      evidence: rep.shot ? [{ type: 'screenshot', ref: 'element' }] : [{ type: 'dom', ref: rep.locator || 'page' }],
+      fixHint: fixHintFor(rep.ruleId),
+      historyStatus: 'new',
+      customerStatus: 'open',
+      deterministic: rep.deterministic,
+    });
+
+    let finding = build(type);
+    let errors = validateFinding(finding);
+    if (errors.some((e) => e.code === 'insufficient-reproductions' || e.code === 'weak-oracle-bug')) {
+      type = 'needs-review'; // not proven enough to be a bug — shown honestly under "Needs review"
+      finding = build(type);
+      errors = validateFinding(finding);
+    }
+    if (errors.length) continue; // malformed — never reaches a report
+    out.push({ finding, ruleId: rep.ruleId, pageKeys, pageUrls, ...(rep.shot ? { shot: rep.shot } : {}) });
+    i++;
+  }
+
+  // Most severe first, then most pages affected.
+  return out.sort(
+    (a, b) =>
+      SEV_ORDER.indexOf(a.finding.severity) - SEV_ORDER.indexOf(b.finding.severity) || b.pageUrls.length - a.pageUrls.length,
+  );
+}

@@ -86,13 +86,15 @@ export const projects = pgTable(
     id: pk(),
     orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    /** Normalised origin (https://host) or file path — used to reuse the project across scans. */
+    origin: text('origin'),
     baseUrls: jsonb('base_urls').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     allowedHosts: jsonb('allowed_hosts').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     localeConfig: jsonb('locale_config').$type<Record<string, unknown>>(), // locales, weekend, currency…
     region: text('region').notNull().default('fra1'),
     createdAt: createdAt(),
   },
-  (t) => ({ byOrg: index('projects_org').on(t.orgId) }),
+  (t) => ({ byOrg: index('projects_org').on(t.orgId), byOrigin: index('projects_origin').on(t.origin) }),
 );
 
 export const domainVerifications = pgTable('domain_verifications', {
@@ -157,6 +159,19 @@ export const scans = pgTable(
     budget: jsonb('budget').$type<Record<string, number>>(),
     cost: jsonb('cost').$type<Record<string, number>>(),
     buildId: text('build_id'), // commit/build tested, per run
+    target: text('target'),
+    options: jsonb('options').$type<Record<string, unknown>>(),
+    /** Live progress: { stage, pagesDone, pagesTotal, message }. */
+    progress: jsonb('progress').$type<Record<string, unknown>>(),
+    /** Checklist items the verdict was computed from (recomputed on review changes). */
+    checklist: jsonb('checklist').$type<unknown[]>(),
+    /** Site profile: P1–P4, platform, locales, signals. */
+    profile: jsonb('profile').$type<Record<string, unknown>>(),
+    /** Score per area (0–100). */
+    scores: jsonb('scores').$type<Record<string, number>>(),
+    /** Coverage summary + not-covered list. */
+    coverage: jsonb('coverage').$type<Record<string, unknown>>(),
+    error: text('error'),
     verdict: verdict('verdict'),
     verdictReasons: jsonb('verdict_reasons').$type<string[]>(),
     startedAt: timestamp('started_at', { withTimezone: true }),
@@ -173,6 +188,8 @@ export const pages = pgTable(
     id: pk(),
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
     host: text('host').notNull(),
+    url: text('url'),
+    title: text('title'),
     routePattern: text('route_pattern').notNull(),
     state: text('state'),
     role: text('role'),
@@ -194,8 +211,14 @@ export const pageResults = pgTable('page_results', {
   pageId: uuid('page_id').notNull().references(() => pages.id, { onDelete: 'cascade' }),
   depth: pageDepth('depth').notNull(),
   status: pageStatus('status').notNull(),
+  httpStatus: integer('http_status'),
   elementsTested: integer('elements_tested').notNull().default(0),
   elementsTotal: integer('elements_total').notNull().default(0),
+  /** [{ viewport, key }] — object-store keys of page screenshots. */
+  screenshots: jsonb('screenshots').$type<{ viewport: string; key: string }[]>(),
+  /** Performance (lab): lcp, cls, ttfb, load, bytes, requests. */
+  metrics: jsonb('metrics').$type<Record<string, number>>(),
+  notTestedReason: text('not_tested_reason'),
   createdAt: createdAt(),
 });
 
@@ -207,6 +230,9 @@ export const findings = pgTable(
     scanId: uuid('scan_id').notNull().references(() => scans.id, { onDelete: 'cascade' }),
     pageId: uuid('page_id').references(() => pages.id),
     fingerprint: text('fingerprint').notNull(),
+    ruleId: text('rule_id'),
+    /** How many pages share this finding (grouped site-wide / per template). */
+    affectedPages: integer('affected_pages').notNull().default(1),
     type: findingType('type').notNull(),
     title: text('title').notNull(),
     url: text('url').notNull(),
@@ -239,6 +265,36 @@ export const evidence = pgTable('evidence', {
   type: text('type').notNull(), // video | trace | har | screenshot | dom | curl | network
   objectKey: text('object_key').notNull(),
   createdAt: createdAt(),
+});
+
+// ---- job queue (Postgres-backed; claimed with FOR UPDATE SKIP LOCKED) ----
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: pk(),
+    type: text('type').notNull(), // 'scan'
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    status: text('status').notNull().default('queued'), // queued | running | done | failed
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    runAfter: timestamp('run_after', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byStatus: index('jobs_status').on(t.status, t.runAfter) }),
+);
+
+// ---- recurring issues across sites (deterministic part of the experience library) ----
+export const issuePatterns = pgTable('issue_patterns', {
+  ruleId: text('rule_id').primaryKey(),
+  category: text('category').notNull(),
+  severity: text('severity').notNull(),
+  title: text('title').notNull(),
+  sitesSeen: integer('sites_seen').notNull().default(0),
+  occurrences: integer('occurrences').notNull().default(0),
+  approved: integer('approved').notNull().default(0),
+  rejected: integer('rejected').notNull().default(0),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ---- audit log ----

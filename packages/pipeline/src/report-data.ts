@@ -1,0 +1,128 @@
+// Build ReportData from the database (shared by the API and the CLI), and recompute the
+// verdict after review actions (accepted risk / won't fix / dispute).
+
+import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from '@proov/core';
+import { schema, type Db } from '@proov/db';
+import type { ReportData, ReportFinding, ReportPage } from '@proov/report';
+import { asc, eq, inArray } from 'drizzle-orm';
+
+export interface BuildOptions {
+  /** Turn an object-store key into an image src (API URL or data URI). */
+  assetSrc: (key: string) => string | Promise<string>;
+  /** Hide security/compromise details (unverified domain in production). */
+  hideSecurity?: boolean;
+}
+
+const SEV: Record<string, number> = { S1: 0, S2: 1, S3: 2, S4: 3 };
+
+export async function buildReportData(db: Db, scanId: string, opts: BuildOptions): Promise<ReportData | null> {
+  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+  if (!scan) return null;
+  const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, scan.projectId));
+
+  const rows = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
+  const ids = rows.map((r) => r.id);
+  const ev = ids.length ? await db.select().from(schema.evidence).where(inArray(schema.evidence.findingId, ids)) : [];
+  const shotOf = new Map<string, string>();
+  for (const e of ev) if (e.type === 'screenshot') shotOf.set(e.findingId, e.objectKey);
+  for (const e of ev) if (e.type === 'page-screenshot' && !shotOf.has(e.findingId)) shotOf.set(e.findingId, e.objectKey);
+
+  let hidden = 0;
+  const findings: ReportFinding[] = [];
+  for (const r of rows.sort((a, b) => (SEV[a.severity] ?? 9) - (SEV[b.severity] ?? 9) || b.affectedPages - a.affectedPages)) {
+    if (opts.hideSecurity && (r.category === 'security' || r.category === 'compromise')) {
+      hidden++;
+      continue;
+    }
+    const key = shotOf.get(r.id);
+    findings.push({
+      id: r.id,
+      ruleId: r.ruleId ?? undefined,
+      severity: r.severity as Severity,
+      title: r.title,
+      url: r.url,
+      oracle: r.oracle,
+      category: r.category,
+      fixHint: r.fixHint,
+      type: r.type as ReportFinding['type'],
+      affectedPages: r.affectedPages,
+      historyStatus: r.historyStatus,
+      customerStatus: r.customerStatus,
+      shotSrc: key ? await opts.assetSrc(key) : null,
+      steps: r.steps as string[],
+      actual: r.actual,
+    } as ReportFinding);
+  }
+
+  const results = await db
+    .select({
+      r: schema.pageResults,
+      url: schema.pages.url,
+      title: schema.pages.title,
+    })
+    .from(schema.pageResults)
+    .innerJoin(schema.pages, eq(schema.pages.id, schema.pageResults.pageId))
+    .where(eq(schema.pageResults.scanId, scanId))
+    .orderBy(asc(schema.pageResults.createdAt));
+  const findingsPerPage = new Map<string, number>();
+  for (const r of rows) if (r.pageId) findingsPerPage.set(r.pageId, (findingsPerPage.get(r.pageId) ?? 0) + 1);
+  const pages: ReportPage[] = [];
+  for (const x of results) {
+    const shots = [];
+    for (const s of x.r.screenshots ?? []) shots.push({ viewport: s.viewport, src: await opts.assetSrc(s.key) });
+    pages.push({
+      url: x.url ?? '',
+      title: x.title,
+      status: x.r.status,
+      depth: x.r.depth,
+      httpStatus: x.r.httpStatus,
+      findings: findingsPerPage.get(x.r.pageId) ?? 0,
+      shots,
+      metrics: x.r.metrics,
+      notTestedReason: x.r.notTestedReason,
+    });
+  }
+
+  const cov = (scan.coverage ?? {}) as Record<string, unknown>;
+  const profile = (scan.profile ?? null) as ReportData['profile'];
+  return {
+    target: project?.name ?? scan.target ?? scanId,
+    scanDate: (scan.finishedAt ?? scan.createdAt).toISOString().slice(0, 16).replace('T', ' '),
+    verdict: (scan.verdict ?? 'ready-with-risks') as Verdict,
+    verdictReasons: scan.verdictReasons ?? [],
+    findings,
+    coverage: {
+      pagesTested: Number(cov['pagesTested'] ?? pages.length),
+      pagesTotal: Number(cov['pagesDiscovered'] ?? pages.length),
+      pagesFull: Number(cov['pagesFull'] ?? 0),
+      elementsTested: Number(cov['elementsTested'] ?? 0),
+      elementsTotal: Number(cov['elementsTotal'] ?? 0),
+      notCovered: (cov['notCovered'] as string[] | undefined) ?? [],
+    },
+    scores: (scan.scores ?? undefined) as Record<string, number | null> | undefined,
+    checklist: (scan.checklist ?? undefined) as ReportData['checklist'],
+    pages,
+    fixed: (cov['fixed'] as { title: string }[] | undefined) ?? [],
+    profile,
+    ...(hidden ? { securityHidden: hidden } : {}),
+  } as ReportData;
+}
+
+/** Recompute the verdict from stored checklist + current findings (after review actions). */
+export async function recomputeVerdict(db: Db, scanId: string): Promise<void> {
+  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+  if (!scan || scan.status !== 'done') return;
+  const rows = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
+  const v = computeVerdict(
+    (scan.checklist ?? []) as ChecklistItem[],
+    rows
+      .filter((r) => r.type === 'bug' && r.customerStatus !== 'disputed')
+      .map((r) => ({
+        severity: r.severity as Severity,
+        owner: r.owner,
+        onCriticalFlow: r.onCriticalFlow,
+        customerStatus: r.customerStatus,
+      })),
+  );
+  await db.update(schema.scans).set({ verdict: v.verdict, verdictReasons: v.reasons }).where(eq(schema.scans.id, scanId));
+}

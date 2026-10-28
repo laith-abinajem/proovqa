@@ -1,17 +1,48 @@
-// Report renderer — turns a scan's structured result into a bilingual, self-contained HTML
-// report. Deterministic (no model): the model only writes summaries elsewhere. ALL dynamic
-// text from the scanned site is HTML-escaped — the "no raw site content in our UI" rule.
+// Report renderer — turns a scan's structured result into self-contained HTML reports:
+//   developer: everything (verdict, scores, checklist, history, findings with screenshots,
+//              steps and fixes, page-by-page results, coverage)
+//   owner:     short, business language (verdict, scores, top problems, what it costs you)
+// Deterministic (no model). ALL dynamic text from the scanned site is HTML-escaped.
 
 import type { Severity, Verdict } from '@proov/core';
 import { toStylesheet } from '@proov/tokens';
 
 export interface ReportFinding {
+  id?: string;
+  ruleId?: string;
   severity: Severity;
   title: string;
   url: string;
   oracle: string;
   category: string;
   fixHint: string;
+  type?: 'bug' | 'observation' | 'suggestion' | 'needs-review';
+  affectedPages?: number;
+  historyStatus?: string;
+  customerStatus?: string;
+  shotSrc?: string | null;
+  steps?: string[];
+  actual?: string;
+}
+
+export interface ReportPage {
+  url: string;
+  title: string | null;
+  status: string; // pass | issues | blocked | not-tested
+  depth: string; // full | light
+  httpStatus: number | null;
+  findings: number;
+  shots: { viewport: string; src: string }[];
+  metrics?: Record<string, number> | null;
+  notTestedReason?: string | null;
+}
+
+export interface ReportChecklistRow {
+  key: string;
+  label: string;
+  blocking: boolean;
+  state: string;
+  note?: string;
 }
 
 export interface ReportData {
@@ -20,14 +51,35 @@ export interface ReportData {
   verdict: Verdict;
   verdictReasons: string[];
   findings: ReportFinding[];
-  coverage: { pagesTested: number; pagesTotal: number; notCovered: string[] };
+  coverage: {
+    pagesTested: number;
+    pagesTotal: number;
+    notCovered: string[];
+    pagesFull?: number;
+    elementsTested?: number;
+    elementsTotal?: number;
+    templates?: number;
+  };
+  scores?: Record<string, number | null>;
+  checklist?: ReportChecklistRow[];
+  pages?: ReportPage[];
+  fixed?: { title: string }[];
+  profile?: { primary?: string; profiles?: string[]; platform?: string | null; frameworks?: string[]; locales?: string[] } | null;
+  /** Security findings hidden because the domain is not verified (count only). */
+  securityHidden?: number;
 }
 
 export type ReportLang = 'en' | 'ar';
+export type ReportMode = 'developer' | 'owner';
+
+export interface RenderOptions {
+  mode?: ReportMode;
+  theme?: 'dark' | 'light';
+}
 
 /** Escape text before it goes into HTML. Prevents stored XSS from scanned-site content. */
 export function escapeHtml(s: string): string {
-  return s
+  return String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -35,82 +87,275 @@ export function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Only allow our own asset URLs / data URIs as image sources. */
+function safeSrc(src: string | null | undefined): string | null {
+  if (!src) return null;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(src)) return src;
+  if (/^(\/|https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)artifacts\//.test(src)) return escapeHtml(src);
+  return null;
+}
+
 const T = {
   en: {
-    verdict: { ready: 'Ready', 'ready-with-risks': 'Ready with risks', 'not-ready': 'Not ready' },
-    findings: 'Verified findings',
+    verdict: { ready: 'Ready', 'ready-with-risks': 'Ready with risks', 'not-ready': 'Not ready' } as Record<Verdict, string>,
+    devTitle: 'Developer report',
+    ownerTitle: 'Owner summary',
+    scores: 'Scores by area',
+    checklist: 'Go-live checklist',
+    blocking: 'blocking',
+    states: { passed: 'Passed', failed: 'Failed', 'not-testable': 'Not tested', 'not-applicable': 'N/A' } as Record<string, string>,
+    history: 'Since the last scan',
+    newF: 'new',
+    fixedF: 'fixed',
+    regressed: 'came back',
+    bugs: 'Verified bugs',
+    review: 'Needs review',
+    notes: 'Observations & suggestions',
+    pages: 'Pages tested',
     coverage: 'Coverage',
     pagesTested: 'Pages tested',
+    fullTested: 'fully tested in a real browser',
+    controls: 'controls clicked',
     notCovered: 'Not covered',
-    disclaimer: 'A readiness review, not a guarantee.',
+    disclaimer: 'A readiness review against a published checklist — not a guarantee.',
     fix: 'Fix',
+    steps: 'Steps',
+    seen: 'Seen on',
+    pagesWord: 'pages',
+    why: 'Why it matters',
+    top: 'Top problems to fix',
+    checked: 'What we checked',
+    noBugs: 'No verified bugs. Nice.',
+    hidden: (n: number) => `${n} security issue(s) found — verify domain ownership to see the details.`,
+    platform: 'Platform',
+    profile: 'Site type',
+    notTested: 'not tested',
   },
   ar: {
-    verdict: { ready: 'جاهز', 'ready-with-risks': 'جاهز مع مخاطر', 'not-ready': 'غير جاهز' },
-    findings: 'ملاحظات مؤكدة',
+    verdict: { ready: 'جاهز', 'ready-with-risks': 'جاهز مع مخاطر', 'not-ready': 'غير جاهز' } as Record<Verdict, string>,
+    devTitle: 'تقرير المطوّر',
+    ownerTitle: 'ملخّص صاحب الموقع',
+    scores: 'التقييم حسب المجال',
+    checklist: 'قائمة جاهزية الإطلاق',
+    blocking: 'حرِج',
+    states: { passed: 'ناجح', failed: 'فشل', 'not-testable': 'لم يُفحص', 'not-applicable': 'لا ينطبق' } as Record<string, string>,
+    history: 'منذ الفحص السابق',
+    newF: 'جديد',
+    fixedF: 'تم إصلاحه',
+    regressed: 'عاد مجدداً',
+    bugs: 'أخطاء مؤكدة',
+    review: 'بحاجة مراجعة',
+    notes: 'ملاحظات واقتراحات',
+    pages: 'الصفحات المفحوصة',
     coverage: 'التغطية',
     pagesTested: 'الصفحات المفحوصة',
+    fullTested: 'فُحصت كاملاً في متصفح حقيقي',
+    controls: 'عنصر تم النقر عليه',
     notCovered: 'غير مُغطّى',
-    disclaimer: 'مراجعة جاهزية، وليست ضماناً.',
+    disclaimer: 'مراجعة جاهزية وفق قائمة منشورة — وليست ضماناً.',
     fix: 'الإصلاح',
+    steps: 'الخطوات',
+    seen: 'ظهر في',
+    pagesWord: 'صفحات',
+    why: 'لماذا يهم',
+    top: 'أهم المشاكل للإصلاح',
+    checked: 'ماذا فحصنا',
+    noBugs: 'لا توجد أخطاء مؤكدة.',
+    hidden: (n: number) => `وُجدت ${n} مشكلة أمنية — أثبت ملكية النطاق لرؤية التفاصيل.`,
+    platform: 'المنصة',
+    profile: 'نوع الموقع',
+    notTested: 'لم يُفحص',
   },
-} as const;
+};
 
-const verdictColorVar: Record<Verdict, string> = {
+const AREA_AR: Record<string, string> = {
+  Functional: 'الوظائف',
+  Accessibility: 'إمكانية الوصول',
+  Performance: 'الأداء',
+  Security: 'الأمان',
+  SEO: 'محركات البحث',
+  'Mobile & responsive': 'الجوال والتجاوب',
+  Content: 'المحتوى',
+  'Arabic / RTL': 'العربية / RTL',
+};
+
+const IMPACT: Record<string, { en: string; ar: string }> = {
+  functional: { en: 'Visitors may be unable to complete what they came for.', ar: 'قد لا يتمكن الزوار من إتمام ما جاؤوا لأجله.' },
+  api: { en: 'Data shown or saved may be wrong.', ar: 'قد تكون البيانات المعروضة أو المحفوظة خاطئة.' },
+  security: { en: 'Puts customer data and trust at risk.', ar: 'يعرّض بيانات العملاء وثقتهم للخطر.' },
+  compromise: { en: 'The site may be hacked — act today.', ar: 'قد يكون الموقع مخترقاً — تصرّف اليوم.' },
+  performance: { en: 'Slow pages lose visitors and rank lower on Google.', ar: 'الصفحات البطيئة تخسر الزوار وتتراجع في جوجل.' },
+  seo: { en: 'Harder for customers to find you on Google.', ar: 'يصعّب على العملاء إيجادك في جوجل.' },
+  accessibility: { en: "Some customers can't use the site; legal risk in some markets.", ar: 'بعض العملاء لا يستطيعون استخدام الموقع؛ ومخاطرة قانونية في بعض الأسواق.' },
+  responsive: { en: 'Broken on phones, where most visitors are.', ar: 'معطّل على الجوال حيث أغلب الزوار.' },
+  content: { en: 'Looks unfinished and hurts trust.', ar: 'يبدو غير مكتمل ويضرّ بالثقة.' },
+  visual: { en: 'Looks broken and hurts trust.', ar: 'يبدو معطّلاً ويضرّ بالثقة.' },
+  'rtl-i18n': { en: 'Arabic visitors see a broken layout or reversed text.', ar: 'الزوار العرب يرون تخطيطاً معطّلاً أو نصاً معكوساً.' },
+};
+
+const verdictVar: Record<Verdict, string> = {
   ready: 'var(--verdict-ready)',
   'ready-with-risks': 'var(--verdict-risks)',
   'not-ready': 'var(--verdict-not-ready)',
 };
 
-export function renderReportHtml(data: ReportData, lang: ReportLang = 'en'): string {
+const scoreColor = (n: number | null) =>
+  n === null ? 'var(--text-faint)' : n >= 85 ? 'var(--verdict-ready)' : n >= 60 ? 'var(--verdict-risks)' : 'var(--verdict-not-ready)';
+
+const CSS = `
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--text);margin:0;line-height:1.55;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.wrap{max-width:900px;margin:0 auto;padding:28px 22px 60px}
+.top{display:flex;align-items:center;gap:10px;font-weight:600}
+.logo{width:26px;height:26px;border-radius:7px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-weight:700;font-size:14px}
+.doc{color:var(--text-muted);font-size:13px;margin-inline-start:auto}
+h1{font-size:26px;margin:22px 0 4px;letter-spacing:-.02em;word-break:break-all}
+.meta{color:var(--text-muted);font-size:13px}
+.verdict{display:inline-flex;align-items:center;gap:9px;font-weight:700;font-size:20px;padding:9px 16px;border-radius:12px;margin-top:18px;border:1px solid}
+.reasons{color:var(--text-muted);font-size:14px;margin-top:10px}
+.sec{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--text-faint);margin:34px 0 12px;border-bottom:1px solid var(--border);padding-bottom:8px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface)}
+.tile .l{font-size:12px;color:var(--text-muted)}.tile .v{font-size:24px;font-weight:700;margin-top:2px}
+.bar{height:4px;border-radius:3px;background:var(--border);margin-top:8px;overflow:hidden}.bar i{display:block;height:100%}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td,th{padding:8px 6px;border-bottom:1px solid var(--border);text-align:start;vertical-align:top}
+th{color:var(--text-faint);font-weight:500;font-size:12px}
+.st{font-weight:600}.st.passed{color:var(--verdict-ready)}.st.failed{color:var(--verdict-not-ready)}.st.not-testable{color:var(--verdict-risks)}.st.not-applicable{color:var(--text-faint)}
+.tag{font-size:11px;border:1px solid var(--border);border-radius:999px;padding:1px 8px;color:var(--text-muted);margin-inline-start:6px;white-space:nowrap}
+.f{border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:10px;background:var(--surface);break-inside:avoid}
+.fh{display:flex;gap:10px;align-items:flex-start}
+.sev{font-weight:700;font-size:11px;color:#fff;border-radius:6px;padding:3px 8px;flex:none}
+.s1{background:var(--severity-s1)}.s2{background:var(--severity-s2)}.s3{background:var(--severity-s3);color:#1b1b1b}.s4{background:var(--severity-s4)}
+.ft{font-weight:600}.fm{color:var(--text-muted);font-size:12.5px;margin-top:3px;word-break:break-all}
+.fx{font-size:13px;margin-top:8px}.fx b{color:var(--text-muted);font-weight:600}
+.steps{font-size:12.5px;color:var(--text-muted);margin:8px 0 0;padding-inline-start:18px}
+.shot{margin-top:10px;max-width:100%;max-height:260px;border-radius:8px;border:1px solid var(--border)}
+.hist{font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;margin-inline-start:6px}
+.hist.new{color:#7aa2ff;border:1px solid #7aa2ff}.hist.regressed{color:var(--verdict-not-ready);border:1px solid var(--verdict-not-ready)}
+.pg{display:grid;grid-template-columns:110px 1fr;gap:12px;border-bottom:1px solid var(--border);padding:10px 0;break-inside:avoid}
+.pg img{width:110px;border-radius:6px;border:1px solid var(--border)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-inline-end:6px}
+.dot.pass{background:var(--verdict-ready)}.dot.issues{background:var(--verdict-not-ready)}.dot.not-tested,.dot.blocked{background:var(--text-faint)}
+.note{color:var(--text-faint);font-size:12px;margin-top:34px;border-top:1px solid var(--border);padding-top:12px}
+.warn{border:1px solid var(--verdict-risks);color:var(--verdict-risks);border-radius:10px;padding:10px 12px;font-size:13px;margin-top:14px}
+ul.nc{margin:0;padding-inline-start:18px;color:var(--text-muted);font-size:13px}
+@media print{.f,.pg{break-inside:avoid}.wrap{padding:0}}
+`;
+
+function scoreTiles(scores: Record<string, number | null>, lang: ReportLang): string {
+  return `<div class="tiles">${Object.entries(scores)
+    .map(([area, v]) => {
+      const name = lang === 'ar' ? (AREA_AR[area] ?? area) : area;
+      return `<div class="tile"><div class="l">${escapeHtml(name)}</div><div class="v" style="color:${scoreColor(v)}">${
+        v === null ? '—' : v
+      }</div><div class="bar"><i style="width:${v ?? 0}%;background:${scoreColor(v)}"></i></div></div>`;
+    })
+    .join('')}</div>`;
+}
+
+function findingCard(f: ReportFinding, lang: ReportLang, withDetail: boolean): string {
   const t = T[lang];
+  const hist =
+    f.historyStatus === 'new' ? `<span class="hist new">${t.newF}</span>` : f.historyStatus === 'regressed' ? `<span class="hist regressed">${t.regressed}</span>` : '';
+  const pages = f.affectedPages && f.affectedPages > 1 ? `<span class="tag">${t.seen} ${f.affectedPages} ${t.pagesWord}</span>` : '';
+  const steps = withDetail && f.steps?.length ? `<ol class="steps">${f.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>` : '';
+  const src = safeSrc(f.shotSrc);
+  const img = src ? `<img class="shot" src="${src}" alt="">` : '';
+  return `<div class="f"><div class="fh"><span class="sev s${escapeHtml(f.severity[1] ?? '4')}">${escapeHtml(f.severity)}</span><div style="flex:1;min-width:0">
+    <div class="ft">${escapeHtml(f.title)}${hist}${pages}</div>
+    <div class="fm">${escapeHtml(f.url)} · ${escapeHtml(f.category)} · oracle: ${escapeHtml(f.oracle)}</div>
+    <div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div>${steps}${img}</div></div></div>`;
+}
+
+export function renderReportHtml(data: ReportData, lang: ReportLang = 'en', opts: RenderOptions = {}): string {
+  const t = T[lang];
+  const mode = opts.mode ?? 'developer';
+  const theme = opts.theme ?? 'dark';
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const fam = lang === 'ar' ? 'var(--font-arabic)' : 'var(--font-sans)';
+  const vColor = verdictVar[data.verdict];
+  const bugs = data.findings.filter((f) => (f.type ?? 'bug') === 'bug');
+  const review = data.findings.filter((f) => f.type === 'needs-review');
+  const notes = data.findings.filter((f) => f.type === 'observation' || f.type === 'suggestion');
+  const newCount = data.findings.filter((f) => f.historyStatus === 'new' && (f.type ?? 'bug') === 'bug').length;
+  const regressed = data.findings.filter((f) => f.historyStatus === 'regressed').length;
 
-  const findingsHtml = data.findings
-    .map(
-      (f) => `
-      <div class="fp">
-        <span class="sev s${f.severity[1]}">${escapeHtml(f.severity)}</span>
-        <div class="fb">
-          <div class="ft">${escapeHtml(f.title)}</div>
-          <div class="fm">${escapeHtml(f.url)} · ${escapeHtml(f.category)} · oracle: ${escapeHtml(f.oracle)}</div>
-          <div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div>
-        </div>
-      </div>`,
-    )
-    .join('');
+  const head = `<!doctype html><html lang="${lang}" dir="${dir}" data-theme="${theme}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Proov — ${escapeHtml(data.target)}</title>
+<style>${toStylesheet()}
+body{font-family:${fam}}${CSS}</style></head><body><div class="wrap">
+<div class="top"><span class="logo">P</span> Proov <span class="doc">${mode === 'owner' ? t.ownerTitle : t.devTitle}</span></div>
+<h1>${escapeHtml(data.target)}</h1>
+<div class="meta">${escapeHtml(data.scanDate)}${data.profile?.platform ? ` · ${t.platform}: ${escapeHtml(data.profile.platform)}` : ''}${
+    data.profile?.profiles?.length ? ` · ${t.profile}: ${escapeHtml(data.profile.profiles.join(' + '))}` : ''
+  }</div>
+<div class="verdict" style="color:${vColor};border-color:${vColor}">● ${t.verdict[data.verdict]}</div>
+<div class="reasons">${data.verdictReasons.map((r) => escapeHtml(r)).join('<br>')}</div>
+${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}`;
 
-  const notCovered = data.coverage.notCovered.map((n) => escapeHtml(n)).join(' · ') || '—';
+  const scores = data.scores ? `<div class="sec">${t.scores}</div>${scoreTiles(data.scores, lang)}` : '';
+  const cov = data.coverage;
+  const coverageHtml = `<div class="sec">${t.coverage}</div>
+<div class="meta">${t.pagesTested}: <b>${cov.pagesTested} / ${cov.pagesTotal}</b>${cov.pagesFull !== undefined ? ` · ${cov.pagesFull} ${t.fullTested}` : ''}${
+    cov.elementsTested ? ` · ${cov.elementsTested}/${cov.elementsTotal} ${t.controls}` : ''
+  }</div>
+${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCovered}:</b></div><ul class="nc">${cov.notCovered.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}`;
 
-  return `<!doctype html>
-<html lang="${lang}" dir="${dir}" data-theme="dark">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Proov — ${escapeHtml(data.target)}</title>
-<style>
-${toStylesheet()}
-body{background:var(--bg);color:var(--text);font-family:${fam};margin:0;padding:24px;line-height:1.55}
-.wrap{max-width:820px;margin:0 auto}
-.verdict{display:inline-flex;align-items:center;gap:9px;font-weight:700;font-size:20px;padding:9px 16px;border-radius:12px;
-  color:${verdictColorVar[data.verdict]};border:1px solid ${verdictColorVar[data.verdict]}}
-.meta{color:var(--text-muted);font-size:13px;margin:10px 0 24px}
-.sec-title{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--text-faint);margin:28px 0 12px}
-.fp{display:flex;gap:12px;padding:14px 0;border-top:1px solid var(--border)}
-.fb{flex:1}.ft{font-weight:600}.fm{color:var(--text-muted);font-size:12.5px;margin-top:3px}
-.fx{color:var(--text-faint);font-size:12.5px;margin-top:6px}
-.sev{font-weight:700;font-size:11px;color:#fff;border-radius:6px;padding:3px 8px;height:fit-content}
-.s1{background:var(--severity-s1)}.s2{background:var(--severity-s2)}.s3{background:var(--severity-s3);color:#1b1b1b}.s4{background:var(--severity-s4)}
-.reasons{color:var(--text-muted);font-size:14px;margin-top:12px}
-.note{color:var(--text-faint);font-size:12px;margin-top:28px}
-</style></head>
-<body><div class="wrap">
-  <div class="verdict">● ${t.verdict[data.verdict]}</div>
-  <div class="meta">${escapeHtml(data.target)} · ${escapeHtml(data.scanDate)}</div>
-  <div class="reasons">${data.verdictReasons.map((r) => escapeHtml(r)).join('<br>')}</div>
-  <div class="sec-title">${t.findings} · ${data.findings.length}</div>
-  ${findingsHtml}
-  <div class="sec-title">${t.coverage}</div>
-  <div class="meta">${t.pagesTested}: <b>${data.coverage.pagesTested} / ${data.coverage.pagesTotal}</b><br>${t.notCovered}: ${notCovered}</div>
-  <div class="note">${t.disclaimer} · Proov · proovqa.com</div>
-</div></body></html>`;
+  const foot = `<div class="note">${t.disclaimer} · Proov · proovqa.com</div></div></body></html>`;
+
+  if (mode === 'owner') {
+    const top = bugs.slice(0, 5);
+    const topHtml = top.length
+      ? top
+          .map(
+            (f) => `<div class="f"><div class="fh"><span class="sev s${escapeHtml(f.severity[1] ?? '4')}">${escapeHtml(f.severity)}</span><div>
+<div class="ft">${escapeHtml(f.title)}</div>
+<div class="fm"><b>${t.why}:</b> ${escapeHtml((IMPACT[f.category] ?? IMPACT['functional']!)[lang])}</div>
+<div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div></div></div></div>`,
+          )
+          .join('')
+      : `<div class="meta">${t.noBugs}</div>`;
+    return `${head}${scores}<div class="sec">${t.top}</div>${topHtml}${coverageHtml}${foot}`;
+  }
+
+  const checklist = data.checklist?.length
+    ? `<div class="sec">${t.checklist}</div><table><tbody>${data.checklist
+        .map(
+          (c) =>
+            `<tr><td>${escapeHtml(c.label)}${c.blocking ? `<span class="tag">${t.blocking}</span>` : ''}${
+              c.note ? `<div class="fm">${escapeHtml(c.note)}</div>` : ''
+            }</td><td class="st ${escapeHtml(c.state)}" style="white-space:nowrap">${escapeHtml(t.states[c.state] ?? c.state)}</td></tr>`,
+        )
+        .join('')}</tbody></table>`
+    : '';
+
+  const history =
+    newCount || regressed || data.fixed?.length
+      ? `<div class="sec">${t.history}</div><div class="meta">${newCount} ${t.newF} · ${regressed} ${t.regressed} · ${data.fixed?.length ?? 0} ${t.fixedF}</div>${
+          data.fixed?.length ? `<ul class="nc">${data.fixed.slice(0, 15).map((f) => `<li>✓ ${escapeHtml(f.title)}</li>`).join('')}</ul>` : ''
+        }`
+      : '';
+
+  const list = (title: string, items: ReportFinding[], detail: boolean) =>
+    items.length ? `<div class="sec">${title} · ${items.length}</div>${items.map((f) => findingCard(f, lang, detail)).join('')}` : '';
+
+  const pagesHtml = data.pages?.length
+    ? `<div class="sec">${t.pages} · ${data.pages.length}</div>${data.pages
+        .map((p) => {
+          const shot = p.shots.find((s) => s.viewport === 'mobile') ?? p.shots[0];
+          const src = safeSrc(shot?.src);
+          const m = p.metrics;
+          const perf = m && m['lcp'] ? ` · LCP ${(m['lcp'] / 1000).toFixed(1)}s · CLS ${m['cls']}` : '';
+          return `<div class="pg">${src ? `<img src="${src}" alt="">` : '<div></div>'}<div>
+<div><span class="dot ${escapeHtml(p.status)}"></span><b>${escapeHtml(p.title || p.url)}</b><span class="tag">${escapeHtml(p.depth)}</span></div>
+<div class="fm">${escapeHtml(p.url)} · HTTP ${p.httpStatus ?? '—'} · ${p.findings} finding(s)${perf}</div>
+${p.notTestedReason ? `<div class="fm">${escapeHtml(p.notTestedReason)}</div>` : ''}</div></div>`;
+        })
+        .join('')}`
+    : '';
+
+  return `${head}${scores}${checklist}${history}${
+    bugs.length ? list(t.bugs, bugs, true) : `<div class="sec">${t.bugs}</div><div class="meta">${t.noBugs}</div>`
+  }${list(t.review, review, true)}${list(t.notes, notes, false)}${pagesHtml}${coverageHtml}${foot}`;
 }

@@ -14,7 +14,10 @@
     "@proov/db": "workspace:*",
     "@proov/pipeline": "workspace:*",
     "@proov/report": "workspace:*",
+    "@proov/storage": "workspace:*",
+    "@proov/verify": "workspace:*",
     "drizzle-orm": "0.36.0",
-    "fastify": "4.28.1"
+    "fastify": "4.28.1",
+    "playwright": "1.48.0"
   }
 }

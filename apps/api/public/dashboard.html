@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proov · dashboard</title>
+<style>
+:root{
+  --bg:#000;--surface:#0a0a0b;--raised:#111114;--border:#1c1c21;--hair:#141418;
+  --text:#f4f4f6;--muted:#8b8b95;--faint:#5c5c66;--accent:#fafafa;
+  --s1:#ff5f6d;--s2:#ff9a4d;--s3:#f5c53d;--s4:#8b94a6;
+  --ok:#2fd389;--risk:#f5b23d;--bad:#ff5f6d;--blue:#7aa2ff;
+  --r:12px;--font:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,monospace;
+}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer}
+.mono{font-family:var(--mono)}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+/* top bar */
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:22px;height:56px;padding:0 22px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(12px)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:16px;letter-spacing:-.02em}
+.logo{width:24px;height:24px;border-radius:7px;background:var(--text);color:#000;display:grid;place-items:center;font-weight:700;font-size:13px}
+.nav{display:flex;gap:4px}
+.nav a{padding:6px 11px;border-radius:8px;color:var(--muted);font-size:13.5px}
+.nav a.on,.nav a:hover{color:var(--text);background:var(--raised)}
+.sp{flex:1}
+.chip{font-size:11.5px;border:1px solid var(--border);border-radius:999px;padding:2px 9px;color:var(--muted);white-space:nowrap}
+.chip.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--border))}
+.chip.off{color:var(--risk);border-color:color-mix(in srgb,var(--risk) 40%,var(--border))}
+main{max-width:1180px;margin:0 auto;padding:26px 22px 80px}
+h1{font-size:22px;letter-spacing:-.02em;margin:0;font-weight:600;word-break:break-all}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--faint);font-weight:500;margin:28px 0 12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.pad{padding:16px}
+/* new scan */
+.newscan{display:flex;gap:8px;padding:8px}
+.newscan input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font:inherit;font-size:15px;padding:9px 10px}
+.btn{background:var(--raised);border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px 14px;font-size:13.5px;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:#3a3a42}
+.btn.primary{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.btn.sm{padding:4px 10px;font-size:12.5px}
+.btn:disabled{opacity:.5;cursor:wait}
+.opts{display:flex;gap:16px;flex-wrap:wrap;padding:0 16px 12px;color:var(--muted);font-size:12.5px;align-items:center}
+.opts select{background:var(--raised);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:3px 6px;font:inherit;font-size:12.5px}
+/* scan list */
+.row{display:grid;grid-template-columns:150px 1fr 120px 110px 130px;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--border);cursor:pointer}
+.row:first-child{border-top:0}
+.row:hover{background:var(--raised)}
+@media(max-width:820px){.row{grid-template-columns:1fr 1fr}}
+.v{display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px;padding:3px 10px;border-radius:999px;border:1px solid}
+.v::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.v.ready{color:var(--ok)}.v.ready-with-risks{color:var(--risk)}.v.not-ready{color:var(--bad)}
+.v.running,.v.queued{color:var(--blue)}.v.failed{color:var(--faint)}
+.pbar{height:4px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px}
+.pbar i{display:block;height:100%;background:var(--blue);transition:width .4s}
+/* scan detail */
+.head{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.vbig{font-size:18px;padding:7px 16px}
+.reasons{margin-top:10px;color:var(--muted);font-size:13.5px}
+.reports{display:flex;gap:6px;flex-wrap:wrap;margin-inline-start:auto}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.tile{padding:12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface)}
+.tile .l{font-size:12px;color:var(--muted)}.tile .n{font-size:24px;font-weight:700;margin-top:2px}
+.bar{height:3px;border-radius:3px;background:var(--border);margin-top:8px;overflow:hidden}.bar i{display:block;height:100%}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-top:26px}
+.tabs a{padding:9px 14px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;font-size:13.5px}
+.tabs a.on{color:var(--text);border-color:var(--text)}
+.filters{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:16px 0}
+.fchip{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:999px;padding:4px 11px;font-size:12.5px}
+.fchip.on{color:var(--text);border-color:#4a4a54;background:var(--raised)}
+.search{background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:5px 10px;font:inherit;font-size:13px;outline:0;min-width:200px}
+/* findings */
+.f{border:1px solid var(--border);border-radius:var(--r);background:var(--surface);margin-bottom:8px}
+.fh{display:flex;gap:12px;padding:13px 14px;cursor:pointer;align-items:flex-start}
+.sev{font-family:var(--mono);font-size:11px;font-weight:600;border-radius:5px;padding:2px 7px;border:1px solid;flex:none;margin-top:1px}
+.sev.S1{color:var(--s1)}.sev.S2{color:var(--s2)}.sev.S3{color:var(--s3)}.sev.S4{color:var(--s4)}
+.ft{font-weight:500}.fm{color:var(--muted);font-size:12.5px;margin-top:3px;word-break:break-all}
+.badge{font-size:11px;border-radius:999px;padding:1px 8px;margin-inline-start:6px;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+.badge.new{color:var(--blue);border-color:var(--blue)}.badge.regressed{color:var(--bad);border-color:var(--bad)}
+.badge.st{color:var(--risk);border-color:var(--risk)}
+.thumb{width:120px;height:72px;object-fit:cover;object-position:top;border-radius:7px;border:1px solid var(--border);flex:none;cursor:zoom-in}
+.fb{padding:0 14px 14px 14px;border-top:1px solid var(--border);display:none}
+.f.open .fb{display:block}
+.fb .k{color:var(--faint);font-size:12px;margin-top:12px}
+.fb pre{white-space:pre-wrap;word-break:break-all;font-family:var(--mono);font-size:12px;color:var(--muted);margin:4px 0 0;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px}
+.fb ol{margin:4px 0 0;padding-inline-start:18px;color:var(--muted);font-size:13px}
+.fb img{max-width:100%;border-radius:8px;border:1px solid var(--border);margin-top:8px;cursor:zoom-in}
+.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+/* pages */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:16px}
+.pcard{border:1px solid var(--border);border-radius:var(--r);overflow:hidden;background:var(--surface);cursor:pointer}
+.pcard:hover{border-color:#3a3a42}
+.pcard .img{height:150px;background:var(--raised);overflow:hidden}
+.pcard .img img{width:100%;display:block}
+.pcard .b{padding:10px 12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-inline-end:6px}
+.dot.pass{background:var(--ok)}.dot.issues{background:var(--bad)}.dot.not-tested,.dot.blocked{background:var(--faint)}
+table{width:100%;border-collapse:collapse}
+td,th{padding:9px 10px;border-bottom:1px solid var(--border);text-align:start;vertical-align:top;font-size:13.5px}
+th{color:var(--faint);font-weight:500;font-size:12px}
+.st-passed{color:var(--ok)}.st-failed{color:var(--bad)}.st-not-testable{color:var(--risk)}.st-not-applicable{color:var(--faint)}
+.kv{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;font-size:13.5px}
+.kv div:nth-child(odd){color:var(--muted)}
+ul.clean{margin:0;padding-inline-start:18px;color:var(--muted)}
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:50;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:40px 16px}
+.modal.on{display:flex}
+.modal .box{max-width:1100px;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px}
+.modal img.big{max-width:100%;border-radius:8px;border:1px solid var(--border)}
+.shots{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.err{color:var(--bad)}
+.code{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;word-break:break-all;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand"><span class="logo">P</span> Proov</div>
+  <nav class="nav">
+    <a href="#/" id="nav-scans">Scans</a>
+    <a href="#/projects" id="nav-projects">Projects</a>
+    <a href="#/patterns" id="nav-patterns">Recurring issues</a>
+  </nav>
+  <span class="sp"></span>
+  <span id="health"></span>
+</div>
+<main id="app"></main>
+<div class="modal" id="modal"><div class="box" id="modalbox"></div></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
+const okSrc = (s) => typeof s === 'string' && s.startsWith('/artifacts/') ? s : '';
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { 'content-type': 'application/json' }, ...opts });
+  const t = await r.text(); let d = null; try { d = JSON.parse(t); } catch { d = { error: t }; }
+  if (!r.ok) throw new Error(d && d.error || r.statusText);
+  return d;
+}
+const VLABEL = { ready: 'Ready', 'ready-with-risks': 'Ready with risks', 'not-ready': 'Not ready', running: 'Running', queued: 'Queued', failed: 'Failed', partial: 'Partial' };
+const vchip = (cls, extra = '') => `<span class="v ${esc(cls)} ${extra}">${esc(VLABEL[cls] || cls)}</span>`;
+const ago = (d) => { if (!d) return ''; const s = (Date.now() - new Date(d)) / 1000; if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + 'm ago'; if (s < 86400) return Math.round(s / 3600) + 'h ago'; return new Date(d).toLocaleDateString(); };
+const scoreColor = (n) => n == null ? 'var(--faint)' : n >= 85 ? 'var(--ok)' : n >= 60 ? 'var(--risk)' : 'var(--bad)';
+
+let pollTimer = null;
+function stopPoll() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
+
+function openModal(html) { $('#modalbox').innerHTML = html; $('#modal').classList.add('on'); }
+function closeModal() { $('#modal').classList.remove('on'); }
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.dataset.close != null) closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('img[data-zoom]');
+  if (img) { e.stopPropagation(); openModal(`<div style="text-align:end"><button class="btn sm" data-close>Close</button></div><img class="big" src="${okSrc(img.getAttribute('src'))}" alt="">`); }
+});
+
+async function health() {
+  try {
+    const h = await api('/api/health');
+    $('#health').innerHTML = `<span class="chip ${h.ai ? 'on' : 'off'}">AI agent: ${h.ai ? 'on' : 'off (no key)'}</span> <span class="chip ${h.trust ? 'on' : ''}">${h.trust ? 'Local dev trust: on' : 'Verified domains only'}</span>`;
+  } catch {}
+}
+
+// ------------------------------------------------------------------ scans list
+async function viewScans() {
+  $('#app').innerHTML = `
+  <h1>Scan a website</h1>
+  <div class="muted" style="margin-top:4px">Crawls every page, tests each one, and reports only verified bugs — with screenshots and a go-live verdict.</div>
+  <div class="card" style="margin-top:16px">
+    <form class="newscan" id="f"><input id="target" placeholder="https://yourstore.com  or  ./bugzoo/p1-small/index.html" autocomplete="off" required>
+    <button class="btn primary" id="go">Scan</button></form>
+    <div class="opts">
+      <label>Pages <select id="maxPages"><option>10</option><option selected>40</option><option>100</option><option>250</option></select></label>
+      <label>Full browser tests <select id="maxFull"><option>3</option><option selected>10</option><option>20</option><option>40</option></select></label>
+      <label>Environment <select id="env"><option value="production">Production (safe mode)</option><option value="test">Test / staging</option></select></label>
+    </div>
+  </div>
+  <h2>Recent scans</h2>
+  <div class="card" id="list"><div class="empty">Loading…</div></div>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const target = $('#target').value.trim(); if (!target) return;
+    $('#go').disabled = true;
+    try {
+      const r = await api('/api/scans', { method: 'POST', body: JSON.stringify({ target, maxPages: +$('#maxPages').value, maxFullPages: +$('#maxFull').value, envType: $('#env').value }) });
+      location.hash = '#/scan/' + r.scanId;
+    } catch (err) { alert(err.message); $('#go').disabled = false; }
+  };
+  const refresh = async () => {
+    let scans = [];
+    try { scans = await api('/api/scans'); } catch (e) { $('#list').innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+    if (!scans.length) { $('#list').innerHTML = '<div class="empty">No scans yet — paste a URL above.</div>'; return; }
+    $('#list').innerHTML = scans.map((s) => {
+      const p = s.progress || {};
+      const st = s.status === 'done' ? (s.verdict || 'ready-with-risks') : s.status;
+      return `<div class="row" data-id="${esc(s.id)}">
+        <div>${vchip(st)}</div>
+        <div><div style="font-weight:500;word-break:break-all">${esc(s.target)}</div>
+          ${s.status === 'running' || s.status === 'queued' ? `<div class="faint" style="font-size:12px">${esc(p.message || '')}</div><div class="pbar"><i style="width:${+p.percent || 2}%"></i></div>` : s.status === 'failed' ? `<div class="faint" style="font-size:12px">${esc(s.error || '')}</div>` : ''}</div>
+        <div class="muted">${s.pagesTested != null ? esc(s.pagesTested) + ' pages' : ''}</div>
+        <div class="muted">${s.status === 'done' ? esc(s.bugs) + ' bugs' : ''}</div>
+        <div class="faint">${esc(ago(s.createdAt))}</div></div>`;
+    }).join('');
+    for (const r of document.querySelectorAll('.row')) r.onclick = () => (location.hash = '#/scan/' + r.dataset.id);
+    if (scans.some((s) => s.status === 'running' || s.status === 'queued')) pollTimer = setTimeout(refresh, 2000);
+  };
+  refresh();
+}
+
+// ------------------------------------------------------------------ scan detail
+let state = { tab: 'findings', type: 'bug', sev: '', cat: '', q: '' };
+async function viewScan(id) {
+  $('#app').innerHTML = '<div class="empty">Loading…</div>';
+  let d;
+  try { d = await api('/api/scans/' + id); } catch (e) { $('#app').innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+  const s = d.scan;
+  if (s.status === 'queued' || s.status === 'running') {
+    const p = s.progress || {};
+    $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a>
+      <div class="head" style="margin-top:14px"><div><h1>${esc(s.target)}</h1><div class="muted">${esc(p.message || 'Starting…')}</div></div></div>
+      <div class="card pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between"><b>${esc((p.stage || s.status).toUpperCase())}</b><span class="muted">${+p.percent || 0}%</span></div>
+      <div class="pbar" style="height:6px"><i style="width:${+p.percent || 2}%"></i></div>
+      ${p.pagesTotal ? `<div class="faint" style="margin-top:8px;font-size:12.5px">${esc(p.pagesDone)} / ${esc(p.pagesTotal)} pages</div>` : ''}
+      <ul class="clean" style="margin-top:14px;font-size:13px">
+        <li>Gatekeeper safety check → discover every page (robots, sitemap, links)</li>
+        <li>Site checks: TLS, redirects, soft-404, broken links, security headers</li>
+        <li>Light checks on every page · full browser test (screenshots, accessibility, mobile, speed, dead clicks) on key pages</li>
+        <li>Group &amp; verify findings → verdict</li></ul></div>`;
+    pollTimer = setTimeout(() => viewScan(id), 1500);
+    return;
+  }
+  if (s.status === 'failed') {
+    $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a><h1 style="margin-top:14px">${esc(s.target)}</h1>
+      <div class="card pad err" style="margin-top:16px">${esc(s.error || 'Scan failed')}</div>`;
+    return;
+  }
+  renderScan(d);
+}
+
+function renderScan(d) {
+  const s = d.scan, cov = s.coverage || {}, prof = s.profile || {}, scores = s.scores || {};
+  const counts = { bug: 0, 'needs-review': 0, notes: 0 };
+  for (const f of d.findings) { if (f.type === 'bug') counts.bug++; else if (f.type === 'needs-review') counts['needs-review']++; else counts.notes++; }
+  const rep = (mode, lang, pdf) => `/api/scans/${s.id}/report${pdf ? '.pdf' : ''}?mode=${mode}&lang=${lang}`;
+  $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a>
+  <div class="head" style="margin-top:14px">
+    <div style="min-width:0;flex:1"><h1>${esc(s.target)}</h1>
+      <div class="muted" style="margin-top:3px">${esc(new Date(s.finishedAt || s.createdAt).toLocaleString())}
+        ${prof.platform ? ' · ' + esc(prof.platform) : ''}${prof.profiles ? ' · ' + esc(prof.profiles.join(' + ')) : ''}${prof.locales ? ' · ' + esc(prof.locales.join(', ')) : ''}</div>
+      <div style="margin-top:14px">${vchip(s.verdict || 'ready-with-risks', 'vbig')}</div>
+      <div class="reasons">${(s.verdictReasons || []).map(esc).join('<br>')}</div>
+      ${d.securityHidden ? `<div class="chip off" style="display:inline-block;margin-top:10px">${esc(d.securityHidden)} security issue(s) hidden — verify the domain in Projects</div>` : ''}
+    </div>
+    <div class="reports">
+      <a class="btn sm" target="_blank" href="${rep('developer', 'en')}">Developer report</a>
+      <a class="btn sm" target="_blank" href="${rep('developer', 'ar')}">تقرير المطوّر</a>
+      <a class="btn sm" target="_blank" href="${rep('owner', 'en')}">Owner summary</a>
+      <a class="btn sm" target="_blank" href="${rep('owner', 'ar')}">ملخّص المالك</a>
+      <a class="btn sm" target="_blank" href="${rep('developer', 'en', 1)}">PDF</a>
+      <a class="btn sm" target="_blank" href="${rep('owner', 'ar', 1)}">PDF عربي</a>
+    </div>
+  </div>
+  <h2>Scores</h2>
+  <div class="tiles">${Object.entries(scores).map(([k, v]) => `<div class="tile"><div class="l">${esc(k)}</div><div class="n" style="color:${scoreColor(v)}">${v == null ? '—' : esc(v)}</div><div class="bar"><i style="width:${v || 0}%;background:${scoreColor(v)}"></i></div></div>`).join('')}
+    <div class="tile"><div class="l">Pages tested</div><div class="n">${esc(cov.pagesTested ?? '—')}</div><div class="faint" style="font-size:12px">${esc(cov.pagesFull ?? 0)} in a real browser</div></div>
+    <div class="tile"><div class="l">Since last scan</div><div class="n">${(d.fixed || []).length}</div><div class="faint" style="font-size:12px">fixed · ${d.findings.filter((f) => f.historyStatus === 'new' && f.type === 'bug').length} new</div></div>
+  </div>
+  <div class="tabs" id="tabs">
+    <a data-t="findings">Findings <span class="faint">${d.findings.length}</span></a>
+    <a data-t="pages">Pages <span class="faint">${d.pages.length}</span></a>
+    <a data-t="checklist">Checklist</a>
+    <a data-t="coverage">Coverage</a>
+  </div>
+  <div id="tab"></div>`;
+  for (const a of document.querySelectorAll('#tabs a')) a.onclick = () => { state.tab = a.dataset.t; renderTab(d); };
+  renderTab(d, counts);
+}
+
+function renderTab(d, counts) {
+  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.t === state.tab);
+  const s = d.scan;
+  if (state.tab === 'findings') return renderFindings(d);
+  if (state.tab === 'pages') return renderPages(d);
+  if (state.tab === 'checklist') {
+    $('#tab').innerHTML = `<table style="margin-top:12px"><thead><tr><th>Check</th><th>Blocking</th><th>Result</th></tr></thead><tbody>${(s.checklist || []).map((c) => `<tr><td>${esc(c.label || c.key)}${c.note ? `<div class="faint" style="font-size:12px">${esc(c.note)}</div>` : ''}</td><td class="muted">${c.blocking ? 'yes' : '—'}</td><td class="st-${esc(c.state)}">${esc({ passed: 'Passed', failed: 'Failed', 'not-testable': 'Not tested', 'not-applicable': 'N/A' }[c.state] || c.state)}</td></tr>`).join('')}</tbody></table>`;
+    return;
+  }
+  const cov = s.coverage || {}, prof = s.profile || {}, f = cov.facts || {};
+  $('#tab').innerHTML = `<div class="card pad" style="margin-top:14px"><div class="kv">
+    <div>Pages discovered</div><div>${esc(cov.pagesDiscovered ?? '—')}</div>
+    <div>Pages tested</div><div>${esc(cov.pagesTested ?? '—')} (${esc(cov.pagesFull ?? 0)} full browser, ${esc(cov.pagesLight ?? 0)} light)</div>
+    <div>Page templates</div><div>${esc(cov.templates ?? '—')}</div>
+    <div>Controls clicked</div><div>${esc(cov.elementsTested ?? 0)} / ${esc(cov.elementsTotal ?? 0)}</div>
+    <div>Owner-verified</div><div>${cov.verified ? 'yes (active checks on)' : 'no (passive only)'}</div>
+    <div>Site type</div><div>${esc((prof.profiles || []).join(' + '))} ${prof.platform ? '· ' + esc(prof.platform) : ''} ${(prof.frameworks || []).length ? '· ' + esc(prof.frameworks.join(', ')) : ''}</div>
+    <div>Languages</div><div>${esc((prof.locales || []).join(', '))}${prof.rtl ? ' (RTL)' : ''}</div>
+    <div>Payments seen</div><div>${esc(((prof.signals || {}).paymentProviders || []).join(', ') || '—')}</div>
+    <div>HTTPS / certificate</div><div>${f.https == null ? '—' : f.https ? 'https' : 'http only'}${f.ssl && f.ssl.daysLeft != null ? ' · expires in ' + esc(f.ssl.daysLeft) + ' days' : ''}</div>
+    <div>http → https redirect</div><div>${f.httpRedirectsToHttps == null ? '—' : f.httpRedirectsToHttps ? 'yes' : 'no'}</div>
+    <div>Unknown URL returns 404</div><div>${f.soft404 == null ? '—' : f.soft404 ? 'no (soft 404)' : 'yes'}</div>
+    <div>robots.txt / sitemap</div><div>${f.robotsFound ? 'robots ✓' : 'no robots'} · ${f.sitemapFound ? 'sitemap ✓' : 'no sitemap'}</div>
+  </div></div>
+  <h2>Not covered</h2><ul class="clean">${(cov.notCovered || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+  ${(d.fixed || []).length ? `<h2>Fixed since the last scan</h2><ul class="clean">${d.fixed.map((x) => `<li>✓ ${esc(x.title)}</li>`).join('')}</ul>` : ''}`;
+}
+
+function renderFindings(d) {
+  const cats = [...new Set(d.findings.map((f) => f.category))].sort();
+  const typeOf = (f) => f.type === 'bug' ? 'bug' : f.type === 'needs-review' ? 'needs-review' : 'notes';
+  const n = (t) => d.findings.filter((f) => typeOf(f) === t).length;
+  const list = d.findings.filter((f) => typeOf(f) === state.type && (!state.sev || f.severity === state.sev) && (!state.cat || f.category === state.cat) && (!state.q || (f.title + ' ' + f.url).toLowerCase().includes(state.q.toLowerCase())));
+  $('#tab').innerHTML = `<div class="filters">
+      <button class="fchip ${state.type === 'bug' ? 'on' : ''}" data-type="bug">Verified bugs ${n('bug')}</button>
+      <button class="fchip ${state.type === 'needs-review' ? 'on' : ''}" data-type="needs-review">Needs review ${n('needs-review')}</button>
+      <button class="fchip ${state.type === 'notes' ? 'on' : ''}" data-type="notes">Notes ${n('notes')}</button>
+      <span class="faint">·</span>
+      ${['', 'S1', 'S2', 'S3', 'S4'].map((s) => `<button class="fchip ${state.sev === s ? 'on' : ''}" data-sev="${s}">${s || 'All'}</button>`).join('')}
+      <select class="search" id="cat" style="min-width:140px"><option value="">All categories</option>${cats.map((c) => `<option ${state.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <input class="search" id="q" placeholder="Search…" value="${esc(state.q)}">
+    </div>
+    <div id="flist">${list.length ? list.map(findingCard).join('') : '<div class="empty">Nothing here.</div>'}</div>`;
+  for (const b of document.querySelectorAll('[data-type]')) b.onclick = () => { state.type = b.dataset.type; renderFindings(d); };
+  for (const b of document.querySelectorAll('[data-sev]')) b.onclick = () => { state.sev = b.dataset.sev; renderFindings(d); };
+  $('#cat').onchange = (e) => { state.cat = e.target.value; renderFindings(d); };
+  $('#q').oninput = (e) => { state.q = e.target.value; const p = e.target.selectionStart; renderFindings(d); const i = $('#q'); i.focus(); i.setSelectionRange(p, p); };
+  for (const h of document.querySelectorAll('.fh')) h.onclick = (e) => { if (e.target.closest('img,button')) return; h.parentElement.classList.toggle('open'); };
+  for (const b of document.querySelectorAll('[data-act]')) b.onclick = async (e) => {
+    e.stopPropagation();
+    try {
+      const r = await api('/api/findings/' + b.dataset.id, { method: 'PATCH', body: JSON.stringify({ customerStatus: b.dataset.act }) });
+      const f = d.findings.find((x) => x.id === b.dataset.id); if (f) f.customerStatus = b.dataset.act;
+      d.scan.verdict = r.verdict; d.scan.verdictReasons = r.reasons;
+      renderScan(d);
+    } catch (err) { alert(err.message); }
+  };
+}
+
+function findingCard(f) {
+  const src = okSrc(f.shotSrc);
+  const hist = f.historyStatus === 'new' ? '<span class="badge new">new</span>' : f.historyStatus === 'regressed' ? '<span class="badge regressed">came back</span>' : '';
+  const st = f.customerStatus && f.customerStatus !== 'open' ? `<span class="badge st">${esc(f.customerStatus)}</span>` : '';
+  const pages = f.affectedPages > 1 ? `<span class="badge">${esc(f.affectedPages)} pages</span>` : '';
+  const act = (v, l) => `<button class="btn sm" data-act="${v}" data-id="${esc(f.id)}">${l}</button>`;
+  return `<div class="f"><div class="fh">
+      <span class="sev ${esc(f.severity)}">${esc(f.severity)}</span>
+      <div style="flex:1;min-width:0"><div class="ft">${esc(f.title)}${hist}${pages}${st}</div>
+        <div class="fm">${esc(f.url)} · ${esc(f.category)} · oracle: ${esc(f.oracle)}</div>
+        <div class="fm" style="color:var(--text);opacity:.85">Fix: ${esc(f.fixHint)}</div></div>
+      ${src ? `<img class="thumb" data-zoom src="${src}" alt="">` : ''}
+    </div>
+    <div class="fb">
+      <div class="k">Steps to see it</div><ol>${(f.steps || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+      <div class="k">What we saw</div><pre>${esc(f.actual || '')}</pre>
+      ${src ? `<img data-zoom src="${src}" alt="">` : ''}
+      <div class="actions">${f.customerStatus && f.customerStatus !== 'open' ? act('open', 'Reopen') : act('accepted-risk', 'Accept risk') + act('wont-fix', "Won't fix") + act('disputed', 'Not a bug')}</div>
+    </div></div>`;
+}
+
+function renderPages(d) {
+  const sorted = [...d.pages].sort((a, b) => (a.status === 'issues' ? -1 : 0) - (b.status === 'issues' ? -1 : 0) || b.findings - a.findings);
+  $('#tab').innerHTML = `<div class="pgrid">${sorted.map((p, i) => {
+    const shot = (p.shots || []).find((s) => s.viewport === 'desktop') || (p.shots || [])[0];
+    const m = p.metrics || {};
+    return `<div class="pcard" data-i="${d.pages.indexOf(p)}">
+      <div class="img">${shot && okSrc(shot.src) ? `<img src="${okSrc(shot.src)}" alt="" loading="lazy">` : `<div class="empty faint" style="padding:56px 10px">${esc(p.depth === 'light' ? 'Light check (no screenshot)' : p.notTestedReason || 'No screenshot')}</div>`}</div>
+      <div class="b"><div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span class="dot ${esc(p.status)}"></span>${esc(p.title || p.url)}</div>
+        <div class="fm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.url)}</div>
+        <div class="fm">${esc(p.depth)} · HTTP ${esc(p.httpStatus ?? '—')} · ${esc(p.findings)} finding(s)${m.lcp ? ' · LCP ' + (m.lcp / 1000).toFixed(1) + 's' : ''}</div></div></div>`;
+  }).join('')}</div>`;
+  for (const c of document.querySelectorAll('.pcard')) c.onclick = () => openPage(d, d.pages[+c.dataset.i]);
+}
+
+function openPage(d, p) {
+  const fs = d.findings.filter((f) => f.url === p.url || (f.steps || []).some((s) => s.includes(p.url)));
+  const m = p.metrics || {};
+  openModal(`<div style="display:flex;gap:10px;align-items:center"><span class="dot ${esc(p.status)}"></span><b style="word-break:break-all">${esc(p.title || p.url)}</b><span class="sp"></span><button class="btn sm" data-close>Close</button></div>
+    <div class="fm"><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.url)}</a> · ${esc(p.depth)} · HTTP ${esc(p.httpStatus ?? '—')}${p.notTestedReason ? ' · ' + esc(p.notTestedReason) : ''}</div>
+    ${m.lcp != null ? `<div class="fm">LCP ${(m.lcp / 1000).toFixed(2)}s · CLS ${esc(m.cls)} · TTFB ${esc(m.ttfb)}ms · ${(m.bytes / 1e6).toFixed(2)} MB · ${esc(m.requests)} requests (lab)</div>` : ''}
+    <div class="shots">${(p.shots || []).filter((s) => okSrc(s.src)).map((s) => `<div><div class="faint" style="font-size:12px">${esc(s.viewport)}</div><img data-zoom src="${okSrc(s.src)}" alt="" style="max-height:380px;max-width:${s.viewport === 'mobile' ? '220' : '520'}px;border-radius:8px;border:1px solid var(--border);cursor:zoom-in"></div>`).join('') || '<div class="faint">No screenshots (light check).</div>'}</div>
+    <h2>Findings on this page · ${fs.length}</h2>${fs.map(findingCard).join('') || '<div class="faint">None.</div>'}`);
+  for (const h of document.querySelectorAll('#modalbox .fh')) h.onclick = (e) => { if (e.target.closest('img,button')) return; h.parentElement.classList.toggle('open'); };
+}
+
+// ------------------------------------------------------------------ projects
+async function viewProjects() {
+  $('#app').innerHTML = '<h1>Projects</h1><div class="muted" style="margin-top:4px">Each website you scan is a project. Verify ownership to unlock active checks (clicking through controls) and see security details.</div><div id="plist" style="margin-top:16px"><div class="empty">Loading…</div></div>';
+  const ps = await api('/api/projects');
+  $('#plist').innerHTML = ps.length ? ps.map((p) => `<div class="card pad" style="margin-bottom:10px">
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="word-break:break-all">${esc(p.name)}</b>
+        <span class="chip ${p.verified ? 'on' : ''}">${p.verified ? 'verified' : 'not verified'}</span>
+        ${p.lastScan ? vchip(p.lastScan.status === 'done' ? (p.lastScan.verdict || 'ready-with-risks') : p.lastScan.status) : ''}
+        <span class="sp"></span>
+        ${p.lastScan ? `<a class="btn sm" href="#/scan/${esc(p.lastScan.id)}">Last scan</a>` : ''}
+        ${/^https?:/.test(p.origin || '') ? `<button class="btn sm" data-verify="${esc(p.id)}">Verify ownership</button>` : ''}
+      </div><div class="faint" style="font-size:12.5px;margin-top:4px">${esc(p.origin)}</div><div id="v-${esc(p.id)}"></div></div>`).join('') : '<div class="empty">No projects yet.</div>';
+  for (const b of document.querySelectorAll('[data-verify]')) b.onclick = () => openVerify(b.dataset.verify);
+}
+
+async function openVerify(id) {
+  const box = $('#v-' + id);
+  try {
+    const v = await api(`/api/projects/${id}/verification`);
+    box.innerHTML = `<div style="margin-top:12px;font-size:13px">Add <b>one</b> of these, then press Check:
+      <div class="k faint" style="margin-top:10px">Meta tag (easiest)</div><div class="code">${esc(v.methods.meta)}</div>
+      <div class="k faint" style="margin-top:10px">File</div><div class="code">${esc(v.methods.file)}</div>
+      <div class="k faint" style="margin-top:10px">DNS TXT</div><div class="code">${esc(v.methods.dns)}</div>
+      <div class="actions"><button class="btn sm" data-m="meta">Check meta tag</button><button class="btn sm" data-m="file">Check file</button><button class="btn sm" data-m="dns">Check DNS</button></div>
+      <div id="vr-${esc(id)}" class="muted" style="margin-top:8px"></div></div>`;
+    for (const b of box.querySelectorAll('[data-m]')) b.onclick = async () => {
+      const r = await api(`/api/projects/${id}/verify`, { method: 'POST', body: JSON.stringify({ method: b.dataset.m }) });
+      $('#vr-' + id).innerHTML = r.ok ? '<span style="color:var(--ok)">✓ Verified — active checks are on for the next scan.</span>' : `<span class="err">${esc(r.detail)}</span>`;
+    };
+  } catch (e) { box.innerHTML = `<div class="err" style="margin-top:10px">${esc(e.message)}</div>`; }
+}
+
+// ------------------------------------------------------------------ patterns
+async function viewPatterns() {
+  $('#app').innerHTML = '<h1>Recurring issues</h1><div class="muted" style="margin-top:4px">What Proov keeps finding across every site it scans — the experience library grows with each scan.</div><div class="card" style="margin-top:16px" id="pt"><div class="empty">Loading…</div></div>';
+  const rows = await api('/api/patterns');
+  $('#pt').innerHTML = rows.length ? `<table><thead><tr><th>Issue</th><th>Category</th><th>Severity</th><th>Scans seen</th><th>Occurrences</th><th>Accepted / disputed</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title)}<div class="faint mono" style="font-size:11.5px">${esc(r.ruleId)}</div></td><td class="muted">${esc(r.category)}</td><td><span class="sev ${esc(r.severity)}">${esc(r.severity)}</span></td><td>${esc(r.sitesSeen)}</td><td>${esc(r.occurrences)}</td><td class="muted">${esc(r.approved)} / ${esc(r.rejected)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing yet — run a few scans.</div>';
+}
+
+// ------------------------------------------------------------------ router
+function route() {
+  stopPoll(); closeModal();
+  const h = location.hash || '#/';
+  for (const id of ['scans', 'projects', 'patterns']) $('#nav-' + id).classList.remove('on');
+  let m;
+  if ((m = h.match(/^#\/scan\/([0-9a-f-]{36})$/))) { $('#nav-scans').classList.add('on'); state = { tab: 'findings', type: 'bug', sev: '', cat: '', q: '' }; viewScan(m[1]); }
+  else if (h === '#/projects') { $('#nav-projects').classList.add('on'); viewProjects(); }
+  else if (h === '#/patterns') { $('#nav-patterns').classList.add('on'); viewPatterns(); }
+  else { $('#nav-scans').classList.add('on'); viewScans(); }
+}
+window.addEventListener('hashchange', route);
+health(); route();
+</script>
+</body>
+</html>

@@ -27,7 +27,10 @@ export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
   })) as { violations: AxeResult[]; incomplete: AxeResult[] };
 
   const out: DetectorCandidate[] = [];
+  // Rules our own detectors already cover (avoid reporting the same issue twice).
+  const DUPLICATES = new Set(['document-title']);
   for (const v of results.violations) {
+    if (DUPLICATES.has(v.id)) continue;
     out.push({
       detector: 'axe',
       ruleId: `a11y-${v.id}`,
@@ -47,7 +50,8 @@ export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
       category: 'accessibility',
       severity: 'S4',
       oracle: 'standards',
-      deterministic: false, // needs review — not a confirmed bug
+      deterministic: false,
+      needsReview: true, // axe could not decide — never a confirmed bug
       title: `Needs review: ${v.help}`,
       locator: v.nodes[0]?.target?.join(' ') ?? 'document',
       detail: v.helpUrl,

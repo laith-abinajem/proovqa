@@ -1,10 +1,11 @@
 # Local dev stack for Proov. No cloud needed — everything runs on your machine.
-# Ports are offset (5433, 9102/9103, 8025) to avoid clashing with other local services.
-#   postgres  — the database
-#   minio     — S3-compatible object storage (videos, traces, screenshots, reports)
-#   mailpit   — catches test emails (OTP / magic links / order confirmations) + web UI
-# Start:  docker compose up -d
-# Stop:   docker compose down     (add -v to also wipe data)
+# Ports are offset (5433, 9102, 8025) to avoid clashing with other local services.
+#   postgres — the database
+#   storage  — S3-compatible object storage (SeaweedFS) for screenshots and reports;
+#              the same S3 code talks to DigitalOcean Spaces in the cloud
+#   mailpit  — catches test emails (OTP / magic links / order confirmations) + web UI
+# Start:  docker compose up -d      (or: pnpm dev)
+# Stop:   docker compose down       (add -v to also wipe data)
 
 services:
   postgres:
@@ -24,23 +25,15 @@ services:
       timeout: 3s
       retries: 10
 
-  minio:
-    image: minio/minio:RELEASE.2024-09-22T00-33-43Z
-    container_name: proov_minio
-    command: server /data --console-address ":9103"
-    environment:
-      MINIO_ROOT_USER: proov
-      MINIO_ROOT_PASSWORD: proovproov
+  storage:
+    image: chrislusf/seaweedfs:3.80
+    container_name: proov_storage
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -volume.max=0
     ports:
-      - "9102:9000"   # S3 API
-      - "9103:9103"   # web console
+      - "9102:8333"   # S3 API
     volumes:
-      - proov_miniodata:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+      - proov_storagedata:/data
+      - ./docker/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
 
   mailpit:
     image: axllent/mailpit:v1.20
@@ -53,4 +46,4 @@ services:
 
 volumes:
   proov_pgdata:
-  proov_miniodata:
+  proov_storagedata:

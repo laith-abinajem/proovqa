@@ -20,8 +20,10 @@ const POLICY = {
   payments: ['core'],
   'ai-gateway': ['core'],
   verify: ['core'],
-  profiler: ['core', 'browser'],
-  crawler: ['core', 'browser'],
+  profiler: ['core'],
+  crawler: ['core', 'safety'],
+  storage: [],
+  gatekeeper: ['core', 'safety'],
   detectors: ['core', 'browser'],
   inputs: ['core'],
   'api-testing': ['core', 'browser', 'safety'],
@@ -31,7 +33,7 @@ const POLICY = {
   replay: ['core', 'browser', 'safety', 'inputs'],
   experience: ['core', 'ai-gateway'],
   report: ['core', 'tokens', 'ai-gateway'],
-  pipeline: ['core', 'db', 'detectors', 'browser', 'report'],
+  pipeline: ['core', 'db', 'detectors', 'browser', 'report', 'crawler', 'gatekeeper', 'profiler', 'safety', 'storage'],
   ui: ['tokens'],
 };
 const APP_POLICY = {
