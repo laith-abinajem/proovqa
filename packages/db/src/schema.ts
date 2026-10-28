@@ -1,20 +1,9 @@
 // Postgres schema (Drizzle). Core tables for Phases 0–2 of the scan pipeline.
-// Enum values are imported from @proov/core so the DB and the domain model never drift.
+// Enum values are duplicated here as literal tuples so `drizzle-kit generate` can bundle this
+// file with no workspace-import resolution. `schema.test.ts` asserts these match @proov/core
+// exactly, so the DB and the domain model can never drift apart.
 // Later-phase tables (charters, flows, patterns, billing…) are added as their phase arrives.
 
-import {
-  CATEGORIES,
-  CHECK_STATES,
-  CONFIDENCES,
-  CUSTOMER_STATUSES,
-  ENVIRONMENT_TYPES,
-  FINDING_OWNERS,
-  FINDING_TYPES,
-  HISTORY_STATUSES,
-  ORACLES,
-  SEVERITIES,
-  VERDICTS,
-} from '@proov/core';
 import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
@@ -29,20 +18,23 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-// Drizzle pgEnum needs a non-empty string tuple; the core arrays are `as const` tuples.
-const tuple = <T extends readonly string[]>(a: T) => a as unknown as [string, ...string[]];
-
-export const environmentType = pgEnum('environment_type', tuple(ENVIRONMENT_TYPES));
-export const severity = pgEnum('severity', tuple(SEVERITIES));
-export const category = pgEnum('category', tuple(CATEGORIES));
-export const oracle = pgEnum('oracle', tuple(ORACLES));
-export const findingType = pgEnum('finding_type', tuple(FINDING_TYPES));
-export const confidence = pgEnum('confidence', tuple(CONFIDENCES));
-export const findingOwner = pgEnum('finding_owner', tuple(FINDING_OWNERS));
-export const historyStatus = pgEnum('history_status', tuple(HISTORY_STATUSES));
-export const customerStatus = pgEnum('customer_status', tuple(CUSTOMER_STATUSES));
-export const verdict = pgEnum('verdict', tuple(VERDICTS));
-export const checkState = pgEnum('check_state', tuple(CHECK_STATES));
+export const environmentType = pgEnum('environment_type', ['production', 'test']);
+export const severity = pgEnum('severity', ['S1', 'S2', 'S3', 'S4']);
+export const category = pgEnum('category', [
+  'functional', 'visual', 'accessibility', 'performance', 'security',
+  'seo', 'content', 'rtl-i18n', 'responsive', 'api', 'compromise',
+]);
+export const oracle = pgEnum('oracle', [
+  'standards', 'claims', 'product', 'history', 'purpose',
+  'explainability', 'world', 'familiarity', 'image', 'comparable', 'users-desires',
+]);
+export const findingType = pgEnum('finding_type', ['bug', 'observation', 'suggestion', 'needs-review']);
+export const confidence = pgEnum('confidence', ['high', 'medium', 'low']);
+export const findingOwner = pgEnum('finding_owner', ['site', 'platform', 'third-party']);
+export const historyStatus = pgEnum('history_status', ['new', 'existing', 'fixed', 'regressed']);
+export const customerStatus = pgEnum('customer_status', ['open', 'disputed', 'accepted-risk', 'wont-fix']);
+export const verdict = pgEnum('verdict', ['ready', 'ready-with-risks', 'not-ready']);
+export const checkState = pgEnum('check_state', ['passed', 'failed', 'not-testable', 'not-applicable']);
 
 export const scanType = pgEnum('scan_type', ['quick', 'audit', 'feature', 'monitor', 'ci']);
 export const scanStatus = pgEnum('scan_status', ['queued', 'running', 'partial', 'done', 'failed']);

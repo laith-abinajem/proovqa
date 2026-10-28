@@ -49,6 +49,7 @@ export function computeVerdict(
   const openS2NonCritical = openBlocking.filter((f) => f.severity === 'S2' && !f.onCriticalFlow);
 
   const failedBlocking = items.filter((i) => i.blocking && i.state === 'failed');
+  const failedNonBlocking = items.filter((i) => !i.blocking && i.state === 'failed');
   const notTestableBlocking = items.filter((i) => i.blocking && i.state === 'not-testable');
 
   // --- Not ready ---
@@ -62,6 +63,7 @@ export function computeVerdict(
   if (openS2Critical.length > 0) reasons.push(`${openS2Critical.length} open S2 on a critical flow.`);
   if (openS2NonCritical.length > 0) reasons.push(`${openS2NonCritical.length} open S2 off critical flows.`);
   for (const i of notTestableBlocking) reasons.push(`Blocking check not testable: ${i.key}.`);
+  for (const i of failedNonBlocking) reasons.push(`Non-blocking check failed: ${i.key}.`);
   const acceptedRisks = findings.filter((f) => f.owner === 'site' && f.customerStatus === 'accepted-risk');
   if (acceptedRisks.length > 0) reasons.push(`${acceptedRisks.length} accepted risk(s).`);
 
@@ -69,6 +71,7 @@ export function computeVerdict(
     openS2Critical.length > 0 ||
     openS2NonCritical.length > 0 ||
     notTestableBlocking.length > 0 ||
+    failedNonBlocking.length > 0 ||
     acceptedRisks.length > 0;
 
   if (hasRisks) {

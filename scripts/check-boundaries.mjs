@@ -12,6 +12,7 @@ const root = new URL('..', import.meta.url).pathname;
 const POLICY = {
   core: [],
   tokens: [],
+  config: [],
   db: ['core'],
   safety: ['core'],
   browser: ['core', 'safety'],
