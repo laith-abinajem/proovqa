@@ -1,0 +1,20 @@
+{
+  "name": "@proov/api",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@proov/config": "workspace:*",
+    "@proov/core": "workspace:*",
+    "@proov/db": "workspace:*",
+    "@proov/pipeline": "workspace:*",
+    "@proov/report": "workspace:*",
+    "drizzle-orm": "0.36.0",
+    "fastify": "4.28.1"
+  }
+}

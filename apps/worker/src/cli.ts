@@ -3,7 +3,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadConfig } from '@proov/config';
-import { runScan } from './scan.js';
+import { runScan } from '@proov/pipeline';
 
 const target = process.argv[2];
 if (!target) {

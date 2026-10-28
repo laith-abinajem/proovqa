@@ -71,14 +71,17 @@ Reviewed against the plan after each milestone (plan stays source of truth).
 | `@proov/config` — single env reader (zod-validated) | ✅ done | `packages/config` (2 tests) |
 | Postgres migrations generated + applied to local DB | ✅ done | `packages/db/migrations` (14 tables) |
 | **Exit criterion:** a scan runs end-to-end on the bug zoo and stores results | ✅ **met locally** | `apps/worker` — HTML path: detect → verdict → Postgres → bilingual report |
-| Postgres job queue (pg-boss/graphile-worker) | ⬜ next | `@proov/db` / `apps/worker` |
-| Browser runner: Playwright, capture + browser detectors (axe/Lighthouse/responsive) | ⬜ needs Playwright install | `@proov/browser` |
-| `apps/api` (create project/scan, read findings) | ⬜ next | `apps/api` |
+| Browser runner: Playwright + capture + browser detectors (axe a11y, responsive, console/network) | ✅ done | `@proov/browser` (Chromium installed; 1 real-browser test) |
+| `@proov/pipeline` — full scan (HTML + browser → findings → verdict → Postgres → report) | ✅ done | `packages/pipeline` |
+| `apps/api` + local **dashboard** (enter URL → scan → verdict/findings → bilingual report) | ✅ done | `apps/api` on :3001 |
+| Lighthouse (performance) detector | ⬜ next | `@proov/browser` |
+| Postgres job queue (pg-boss) — scans run inline for now | ⬜ next | `@proov/db` |
+| Agent flow pass (crawl + explore + verify) | ⬜ needs AI key | `@proov/crawler` + `@proov/agent` |
 | Business protection basics (keys, domains, spend caps, kill switch) | ⬜ founder ops | — |
 
 **Also built early (Phase 1–2 logic):** HTML L0 detectors proven against the bug zoo (`@proov/detectors`), ISTQB input engine (`@proov/inputs`), bilingual XSS-safe report renderer (`@proov/report`). See [STATUS.md](../../STATUS.md).
 
-**Review note (2026-10-28):** running the first end-to-end scan surfaced a verdict bug — a non-blocking failed check wasn't making the verdict "Ready with risks" as the rulebook (§14) requires. Fixed `computeVerdict` + tests; the plan stays the source of truth. **Done:** 10 packages, 81 tests, local scan working against Postgres, typecheck + boundaries green. **Remaining Phase 0:** job queue, Playwright browser runner + browser detectors, `apps/api`. No drift from the [code structure](02-architecture.md#code-structure).
+**Review note (2026-10-28):** running the first end-to-end scan surfaced a verdict bug — a non-blocking failed check wasn't making the verdict "Ready with risks" as the rulebook (§14) requires. Fixed `computeVerdict` + tests; the plan stays the source of truth. **Now done:** 12 workspace projects, 82 tests, **real browser scan + local dashboard working** — a scan runs HTML + browser detectors (axe, responsive, console/network), yields 12 findings on the bug zoo, stores them in Postgres, and renders the bilingual report, all via http://localhost:3001 or the CLI. **Remaining Phase 0:** Lighthouse detector, a real job queue (scans run inline for now), and the agent flow pass (needs an AI key). No drift from the [code structure](02-architecture.md#code-structure).
 
 ## Phase 1 — Quick Scan (weeks 3–6)
 

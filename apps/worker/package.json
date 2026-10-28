@@ -5,16 +5,10 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "scan": "tsx src/cli.ts",
-    "test": "vitest run"
+    "scan": "tsx src/cli.ts"
   },
   "dependencies": {
-    "@proov/browser": "workspace:*",
     "@proov/config": "workspace:*",
-    "@proov/core": "workspace:*",
-    "@proov/db": "workspace:*",
-    "@proov/detectors": "workspace:*",
-    "@proov/report": "workspace:*",
-    "drizzle-orm": "0.36.0"
+    "@proov/pipeline": "workspace:*"
   }
 }
