@@ -1,0 +1,65 @@
+// Accessibility detector — runs axe-core (WCAG 2.0/2.1/2.2 A+AA, target-size enabled) in the
+// page. `violations` become findings; `incomplete` is "needs review", never a confirmed bug.
+
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import type { Page } from 'playwright';
+import type { DetectorCandidate } from './browser-types.js';
+
+const require = createRequire(import.meta.url);
+const AXE_SOURCE = readFileSync(require.resolve('axe-core'), 'utf8');
+
+const IMPACT_SEVERITY: Record<string, DetectorCandidate['severity']> = {
+  critical: 'S2',
+  serious: 'S3',
+  moderate: 'S4',
+  minor: 'S4',
+};
+
+export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
+  await page.evaluate(AXE_SOURCE);
+  const results = (await page.evaluate(async () => {
+    // @ts-expect-error axe is injected above
+    return await axe.run(document, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      rules: { 'target-size': { enabled: true } },
+    });
+  })) as { violations: AxeResult[]; incomplete: AxeResult[] };
+
+  const out: DetectorCandidate[] = [];
+  for (const v of results.violations) {
+    out.push({
+      detector: 'axe',
+      ruleId: `a11y-${v.id}`,
+      category: 'accessibility',
+      severity: IMPACT_SEVERITY[v.impact ?? 'minor'] ?? 'S4',
+      oracle: 'standards',
+      deterministic: true,
+      title: v.help,
+      locator: v.nodes[0]?.target?.join(' ') ?? 'document',
+      detail: v.helpUrl,
+    });
+  }
+  for (const v of results.incomplete) {
+    out.push({
+      detector: 'axe',
+      ruleId: `a11y-review-${v.id}`,
+      category: 'accessibility',
+      severity: 'S4',
+      oracle: 'standards',
+      deterministic: false, // needs review — not a confirmed bug
+      title: `Needs review: ${v.help}`,
+      locator: v.nodes[0]?.target?.join(' ') ?? 'document',
+      detail: v.helpUrl,
+    });
+  }
+  return out;
+}
+
+interface AxeResult {
+  id: string;
+  impact: string | null;
+  help: string;
+  helpUrl: string;
+  nodes: { target: string[] }[];
+}

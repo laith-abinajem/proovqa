@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@proov/browser": "workspace:*",
     "@proov/config": "workspace:*",
     "@proov/core": "workspace:*",
     "@proov/db": "workspace:*",

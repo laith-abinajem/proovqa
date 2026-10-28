@@ -3,6 +3,7 @@
 // The browser path (axe/Lighthouse/responsive + the agent) plugs in here when Playwright is wired.
 
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   computeVerdict,
   isPublishableAsBug,
@@ -12,6 +13,7 @@ import {
   type VerdictResult,
 } from '@proov/core';
 import { createDb, schema } from '@proov/db';
+import { runBrowserDetectors } from '@proov/browser';
 import { runHtmlDetectors, type DetectorCandidate } from '@proov/detectors';
 import { renderReportHtml, type ReportData } from '@proov/report';
 
@@ -19,6 +21,8 @@ export interface ScanInput {
   /** A URL to fetch, or a local file path (for the bug zoo). */
   target: string;
   databaseUrl: string;
+  /** Run the real browser detectors (axe, responsive, console/network). Default true. */
+  browser?: boolean;
 }
 
 export interface ScanOutput {
@@ -102,6 +106,8 @@ function checklistFrom(findings: Finding[]): ChecklistItem[] {
     { key: 'content-clean', blocking: false, state: has('content-placeholder') ? 'failed' : 'passed' },
     { key: 'rtl-basics', blocking: false, state: has('rtl-dir-missing') ? 'failed' : 'passed' },
     { key: 'passive-security', blocking: false, state: has('sec-') ? 'failed' : 'passed' },
+    { key: 'accessibility', blocking: false, state: has('a11y-') ? 'failed' : 'passed' },
+    { key: 'responsive', blocking: false, state: has('responsive-') ? 'failed' : 'passed' },
   ];
 }
 
@@ -111,8 +117,18 @@ export async function runScan(input: ScanInput): Promise<ScanOutput> {
   const locale = detectLocale(html);
   const url = /^https?:\/\//.test(input.target) ? input.target : `file://${input.target}`;
 
-  // 1. detect
-  const candidates = runHtmlDetectors(html, { url, locale, headers });
+  // 1. detect — HTML/header detectors always; browser detectors (axe, responsive, console/net)
+  //    when enabled (needs Chromium). file:// works for the bug zoo; http(s) for real sites.
+  const candidates: DetectorCandidate[] = [...runHtmlDetectors(html, { url, locale, headers })];
+  if (input.browser !== false) {
+    const browserUrl = /^https?:\/\//.test(input.target) ? input.target : `file://${resolve(input.target)}`;
+    try {
+      const browserCandidates = await runBrowserDetectors(browserUrl, { locale });
+      candidates.push(...browserCandidates);
+    } catch (e) {
+      console.warn(`  (browser detectors skipped: ${(e as Error).message})`);
+    }
+  }
 
   // 2. findings (validated)
   const findings = candidates
