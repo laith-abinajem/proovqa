@@ -48,6 +48,32 @@ Trust first, region second, scale third. Sell from Phase 1 — never build more 
 - `packages/tokens` + `packages/ui` skeleton with lint rules ([design system](05-design-system.md)).
 - Business protection basics ([07](07-legal-and-resilience.md#phase-plan)): hardware keys, registrar lock, separate scanner domain, spending limits + alerts, kill switch, backups.
 
+### Phase 0 progress (updated 2026-10-28)
+
+Reviewed against the plan after each milestone (plan stays source of truth).
+
+| Item | Status | Where |
+|---|---|---|
+| Monorepo (pnpm, strict TS, vitest) | ✅ done | root, `pnpm-workspace.yaml` |
+| `@proov/core`: enums, Finding schema + validator | ✅ done | `packages/core` (15 tests) |
+| Verdict function in code | ✅ done | `packages/core/src/verdict.ts` (7 tests) |
+| `@proov/safety`: network guard (SSRF + default-deny prod writes, GraphQL mutations, icon/API buttons) | ✅ done | `packages/safety` (10 tests) |
+| `@proov/db`: Postgres schema (orgs, projects, env, gatekeeper, consent, scans, pages, findings, evidence, audit) + enum drift guard | ✅ done | `packages/db` (4 tests) |
+| `@proov/ai-gateway`: redaction (canary-safe), budget ledger, AI-off mode, stub client | ✅ done | `packages/ai-gateway` (13 tests) |
+| `@proov/tokens`: single source → CSS vars (dark+light) | ✅ done | `packages/tokens` (3 tests) |
+| Bug zoo v0 (P1 seeded site + expected) | ✅ done | `bugzoo/p1-small` |
+| Package boundaries enforced | ✅ done | `scripts/check-boundaries.mjs` |
+| CI (typecheck + test + boundaries) | ✅ done | `.github/workflows/ci.yml` |
+| Global-ready core (org region, locale config, report locale, packs folder) | ✅ done | in `@proov/db` org/project + packs rule |
+| Action guard + submission caps (beyond network guard) | ⬜ remaining | `@proov/safety` |
+| Domain verification (DNS/meta/file), re-check, scope, HTTPS-cert | ⬜ remaining | new `@proov/verify` or in `api` |
+| Postgres job queue (pg-boss/graphile-worker) | ⬜ needs DB | `@proov/db` |
+| Browser runner: Playwright in Docker, capture | ⬜ needs Playwright | `@proov/browser` + `apps/worker` |
+| **Exit criterion:** a scan job runs end-to-end on the bug zoo and stores results | ⬜ needs DB + browser | `apps/worker` |
+| Business protection basics (keys, domains, spend caps, kill switch) | ⬜ founder ops | — |
+
+**Done:** 6 packages, 45 tests, typecheck + boundaries green, pushed. **Remaining needs** a local Postgres and Playwright (or the DigitalOcean + domains set up) to wire the end-to-end scan and prove the exit criterion. No drift from the plan: built packages and the boundary policy match the [code structure](02-architecture.md#code-structure).
+
 ## Phase 1 — Quick Scan (weeks 3–6)
 
 - Profiler (P1–P4 signals, platform fingerprint, locales).
