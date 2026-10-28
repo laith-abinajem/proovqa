@@ -83,12 +83,12 @@ Deployable parts: **web app** (customers), **admin** (internal: review console, 
 
 | Stage | Input | Output | AI? |
 |---|---|---|---|
-| 0 Intake | URL(s), environment, credentials, scope, permissions, locale config | Project + scan config | No |
+| 0 Intake | URL(s), environment, credentials, **scan type (audit / feature test)**, for feature test: the feature description or ticket + acceptance criteria, permissions, locale config | Project + scan config | No (small model only to parse a ticket into criteria) |
 | 1 Gatekeeper + pre-flight | URL | Safety verdict; **per-area** blockers (bot wall, CAPTCHA, login fails, unreachable) → full, partial or no scan | No |
 | 2 Ownership & consent | Domain, platform app, attestation | `verified` (re-checked every active scan) or `unverified` → passive-only; consent record | No |
 | 3 Profile | Homepage + sample pages | Profiles (P1–P4), platform, locales, auth wall, SPA flag, production signals, budget | No (rules) |
 | 4 Site brief | Text of key pages + intake answers | Business summary, user types, ranked critical flows, **business rules** (→ Claims checks); customer confirms | Small model, once per project, cached |
-| 5 Page inventory | Sitemap, crawl, SPA routes, element expansion, per-role crawl, customer additions | Inventory (confirmed by cluster + critical pages), template clusters, representatives, API endpoint inventory | No |
+| 5 Scope | **Audit:** full page inventory (crawl, SPA routes, per-role, customer additions). **Feature test:** only the pages, flows and APIs the feature touches (from the change set, the acceptance criteria, the brief and the prior inventory) | Scoped inventory, template clusters, representatives, API endpoints | No |
 | 6 Page pass | **Light** checks on every page; **full** checks + element-by-element on representatives and critical pages | Page result cards, element coverage | No for detectors; small model only to label unclear elements/fields |
 | 7 Flow pass | Flow charters (planned once per scan) over already-tested pages | Session sheets, step checks, candidates, recorded flows | Small model; strong model on escalation |
 | 7b Experience round | Patterns from the [experience library](#experience-library-learning-loop) matched to this site | Extra targeted checks/charters; candidates | Pattern checks are code where possible; charters use the small model |
@@ -96,7 +96,7 @@ Deployable parts: **web app** (customers), **admin** (internal: review console, 
 | 9 Verify | Site candidate | `confirmed` / `needs review` / `unconfirmed` + evidence pack | Replays are code; verifier = separate model call |
 | 10 Dedup & history | Confirmed findings | Fingerprints; `new` / `existing` / `fixed` / `regressed` | No |
 | 11 Review | Findings per tier rules ([Review console](#review-console-internal)) | Approved / rejected / edited | Human |
-| 12 Report + verdict | Findings, checklist results, coverage | Owner PDF + developer report; **verdict computed by code** | Small model writes summaries only (batch) |
+| 12 Report + verdict | Findings, checklist results, coverage | **Audit:** owner PDF + developer report + go-live/health verdict. **Feature test:** pass/fail **per acceptance criterion** + new bugs + regressions in scope. Both: verdict/result computed by code | Small model writes summaries only (batch) |
 | 13 Record flows | Successful explored paths | Playwright flow files with intent + assertions | No |
 | 14 Replay / monitor / re-test | Flow files, schedule, triggers | Pass/fail, heal proposals, new findings, fix report | AI only when a step fails or an area is restructured |
 
@@ -416,7 +416,7 @@ Targets (hypotheses, to measure in Phase 1–2): P1 AI cost per scan ≈ cents; 
 - English/US pack: **Stripe test mode** profile at launch (widely used, public test cards), PayPal sandbox and others later. Production checks (methods shown, totals, sales tax line, currency) need no sandbox.
 - Agent follows hosted-checkout redirects off the merchant domain only to the provider domains in the profile.
 - **Production:** stop at the payment step; verify the step loads, methods shown, totals correct (VAT, coupons, shipping, currency, decimal rules). Never submit.
-- **Test environment + sandbox profile:** complete the payment with test data; verify success page, order confirmation, confirmation email in our inbox.
+- **Test environment + sandbox profile:** run the provider's test cases — success, declined, insufficient funds, 3DS challenge, and **cancel on the gateway page then return** — and verify the site handles each correctly (success page, order confirmation, confirmation email; no broken or duplicate order on cancel/decline).
 - No sandbox (e.g. PayTabs per its docs) → "not testable without demo account", never a false failure.
 - **Expected payment methods depend on the visitor's country and browser** (e.g. Apple Pay only in Safari; some methods only for KSA visitors). Expectations are set per egress country + browser; a method that can't appear from our region/browser is "unverifiable from our region", never "missing".
 - Phase 4: 3DS challenge handling; KSA egress for mada/Apple Pay rules; more providers.
@@ -574,7 +574,8 @@ Core tables (Postgres):
 | `consent_record` | immutable: scan/project, verifications, permissions, environment attestation, terms version, who, when, IP |
 | `environment` | project, type (prod/test), base URL, headers, bypass header, safe-mode config, denylist, mutation caps |
 | `credential` | environment, role, vault ref (encrypted), TOTP seed ref |
-| `scan` | project, env, type (quick/audit/monitor/ci), profiles, budget, status, cost |
+| `scan` | project, env, type (quick/audit/feature/monitor/ci), profiles, budget, status, cost, **build/commit id tested** (recorded per run so a report is tied to exactly what was tested) |
+| `feature` / `acceptance_criterion` | project, name, source (text/Jira/Linear/GitHub), scope (pages/flows/APIs), criteria list, per-run pass/fail |
 | `site_brief` / `business_rule` | project, summary, user types, ranked flows, rules (statement, value, source page), confirmed by/at |
 | `page` / `page_cluster` | route pattern, state, role, locale, found-by, parent, template fingerprint, representative flag, content hash, confirmed by customer |
 | `page_element` | page, role, accessible name, selector chain, type, tested (yes/no), untested reason |
@@ -720,7 +721,7 @@ Full threat model and controls: [06 Security](06-security.md). Summary:
 | Huge sites (100k+ pages, infinite scroll) | Page cap + cluster sampling; light checks on a sample per cluster; coverage % reported honestly; price includes a size factor |
 | File uploads | Sample-file pack: valid image/PDF, oversize, wrong type, Arabic filename, zero-byte |
 | Downloads (invoices, PDFs) | Verify download starts, file opens, key fields present |
-| Emails triggered by flows | Captured in our inbox; check links work, language, RTL rendering, sender name |
+| Emails triggered by flows | Captured in our inbox; check links work, language, RTL rendering, Arabic text intact, sender name. Real Gmail/Outlook rendering (esp. Outlook RTL) is harder — flagged as a known limitation / later test |
 | WebSockets / real-time | Observe; don't assert timing-sensitive UI without waits on state |
 | Timezones and dates | Run in the site's timezone and one other; check date display, "today", end-of-month, Friday/Saturday weekends |
 | Maintenance / error pages mid-scan | Detect, pause, retry later; never report an outage window as dozens of bugs |

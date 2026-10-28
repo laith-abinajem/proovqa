@@ -29,7 +29,7 @@ Trust first, region second, scale third. Sell from Phase 1 — never build more 
 | 2a Audit core | Auth kit (incl. roles), page pass deep, flow pass, verification gate, review console, safe mode + permissions + caps, WebKit, verdict | First paid pilots (P1/P2 sites) | ≥ 3 paid pilots; real-set precision ≥ 90% |
 | 2b Audit complete | Site brief confirm, active API, payments profile, re-test, platform verification apps, white-label owner PDF, mutations | Paid audits incl. P3/P4 | Cost per audit known per profile; first agency client |
 | 3 Monitor | Flow recording → Playwright replay, history diff, schedules, alerts, exports | Subscriptions | ≥ 3 paying monitors; replay runs with zero AI on green |
-| 4 CI gate & depth | PR checks, preview URLs, more payments, SMS OTP, Firefox, cross-role authz, specs, Figma | Higher plans | First SaaS customer using it in CI |
+| 4 CI gate & depth | Feature test wired into PRs/preview URLs, more payments, SMS OTP, Firefox, cross-role authz, specs, Figma | Higher plans / feature-test subscriptions | First SaaS customer using feature test in CI |
 | 5 Scale | Managed tier, SOC 2, multi-region, self-hosted runner + inference, mobile | Enterprise/government | First regulated deal |
 
 ## Phase 0 — Foundations (weeks 1–2)
@@ -105,6 +105,7 @@ Too much for one block of weeks, so it is split. Durations are estimates for one
 - Bug zoo v1: all four profiles, incl. API, design, UI-state and RTL seeded bugs.
 - Mutation runner (nightly) + first mutators per rulebook category; "known bugs" question in the audit intake.
 - **Experience round** (step 7b): pattern matching, ranking, run within budget; stats per pattern.
+- **Feature test mode**: feature/acceptance-criteria intake (text + Jira/Linear/GitHub), scope-to-change, pass/fail-per-criterion result, re-run on demand/schedule/webhook. The recurring product — pilot it with a design-partner team that has 0–1 QA.
 
 ### Platform direction: Salla first
 
@@ -234,20 +235,20 @@ Any change to prompts, rulebook, detectors or models runs the bug zoo and mutati
 
 | Date | Decision | Status |
 |---|---|---|
-| 2026-10-27 | Sell verified findings, not generated tests | Proposed |
-| 2026-10-27 | Deterministic first, AI last (L0–L3 ladder) | Proposed |
-| 2026-10-27 | TypeScript + Playwright + Postgres (incl. queue) | Proposed |
-| 2026-10-27 | Unverified domains are passive-only | Proposed |
-| 2026-10-27 | Arabic/RTL, MENA payments, Gulf region are MVP scope | Proposed |
-| 2026-10-28 | Site brief step; business rules become tests after customer confirmation | Proposed |
-| 2026-10-28 | APIs tested: passive on every scan, active on verified test envs, specs in Phase 4 | Proposed |
-| 2026-10-28 | Go-live verdict against a published checklist — a readiness review, never a guarantee | Proposed |
-| 2026-10-28 | Re-test: replay open findings; restructured areas retested from scratch; full rescan on redesign | Proposed |
-| 2026-10-28 | Design direction: Linear (app, report), Framer (marketing); one token source; RTL-first | Proposed |
-| 2026-10-28 | pnpm monorepo with CI-enforced package boundaries | Proposed |
-| 2026-10-28 | Page-by-page backbone: full inventory first, every page a status, element coverage; flow pass after pages | Proposed |
-| 2026-10-28 | Production permission checkboxes (off by default; real payments never) + cleanup checkbox with created-records ledger | Proposed |
-| 2026-10-28 | Security doc: secrets never reach the model or artifacts; prompt-injection, SSRF and tenant-isolation controls from Phase 0 | Proposed |
+| 2026-10-27 | Sell verified findings, not generated tests | **Approved** 2026-10-28 |
+| 2026-10-27 | Deterministic first, AI last (L0–L3 ladder) | **Approved** 2026-10-28 |
+| 2026-10-27 | TypeScript + Playwright + Postgres (incl. queue) | **Approved** 2026-10-28 |
+| 2026-10-27 | Unverified domains are passive-only | **Approved** 2026-10-28 |
+| 2026-10-27 | Arabic/RTL, MENA payments, Gulf region are MVP scope | **Approved** 2026-10-28 |
+| 2026-10-28 | Site brief step; business rules become tests after customer confirmation | **Approved** 2026-10-28 |
+| 2026-10-28 | APIs tested: passive on every scan, active on verified test envs, specs in Phase 4 | **Approved** 2026-10-28 |
+| 2026-10-28 | Go-live verdict against a published checklist — a readiness review, never a guarantee | **Approved** 2026-10-28 |
+| 2026-10-28 | Re-test: replay open findings; restructured areas retested from scratch; full rescan on redesign | **Approved** 2026-10-28 |
+| 2026-10-28 | Design direction: Linear (app, report), Framer (marketing); one token source; RTL-first | **Approved** 2026-10-28 |
+| 2026-10-28 | pnpm monorepo with CI-enforced package boundaries | **Approved** 2026-10-28 |
+| 2026-10-28 | Page-by-page backbone: full inventory first, every page a status, element coverage; flow pass after pages | **Approved** 2026-10-28 |
+| 2026-10-28 | Production permission checkboxes (off by default; real payments never) + cleanup checkbox with created-records ledger | **Approved** 2026-10-28 |
+| 2026-10-28 | Security doc: secrets never reach the model or artifacts; prompt-injection, SSRF and tenant-isolation controls from Phase 0 | **Approved** 2026-10-28 |
 | 2026-10-28 | Two report files: owner PDF + developer report | **Approved** |
 | 2026-10-28 | One-line generic fix hint in core; detailed fix guides are a paid add-on | **Approved** |
 | 2026-10-28 | Review console for the founder before release | **Approved** |
@@ -258,7 +259,10 @@ Any change to prompts, rulebook, detectors or models runs the bug zoo and mutati
 | 2026-10-28 | Gatekeeper: isolated first-contact service; nothing else touches a new site before its verdict | **Approved** |
 | 2026-10-28 | Legal and resilience: terms/privacy/DPA via lawyer, consent records, insurance, founder hardware keys, separate scanner domain/IPs, spending limits + kill switch, tested backups, status page, responsible disclosure, data minimisation | **Approved** |
 | 2026-10-28 | Global core + regional packs: English/US and Arabic/RTL + MENA at launch; multi-region-ready code from Phase 0, US region when first US customers arrive; reports in the customer's language. Recommended market order: MENA first, US self-serve open | **Approved** (market order: founder to confirm) |
+| 2026-10-28 | Review-agent round 2 (~12 new checks): build/commit pinning, cross-user CDN cache leak (S1), stale assets after deploy, privacy actions (deletion/export work, consent respected), exposed files, domain expiry, mobile keyboard type, EXIF rotation, price/stock mid-session, confirmation-refresh dedup, filter-state-in-URL, Gmail/Outlook render limitation | **Approved** |
+| 2026-10-28 | Review-agent additions adopted (~10 new checks): Samsung Internet, OS dark mode, reduced motion, connection-loss recovery, third-party failure resilience, analytics-firing, structured data, Arabic-Indic digits in inputs, back-after-logout, stacked coupons, gateway cancel-return | **Approved** |
+| 2026-10-28 | Feature test mode (test one feature/change vs acceptance criteria, every release) as a first-class recurring product alongside full audit; honest positioning "3 QA → 1, not 0"; built in Phase 2b, wired to CI in Phase 4 | **Approved** |
 | 2026-10-28 | Experience library: approved/missed/rejected findings → anonymous patterns → extra experience round on new sites → proven patterns promoted to permanent checks, weak ones retired | **Approved** |
 | 2026-10-28 | Platform direction: Salla first, Zid second, global platforms later; Salla app only after the 5 checks pass | **Approved** (founder delegated) |
 | 2026-10-28 | Deep security testing (real attacks) documented but **parked** — not built, sold or shown; gated behind signed authorization + verified owner + staging only + licensed partner + insurance if ever enabled | **Parked** (founder: not selling it) |
-| 2026-10-28 | Full review (own pass + independent scenario walkthrough, ~60 issues): default-deny writes on prod, submission caps, environment attestation, verification rework (platform apps, re-check, scope, HTTPS), no security details to unverified requesters, verdict in code with "not testable" states, injection stripping before judges, light/full check depths, WebKit in Phase 2, Phase 2 split into 2a/2b, review tiers, finding owner + customer statuses, locale config per site, AI-off mode, phase numbers as the only timeline | Proposed |
+| 2026-10-28 | Full review (own pass + independent scenario walkthrough, ~60 issues): default-deny writes on prod, submission caps, environment attestation, verification rework (platform apps, re-check, scope, HTTPS), no security details to unverified requesters, verdict in code with "not testable" states, injection stripping before judges, light/full check depths, WebKit in Phase 2, Phase 2 split into 2a/2b, review tiers, finding owner + customer statuses, locale config per site, AI-off mode, phase numbers as the only timeline | **Approved** 2026-10-28 |

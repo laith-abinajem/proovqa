@@ -53,7 +53,7 @@ Source: [competitor teardown](../../shophawk/reports/AI%20QA%20agent%20competito
 | Small business with a landing page or company site (MENA and US) | Broken forms, broken mobile layout, broken Arabic or English content, slow site, accessibility risk — nobody checks | Free Quick Scan → one-time Audit |
 | Web agencies (Gulf and US) building sites for clients | QA before hand-off is manual and skipped | Audit per client site; white-label report; agency plan |
 | E-commerce (Salla, Zid, Shopify, WooCommerce, custom) | Checkout, payment methods, coupons, VAT / sales tax, product pages in every language | Audit + Monitor |
-| SaaS / CRM / web apps | Regressions after every release, logins, roles, complex flows | Audit → Monitor → CI gate |
+| SaaS / CRM / web apps (0–1 QA) | Every release risks a regression; too few QA people to cover it | Audit → **Feature test every sprint** → CI gate |
 | Enterprise / government / banks (later) | Compliance, data residency, Arabic procurement | AI-off mode early; Managed + in-region / self-hosted (Phase 5) |
 
 Hypothesis: agencies are the fastest channel for a solo founder (one relationship → many sites). Validate in pilots.
@@ -86,11 +86,25 @@ After fixes, **Re-test** turns "Not ready" into "Ready" — see [02 § Re-test](
 | Offering | What it is | Engine levels used |
 |---|---|---|
 | **Quick Scan** (free) | Public pages only, passive, no form submission, capped pages, checklist **preview** (no verdict). On unverified domains, security and compromise details are hidden — only a count, "verify ownership to see them". Lead magnet. | L0 only (+1 small-model summary) |
-| **Audit** (one-time, paid) | Site brief, full pack for the site's profile, logins, APIs, flow sessions, verified findings, evidence pack, two reports, go-live/health verdict, **2 re-tests within 30 days** *(hypothesis)*. | L0–L3 |
+| **Audit** (one-time, paid) | Whole site A–Z for the site's profile, logins, APIs, flow sessions, verified findings, evidence pack, two reports, go-live/health verdict, **2 re-tests within 30 days** *(hypothesis)*. | L0–L3 |
+| **Feature test** (subscription — see below) | Test **one feature or change**, not the whole site, against the customer's acceptance criteria. Runs every sprint / release / PR. The recurring, "be your QA layer" product. | L0–L3 scoped to the change |
 | **Monitor** (subscription, Phase 3) | Scheduled re-scans + replay of recorded flows; only *new* or *regressed* findings alert; history diff; compromise alerts. | L0 + replay; AI only on change/failure |
-| **CI gate** (Phase 4) | PR/preview-URL checks, one consolidated PR comment, silence on green. | Replay + L0; AI on failure |
+| **CI gate** (Phase 4) | Feature test wired into PRs: PR/preview-URL checks, one consolidated PR comment, silence on green. | Replay + L0; AI on failure |
 | **Managed** (Phase 5) | A human reviews every S1/S2 before release, with an SLA. | All |
 | **AI-off mode** (contract option) | Only AI-free checks and replay; nothing sent to any model — for buyers who forbid foreign AI processing. | L0, L1, replay |
+
+### Feature test — be the QA layer
+
+The honest promise: **take a team from 3 QA to 1, not to 0.** We cover regression, the obvious bugs, every language, every screen and every release; one human QA keeps the judgment work (is the UX good, does this match intent, which edge case matters). Claiming "fire all QA" is a lie that breaks the first time we miss something.
+
+How it works — reuses the same engine, scoped to one change:
+1. **Define the feature:** a short description + acceptance criteria, a ticket from Jira / Linear / GitHub, or just "test the new checkout". The acceptance criteria become Claims-oracle checks.
+2. **Scope:** the pages, flows and APIs the feature touches (from the change, the brief and the page inventory) — not the whole site.
+3. **Generate + run + verify:** input engine builds the cases, the agent runs them, the verification gate confirms them — same rules as an Audit.
+4. **Report pass/fail per acceptance criterion**, plus any new bug and any regression the change caused in the scoped area.
+5. **Every release:** re-run automatically (manual, schedule, deploy webhook, or PR). The experience library makes it sharper each sprint.
+
+Who it's for: MENA companies with **0–1 QA**. The pitch is "we are your QA team; you approve." This is the recurring revenue engine; audits are the way in.
 
 Every Quick Scan, Audit and Re-test delivers **two files** (Monitor runs send alerts and update the live report):
 - **Owner report** — short PDF (≈2 pages) in the customer's language (Arabic or English, set per organisation), business language: verdict, score per area, top 5 problems with what each costs the business. Agencies can white-label it for their client (from Phase 2; the disclaimer cannot be removed).
@@ -112,6 +126,9 @@ All numbers below are **hypotheses to test in paid pilots**, not decisions. No s
 | Quick Scan | free | free | free | free (public pages only) |
 | Audit (one-time) | $99–199 | $199–499 | $499–1,500 | $1,000–3,000 |
 | Monitor (per month) | $29–49 | $49–149 | $149–499 | $499–1,500 |
+| **Feature test** (per month) | — | — | $199–699 | **$299–1,500+** |
+
+Feature test is priced by **how many features/flows are under test and how often** (per release), not by site size — it competes with the cost of a QA salary, so it can carry the highest price. A team replacing 1–2 QA hires saves far more than the subscription.
 
 Prices also scale with **size**: number of templates, roles and page cap (a 200k-page marketplace is not priced like a 15-page store). Restructured-area re-tests beyond the included allowance use credits.
 

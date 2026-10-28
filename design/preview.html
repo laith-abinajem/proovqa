@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proov — report preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ---- design tokens (the one source; app, report and PDF would read these) ---- */
+:root{
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ar: "IBM Plex Sans Arabic", "Inter", system-ui, sans-serif;
+
+  --bg: #0b0d12; --surface:#12151c; --raised:#171b24; --border:#262c38;
+  --text:#e9edf5; --muted:#9aa4b6; --faint:#6b7483;
+  --accent:#6a5cff; --accent-weak:#1e1c3a;
+  --ready:#2fcb7f; --risks:#f5b23d; --notready:#ff5d6c;
+  --s1:#ff5d6c; --s2:#ff8a3d; --s3:#f5c53d; --s4:#8b94a6;
+  --shadow: 0 1px 0 rgba(255,255,255,.02), 0 8px 24px rgba(0,0,0,.35);
+  --radius:14px;
+}
+:root[data-theme="light"]{
+  --bg:#f6f7f9; --surface:#ffffff; --raised:#ffffff; --border:#e5e8ee;
+  --text:#121622; --muted:#5b6474; --faint:#8a93a4;
+  --accent:#5a4cf0; --accent-weak:#eceaff;
+  --ready:#128a55; --risks:#b7791f; --notready:#d83a48;
+  --s1:#d83a48; --s2:#d2691e; --s3:#b7901f; --s4:#8a93a4;
+  --shadow: 0 1px 2px rgba(16,22,40,.06), 0 10px 30px rgba(16,22,40,.08);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--bg); color:var(--text);
+  font-family:var(--font); font-size:14px; line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+html[dir="rtl"] body{font-family:var(--font-ar)}
+a{color:inherit}
+.wrap{max-width:1120px; margin:0 auto; padding:16px}
+
+/* ---- top bar ---- */
+.topbar{display:flex; align-items:center; gap:16px; padding:14px 0; flex-wrap:wrap}
+.brand{display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; letter-spacing:-.02em}
+.logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#9b7bff);
+  display:grid;place-items:center;color:#fff;font-weight:700}
+.target{color:var(--muted); font-size:13px}
+.spacer{flex:1}
+.toggles{display:flex; gap:8px}
+.btn{background:var(--raised); border:1px solid var(--border); color:var(--text);
+  border-radius:9px; padding:7px 12px; font:inherit; font-size:13px; cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+
+/* ---- layout ---- */
+.grid{display:grid; grid-template-columns:260px 1fr; gap:16px; margin-top:8px}
+@media(max-width:860px){ .grid{grid-template-columns:1fr} }
+.card{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow)}
+.card .pad{padding:16px}
+.sec-title{font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint); margin:0 0 10px}
+
+/* ---- page tree ---- */
+.tree{list-style:none; margin:0; padding:0}
+.tree li{display:flex; align-items:center; gap:10px; padding:8px 6px; border-radius:8px; cursor:default}
+.tree li:hover{background:var(--raised)}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.dot.ok{background:var(--ready)} .dot.warn{background:var(--risks)} .dot.bad{background:var(--notready)} .dot.off{background:var(--faint)}
+.tree .child{padding-inline-start:22px; color:var(--muted)}
+.count{margin-inline-start:auto; font-size:12px; color:var(--faint)}
+
+/* ---- verdict ---- */
+.verdict{display:flex; align-items:center; gap:18px; flex-wrap:wrap}
+.vbadge{font-size:22px; font-weight:700; padding:10px 18px; border-radius:12px; letter-spacing:-.01em}
+.v-notready{color:var(--notready); background:color-mix(in srgb,var(--notready) 14%, transparent); border:1px solid color-mix(in srgb,var(--notready) 35%, transparent)}
+.vmeta{color:var(--muted)}
+.vmeta b{color:var(--text)}
+
+/* ---- score tiles ---- */
+.tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; margin-top:14px}
+.tile{background:var(--raised); border:1px solid var(--border); border-radius:12px; padding:12px}
+.tile .lbl{color:var(--muted); font-size:12px}
+.tile .val{font-size:22px; font-weight:700; margin-top:4px}
+.bar{height:5px; border-radius:3px; background:var(--border); margin-top:8px; overflow:hidden}
+.bar > i{display:block; height:100%; border-radius:3px}
+
+/* ---- findings ---- */
+.finding{display:flex; gap:12px; padding:14px 0; border-top:1px solid var(--border)}
+.finding:first-of-type{border-top:0}
+.sev{font-weight:700; font-size:11px; color:#fff; border-radius:6px; padding:3px 8px; height:fit-content; white-space:nowrap}
+.sev.s1{background:var(--s1)} .sev.s2{background:var(--s2)} .sev.s3{background:var(--s3);color:#1b1b1b} .sev.s4{background:var(--s4)}
+.f-body{flex:1; min-width:0}
+.f-title{font-weight:600}
+.f-meta{color:var(--muted); font-size:12.5px; margin-top:3px; display:flex; gap:14px; flex-wrap:wrap}
+.pill{font-size:11px; color:var(--muted); border:1px solid var(--border); border-radius:999px; padding:2px 9px}
+.pill.ora{color:var(--accent); border-color:color-mix(in srgb,var(--accent) 40%, transparent)}
+.fix{color:var(--faint); font-size:12.5px; margin-top:6px}
+.fix b{color:var(--muted); font-weight:600}
+
+/* ---- coverage footer ---- */
+.cov{display:flex; gap:22px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin-top:4px}
+.cov b{color:var(--text)}
+.legend{display:flex; gap:16px; flex-wrap:wrap; color:var(--muted); font-size:12px; margin-top:12px}
+.legend span{display:flex; align-items:center; gap:6px}
+.note{color:var(--faint); font-size:12px; margin-top:16px; text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="topbar">
+    <div class="brand"><span class="logo">P</span> Proov</div>
+    <span class="target" data-en="elegancestore.com · Audit · 28 Oct 2026" data-ar="elegancestore.com · فحص · ٢٨ أكتوبر ٢٠٢٦">elegancestore.com · Audit · 28 Oct 2026</span>
+    <span class="spacer"></span>
+    <div class="toggles">
+      <button class="btn" id="lang">العربية</button>
+      <button class="btn" id="theme">☀︎ Light</button>
+    </div>
+  </div>
+
+  <div class="grid">
+
+    <!-- page tree -->
+    <aside class="card">
+      <div class="pad">
+        <p class="sec-title" data-en="Pages" data-ar="الصفحات">Pages</p>
+        <ul class="tree">
+          <li><span class="dot ok"></span><span data-en="Home" data-ar="الرئيسية">Home</span></li>
+          <li><span class="dot ok"></span><span data-en="Products" data-ar="المنتجات">Products</span><span class="count">2,940</span></li>
+          <li class="child"><span class="dot warn"></span><span data-en="Product detail" data-ar="تفاصيل المنتج">Product detail</span></li>
+          <li><span class="dot warn"></span><span data-en="Cart" data-ar="السلة">Cart</span></li>
+          <li><span class="dot bad"></span><span data-en="Checkout" data-ar="الدفع">Checkout</span></li>
+          <li><span class="dot ok"></span><span data-en="Account" data-ar="الحساب">Account</span></li>
+          <li><span class="dot off"></span><span data-en="Blog (not tested)" data-ar="المدونة (لم تُفحص)">Blog (not tested)</span></li>
+        </ul>
+        <div class="legend">
+          <span><span class="dot ok"></span><span data-en="Pass" data-ar="سليم">Pass</span></span>
+          <span><span class="dot warn"></span><span data-en="Issues" data-ar="ملاحظات">Issues</span></span>
+          <span><span class="dot bad"></span><span data-en="Blocker" data-ar="حرِج">Blocker</span></span>
+          <span><span class="dot off"></span><span data-en="Not tested" data-ar="غير مفحوص">Not tested</span></span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- main -->
+    <main style="display:flex; flex-direction:column; gap:16px">
+
+      <!-- verdict -->
+      <section class="card"><div class="pad">
+        <p class="sec-title" data-en="Go-live verdict" data-ar="قرار الإطلاق">Go-live verdict</p>
+        <div class="verdict">
+          <span class="vbadge v-notready" data-en="Not ready" data-ar="غير جاهز">Not ready</span>
+          <span class="vmeta" data-en="1 blocker on checkout must be fixed before launch. 4 more issues found." data-ar="خلل حرِج واحد في الدفع يجب إصلاحه قبل الإطلاق. و٤ ملاحظات أخرى.">1 blocker on checkout must be fixed before launch. 4 more issues found.</span>
+        </div>
+        <div class="tiles">
+          <div class="tile"><div class="lbl" data-en="Functional" data-ar="الوظائف">Functional</div><div class="val">72</div><div class="bar"><i style="width:72%;background:var(--risks)"></i></div></div>
+          <div class="tile"><div class="lbl" data-en="Accessibility" data-ar="الوصول">Accessibility</div><div class="val">65</div><div class="bar"><i style="width:65%;background:var(--risks)"></i></div></div>
+          <div class="tile"><div class="lbl" data-en="Performance" data-ar="الأداء">Performance</div><div class="val">88</div><div class="bar"><i style="width:88%;background:var(--ready)"></i></div></div>
+          <div class="tile"><div class="lbl" data-en="Security" data-ar="الأمان">Security</div><div class="val">90</div><div class="bar"><i style="width:90%;background:var(--ready)"></i></div></div>
+          <div class="tile"><div class="lbl" data-en="Arabic / RTL" data-ar="العربية / RTL">Arabic / RTL</div><div class="val">70</div><div class="bar"><i style="width:70%;background:var(--risks)"></i></div></div>
+          <div class="tile"><div class="lbl" data-en="SEO" data-ar="سيو">SEO</div><div class="val">95</div><div class="bar"><i style="width:95%;background:var(--ready)"></i></div></div>
+        </div>
+      </div></section>
+
+      <!-- findings -->
+      <section class="card"><div class="pad">
+        <p class="sec-title" data-en="Verified findings · 5" data-ar="ملاحظات مؤكدة · ٥">Verified findings · 5</p>
+
+        <div class="finding">
+          <span class="sev s1">S1</span>
+          <div class="f-body">
+            <div class="f-title" data-en="Checkout cannot complete with mada on iPhone Safari" data-ar="تعذّر إتمام الدفع عبر مدى على iPhone Safari">Checkout cannot complete with mada on iPhone Safari</div>
+            <div class="f-meta">
+              <span>/checkout</span>
+              <span class="pill ora" data-en="oracle: Purpose" data-ar="المرجع: الغرض">oracle: Purpose</span>
+              <span class="pill" data-en="WebKit · 390px" data-ar="WebKit · ٣٩٠px">WebKit · 390px</span>
+              <span class="pill" data-en="reproduced 3/3" data-ar="أُعيد ٣/٣">reproduced 3/3</span>
+            </div>
+            <div class="fix"><b data-en="Fix hint:" data-ar="تلميح الإصلاح:">Fix hint:</b> <span data-en="Pay button has no handler in Safari — check the payment SDK's Safari support." data-ar="زر الدفع بلا معالج في Safari — تحقق من دعم مزوّد الدفع لمتصفح Safari.">Pay button has no handler in Safari — check the payment SDK's Safari support.</span></div>
+          </div>
+        </div>
+
+        <div class="finding">
+          <span class="sev s2">S2</span>
+          <div class="f-body">
+            <div class="f-title" data-en="Coupon is accepted but not subtracted from the total" data-ar="يُقبل الكوبون لكنه لا يُخصم من الإجمالي">Coupon is accepted but not subtracted from the total</div>
+            <div class="f-meta">
+              <span>/cart</span>
+              <span class="pill ora" data-en="oracle: Product" data-ar="المرجع: التناسق">oracle: Product</span>
+              <span class="pill" data-en="reproduced 2/2" data-ar="أُعيد ٢/٢">reproduced 2/2</span>
+            </div>
+            <div class="fix"><b data-en="Fix hint:" data-ar="تلميح الإصلاح:">Fix hint:</b> <span data-en="Discount shows in the line but total stays the same — recalculate the total server-side." data-ar="يظهر الخصم في السطر بينما يبقى الإجمالي كما هو — أعد حساب الإجمالي في الخادم.">Discount shows in the line but total stays the same — recalculate the total server-side.</span></div>
+          </div>
+        </div>
+
+        <div class="finding">
+          <span class="sev s2">S2</span>
+          <div class="f-body">
+            <div class="f-title" data-en="Arabic phone number is reversed on the order confirmation" data-ar="رقم الجوال العربي معكوس في تأكيد الطلب">Arabic phone number is reversed on the order confirmation</div>
+            <div class="f-meta">
+              <span data-en="/order/confirm · Arabic" data-ar="/order/confirm · العربية">/order/confirm · Arabic</span>
+              <span class="pill ora" data-en="oracle: Standards (bidi)" data-ar="المرجع: المعايير (bidi)">oracle: Standards (bidi)</span>
+              <span class="pill" data-en="reproduced 2/2" data-ar="أُعيد ٢/٢">reproduced 2/2</span>
+            </div>
+            <div class="fix"><b data-en="Fix hint:" data-ar="تلميح الإصلاح:">Fix hint:</b> <span data-en="Wrap the number in a bidi isolate (&lt;bdi&gt; or dir=&quot;ltr&quot;)." data-ar="ضع الرقم داخل عازل اتجاه (bdi أو dir=&quot;ltr&quot;).">Wrap the number in a bidi isolate (&lt;bdi&gt; or dir="ltr").</span></div>
+          </div>
+        </div>
+
+        <div class="finding">
+          <span class="sev s3">S3</span>
+          <div class="f-body">
+            <div class="f-title" data-en="Filters reset when using the browser back button" data-ar="تُفقد الفلاتر عند استخدام زر الرجوع">Filters reset when using the browser back button</div>
+            <div class="f-meta">
+              <span data-en="/products" data-ar="/products">/products</span>
+              <span class="pill ora" data-en="oracle: Purpose" data-ar="المرجع: الغرض">oracle: Purpose</span>
+              <span class="pill" data-en="reproduced 2/2" data-ar="أُعيد ٢/٢">reproduced 2/2</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="finding">
+          <span class="sev s4">S4</span>
+          <div class="f-body">
+            <div class="f-title" data-en="Back arrow in the header is not mirrored in Arabic" data-ar="سهم الرجوع في الترويسة غير معكوس في العربية">Back arrow in the header is not mirrored in Arabic</div>
+            <div class="f-meta">
+              <span data-en="site-wide · Arabic" data-ar="كل الموقع · العربية">site-wide · Arabic</span>
+              <span class="pill ora" data-en="oracle: Image" data-ar="المرجع: المظهر">oracle: Image</span>
+            </div>
+          </div>
+        </div>
+      </div></section>
+
+      <!-- coverage -->
+      <section class="card"><div class="pad">
+        <p class="sec-title" data-en="Coverage" data-ar="التغطية">Coverage</p>
+        <div class="cov">
+          <span data-en="Pages tested: <b>142 / 158</b>" data-ar="الصفحات المفحوصة: <b>١٤٢ / ١٥٨</b>">Pages tested: <b>142 / 158</b></span>
+          <span data-en="Templates: <b>6 / 6</b>" data-ar="القوالب: <b>٦ / ٦</b>">Templates: <b>6 / 6</b></span>
+          <span data-en="Languages: <b>Arabic, English</b>" data-ar="اللغات: <b>العربية، الإنجليزية</b>">Languages: <b>Arabic, English</b></span>
+          <span data-en="Not covered: <b>Blog (16 pages), real iPhone</b>" data-ar="غير مُغطّى: <b>المدونة (١٦ صفحة)، iPhone حقيقي</b>">Not covered: <b>Blog (16 pages), real iPhone</b></span>
+        </div>
+      </div></section>
+
+      <p class="note" data-en="Preview mockup — a readiness review, not a guarantee. Proov · proovqa.com" data-ar="نموذج أولي — مراجعة جاهزية وليست ضماناً. Proov · proovqa.com">Preview mockup — a readiness review, not a guarantee. Proov · proovqa.com</p>
+    </main>
+  </div>
+</div>
+
+<script>
+  // theme toggle
+  const root = document.documentElement, tbtn = document.getElementById('theme');
+  tbtn.onclick = () => {
+    const light = root.getAttribute('data-theme') === 'light';
+    root.setAttribute('data-theme', light ? 'dark' : 'light');
+    tbtn.textContent = light ? '☀︎ Light' : '☾ Dark';
+  };
+  // language / direction toggle
+  const lbtn = document.getElementById('lang');
+  let ar = false;
+  lbtn.onclick = () => {
+    ar = !ar;
+    root.lang = ar ? 'ar' : 'en';
+    root.dir = ar ? 'rtl' : 'ltr';
+    lbtn.textContent = ar ? 'English' : 'العربية';
+    document.querySelectorAll('[data-en]').forEach(el => {
+      el.innerHTML = ar ? el.getAttribute('data-ar') : el.getAttribute('data-en');
+    });
+  };
+</script>
+</body>
+</html>

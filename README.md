@@ -1,6 +1,6 @@
 # Proov — proovqa.com
 
-Give us your website. AI agents walk it like a senior QA engineer and report **only bugs proven to be real**. Global core with regional packs: English/US and Arabic/RTL + Middle East (payments, platforms, Gulf hosting) at launch.
+Give us your website. AI agents walk it like a senior QA engineer and report **only bugs proven to be real** — a full-site **audit**, or a **feature test** that runs on every release to be your QA layer. Global core with regional packs: English/US and Arabic/RTL + Middle East (payments, platforms, Gulf hosting) at launch.
 
 Status: planning · 2026-10-27
 

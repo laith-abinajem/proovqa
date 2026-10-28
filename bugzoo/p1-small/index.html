@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- Bug zoo · P1 small page. Planted bugs are tagged data-bug="<id>" and listed in expected.json.
+     Clean "tricky" elements are tagged data-clean to catch false positives. -->
+<html lang="ar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- BUG seo-title-missing: no <title> -->
+  <!-- BUG rtl-dir-missing: lang is ar but <html> has no dir="rtl" -->
+  <style>
+    body{font-family:system-ui;margin:0;color:#111}
+    .hero{padding:40px 20px}
+    /* BUG responsive-overflow: fixed 900px element overflows small viewports */
+    .wide{width:900px;background:#eee;padding:10px}
+    .muted{color:#bbb} /* BUG a11y-contrast: #bbb on white fails WCAG AA */
+    input{padding:8px;font-size:16px}
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <h1>متجر الأناقة</h1>
+    <!-- clean: a real 2029 copyright-ish future date that is NOT a bug -->
+    <p data-clean>عرض ساري حتى عام 2029</p>
+
+    <!-- BUG content-placeholder: lorem ipsum left in production -->
+    <p>Lorem ipsum dolor sit amet, consectetur.</p>
+
+    <nav>
+      <a href="/about">من نحن</a>
+      <!-- BUG broken-link: points to a page that returns 404 -->
+      <a href="/does-not-exist">تواصل معنا</a>
+      <!-- clean: valid external link -->
+      <a href="https://example.com" data-clean>الموقع الرسمي</a>
+    </nav>
+  </header>
+
+  <main class="hero">
+    <div class="wide">قسم عريض</div>
+
+    <p class="muted">نص بتباين منخفض</p>
+
+    <form action="/subscribe" method="post">
+      <label>البريد الإلكتروني
+        <!-- clean: correct email input type -->
+        <input type="email" name="email" data-clean>
+      </label>
+      <label>رقم الجوال
+        <!-- BUG input-keyboard: phone field uses type=text, no inputmode=numeric -->
+        <input type="text" name="phone">
+      </label>
+      <!-- BUG ui-dead-button: button with no action/handler -->
+      <button type="button">إرسال</button>
+    </form>
+
+    <!-- BUG bidi-phone: Latin phone number inside Arabic without isolation -->
+    <p>للطلبات اتصل على 0791234567 شكراً</p>
+  </main>
+</body>
+</html>
