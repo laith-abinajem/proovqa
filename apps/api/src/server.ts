@@ -1,5 +1,5 @@
 // Local API + dashboard. Run: pnpm dev  (or pnpm --filter @proov/api start).
-//   GET  /                                  dashboard
+//   GET  /                                  dashboard (apps/web build)
 //   POST /api/scans {target,maxPages,...}   queue a scan -> {scanId}
 //   GET  /api/scans                          recent scans (with live progress)
 //   GET  /api/scans/:id                      scan detail: verdict, scores, checklist, findings, pages
@@ -9,6 +9,8 @@
 //   GET  /api/projects                       projects + verification status
 //   GET  /api/projects/:id/verification      token + instructions
 //   POST /api/projects/:id/verify {method}   check meta tag / file / DNS TXT
+//   GET  /api/issues                         open issues: latest finished scan of every site
+//   GET  /api/page-results/:id/evidence      console + network of one tested page
 //   GET  /api/patterns                       recurring issues across scans
 //   GET  /artifacts/*                        screenshots from object storage
 //   GET  /bot                                ProovBot identity page (user agent, robots.txt, allowlisting)
@@ -18,16 +20,18 @@
 import { resolveTxt } from 'node:dns/promises';
 import { loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
+import { overallScore } from '@proov/core';
 import { createNotifier } from '@proov/notify';
 import { buildReportData, isVerified, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { generateToken } from '@proov/verify';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 import Fastify from 'fastify';
 import { chromium, type Browser } from 'playwright';
 import { artifactPath as art, cleanTarget, hideSecurityFor, isUuid, type ApiContext } from './context.js';
-import { BOT_HTML, DASHBOARD_HTML } from './dashboard.js';
+import fastifyStatic from '@fastify/static';
+import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
 import { registerExportRoutes } from './routes/exports.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
@@ -67,7 +71,9 @@ app.addHook('onSend', async (_req, reply, payload) => {
   return payload;
 });
 
-app.get('/', async (_req, reply) => reply.type('text/html').send(DASHBOARD_HTML));
+// The dashboard (apps/web): index.html at "/", hashed bundles under /assets/ (cached for a year).
+app.get('/', async (_req, reply) => reply.type('text/html').header('cache-control', 'no-cache').send(appIndexHtml()));
+void app.register(fastifyStatic, { root: `${WEB_DIST}/assets`, prefix: '/assets/', maxAge: '365d', immutable: true });
 app.get('/bot', async (_req, reply) => reply.type('text/html').send(BOT_HTML));
 app.get('/api/health', async () => {
   const storageError = await storage.check().then(
@@ -105,6 +111,9 @@ app.get('/api/scans', async () => {
       createdAt: schema.scans.createdAt,
       finishedAt: schema.scans.finishedAt,
       coverage: schema.scans.coverage,
+      scores: schema.scans.scores,
+      startedAt: schema.scans.startedAt,
+      projectId: schema.scans.projectId,
       projectName: schema.projects.name,
     })
     .from(schema.scans)
@@ -128,6 +137,7 @@ app.get('/api/scans', async () => {
       bugs: c.find((x) => x.type === 'bug')?.n ?? 0,
       total: c.reduce((s, x) => s + x.n, 0),
       pagesTested: cov['pagesTested'] ?? null,
+      score: overallScore(r.scores),
     };
   });
 });
@@ -139,7 +149,18 @@ app.get('/api/scans/:id', async (req, reply) => {
   if (!scan) return reply.code(404).send({ error: 'not found' });
   if (scan.status !== 'done') return { scan, findings: [], pages: [] };
   const data = await buildReportData(db, id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan) });
-  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [] };
+  // The site's last 5 finished scans (newest last), for the history squares.
+  const history = (
+    await db
+      .select({ id: schema.scans.id, verdict: schema.scans.verdict, scores: schema.scans.scores, createdAt: schema.scans.createdAt })
+      .from(schema.scans)
+      .where(and(eq(schema.scans.projectId, scan.projectId), eq(schema.scans.status, 'done'), lte(schema.scans.createdAt, scan.createdAt)))
+      .orderBy(desc(schema.scans.createdAt))
+      .limit(5)
+  )
+    .reverse()
+    .map((h) => ({ id: h.id, verdict: h.verdict, score: overallScore(h.scores), createdAt: h.createdAt }));
+  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], history };
 });
 
 async function reportHtml(id: string, lang: ReportLang, mode: ReportMode, absolute: boolean, theme: 'dark' | 'light') {
@@ -299,6 +320,33 @@ app.post('/api/projects/:id/verify', async (req, reply) => {
     .where(eq(schema.domainVerifications.id, r.v.id));
   await db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'domain.verify', target: id, meta: { method, ok } });
   return { ok, detail };
+});
+
+// Console + network evidence of one tested page (fetched on demand: it can be large).
+app.get('/api/page-results/:id/evidence', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const [row] = await db.select({ evidence: schema.pageResults.evidence, scanId: schema.pageResults.scanId }).from(schema.pageResults).where(eq(schema.pageResults.id, id));
+  if (!row) return reply.code(404).send({ error: 'not found' });
+  return row.evidence ?? { console: [], network: [] };
+});
+
+// Open issues across every site: the findings of each site's latest finished scan.
+app.get('/api/issues', async () => {
+  const latest = await db.execute(sql`
+    SELECT DISTINCT ON (s.project_id) s.id, s.project_id, s.target, s.finished_at
+    FROM scans s WHERE s.status = 'done'
+    ORDER BY s.project_id, s.finished_at DESC NULLS LAST
+  `);
+  const rows = latest as unknown as { id: string; project_id: string; target: string; finished_at: string }[];
+  const out = [];
+  for (const r of rows) {
+    const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, r.id));
+    if (!scan) continue;
+    const data = await buildReportData(db, r.id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan) });
+    for (const f of data?.findings ?? []) out.push({ ...f, scanId: r.id, site: r.target, scannedAt: r.finished_at });
+  }
+  return out;
 });
 
 app.get('/api/patterns', async () => db.select().from(schema.issuePatterns).orderBy(desc(schema.issuePatterns.sitesSeen), desc(schema.issuePatterns.occurrences)).limit(50));

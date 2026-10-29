@@ -1,0 +1,177 @@
+import { ArrowRight, Eye, Loader2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { api, PRESETS, type PlanPreview, type PresetName } from '../api.js';
+import { navigate } from '../router.js';
+import { Modal, useToast } from '../ui.js';
+
+/** The command box: paste a URL, pick a size, preview the plan or scan. */
+export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boolean; initial?: string }) {
+  const toast = useToast();
+  const [target, setTarget] = useState(initial);
+  const [preset, setPreset] = useState<PresetName>('standard');
+  const [env, setEnv] = useState<'production' | 'test'>('production');
+  const [busy, setBusy] = useState<'scan' | 'preview' | null>(null);
+  const [plan, setPlan] = useState<PlanPreview | null>(null);
+
+  const body = () => ({ target: target.trim(), ...PRESETS[preset], envType: env });
+
+  const start = async () => {
+    if (!target.trim()) return;
+    setBusy('scan');
+    try {
+      const { scanId } = await api.startScan(body());
+      navigate({ name: 'scan', id: scanId, tab: 'overview' });
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(null);
+    }
+  };
+  const preview = async () => {
+    if (!target.trim()) return;
+    setBusy('preview');
+    try {
+      const { envType: _env, ...b } = body();
+      setPlan(await api.preview(b));
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <form
+        className="command"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void start();
+        }}
+      >
+        <div className="cmd-row">
+          <span className="faint mono" style={{ fontSize: 13 }}>
+            URL
+          </span>
+          <input
+            autoFocus={autoFocus}
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            placeholder="https://yourstore.com"
+            aria-label="Website address"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" className="btn" onClick={() => void preview()} disabled={!target.trim() || busy !== null}>
+            {busy === 'preview' ? <Loader2 size={14} className="spin" /> : <Eye size={14} />}
+            Preview plan
+          </button>
+          <button className="btn primary" disabled={!target.trim() || busy !== null}>
+            {busy === 'scan' ? <Loader2 size={14} className="spin" /> : null}
+            Scan
+            <ArrowRight size={14} />
+          </button>
+        </div>
+        <div className="opts">
+          <span className="seg" role="radiogroup" aria-label="Scan size">
+            {(Object.keys(PRESETS) as PresetName[]).map((p) => (
+              <button key={p} type="button" className={preset === p ? 'on' : ''} onClick={() => setPreset(p)} aria-pressed={preset === p}>
+                {PRESETS[p].label}
+              </button>
+            ))}
+          </span>
+          <span className="faint">{PRESETS[preset].note}</span>
+          <span className="sp" />
+          <label className="row" style={{ gap: 6 }}>
+            Environment
+            <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={env} onChange={(e) => setEnv(e.target.value as 'production' | 'test')}>
+              <option value="production">Live site (read-only)</option>
+              <option value="test">Staging / test</option>
+            </select>
+          </label>
+        </div>
+      </form>
+      {plan ? <PlanModal plan={plan} onClose={() => setPlan(null)} onStart={() => void start()} /> : null}
+    </>
+  );
+}
+
+function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () => void; onStart: () => void }) {
+  if (!plan.ok) {
+    return (
+      <Modal title="This site can't be scanned" onClose={onClose}>
+        <div className="callout">{plan.reason}</div>
+      </Modal>
+    );
+  }
+  const n = (k: string) => plan.pages.filter((p) => p.pass === k).length;
+  const minutes = Math.max(1, Math.ceil(plan.estimateSeconds / 60));
+  return (
+    <Modal title={`Test plan · ${plan.startUrl ?? ''}`} onClose={onClose} wide>
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="grid-cells cols-4">
+          <Cell label="Pages planned" value={plan.pages.length} hint={`${plan.discoveredTotal} discovered${plan.capped ? ' (capped)' : ''}`} />
+          <Cell label="Full browser tests" value={n('full')} hint={`${n('light')} light checks`} />
+          <Cell label="Page kinds" value={plan.templates} hint={plan.profile ? [plan.profile.platform, ...(plan.profile.profiles ?? [])].filter(Boolean).join(' · ') : ''} />
+          <Cell label="Estimated time" value={`~${minutes}`} hint="minutes" />
+        </div>
+      </div>
+      <div className="panel" style={{ maxHeight: '46vh', overflow: 'auto' }}>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Page</th>
+              <th>Kind</th>
+              <th>Test</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.pages.map((p) => (
+              <tr key={p.url}>
+                <td style={{ maxWidth: 420 }}>
+                  <div className="ellipsis">{p.title || p.url}</div>
+                  <div className="faint ellipsis" style={{ fontSize: 12 }}>
+                    {p.url}
+                  </div>
+                </td>
+                <td className="mono faint" style={{ fontSize: 12 }}>
+                  {p.pattern}
+                </td>
+                <td className="nowrap">
+                  {p.pass === 'full' ? (
+                    <span className="badge" style={{ color: 'var(--highlight)' }}>
+                      Full browser{p.critical ? ' · key page' : ''}
+                    </span>
+                  ) : p.pass === 'light' ? (
+                    <span className="badge">Light</span>
+                  ) : (
+                    <span className="badge v-not-ready">HTTP {p.status}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="row" style={{ marginTop: 16 }}>
+        {plan.skippedByRobots ? <span className="faint">{plan.skippedByRobots} page(s) skipped by robots.txt</span> : null}
+        <span className="sp" />
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
+        <button className="btn primary" onClick={onStart}>
+          Start this scan <ArrowRight size={14} />
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function Cell({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+  return (
+    <div className="stat">
+      <div className="eyebrow">{label}</div>
+      <div className="v">{value}</div>
+      {hint ? <div className="hint ellipsis">{hint}</div> : null}
+    </div>
+  );
+}

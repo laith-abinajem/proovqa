@@ -9,6 +9,8 @@ const capture = (failed: { url: string; status: number }[]): PageCapture => ({
   requests: [],
   mainStatus: 200,
   mainHeaders: {},
+  network: [],
+  console: [],
 });
 
 describe('network findings', () => {

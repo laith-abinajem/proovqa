@@ -1,6 +1,6 @@
 # Competitors — synthesis and what Proov adopted
 
-Research date 2026-10-29. Detailed notes, with sources, are in the five files next to this one. This page is the decision summary: who they are, where Proov is already stronger, which of their features Proov adopted (and where that code lives), and what is still theirs.
+Research date 2026-10-29. Detailed notes, with sources, are in the five files next to this one; QA.tech's app screens, flows and visual language are in the [QA.tech UX brief](qa-tech-ux.md) (38 screenshots in `qa-tech-ux/`), which shaped our dashboard. This page is the decision summary: who they are, where Proov is already stronger, which of their features Proov adopted (and where that code lives), and what is still theirs.
 
 ## Contents
 

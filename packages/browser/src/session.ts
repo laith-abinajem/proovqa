@@ -3,8 +3,30 @@
 // context per page. Dialogs are dismissed, popups closed, and requests to private/reserved
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { isPrivateOrReservedHost } from '@proov/safety';
+
+export interface NetworkEntry {
+  /** Milliseconds since the page started loading. */
+  at: number;
+  url: string;
+  method: string;
+  type: string;
+  /** HTTP status; 0 when the request failed without a response (then `failure` says why). */
+  status: number;
+  /** Request duration in ms, when the browser reports timing. */
+  ms: number | null;
+  failure?: string;
+}
+
+export interface ConsoleEntry {
+  at: number;
+  type: 'error' | 'warning' | 'pageerror';
+  text: string;
+}
+
+/** Evidence kept per page for the report's Console / Network panel (capped). */
+export const EVIDENCE_LIMITS = { network: 250, console: 80 };
 
 export interface PageCapture {
   consoleErrors: string[];
@@ -13,6 +35,8 @@ export interface PageCapture {
   requests: { url: string; method: string; resourceType: string }[];
   mainStatus: number | null;
   mainHeaders: Record<string, string>;
+  network: NetworkEntry[];
+  console: ConsoleEntry[];
 }
 
 export interface Viewport {
@@ -68,6 +92,11 @@ export class BrowserSession {
     return this.browser !== null;
   }
 
+  /** Browser engine and version, for the report's run context (e.g. "Chromium 130.0.6723.31"). */
+  version(): string | null {
+    return this.browser ? `Chromium ${this.browser.version()}` : null;
+  }
+
   /** Fresh, isolated context (no shared cookies/storage between pages, scans or customers). */
   async newContext(opts: ContextOptions = {}): Promise<BrowserContext> {
     if (!this.browser) throw new Error('session not open');
@@ -110,12 +139,45 @@ export class BrowserSession {
       requests: [],
       mainStatus: null,
       mainHeaders: {},
+      network: [],
+      console: [],
+    };
+    const t0 = Date.now();
+    const since = () => Date.now() - t0;
+    const log = (type: ConsoleEntry['type'], text: string) => {
+      if (capture.console.length < EVIDENCE_LIMITS.console) capture.console.push({ at: since(), type, text: text.slice(0, 1000) });
+    };
+    const net = (r: Request, status: number, failure?: string) => {
+      if (capture.network.length >= EVIDENCE_LIMITS.network) return;
+      const t = r.timing();
+      capture.network.push({
+        at: since(),
+        url: r.url().slice(0, 600),
+        method: r.method(),
+        type: r.resourceType(),
+        status,
+        ms: t.responseEnd >= 0 ? Math.round(t.responseEnd) : null,
+        ...(failure ? { failure } : {}),
+      });
     };
     page.on('dialog', (d) => void d.dismiss().catch(() => {}));
     page.on('console', (m) => {
-      if (m.type() === 'error') capture.consoleErrors.push(m.text());
+      if (m.type() === 'error') {
+        capture.consoleErrors.push(m.text());
+        log('error', m.text());
+      } else if (m.type() === 'warning') log('warning', m.text());
     });
-    page.on('pageerror', (e) => capture.pageErrors.push(e.message));
+    page.on('pageerror', (e) => {
+      capture.pageErrors.push(e.message);
+      log('pageerror', e.stack ?? e.message);
+    });
+    page.on('requestfinished', (r) => {
+      void r.response().then(
+        (res) => net(r, res?.status() ?? 0),
+        () => net(r, 0, 'no response'),
+      );
+    });
+    page.on('requestfailed', (r) => net(r, 0, r.failure()?.errorText ?? 'failed'));
     page.on('request', (r) => {
       if (capture.requests.length < 2000) capture.requests.push({ url: r.url(), method: r.method(), resourceType: r.resourceType() });
     });

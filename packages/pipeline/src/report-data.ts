@@ -4,7 +4,7 @@
 import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from '@proov/core';
 import { schema, type Db } from '@proov/db';
 import type { ReportData, ReportFinding, ReportPage } from '@proov/report';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
 import { customerTodos } from './todos.js';
 
@@ -28,6 +28,19 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
   const shotOf = new Map<string, string>();
   for (const e of ev) if (e.type === 'screenshot') shotOf.set(e.findingId, e.objectKey);
   for (const e of ev) if (e.type === 'page-screenshot' && !shotOf.has(e.findingId)) shotOf.set(e.findingId, e.objectKey);
+
+  // Lifecycle across this site's scans: when each issue was first seen and in how many scans.
+  const fps = [...new Set(rows.map((r) => r.fingerprint))];
+  const life = new Map<string, { firstSeen: string; scans: number }>();
+  if (fps.length) {
+    const hist = await db
+      .select({ fp: schema.findings.fingerprint, first: sql<string>`min(${schema.scans.createdAt})`, n: sql<number>`count(distinct ${schema.scans.id})::int` })
+      .from(schema.findings)
+      .innerJoin(schema.scans, eq(schema.scans.id, schema.findings.scanId))
+      .where(and(eq(schema.scans.projectId, scan.projectId), inArray(schema.findings.fingerprint, fps), lte(schema.scans.createdAt, scan.createdAt)))
+      .groupBy(schema.findings.fingerprint);
+    for (const h of hist) life.set(h.fp, { firstSeen: new Date(h.first).toISOString(), scans: h.n });
+  }
 
   let hidden = 0;
   const findings: ReportFinding[] = [];
@@ -54,6 +67,10 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       steps: r.steps as string[],
       actual: r.actual,
       whyNotBug: doubtFor(r.ruleId ?? ''),
+      reproductions: r.reproductions,
+      deterministic: r.deterministic,
+      expected: r.expected,
+      ...(life.get(r.fingerprint) ? { firstSeen: life.get(r.fingerprint)!.firstSeen, seenInScans: life.get(r.fingerprint)!.scans } : {}),
     } as ReportFinding);
   }
 
@@ -74,6 +91,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     const shots = [];
     for (const s of x.r.screenshots ?? []) shots.push({ viewport: s.viewport, src: await opts.assetSrc(s.key) });
     pages.push({
+      id: x.r.id,
+      hasEvidence: !!x.r.evidence,
       url: x.url ?? '',
       title: x.title,
       status: x.r.status,

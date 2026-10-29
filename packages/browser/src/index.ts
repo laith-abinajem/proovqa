@@ -16,7 +16,7 @@ import { exerciseElements, type ExerciseOptions } from './exercise.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
 import { attachElementShots, capturePageScreenshots, type PageShot } from './screenshots.js';
-import { BrowserSession, type ContextOptions } from './session.js';
+import { BrowserSession, type ConsoleEntry, type ContextOptions, type NetworkEntry } from './session.js';
 
 export interface PageScanOptions extends ContextOptions {
   screenshots?: boolean;
@@ -46,6 +46,8 @@ export interface PageScanResult {
   checkErrors: string[];
   /** Responsive result per screen size (empty when the check could not run). */
   screens: ScreenResult[];
+  /** Console messages and network requests seen while the page loaded and was checked. */
+  evidence: { console: ConsoleEntry[]; network: NetworkEntry[] };
   error?: string;
 }
 
@@ -91,7 +93,20 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false }), [] as PageShot[]);
       const html = await check('read html', () => page.content(), '');
       const none = { tested: 0, total: 0, skipped: [] };
-      return { url, finalUrl: page.url(), httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics: null, elements: none, checkErrors, screens: resp.screens };
+      return {
+        url,
+        finalUrl: page.url(),
+        httpStatus: capture.mainStatus,
+        headers: capture.mainHeaders,
+        html,
+        candidates,
+        shots,
+        metrics: null,
+        elements: none,
+        checkErrors,
+        screens: resp.screens,
+        evidence: { console: capture.console, network: capture.network },
+      };
     }
     const metrics = await check('performance', () => measurePerformance(page), null);
     const axe = await check('accessibility', () => runAxe(page), [] as DetectorCandidate[]);
@@ -112,7 +127,20 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         candidates.push(...ex.candidates);
       }
     }
-    return { url, finalUrl, httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics, elements, checkErrors, screens: resp.screens };
+    return {
+      url,
+      finalUrl,
+      httpStatus: capture.mainStatus,
+      headers: capture.mainHeaders,
+      html,
+      candidates,
+      shots,
+      metrics,
+      elements,
+      checkErrors,
+      screens: resp.screens,
+      evidence: { console: capture.console, network: capture.network },
+    };
   })();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -135,6 +163,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       elements: { tested: 0, total: 0, skipped: [] },
       checkErrors,
       screens: [],
+      evidence: { console: [], network: [] },
       error: firstLine(e),
     };
   } finally {

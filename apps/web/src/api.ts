@@ -1,0 +1,265 @@
+// Typed client for the Proov API (same origin; Vite proxies it in development).
+
+export type Verdict = 'ready' | 'ready-with-risks' | 'not-ready';
+export type ScanStatus = 'queued' | 'running' | 'partial' | 'done' | 'failed';
+export type Severity = 'S1' | 'S2' | 'S3' | 'S4';
+export type FindingType = 'bug' | 'observation' | 'suggestion' | 'needs-review';
+export type CustomerStatus = 'open' | 'disputed' | 'accepted-risk' | 'wont-fix';
+
+export interface Progress {
+  stage?: string;
+  percent?: number;
+  message?: string;
+  pagesDone?: number;
+  pagesTotal?: number;
+  issuesSoFar?: number;
+  recent?: { url: string; depth: 'full' | 'light' | 'html'; issues: number; error?: string }[];
+  active?: string[];
+  pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean }[];
+  liveShot?: string;
+}
+
+export interface ScanListItem {
+  id: string;
+  status: ScanStatus;
+  verdict: Verdict | null;
+  target: string;
+  progress: Progress | null;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  bugs: number;
+  total: number;
+  pagesTested: number | null;
+  score: number | null;
+  startedAt: string | null;
+  projectId: string;
+}
+
+export interface ChecklistRow {
+  key: string;
+  label: string;
+  blocking: boolean;
+  state: 'passed' | 'failed' | 'not-testable' | 'not-applicable';
+  note?: string;
+}
+
+export interface Scan {
+  id: string;
+  projectId: string;
+  status: ScanStatus;
+  target: string;
+  verdict: Verdict | null;
+  verdictReasons: string[] | null;
+  error: string | null;
+  progress: Progress | null;
+  options: Record<string, unknown> | null;
+  checklist: ChecklistRow[] | null;
+  scores: Record<string, number | null> | null;
+  coverage: Record<string, unknown> | null;
+  profile: { primary?: string; profiles?: string[]; platform?: string | null; frameworks?: string[]; locales?: string[]; rtl?: boolean; signals?: Record<string, unknown> } | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface Finding {
+  id: string;
+  ruleId?: string;
+  severity: Severity;
+  title: string;
+  url: string;
+  oracle: string;
+  category: string;
+  fixHint: string;
+  type?: FindingType;
+  affectedPages?: number;
+  historyStatus?: 'new' | 'existing' | 'fixed' | 'regressed';
+  customerStatus?: CustomerStatus;
+  shotSrc?: string | null;
+  steps?: string[];
+  actual?: string;
+  expected?: string;
+  whyNotBug?: { en: string; ar: string };
+  reproductions?: number;
+  deterministic?: boolean;
+  firstSeen?: string;
+  seenInScans?: number;
+}
+
+export interface ScreenResult {
+  name: string;
+  width: number;
+  height: number;
+  group: string;
+  label: string;
+  ok: boolean;
+  contentWidth?: number;
+}
+
+export interface PageResult {
+  id?: string;
+  hasEvidence?: boolean;
+  url: string;
+  title: string | null;
+  status: 'pass' | 'issues' | 'blocked' | 'not-tested';
+  depth: string;
+  httpStatus: number | null;
+  findings: number;
+  shots: { viewport: string; src: string }[];
+  metrics?: Record<string, number> | null;
+  notTestedReason?: string | null;
+  checkErrors?: string[] | null;
+  screens?: ScreenResult[] | null;
+}
+
+export interface ScanDetail {
+  scan: Scan;
+  findings: Finding[];
+  pages: PageResult[];
+  fixed: { title: string }[];
+  securityHidden: number;
+  todos: { key: string; en: string; ar: string }[];
+  history: { id: string; verdict: Verdict | null; score: number | null; createdAt: string }[];
+}
+
+export interface Evidence {
+  console: { at: number; type: string; text: string }[];
+  network: { at: number; url: string; method: string; type: string; status: number; ms: number | null; failure?: string }[];
+}
+
+export type SiteFinding = Finding & { scanId: string; site: string; scannedAt: string };
+
+export interface Health {
+  ok: boolean;
+  trust: boolean;
+  ai: boolean;
+  storage: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  origin: string | null;
+  verified: boolean;
+  lastScan: { id: string; verdict: Verdict | null; status: ScanStatus; createdAt: string } | null;
+}
+
+export interface Monitor {
+  id: string;
+  target: string;
+  intervalHours: number;
+  notifyEmail: string | null;
+  slackWebhook: string | null;
+  onlyChanges: boolean;
+  enabled: boolean;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  lastScan: { id: string; status: ScanStatus; verdict: Verdict | null; finishedAt: string | null } | null;
+}
+
+export interface Pattern {
+  ruleId: string;
+  category: string;
+  severity: Severity;
+  title: string;
+  sitesSeen: number;
+  occurrences: number;
+  approved: number;
+  rejected: number;
+}
+
+export interface PlanPreview {
+  ok: boolean;
+  reason?: string;
+  startUrl?: string;
+  discoveredTotal: number;
+  capped: boolean;
+  skippedByRobots: number;
+  templates: number;
+  profile?: { primary: string; profiles: string[]; platform: string | null; locales: string[] };
+  pages: { url: string; title: string | null; status: number; pattern: string; critical: boolean; pass: 'full' | 'light' | 'not-testable' }[];
+  estimateSeconds: number;
+}
+
+export interface ShareLink {
+  id: string;
+  mode: string;
+  lang: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  views: number;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) },
+  });
+  const text = await res.text();
+  let body: unknown = text;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    /* plain text */
+  }
+  if (!res.ok) throw new ApiError((body as { error?: string } | null)?.error ?? res.statusText, res.status);
+  return body as T;
+}
+
+const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+export interface ScanRequest {
+  target: string;
+  maxPages: number;
+  maxFullPages: number;
+  lightBrowser: boolean;
+  envType: 'production' | 'test';
+}
+
+export const api = {
+  health: () => request<Health>('/api/health'),
+  scans: () => request<ScanListItem[]>('/api/scans'),
+  scan: (id: string) => request<ScanDetail>(`/api/scans/${id}`),
+  startScan: (b: ScanRequest) => request<{ scanId: string }>('/api/scans', json('POST', b)),
+  preview: (b: Omit<ScanRequest, 'envType'>) => request<PlanPreview>('/api/preview', json('POST', b)),
+  setFindingStatus: (id: string, customerStatus: CustomerStatus) =>
+    request<{ ok: boolean; verdict: Verdict; reasons: string[] }>(`/api/findings/${id}`, json('PATCH', { customerStatus })),
+  fixPrompt: (id: string) => request<string>(`/api/findings/${id}/fix-prompt`),
+  issueMarkdown: (id: string) => request<string>(`/api/findings/${id}/issue.md`),
+  allFixPrompts: (scanId: string) => request<string>(`/api/scans/${scanId}/fix-prompts.md`),
+  shares: (scanId: string) => request<ShareLink[]>(`/api/scans/${scanId}/shares`),
+  createShare: (scanId: string, b: { mode: string; lang: string; days: number }) =>
+    request<{ id: string; url: string; expiresAt: string }>(`/api/scans/${scanId}/share`, json('POST', b)),
+  revokeShare: (id: string) => request<{ ok: boolean }>(`/api/shares/${id}`, json('DELETE')),
+  projects: () => request<Project[]>('/api/projects'),
+  verification: (projectId: string) =>
+    request<{ host: string; token: string; verifiedAt: string | null; methods: { meta: string; file: string; dns: string } }>(`/api/projects/${projectId}/verification`),
+  verify: (projectId: string, method: 'meta' | 'file' | 'dns') => request<{ ok: boolean; detail: string }>(`/api/projects/${projectId}/verify`, json('POST', { method })),
+  monitors: () => request<Monitor[]>('/api/monitors'),
+  createMonitor: (b: Record<string, unknown>) => request<Monitor>('/api/monitors', json('POST', b)),
+  updateMonitor: (id: string, b: Record<string, unknown>) => request<Monitor>(`/api/monitors/${id}`, json('PATCH', b)),
+  deleteMonitor: (id: string) => request<{ ok: boolean }>(`/api/monitors/${id}`, json('DELETE')),
+  runMonitor: (id: string) => request<{ queued: boolean; scanId: string | null }>(`/api/monitors/${id}/run`, json('POST')),
+  testAlert: (id: string) => request<Record<string, string>>(`/api/monitors/${id}/test-alert`, json('POST')),
+  patterns: () => request<Pattern[]>('/api/patterns'),
+  issues: () => request<SiteFinding[]>('/api/issues'),
+  evidence: (pageResultId: string) => request<Evidence>(`/api/page-results/${pageResultId}/evidence`),
+};
+
+/** Effort presets — the same numbers as PRESETS in packages/client. */
+export const PRESETS = {
+  quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false, label: 'Quick', note: '≈10 pages · ~2 min' },
+  standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true, label: 'Standard', note: '≈40 pages · ~3 min' },
+  deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true, label: 'Deep', note: '≈150 pages · ~10 min' },
+} as const;
+export type PresetName = keyof typeof PRESETS;

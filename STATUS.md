@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 22 projects typecheck, 181 tests pass, boundaries OK. What is missing is the **AI flow agent** (logins, checkout, plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 23 projects typecheck, 193 tests pass, boundaries OK. What is missing is the **AI flow agent** (logins, checkout, plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -35,7 +35,8 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
 | `packages/client` | API client for CLI + MCP, presets, CI gate | 4 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
-| `apps/api` | Fastify API + dashboard + embedded worker + monitor scheduler | — |
+| `apps/web` | The dashboard (React + Vite, black, token-driven): live run canvas, verdict-first report, findings split view with evidence dock, Ctrl/⌘+K | 10 |
+| `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
 | `apps/cli` | `proov ci` (exit codes, JUnit, JSON) and `proov preview` | 5 |
 | `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan | 3 |

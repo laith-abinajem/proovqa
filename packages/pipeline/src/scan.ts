@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { computeVerdict, type VerdictResult } from '@proov/core';
-import { BrowserSession, scanPageInBrowser, type PageScanResult } from '@proov/browser';
+import { BrowserSession, SCREENS, scanPageInBrowser, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -59,6 +59,10 @@ export interface Progress {
   recent?: { url: string; depth: 'full' | 'light' | 'html'; issues: number; error?: string }[];
   /** Pages being tested right now (parallel workers). */
   active?: string[];
+  /** Every page of the run and where it is (the live page list). */
+  pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean }[];
+  /** Screenshot of the page tested most recently (the live preview). */
+  liveShot?: string;
 }
 
 interface PageWork {
@@ -79,6 +83,10 @@ interface PageWork {
   result?: PageScanResult;
   notTestedReason?: string;
   tested: boolean;
+  /** Screenshots already uploaded during the page pass (object-store keys). */
+  savedShots?: { viewport: string; key: string }[];
+  /** Raw results this page produced (live feed). */
+  issues?: number;
 }
 
 const langOf = (html: string | null, fallback: string) =>
@@ -246,6 +254,19 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
+    // Screenshots are evidence, not results: if storage stays down after its retries, the scan
+    // is still saved and the report says how many screenshots are missing.
+    const shotErrors: string[] = [];
+    const saveShot = async (key: string, body: Uint8Array): Promise<boolean> => {
+      try {
+        await storage.put(key, Buffer.from(body), 'image/jpeg');
+        return true;
+      } catch (e) {
+        shotErrors.push((e as Error).message);
+        return false;
+      }
+    };
+
     // ---- 4. page pass: several pages at once, each worker with its own browser -------------
     // A browser per worker (not one shared browser) so a page that wedges its browser can only
     // restart that worker's browser, never the pages other workers are testing.
@@ -265,8 +286,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
       if (!sessions.length) for (const p of pages) p.full = false;
     }
+    const engineVersion = sessions[0]?.version() ?? null;
     const recent: NonNullable<Progress['recent']> = [];
     const active = new Set<string>();
+    let liveShot: string | undefined;
+    const pageStates = (): NonNullable<Progress['pages']> =>
+      testable.map((p) => ({
+        url: p.url,
+        kind: p.pattern,
+        state: active.has(p.url) ? 'testing' : !p.tested ? 'queued' : p.result?.error ? 'error' : 'done',
+        issues: p.issues ?? 0,
+        full: p.full,
+      }));
     let next = 0;
     let done = 0;
     const report = () =>
@@ -280,6 +311,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           issuesSoFar: cands.length,
           recent,
           active: [...active],
+          pages: pageStates(),
+          ...(liveShot ? { liveShot: `/artifacts/${liveShot}` } : {}),
         },
         true,
       );
@@ -329,6 +362,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           const found = await testPage(p, session);
           cands.push(...found);
           p.tested = true;
+          p.issues = found.length;
+          // Upload screenshots now: the live view shows them, and memory is freed early.
+          const idx = pages.indexOf(p);
+          p.savedShots = [];
+          for (const shot of p.result?.shots ?? []) {
+            const key = `scans/${scanId}/pages/${idx}-${shot.viewport}.jpg`;
+            if (await saveShot(key, shot.body)) p.savedShots.push({ viewport: shot.viewport, key });
+          }
+          if (p.result) p.result.shots = [];
+          liveShot = p.savedShots.find((x) => x.viewport === 'desktop')?.key ?? p.savedShots[0]?.key ?? liveShot;
           active.delete(p.url);
           done++;
           const depth = p.full ? 'full' : lightBrowser && session && !p.result?.error ? 'light' : 'html';
@@ -368,18 +411,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     await progress({ stage: 'store', percent: 93, message: 'Saving screenshots and results…' }, true);
     const pageIds = new Map<string, string>();
     const pageShotKey = new Map<string, string>();
-    // Screenshots are evidence, not results: if storage stays down after its retries, the scan
-    // is still saved and the report says how many screenshots are missing.
-    const shotErrors: string[] = [];
-    const saveShot = async (key: string, body: Uint8Array): Promise<boolean> => {
-      try {
-        await storage.put(key, Buffer.from(body), 'image/jpeg');
-        return true;
-      } catch (e) {
-        shotErrors.push((e as Error).message);
-        return false;
-      }
-    };
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i]!;
       const hostOf = isFile ? 'local' : new URL(p.url).host;
@@ -410,13 +441,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
       pageIds.set(p.key, pageId);
 
-      const shots: { viewport: string; key: string }[] = [];
-      for (const s of p.result?.shots ?? []) {
-        const key = `scans/${scanId}/pages/${i}-${s.viewport}.jpg`;
-        if (!(await saveShot(key, s.body))) continue;
-        shots.push({ viewport: s.viewport, key });
-        if (s.viewport === 'desktop') pageShotKey.set(p.key, key);
-      }
+      const shots = p.savedShots ?? [];
+      const desktopShot = shots.find((x) => x.viewport === 'desktop');
+      if (desktopShot) pageShotKey.set(p.key, desktopShot.key);
       const bugsHere = groups.filter((g) => g.pageKeys.includes(p.key) && g.finding.type === 'bug');
       const status = !p.tested ? (p.status >= 400 ? 'issues' : 'not-tested') : bugsHere.length ? 'issues' : 'pass';
       await db.insert(schema.pageResults).values({
@@ -432,6 +459,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         notTestedReason: p.notTestedReason ?? (p.result?.elements.skipped.length ? `skipped ${p.result.elements.skipped.length} control(s) by safety rules` : null),
         checkErrors: p.result?.checkErrors.length ? p.result.checkErrors : null,
         screens: p.result?.screens.length ? p.result.screens : null,
+        evidence: p.result && (p.result.evidence.network.length || p.result.evidence.console.length) ? p.result.evidence : null,
       });
     }
 
@@ -528,6 +556,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
     const coverage = {
+      // What this run was, so a report can be reproduced: engine, screens, languages, mode.
+      context: {
+        engine: engineVersion,
+        screens: SCREENS.map((x) => `${x.width}×${x.height}`),
+        locales: profile.locales,
+        environment: envType,
+        userAgent: opts.userAgent,
+        pagesAtOnce: workerCount,
+        timezone: 'UTC',
+      },
       pagesDiscovered: crawl?.discoveredTotal ?? 1,
       pagesTested: tested.length,
       pagesFull: pages.filter((p) => p.full).length,

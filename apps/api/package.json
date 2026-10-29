@@ -9,6 +9,7 @@
     "start": "tsx src/server.ts"
   },
   "dependencies": {
+    "@fastify/static": "7.0.4",
     "@proov/config": "workspace:*",
     "@proov/core": "workspace:*",
     "@proov/db": "workspace:*",

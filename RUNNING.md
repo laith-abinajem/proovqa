@@ -14,7 +14,9 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs Chromium the first time, and starts the API with the dashboard, the scan worker and the monitor scheduler.
+`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs Chromium the first time, builds the dashboard (`apps/web`) and starts the API with the dashboard, the scan worker and the monitor scheduler.
+
+Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with hot reload on http://localhost:5173 (API calls go to the running API on 3001).
 
 | What | Where |
 |---|---|
@@ -28,9 +30,9 @@ pnpm dev
 
 ## Using it
 
-- **Scan:** paste a URL (or a local file path such as `./bugzoo/p1-small/index.html`), pick Quick / Standard / Deep, optionally **Preview plan** to see every page and the time estimate first, then **Scan**.
-- **Results:** verdict, scores, "What we need from you", findings with screenshots (filter by type, severity, category), **Copy fix prompt** / **Copy as issue** on each finding, review actions (accept risk, won't fix, not a bug), page gallery, checklist, coverage.
-- **Export ▾:** all fix prompts, JSON, JUnit XML, evidence zip (reports + screenshots + SHA-256 manifest). **Share** creates an expiring link (no security details). **Monitor** schedules re-scans with change-only email / Slack alerts.
+- **Scan:** paste a URL, pick Quick / Standard / Deep, optionally **Preview plan** (every page, its kind and the minutes it takes), then **Scan**. While it runs you see the steps, every page moving from queued to done, and a live screenshot.
+- **Results:** verdict with a one-line headline, score and grade, key numbers (bugs by severity, pages, since last scan, duration, browser, screens, last 5 scans). Tabs: **Summary** (why this verdict, fix first, needs review, what we need from you — each with its action), **Findings** (list + detail: assessment, why it might not be a bug, screenshots, steps, the page's network and console, copy fix prompt / copy as issue, accept risk / won't fix / not a bug), **Pages** (screenshots, 11-screen matrix, speed, console & network), **Go-live checklist**, **Coverage**.
+- **Reports ▾ / Export ▾ / Share / Monitor / Run again** on every scan. **Ctrl/⌘+K** jumps anywhere. **Issues** lists open bugs across all sites.
 
 ## CLI
 

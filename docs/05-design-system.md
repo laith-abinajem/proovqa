@@ -1,6 +1,6 @@
 # 05 — Design system (our own product)
 
-Status: draft · 2026-10-28
+Status: draft · 2026-10-29
 
 How **our** app, reports and marketing site look and stay in sync. (How we test customers' design is in [03 § Design and UI rules](03-rulebook.md#13-design-and-ui-rules).)
 
@@ -10,6 +10,7 @@ How **our** app, reports and marketing site look and stay in sync. (How we test 
 - [Tokens: one source, every surface](#tokens-one-source-every-surface)
 - [Arabic and RTL first](#arabic-and-rtl-first)
 - [Surfaces and priorities](#surfaces-and-priorities)
+- [The app today (apps/web)](#the-app-today-appsweb)
 - [Rules enforced in code](#rules-enforced-in-code)
 
 ## Direction
@@ -62,6 +63,18 @@ English (LTR) and Arabic (RTL) are both first-class; neither is a mirrored after
 1. **Report** (Phase 1) — the product customers see, share and pay for. Designed first.
 2. **Marketing site** (Phase 1) — built in Framer if its Arabic/RTL support is good enough (to verify), otherwise in code with the same tokens.
 3. **App** (Phase 2+) — minimal at first: projects, scans, findings, brief confirmation, re-test.
+
+## The app today (apps/web)
+
+Built 2026-10-29 (React + Vite + TypeScript, served by the API at `/`). Black theme; layout and screen structure informed by the [QA.tech UX brief](research/competitors/qa-tech-ux.md) (labelled sidebar, verdict-first scan report, list + detail split, evidence dock, live run canvas), with Linear-style density.
+
+- **Colours:** every colour is a token (`packages/tokens/src/tokens.json` → CSS variables at start-up). Added for the app: `highlight` (the one lime accent: active nav marker, eyebrow dots, focus glow), `hairline` (row separators), `info` (live/running), and `grade.a–f` for letter grades. Status colours (verdict, severity, grade) are used only for status.
+- **Type:** Inter for UI, IBM Plex Mono for eyebrow labels, URLs, logs and code, IBM Plex Sans Arabic for Arabic.
+- **Structure:** hairline-separated cell grids instead of floating cards; 12px radius on panels; 36–44px rows; monospace uppercase eyebrows.
+- **Screens:** Overview (scan box, at-a-glance numbers, ideas, recent scans, sites) · New scan (presets, plan preview, safety) · Scans · Scan (live run canvas → result: verdict + headline + score ring, key-numbers strip with last-5 history squares, tabs Summary / Findings (split list + detail) / Pages (screenshots, 11-screen matrix, console & network) / Go-live checklist / Coverage) · Issues (all sites) · Sites (grades, verification) · Monitors · Learning · Integrations (CLI, CI, MCP, ProovBot).
+- **Components:** VerdictBadge, Grade, ScoreRing, SeverityTag, SeverityBar, HistorySquares, KPI strip, Stat, assessment card (two-tone: verified bug vs needs review) with the amber "why this might not be a bug", EvidenceDock (Network / Console, "only errors", copy as cURL, Proov's own safe-mode blocks labelled as such), TodoCards (each gap with its action), ScanBox, Drawer, Modal, Menu, Toast, CommandPalette (Ctrl/⌘+K), Empty, Skeleton.
+- **Motion:** 150–300 ms fades and slides, pulsing live dot; all of it off under `prefers-reduced-motion`.
+- **Still to do:** Arabic UI (the reports are bilingual; the app is English for now — every layout uses logical properties so mirroring is a translation job), before/after screenshot compare, coverage map, video per page.
 
 ## Rules enforced in code
 

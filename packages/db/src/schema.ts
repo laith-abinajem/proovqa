@@ -225,6 +225,8 @@ export const pageResults = pgTable('page_results', {
   checkErrors: jsonb('check_errors').$type<string[]>(),
   /** Responsive result per screen size: [{ name, width, height, group, label, ok, contentWidth?, culprit? }]. */
   screens: jsonb('screens').$type<{ name: string; width: number; height: number; group: string; label: string; ok: boolean; contentWidth?: number; culprit?: string }[]>(),
+  /** Console messages and network requests of the page (capped), for the evidence panel. */
+  evidence: jsonb('evidence').$type<{ console: { at: number; type: string; text: string }[]; network: { at: number; url: string; method: string; type: string; status: number; ms: number | null; failure?: string }[] }>(),
   createdAt: createdAt(),
 });
 

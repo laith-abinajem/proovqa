@@ -25,9 +25,19 @@ export interface ReportFinding {
   actual?: string;
   /** Honest counter-argument: why this might not be a bug. */
   whyNotBug?: { en: string; ar: string };
+  /** Times Proov reproduced it before reporting, and whether the check is deterministic. */
+  reproductions?: number;
+  deterministic?: boolean;
+  expected?: string;
+  /** Lifecycle on this site: first scan that found it, and how many scans found it. */
+  firstSeen?: string;
+  seenInScans?: number;
 }
 
 export interface ReportPage {
+  /** page_results id (evidence is fetched separately: it can be large). */
+  id?: string;
+  hasEvidence?: boolean;
   url: string;
   title: string | null;
   status: string; // pass | issues | blocked | not-tested

@@ -12,6 +12,7 @@ export function toCssVars(theme: ThemeName): Record<string, string> {
   for (const [k, v] of Object.entries(tokens.severity)) vars[`--severity-${k}`] = v;
   for (const [k, v] of Object.entries(tokens.verdict)) vars[`--verdict-${kebab(k)}`] = v;
   for (const [k, v] of Object.entries(tokens.status)) vars[`--status-${k}`] = v;
+  for (const [k, v] of Object.entries(tokens.grade)) vars[`--grade-${k}`] = v;
   for (const [k, v] of Object.entries(tokens.radius)) vars[`--radius-${k}`] = v;
   for (const [k, v] of Object.entries(tokens.space)) vars[`--space-${k}`] = v;
   for (const [k, v] of Object.entries(tokens.font)) vars[`--font-${k}`] = v;

@@ -37,5 +37,8 @@ if [ ! -d "${HOME}/.cache/ms-playwright" ] || ! ls "${HOME}/.cache/ms-playwright
   pnpm --filter @proov/browser install-browser
 fi
 
+echo "• building the dashboard…"
+pnpm --filter @proov/web build >/dev/null
+
 echo "• starting API + dashboard on http://localhost:${API_PORT:-3001}"
 exec pnpm --filter @proov/api start
