@@ -44,6 +44,18 @@ export const PRESETS = {
 } as const;
 export type Preset = keyof typeof PRESETS;
 
+/** A scheduled scan that alerts only when something changes. */
+export interface MonitorSummary {
+  id: string;
+  target: string;
+  intervalHours: number;
+  enabled: boolean;
+  onlyChanges: boolean;
+  notifyEmail: string | null;
+  nextRunAt: string | null;
+  lastScan: { id: string; status: string; verdict: string | null; finishedAt: string | null } | null;
+}
+
 export class ProovApiError extends Error {
   constructor(
     message: string,
@@ -116,6 +128,27 @@ export class ProovClient {
 
   async fixPrompt(findingId: string): Promise<string> {
     return this.text(`/api/findings/${encodeURIComponent(findingId)}/fix-prompt`);
+  }
+
+  async listMonitors(): Promise<MonitorSummary[]> {
+    return (await (await this.req('/api/monitors')).json()) as MonitorSummary[];
+  }
+
+  async createMonitor(target: string, opts: { intervalHours?: number; notifyEmail?: string; onlyChanges?: boolean } = {}): Promise<MonitorSummary> {
+    return (await (await this.req('/api/monitors', { method: 'POST', body: JSON.stringify({ target, ...opts }) })).json()) as MonitorSummary;
+  }
+
+  async setMonitorEnabled(id: string, enabled: boolean): Promise<MonitorSummary> {
+    return (await (await this.req(`/api/monitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })).json()) as MonitorSummary;
+  }
+
+  /** Run a monitor's scan now; returns the new scan id (null when none could be queued). */
+  async runMonitor(id: string): Promise<string | null> {
+    return ((await (await this.req(`/api/monitors/${encodeURIComponent(id)}/run`, { method: 'POST' })).json()) as { scanId: string | null }).scanId;
+  }
+
+  async listScans(): Promise<ScanSummary[]> {
+    return (await (await this.req('/api/scans')).json()) as ScanSummary[];
   }
 
   async preview(target: string, preset: Preset = 'standard'): Promise<unknown> {

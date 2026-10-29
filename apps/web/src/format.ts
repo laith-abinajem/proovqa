@@ -67,6 +67,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   'rtl-i18n': 'Arabic / RTL',
   compromise: 'Compromise',
   api: 'API',
+  privacy: 'Privacy',
 };
 
 export const SEVERITY_LABEL: Record<string, string> = { S1: 'Blocker', S2: 'Critical', S3: 'Major', S4: 'Minor' };

@@ -22,7 +22,7 @@ export const environmentType = pgEnum('environment_type', ['production', 'test']
 export const severity = pgEnum('severity', ['S1', 'S2', 'S3', 'S4']);
 export const category = pgEnum('category', [
   'functional', 'visual', 'accessibility', 'performance', 'security',
-  'seo', 'content', 'rtl-i18n', 'responsive', 'api', 'compromise',
+  'seo', 'content', 'rtl-i18n', 'responsive', 'api', 'compromise', 'privacy',
 ]);
 export const oracle = pgEnum('oracle', [
   'standards', 'claims', 'product', 'history', 'purpose',

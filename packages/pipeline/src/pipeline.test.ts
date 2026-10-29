@@ -79,7 +79,7 @@ describe('groupCandidates', () => {
 
 describe('checklist + verdict', () => {
   const profile = profileSite('<html lang="en"><body>hi</body></html>');
-  const facts = { https: true, ssl: { valid: true, daysLeft: 90 }, httpRedirectsToHttps: true, soft404: false, robotsFound: true, robotsDisallowAll: false, sitemapFound: true, favicon: true };
+  const facts = { https: true, ssl: { valid: true, daysLeft: 90 }, httpRedirectsToHttps: true, soft404: false, robotsFound: true, robotsDisallowAll: false, sitemapFound: true, favicon: true, aiCrawlersBlocked: [] as string[], llmsTxt: false };
 
   it('a clean small site is Ready', () => {
     const items = buildChecklist([], { profile, facts, homeOk: true, browserRan: true, isFile: false });

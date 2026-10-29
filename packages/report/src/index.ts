@@ -227,6 +227,7 @@ const IMPACT: Record<string, { en: string; ar: string }> = {
   content: { en: 'Looks unfinished and hurts trust.', ar: 'يبدو غير مكتمل ويضرّ بالثقة.' },
   visual: { en: 'Looks broken and hurts trust.', ar: 'يبدو معطّلاً ويضرّ بالثقة.' },
   'rtl-i18n': { en: 'Arabic visitors see a broken layout or reversed text.', ar: 'الزوار العرب يرون تخطيطاً معطّلاً أو نصاً معكوساً.' },
+  privacy: { en: "Visitors are tracked without the choice the site promises; legal risk.", ar: 'يُتتبَّع الزوار دون الخيار الذي يعد به الموقع؛ ومخاطرة قانونية.' },
 };
 
 const verdictVar: Record<Verdict, string> = {

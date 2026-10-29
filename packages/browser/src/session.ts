@@ -119,6 +119,9 @@ export interface ContextOptions {
   mobile?: boolean;
   /** Record a video of every page of the context into this folder (evidence runs only). */
   recordVideoDir?: string;
+  /** The visitor's device settings: dark mode, "reduce motion". */
+  colorScheme?: 'light' | 'dark';
+  reducedMotion?: 'reduce' | 'no-preference';
 }
 
 export class BrowserSession {
@@ -151,6 +154,8 @@ export class BrowserSession {
       ...(opts.mobile && this.engine !== 'firefox' ? { isMobile: true, hasTouch: true } : {}),
       serviceWorkers: 'block',
       ...(opts.storageState ? { storageState: opts.storageState } : {}),
+      ...(opts.colorScheme ? { colorScheme: opts.colorScheme } : {}),
+      ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}),
       ...(opts.recordVideoDir ? { recordVideo: { dir: opts.recordVideoDir, size: { width: 960, height: Math.round((960 * v.height) / v.width) } } } : {}),
     });
     // Popups/new tabs opened by the page are closed immediately.

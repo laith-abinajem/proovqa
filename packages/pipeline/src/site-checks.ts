@@ -14,7 +14,22 @@ export interface SiteFacts {
   robotsDisallowAll: boolean;
   sitemapFound: boolean;
   favicon: boolean | null;
+  /** AI crawlers robots.txt shuts out entirely, and whether the site publishes /llms.txt. */
+  aiCrawlersBlocked: string[];
+  llmsTxt: boolean;
 }
+
+/** Well-known AI crawlers, by the token each vendor documents (robots.txt is case-insensitive). */
+export const AI_CRAWLERS: Record<string, string> = {
+  gptbot: 'GPTBot (OpenAI)',
+  'oai-searchbot': 'OAI-SearchBot (OpenAI)',
+  'chatgpt-user': 'ChatGPT-User (OpenAI)',
+  claudebot: 'ClaudeBot (Anthropic)',
+  perplexitybot: 'PerplexityBot (Perplexity)',
+  'google-extended': 'Google-Extended (Google)',
+  'applebot-extended': 'Applebot-Extended (Apple)',
+  ccbot: 'CCBot (Common Crawl)',
+};
 
 function certInfo(host: string): Promise<{ valid: boolean; daysLeft: number | null; error?: string }> {
   return new Promise((resolve) => {
@@ -98,6 +113,21 @@ export async function runSiteChecks(
   if (crawl.robots.disallowAll) {
     add({ ruleId: 'golive-robots-disallow-all', category: 'seo', severity: 'S2', oracle: 'claims', title: 'robots.txt blocks the entire site from search engines (Disallow: /)', locator: `${u.origin}/robots.txt` });
   }
+  const aiCrawlersBlocked = crawl.robots.disallowAll ? [] : crawl.robots.blockedAgents.filter((a) => AI_CRAWLERS[a]).map((a) => AI_CRAWLERS[a]!);
+  if (aiCrawlersBlocked.length) {
+    add({
+      ruleId: 'seo-ai-crawlers-blocked',
+      category: 'seo',
+      severity: 'S4',
+      oracle: 'users-desires',
+      observation: true,
+      title: 'robots.txt shuts AI crawlers out of the whole site',
+      locator: `${u.origin}/robots.txt`,
+      detail: `Blocked entirely: ${aiCrawlersBlocked.join(', ')}. AI assistants and AI search that rely on them cannot read — or cite — your pages. Fine if intended; otherwise remove these groups or narrow their Disallow rules.`,
+    });
+  }
+  const llms = await status(`${u.origin}/llms.txt`, ua, fetchImpl);
+  const llmsTxt = !!llms && llms.status === 200;
   const sitemapFound = crawl.sitemapUrls > 0;
   if (!sitemapFound) {
     add({ ruleId: 'golive-no-sitemap', category: 'seo', severity: 'S4', oracle: 'standards', title: 'No sitemap.xml found', locator: `${u.origin}/sitemap.xml` });
@@ -147,6 +177,8 @@ export async function runSiteChecks(
       robotsDisallowAll: crawl.robots.disallowAll,
       sitemapFound,
       favicon,
+      aiCrawlersBlocked,
+      llmsTxt,
     },
     candidates: out,
   };

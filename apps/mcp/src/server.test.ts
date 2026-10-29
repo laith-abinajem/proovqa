@@ -61,4 +61,29 @@ describe('MCP server', () => {
     const unknown = (await call('resources/list')) as { error: { code: number } };
     expect(unknown.error.code).toBe(-32601);
   });
+
+  it('lists scans and manages monitors', async () => {
+    const monitor = { id: 'm1', target: 'https://shop.sa', intervalHours: 24, enabled: true, onlyChanges: true, notifyEmail: null, nextRunAt: null, lastScan: null };
+    const c = new ProovClient(
+      'http://proov',
+      (async (url: string, init?: RequestInit) => {
+        const key = `${init?.method ?? 'GET'} ${url.replace('http://proov', '')}`;
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        if (key === 'GET /api/scans') return new Response(JSON.stringify([{ id: 's1', target: 'https://shop.sa/', status: 'done', verdict: 'ready' }, { id: 's2', target: 'https://other.sa/', status: 'running', verdict: null }]));
+        if (key === 'GET /api/monitors') return new Response(JSON.stringify([monitor]));
+        if (key === 'POST /api/monitors') return new Response(JSON.stringify({ ...monitor, intervalHours: body['intervalHours'] }));
+        if (key === 'PATCH /api/monitors/m1') return new Response(JSON.stringify({ ...monitor, enabled: body['enabled'] }));
+        if (key === 'POST /api/monitors/m1/run') return new Response(JSON.stringify({ queued: true, scanId: 's3' }));
+        return new Response('{"error":"not found"}', { status: 404 });
+      }) as unknown as typeof fetch,
+    );
+    const text = async (name: string, args: Record<string, unknown>) =>
+      ((await handleMessage(c, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })) as { result: { content: { text: string }[] } }).result.content[0]!.text;
+    expect(await text('list_scans', { url: 'https://shop.sa' })).toBe('- s1 · https://shop.sa/ · done · ready');
+    expect(await text('list_monitors', {})).toBe('- m1 · https://shop.sa · every 24 h · on · not run yet');
+    expect(await text('create_monitor', { url: 'https://shop.sa', intervalHours: 6 })).toContain('every 6 h');
+    expect(await text('pause_monitor', { monitorId: 'm1' })).toBe('Monitor m1 paused.');
+    expect(await text('pause_monitor', { monitorId: 'm1', paused: false })).toBe('Monitor m1 resumed.');
+    expect(await text('run_monitor', { monitorId: 'm1' })).toContain('s3');
+  });
 });

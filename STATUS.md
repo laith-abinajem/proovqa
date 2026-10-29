@@ -9,10 +9,12 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 1. **Gatekeeper** — URL validation, private-address block, reachability, bot-wall / CAPTCHA detection.
 2. **Discover every page** — robots.txt (ProovBot group, opt-out honoured), sitemaps, links; route templates; representatives.
 3. **Profile** — site type P1–P4, platform, frameworks, payments seen, languages / RTL.
-4. **Site checks** — TLS + expiry, http→https, soft-404, robots, sitemap, favicon, broken internal/external links, security headers.
+4. **Site checks** — TLS + expiry, http→https, soft-404, robots, sitemap, favicon, broken internal/external links, security headers, AI crawlers shut out by robots.txt, `/llms.txt`.
 4b. **Logged-in area** (verified sites with saved test logins) — logs in as each role, finds the pages only that account sees in a real browser, never opens log-out or cancel/delete links.
 5. **Page pass** — public and logged-in pages, 3 at a time, each in its own browser (logged-in pages reuse the saved session and log in again if the site ends it); *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive on 11 screen sizes, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
 5b. **Other engines** (Deep, or ticked) — the key pages again in Safari's engine (WebKit, as an iPhone) and Firefox: script errors, failed requests, pages that do not load, overflow, that engine's screenshot.
+5b2. **Visitor settings** — the home page and two key pages again in dark mode (contrast that fails only in dark), with "reduce motion" on (animations that ignore it), and as a mid-range phone on 4G (main content over 4 s).
+5b3. **Consent and trackers** — the home page as a first-time visitor: trackers and tracking cookies before any choice, the cookie banner, the privacy-policy link.
 5c. **Forms** — every distinct form on the tested pages, public and logged in (also app screens without a `<form>` and dialogs behind "Add …"): empty, only required, spaces only, wrong values one field at a time, Arabic + emoji + quotes, complete entry. Nothing leaves the browser unless the verified owner ticked *Submit forms with test data*; then the correct entries and at most two wrong ones per form are sent. Login, payment, sign-up / password and CAPTCHA forms are never submitted. *Delete test records* removes what it can prove is Proov's and lists the rest.
 5d. **API** — every call the pages made to the site's own API: endpoint inventory (statuses, timing, answer structure — never values) and passive checks: slow endpoints, error answers that show internals, secret fields, credentials in addresses, answers that changed since the last scan.
 5e. **Many users at once** (ticked, verified sites) — each test account logs in several times together, then every session loads the key pages and repeats the site's own API reads at the same time: logins that fail together, sessions that end each other, pages and endpoints that fail or slow down only under parallel use, 429 refusals. Reads only, capped, stops early.
@@ -49,7 +51,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
 | `apps/cli` | `proov ci` (exit codes, JUnit, JSON) and `proov preview` | 5 |
-| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan | 3 |
+| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor | 4 |
 
 ## Still to build
 
@@ -60,7 +62,6 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | Hosted test inbox (MX for inbox.proovqa.com + inbound-mail service — the code is built); SMS codes (only if Salla needs them); payments profiles | Mail on proovqa.com, Salla answers, staging sites | 04 Phase 2a / 2b |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
 | Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |
-| Playwright project download | — | 04 Phase 3 |
 | PR checks on preview deployments (beyond `proov ci`) | Hosted API | 04 Phase 4 |
 
 ## Moving to the server (later)

@@ -12,6 +12,8 @@ export interface Robots {
   sitemaps: string[];
   /** `User-agent: ProovBot` + `Disallow: /` with no `Allow` — the owner opted out; we do not scan. */
   blocksProov: boolean;
+  /** Named crawlers (lower case) whose own group blocks the whole site: `Disallow: /`, no `Allow`. */
+  blockedAgents: string[];
 }
 
 /** Our product token in robots.txt (matched case-insensitively, as crawlers do). */
@@ -63,6 +65,7 @@ export function parseRobots(text: string): Robots {
     ownGroup,
     sitemaps,
     blocksProov: ownGroup && rules.disallow.includes('/') && rules.allow.length === 0,
+    blockedAgents: [...new Set(groups.filter((g) => g.disallow.includes('/') && !g.allow.length).flatMap((g) => g.agents.filter((a) => a !== '*')))],
   };
 }
 

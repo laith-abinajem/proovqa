@@ -21,6 +21,8 @@ export interface ScanOptions {
   engines?: ('webkit' | 'firefox')[];
   /** Test the forms (default true). */
   forms?: boolean;
+  /** Re-check key pages in dark mode, with reduced motion and as a phone on 4G (default true). */
+  conditions?: boolean;
   /** Let correct form entries reach the server (creates records, marked as Proov tests). */
   submitForms?: boolean;
   /** Many users at once: this many sessions per account (and for visitors), capped by the

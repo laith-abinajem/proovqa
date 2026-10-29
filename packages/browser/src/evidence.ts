@@ -6,6 +6,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inPage } from './in-page.js';
 import type { BrowserSession, ContextOptions } from './session.js';
 
 export interface PageRecording {
@@ -14,6 +15,9 @@ export interface PageRecording {
   /** Playwright trace (zip). */
   trace: Buffer | null;
 }
+
+const pageHeight = inPage(() => document.documentElement.scrollHeight);
+const scrollToTop = inPage(() => window.scrollTo(0, 0));
 
 /** A recorded file, or null with a warning: missing evidence never stops a scan. */
 const readOrWarn = (path: string, what: string) =>
@@ -35,13 +39,13 @@ export async function recordPage(session: BrowserSession, url: string, opts: Con
     await page.waitForLoadState('load', { timeout: 15_000 }).catch(() => {});
     await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
     // A slow scroll to the bottom and back, so the video shows the whole page.
-    const height = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => 0);
+    const height = await page.evaluate(pageHeight).catch(() => 0);
     const step = Math.max(300, Math.ceil(height / 6));
     for (let y = step; y < height; y += step) {
       await page.mouse.wheel(0, step).catch(() => {});
       await page.waitForTimeout(350);
     }
-    await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+    await page.evaluate(scrollToTop).catch(() => {});
     await page.waitForTimeout(500);
     const tracePath = join(dir, 'trace.zip');
     await ctx.tracing.stop({ path: tracePath });

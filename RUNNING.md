@@ -36,7 +36,7 @@ Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with h
 - **Forms:** every scan fills each form it finds case by case (empty, only required, spaces, wrong values, Arabic + emoji, complete entry) and stops everything the form sends inside the browser. Tick **Submit forms with test data** in the scan box to also send the correct entries and up to two wrong ones per form to the site (verified sites only, any environment): they create test records named "Proov Test", messages marked "[QA TEST — please ignore]" — the Forms tab lists them, and **Delete test records** removes the ones whose address the site gave (after checking each is Proov's); the rest are listed with what to look for. Login, payment, sign-up / password and CAPTCHA forms are never sent.
 - **Many users at once:** pick 5 or 10 in the scan box (25 on staging). Verified sites only; uses the saved test logins plus visitors; reads only, capped, and it stops as soon as the site starts failing or refusing. Results in the *Many users* tab.
 - **Protected sites:** Sites → **Access**. *Firewall bypass header*: create it and paste the shown expression into a Cloudflare WAF custom rule with action *Skip* (other firewalls: allow requests whose `x-proov-bypass` header has the value). *Staging password*: for sites behind a browser username/password prompt. Sites that sign in only with **Google / Microsoft**: Logins → *Google / Microsoft sign-in* → paste the test account's session (Cookie-Editor JSON or the Cookie header) and a page only that account can open.
-- **Reports ▾ / Export ▾ / Share / Monitor / Run again** on every scan. **Ctrl/⌘+K** jumps anywhere. **Issues** lists open bugs across all sites.
+- **Reports ▾ / Export ▾ / Share / Monitor / Run again** on every scan. *Export ▾ → Playwright tests (.zip)* gives the developers a test project for their repo: every tested page as a smoke test and a regression test per open bug (fails until fixed); `BASE_URL=… npx playwright test` points it at a local or staging copy. **Ctrl/⌘+K** jumps anywhere. **Issues** lists open bugs across all sites.
 
 ## CLI
 
@@ -60,7 +60,7 @@ claude mcp add proov -e PROOV_API_URL=http://localhost:3001 -- /home/laith/ai-qa
 
 Start it directly as above — not through `pnpm run`, which prints a banner on stdout (the protocol channel).
 
-Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
+Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
 
 ## Separate worker (optional)
 

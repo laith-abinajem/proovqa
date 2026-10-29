@@ -62,6 +62,12 @@ describe('url helpers', () => {
     ]);
   });
 
+  it('lists the crawlers a robots.txt shuts out entirely (own group, Disallow: /, no Allow)', () => {
+    const r = parseRobots('User-agent: GPTBot\nUser-agent: CCBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /\nAllow: /blog\n\nUser-agent: *\nDisallow: /admin');
+    expect(r.blockedAgents).toEqual(['gptbot', 'ccbot']);
+    expect(r.disallowAll).toBe(false);
+  });
+
   it('applies the ProovBot group over the * group, and honours a ProovBot opt-out', () => {
     const shared = parseRobots('User-agent: Googlebot\nUser-agent: *\nDisallow: /admin\n\nUser-agent: Bingbot\nDisallow: /');
     expect(shared.disallow).toEqual(['/admin']); // both agents in one group share its rules

@@ -25,6 +25,19 @@ const runAxeInPage = inPage(async () => {
   });
 });
 
+const contrastInPage = inPage(async () => {
+  const w = window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: { nodes: { target: string[] }[] }[] }> } };
+  const r = await w.axe.run(document, { runOnly: { type: 'rule', values: ['color-contrast'] } });
+  return r.violations.flatMap((v) => v.nodes.map((n) => n.target.join(' ')));
+});
+
+/** Every element that fails WCAG colour contrast (its selector), for comparing two looks of
+ *  the same page (light and dark). */
+export async function contrastFailures(page: Page): Promise<string[]> {
+  await page.evaluate(AXE_SOURCE);
+  return page.evaluate(contrastInPage);
+}
+
 export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
   await page.evaluate(AXE_SOURCE);
   const results = (await page.evaluate(runAxeInPage)) as { violations: AxeResult[]; incomplete: AxeResult[] };

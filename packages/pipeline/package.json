@@ -31,6 +31,8 @@
     "pixelmatch": "6.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.10.0",
+    "@playwright/test": "1.48.0",
     "@types/pixelmatch": "5.2.6"
   }
 }

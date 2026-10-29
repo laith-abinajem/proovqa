@@ -21,6 +21,8 @@ Rules that matter most are enforced in code — see [02 § Rules enforced in cod
 11. [Agent conduct](#11-agent-conduct)
 12. [API rules](#12-api-rules)
 13. [Design and UI rules](#13-design-and-ui-rules)
+    - [13a. AI-search readiness](#13a-ai-search-readiness)
+    - [13b. Privacy rules](#13b-privacy-rules)
 14. [Go-live readiness checklist](#14-go-live-readiness-checklist)
 15. [Page-by-page method](#15-page-by-page-method)
 16. [Learning from experience](#16-learning-from-experience)
@@ -271,6 +273,21 @@ Design findings use strong oracles only when they can: the customer's Figma (Cla
 - No dead clicks: every clickable-looking element does something.
 
 **Design vs Figma (Phase 4, when the customer links frames):** compare per viewport; differences in layout, spacing, color, typography and missing elements are Claims-oracle findings with side-by-side evidence.
+
+## 13a. AI-search readiness
+
+- JSON-LD that does not parse → bug (standards): engines ignore the whole block.
+- A price in the structured data that the page never shows → needs review (product oracle): variants, currencies and sale prices can explain it.
+- robots.txt that shuts a well-known AI crawler out of the whole site → observation: often intended; the owner decides.
+- `/llms.txt` is recorded, never judged: it is a convention, not a standard.
+
+## 13b. Privacy rules
+
+- First visit, nothing clicked: a tracker counts only when it sends data (a collect / pixel request) or sets a tracking cookie; Google consent mode with analytics storage denied counts as waiting.
+- A cookie banner (consent platform or a cookie notice with an accept button) while tracking already runs → bug (claims oracle: the site asks for a choice it does not wait for).
+- Tracking with no banner → needs review: whether consent is required depends on the market's law; never stated as a legal fact.
+- No privacy-policy link on the home page → reported (S3 when the site tracks, S4 otherwise).
+- Category *privacy*: scored with Security, shown to unverified requesters (nothing in it helps an attacker).
 
 ## 14. Go-live readiness checklist
 

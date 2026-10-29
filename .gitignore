@@ -21,3 +21,6 @@ data/
 *.mp4
 *.mov
 *.webm
+
+# generated Playwright projects run by the export test (packages/pipeline)
+.pw-export-*/

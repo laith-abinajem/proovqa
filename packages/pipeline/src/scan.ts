@@ -15,7 +15,7 @@ import { analyzeApi, type ApiEndpoint } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { BrowserSession, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { BrowserSession, checkConditions, checkPrivacy, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -23,7 +23,7 @@ import { gatekeeperCheck } from '@proov/gatekeeper';
 import { profileSite } from '@proov/profiler';
 import { isPrivateOrReservedHost } from '@proov/safety';
 import type { Storage } from '@proov/storage';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
@@ -36,6 +36,7 @@ import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
 import { testForms, type FormReport } from './forms.js';
+import { speedChanges } from './speed-history.js';
 import { compareShots } from './visual.js';
 
 export interface RunOptions {
@@ -612,6 +613,49 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       await s.close().catch((e: unknown) => console.warn(`[scan] closing ${name} failed: ${(e as Error).message}`));
     }
 
+    // ---- 4b2. visitor settings: dark mode, reduce motion, a phone on 4G (conditions.ts) ----
+    const conditionNotes: string[] = [];
+    let conditions: { pages: number; darkMode: boolean; slowLcp: number | null } | null = null;
+    const conditionPages = pages.filter((p) => p.full && p.tested && !p.result?.error).slice(0, 3);
+    if (useBrowser && so.conditions !== false && conditionPages.length) {
+      const cs = new BrowserSession();
+      try {
+        await cs.open();
+        await progress({ stage: 'browser', percent: 86, message: 'Checking dark mode, reduced motion and a phone on 4G…' }, true);
+        conditions = { pages: 0, darkMode: false, slowLcp: null };
+        for (const p of conditionPages) {
+          const state = p.role ? roles.get(p.role)?.state : undefined;
+          const r = await checkConditions(cs, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
+          conditions.pages++;
+          conditions.darkMode ||= r.darkMode;
+          if (r.slowLcp !== null && p === conditionPages[0]) conditions.slowLcp = r.slowLcp;
+          for (const c of r.candidates) cands.push(scope(c, p, 'chromium', c.viewport ?? 'desktop'));
+          for (const e of r.checkErrors) conditionNotes.push(`${p.url} — ${e}`);
+        }
+      } catch (e) {
+        conditionNotes.push(`Dark mode, reduced motion and slow-network checks could not run: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await cs.close().catch((e: unknown) => console.warn(`[scan] closing the conditions browser failed: ${(e as Error).message}`));
+      }
+    }
+
+    // ---- 4b3. consent and trackers on the home page, as a first-time visitor (privacy.ts) ----
+    let privacy: { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | null = null;
+    const firstPage = pages.find((p) => !p.role && p.tested && !p.result?.error);
+    if (useBrowser && firstPage) {
+      const ps = new BrowserSession();
+      try {
+        await ps.open();
+        const r = await checkPrivacy(ps, firstPage.url, { allowPrivate: allowPrivate || isFile, ...siteOpt });
+        privacy = { trackers: r.trackers, cookies: r.cookies, banner: r.banner, privacyLink: r.privacyLink };
+        for (const c of r.candidates) cands.push(scope(c, firstPage, 'chromium'));
+      } catch (e) {
+        conditionNotes.push(`Cookie consent and trackers could not be checked: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await ps.close().catch((e: unknown) => console.warn(`[scan] closing the privacy browser failed: ${(e as Error).message}`));
+      }
+    }
+
     // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
     let formReports: FormReport[] = [];
     const formNotes: string[] = [];
@@ -680,6 +724,29 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     for (const f of api.findings) {
       const p = pages.find((x) => x.url === f.page && x.role === f.role);
       if (p) cands.push(scope(f.candidate, p, 'chromium'));
+    }
+
+    // ---- 4d2. page speed against the site's own past (speed-history.ts) --------------------
+    const earlierScans = await db
+      .select({ id: schema.scans.id })
+      .from(schema.scans)
+      .where(and(eq(schema.scans.projectId, scan.projectId), eq(schema.scans.status, 'done'), ne(schema.scans.id, scanId)))
+      .orderBy(desc(schema.scans.createdAt))
+      .limit(3);
+    if (earlierScans.length) {
+      const before = await db
+        .select({ url: schema.pages.url, role: schema.pageResults.role, metrics: schema.pageResults.metrics })
+        .from(schema.pageResults)
+        .innerJoin(schema.pages, eq(schema.pages.id, schema.pageResults.pageId))
+        .where(inArray(schema.pageResults.scanId, earlierScans.map((x) => x.id)));
+      const changes = speedChanges(
+        pages.filter((p) => p.full && p.result?.metrics).map((p) => ({ url: p.url, ...(p.role ? { role: p.role } : {}), metrics: p.result!.metrics })),
+        before.flatMap((r) => (r.url ? [{ url: r.url, ...(r.role ? { role: r.role } : {}), metrics: r.metrics }] : [])),
+      );
+      for (const c of changes) {
+        const p = pages.find((x) => x.url === c.url && x.role === c.role);
+        if (p) cands.push(scope(c.candidate, p, 'chromium'));
+      }
     }
 
     // ---- 4e. many users at once (opt-in, verified owners only; see concurrency.ts) ----------
@@ -958,7 +1025,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...loadNotes);
+    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...loadNotes, ...conditionNotes.slice(0, 5));
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(
@@ -998,6 +1065,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pagesLoggedIn: tested.filter((p) => p.role).length,
       api: { calls: apiCalls.length, endpoints: api.endpoints },
       ...(concurrency ? { concurrency } : {}),
+      ...(conditions ? { conditions } : {}),
+      ...(privacy ? { privacy } : {}),
       forms: {
         found: formReports.length,
         tested: formsTested.length,

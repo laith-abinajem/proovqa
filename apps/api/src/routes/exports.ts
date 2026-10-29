@@ -4,11 +4,12 @@
 //   GET /api/scans/:id/junit.xml
 //   GET /api/scans/:id/fix-prompts.md
 //   GET /api/scans/:id/evidence.zip
+//   GET /api/scans/:id/playwright.zip     (a Playwright test project for the site's repo)
 //   GET /api/findings/:id/fix-prompt      (text — paste into Cursor / Claude Code / Copilot)
 //   GET /api/findings/:id/issue.md        (Markdown — paste into GitHub / Jira / Linear)
 
 import { schema } from '@proov/db';
-import { evidenceZip, exportCsv, exportJson, exportJunit, fixPrompt, fixPromptBundle, markdownIssue } from '@proov/pipeline';
+import { evidenceZip, exportCsv, exportJson, exportJunit, fixPrompt, fixPromptBundle, markdownIssue, playwrightProjectZip } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { embeddedAssetSrc, isUuid, reportDataFor, scanById, type ApiContext } from '../context.js';
@@ -74,6 +75,14 @@ export function registerExportRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const embedded = await reportDataFor(ctx, scan, { assetSrc: embeddedAssetSrc(ctx) });
     const zip = await evidenceZip(data!, id, (key) => ctx.storage.get(key), embedded!);
     return download(reply, 'application/zip', `proov-${id.slice(0, 8)}-evidence.zip`, Buffer.from(zip));
+  });
+
+  app.get('/api/scans/:id/playwright.zip', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scan = await finished(id, reply);
+    if (!scan) return reply;
+    const data = await reportDataFor(ctx, scan);
+    return download(reply, 'application/zip', `proov-tests-${id.slice(0, 8)}.zip`, Buffer.from(playwrightProjectZip(data!, id, scan.target ?? '')));
   });
 
   const findingWithScan = async (id: string, reply: FastifyReply) => {

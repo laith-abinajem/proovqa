@@ -96,7 +96,7 @@ export const AREAS: Record<string, string[]> = {
   Functional: ['functional', 'api'],
   Accessibility: ['accessibility'],
   Performance: ['performance'],
-  Security: ['security', 'compromise'],
+  Security: ['security', 'compromise', 'privacy'],
   SEO: ['seo'],
   'Mobile & responsive': ['responsive'],
   Content: ['content', 'visual'],

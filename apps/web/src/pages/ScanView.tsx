@@ -380,6 +380,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
             { label: 'Findings (JSON)', href: `/api/scans/${s.id}/export.json` },
             { label: 'JUnit XML', hint: 'CI test report', href: `/api/scans/${s.id}/junit.xml` },
             { label: 'Evidence bundle (.zip)', hint: 'reports + screenshots + SHA-256 manifest', href: `/api/scans/${s.id}/evidence.zip` },
+            { label: 'Playwright tests (.zip)', hint: 'a test per page + a regression test per bug, for your repo', href: `/api/scans/${s.id}/playwright.zip` },
           ]}
         />
         <button className="btn sm" onClick={() => setDialog('share')}>

@@ -3,7 +3,7 @@
 // Transport: stdio, newline-delimited JSON-RPC 2.0 (the MCP stdio transport). Talks to the
 // Proov API at PROOV_API_URL. stdout carries protocol messages only; logs go to stderr.
 
-import { PRESETS, ProovApiError, ProovClient, type FindingSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
+import { PRESETS, ProovApiError, ProovClient, type FindingSummary, type MonitorSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SEV_RANK: Record<Severity, number> = { S1: 1, S2: 2, S3: 3, S4: 4 };
@@ -54,6 +54,39 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { findingId: { type: 'string' } }, required: ['findingId'] },
   },
   {
+    name: 'list_scans',
+    description: 'The latest scans (all sites, newest first): id, site, status and verdict.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'only scans of this site (optional)' } } },
+  },
+  {
+    name: 'list_monitors',
+    description: 'Scheduled scans that alert only when something changes: id, site, how often, paused or not, the last result.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'create_monitor',
+    description: 'Scan a site on a schedule and alert (email) only when the result changes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        intervalHours: { type: 'number', description: 'hours between scans (default 24)' },
+        notifyEmail: { type: 'string', description: 'where alerts go (optional)' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'pause_monitor',
+    description: 'Pause or resume a monitor.',
+    inputSchema: { type: 'object', properties: { monitorId: { type: 'string' }, paused: { type: 'boolean', description: 'true pauses, false resumes (default true)' } }, required: ['monitorId'] },
+  },
+  {
+    name: 'run_monitor',
+    description: 'Run a monitor’s scan now. Returns the scanId for wait_for_scan.',
+    inputSchema: { type: 'object', properties: { monitorId: { type: 'string' } }, required: ['monitorId'] },
+  },
+  {
     name: 'preview_plan',
     description: 'Discover the pages of a site and show which will be tested and how long a scan takes, without scanning.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, preset: presetSchema }, required: ['url'] },
@@ -68,6 +101,11 @@ const str = (a: ToolArgs, k: string) => {
 
 function findingLine(f: FindingSummary): string {
   return `- [${f.severity}] ${f.title} — ${f.url}${f.affectedPages && f.affectedPages > 1 ? ` (${f.affectedPages} pages)` : ''}\n  id: ${f.id} · fix: ${f.fixHint}`;
+}
+
+function monitorLine(m: MonitorSummary): string {
+  const last = m.lastScan ? `last: ${m.lastScan.verdict ?? m.lastScan.status}` : 'not run yet';
+  return `- ${m.id} · ${m.target} · every ${m.intervalHours} h · ${m.enabled ? 'on' : 'paused'} · ${last}${m.notifyEmail ? ` · alerts to ${m.notifyEmail}` : ''}`;
 }
 
 function summarize(d: ScanDetail): string {
@@ -113,6 +151,30 @@ export async function callTool(client: ProovClient, name: string, args: ToolArgs
     }
     case 'get_fix_prompt':
       return client.fixPrompt(str(args, 'findingId'));
+    case 'list_scans': {
+      const only = typeof args['url'] === 'string' && args['url'].trim() ? args['url'].trim().replace(/\/+$/, '') : null;
+      const scans = (await client.listScans()).filter((s) => !only || (s.target ?? '').replace(/\/+$/, '').startsWith(only)).slice(0, 20);
+      return scans.length ? scans.map((s) => `- ${s.id} · ${s.target ?? 'file'} · ${s.status}${s.verdict ? ` · ${s.verdict}` : ''}`).join('\n') : 'No scans yet.';
+    }
+    case 'list_monitors': {
+      const ms = await client.listMonitors();
+      return ms.length ? ms.map(monitorLine).join('\n') : 'No monitors yet — create_monitor sets one up.';
+    }
+    case 'create_monitor': {
+      const hours = Number(args['intervalHours'] ?? 24);
+      const email = typeof args['notifyEmail'] === 'string' && args['notifyEmail'].trim() ? { notifyEmail: args['notifyEmail'].trim() } : {};
+      const m = await client.createMonitor(str(args, 'url'), { intervalHours: Number.isFinite(hours) ? hours : 24, ...email });
+      return `Monitor created: ${m.id} — ${m.target} every ${m.intervalHours} h, alerts only on changes.`;
+    }
+    case 'pause_monitor': {
+      const paused = args['paused'] !== false;
+      const m = await client.setMonitorEnabled(str(args, 'monitorId'), !paused);
+      return `Monitor ${m.id} ${m.enabled ? 'resumed' : 'paused'}.`;
+    }
+    case 'run_monitor': {
+      const id = await client.runMonitor(str(args, 'monitorId'));
+      return id ? `Scan started: ${id}. Call wait_for_scan with this scanId.` : 'The monitor’s site already has a scan running — try again when it finishes.';
+    }
     case 'preview_plan': {
       const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;
       const p = (await client.preview(str(args, 'url'), preset)) as {

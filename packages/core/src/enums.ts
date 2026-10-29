@@ -16,6 +16,7 @@ export const CATEGORIES = [
   'responsive',
   'api',
   'compromise',
+  'privacy',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 

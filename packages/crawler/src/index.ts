@@ -134,7 +134,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const robots: Robots =
     robotsRes.status === 200 && robotsRes.body && !/<html/i.test(robotsRes.body)
       ? parseRobots(robotsRes.body)
-      : { found: false, disallowAll: false, disallow: [], allow: [], ownGroup: false, sitemaps: [], blocksProov: false };
+      : { found: false, disallowAll: false, disallow: [], allow: [], ownGroup: false, sitemaps: [], blocksProov: false, blockedAgents: [] };
   if (robots.blocksProov) {
     // The owner opted out of ProovBot: discover nothing.
     return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, notOpened: 0, discoveredTotal: 0, nonHtml: 0, skipped: [] };
