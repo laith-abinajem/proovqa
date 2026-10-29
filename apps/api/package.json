@@ -19,6 +19,7 @@
     "@proov/report": "workspace:*",
     "@proov/safety": "workspace:*",
     "@proov/storage": "workspace:*",
+    "@proov/trackers": "workspace:*",
     "@proov/verify": "workspace:*",
     "drizzle-orm": "0.36.0",
     "fastify": "4.28.1",

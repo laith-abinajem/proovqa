@@ -38,7 +38,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Go-live verdict computed by code against a published checklist | ✅ | score | per-test verdict | pass/fail | pass/fail |
 | Fix prompt per bug + "copy all" | ✅ | ✅ | — | ✅ | ✅ |
 | "Why this might not be a bug" per finding | ✅ (fixed per rule — cannot hallucinate) | ✅ (LLM) | — | — | — |
-| Exports: JSON, JUnit, Markdown issue, signed evidence zip | ✅ | JSON/MD | issues | JSON | YAML/JUnit |
+| Exports: JSON, JUnit, CSV, Markdown issue, signed evidence zip; direct GitHub / Jira / Linear issues | ✅ | JSON/MD | issues | JSON | YAML/JUnit |
 | CI gate with exit codes | ✅ `proov ci` | — | PR checks | ✅ | ✅ |
 | MCP server for coding agents | ✅ `apps/mcp` | ✅ | — | ✅ | skills |
 | Scheduled monitoring, alert only on change | ✅ email + Slack | — | weekly summary | schedules | CI |

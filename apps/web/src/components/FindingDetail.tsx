@@ -1,6 +1,6 @@
-import { AlertOctagon, Check, CircleHelp, ClipboardCopy, ExternalLink, FileText, RotateCcw, ShieldAlert, ThumbsDown } from 'lucide-react';
+import { AlertOctagon, Check, CircleHelp, ClipboardCopy, ExternalLink, FileText, Loader2, RotateCcw, Send, ShieldAlert, ThumbsDown } from 'lucide-react';
 import { useState } from 'react';
-import { api, type CustomerStatus, type Finding, type PageResult } from '../api.js';
+import { api, TRACKER_NAME, type CustomerStatus, type Finding, type PageResult, type Tracker } from '../api.js';
 import { ago, CATEGORY_LABEL, SEVERITY_LABEL } from '../format.js';
 import { SeverityTag, useCopy, useToast } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
@@ -14,8 +14,32 @@ export interface VerdictUpdate {
 }
 
 /** Everything about one finding: assessment, evidence, steps, network/console, actions. */
-export function FindingDetail({ finding, pages = [], onChanged }: { finding: Finding; pages?: PageResult[]; onChanged: (f: Finding, v?: VerdictUpdate) => void }) {
+export function FindingDetail({
+  finding,
+  pages = [],
+  onChanged,
+  tracker = null,
+}: {
+  finding: Finding;
+  pages?: PageResult[];
+  onChanged: (f: Finding, v?: VerdictUpdate) => void;
+  /** The site's issue tracker: shows "Send to GitHub / Jira / Linear". */
+  tracker?: Tracker | null;
+}) {
   const toast = useToast();
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    setSending(true);
+    try {
+      const r = await api.sendIssue(finding.id);
+      onChanged({ ...finding, issue: { tracker: r.tracker, key: r.key, url: r.url } });
+      toast(r.existing ? `Already in ${TRACKER_NAME[r.tracker as Tracker['kind']] ?? r.tracker} as ${r.key}` : `Created ${r.key}`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setSending(false);
+    }
+  };
   const { copy, view } = useCopy();
   const status = finding.customerStatus ?? 'open';
   const isBug = (finding.type ?? 'bug') === 'bug';
@@ -147,6 +171,15 @@ export function FindingDetail({ finding, pages = [], onChanged }: { finding: Fin
         <button className="btn sm" onClick={() => void copy('Issue', api.issueMarkdown(finding.id))}>
           <FileText size={14} /> Copy as issue
         </button>
+        {finding.issue ? (
+          <a className="btn sm" href={finding.issue.url} target="_blank" rel="noreferrer" title="The issue opened for this problem">
+            {TRACKER_NAME[finding.issue.tracker as Tracker['kind']] ?? finding.issue.tracker} {finding.issue.key} <ExternalLink size={12} />
+          </a>
+        ) : tracker ? (
+          <button className="btn sm" disabled={sending} onClick={() => void send()} title={`Open an issue in ${tracker.label}`}>
+            {sending ? <Loader2 size={14} className="spin" /> : <Send size={14} />} Send to {TRACKER_NAME[tracker.kind]}
+          </button>
+        ) : null}
         <span className="sp" />
         {status === 'open' ? (
           <>

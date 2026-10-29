@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Share2, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, XCircle } from 'lucide-react';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, PRESETS, type Finding, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Verdict } from '../api.js';
+import { api, PRESETS, TRACKER_NAME, type Finding, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -296,6 +296,22 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
     }
   };
 
+  const sendAll = async (t: Tracker) => {
+    try {
+      const r = await api.sendOpenBugs(s.id);
+      const made = r.sent.length;
+      if (made) setFindings((await api.scan(s.id)).findings);
+      toast(
+        r.error
+          ? `${TRACKER_NAME[t.kind]}: ${r.error}${made ? ` (${made} sent before it stopped)` : ''}`
+          : `${made ? `${plural(made, 'issue')} created in ${t.label}` : 'Nothing new to send'}${r.alreadySent ? ` · ${r.alreadySent} already had one` : ''}`,
+        !!r.error,
+      );
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
   const rep = (mode: string, lang: string, pdf = false) => `/api/scans/${s.id}/report${pdf ? '.pdf' : ''}?mode=${mode}&lang=${lang}`;
   const tabCount: Record<string, number> = { findings: bugs.length + review.length, pages: detail.pages.length };
   const activeTab = tab === 'issues' ? 'findings' : tab;
@@ -342,6 +358,17 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
           items={[
             { label: 'Copy all fix prompts', hint: 'for Cursor / Claude Code / Copilot', icon: <ClipboardCopy size={13} />, onClick: () => void copy('Fix prompts', api.allFixPrompts(s.id)) },
             { label: 'Fix prompts (.md)', href: `/api/scans/${s.id}/fix-prompts.md` },
+            ...(detail.tracker
+              ? [
+                  {
+                    label: `Send open bugs to ${TRACKER_NAME[detail.tracker.kind]}`,
+                    hint: detail.tracker.label,
+                    icon: <Send size={13} />,
+                    onClick: () => void sendAll(detail.tracker!),
+                  },
+                ]
+              : []),
+            { label: 'Findings (CSV)', hint: 'Excel, Sheets, CSV import in Jira / Linear', href: `/api/scans/${s.id}/findings.csv` },
             { label: 'Findings (JSON)', href: `/api/scans/${s.id}/export.json` },
             { label: 'JUnit XML', hint: 'CI test report', href: `/api/scans/${s.id}/junit.xml` },
             { label: 'Evidence bundle (.zip)', hint: 'reports + screenshots + SHA-256 manifest', href: `/api/scans/${s.id}/evidence.zip` },
@@ -422,7 +449,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       </nav>
 
       {activeTab === 'findings' ? (
-        <FindingsTab findings={findings} pages={detail.pages} onChanged={onChanged} onOpenDrawer={setOpenFinding} />
+        <FindingsTab findings={findings} pages={detail.pages} onChanged={onChanged} onOpenDrawer={setOpenFinding} tracker={detail.tracker} />
       ) : activeTab === 'pages' ? (
         <PagesTab pages={detail.pages} onOpen={setOpenPage} />
       ) : activeTab === 'checklist' ? (
@@ -659,7 +686,19 @@ const TYPES = [
 const typeOf = (f: Finding) =>
   f.customerStatus && f.customerStatus !== 'open' ? 'closed' : (f.type ?? 'bug') === 'bug' ? 'bug' : f.type === 'needs-review' ? 'needs-review' : 'notes';
 
-function FindingsTab({ findings, pages, onChanged, onOpenDrawer }: { findings: Finding[]; pages: PageResult[]; onChanged: (f: Finding, v?: VerdictUpdate) => void; onOpenDrawer: (f: Finding) => void }) {
+function FindingsTab({
+  findings,
+  pages,
+  onChanged,
+  onOpenDrawer,
+  tracker,
+}: {
+  findings: Finding[];
+  pages: PageResult[];
+  onChanged: (f: Finding, v?: VerdictUpdate) => void;
+  onOpenDrawer: (f: Finding) => void;
+  tracker: Tracker | null;
+}) {
   const preselect = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('f');
   const pre = findings.find((f) => f.id === preselect);
   const [type, setType] = useState<(typeof TYPES)[number]['key']>(pre ? typeOf(pre) : 'bug');
@@ -705,7 +744,7 @@ function FindingsTab({ findings, pages, onChanged, onOpenDrawer }: { findings: F
           {!shown.length ? <Empty icon={<CheckCircle2 size={18} />} title="Nothing here" /> : null}
         </div>
       </div>
-      <div className="right">{sel && typeOf(sel) === type ? <FindingDetail key={sel.id} finding={sel} pages={pages} onChanged={onChanged} /> : <Empty icon={<Bug size={18} />} title="Select a finding" />}</div>
+      <div className="right">{sel && typeOf(sel) === type ? <FindingDetail key={sel.id} finding={sel} pages={pages} onChanged={onChanged} tracker={tracker} /> : <Empty icon={<Bug size={18} />} title="Select a finding" />}</div>
     </div>
   );
 }

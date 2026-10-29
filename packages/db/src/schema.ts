@@ -394,6 +394,37 @@ export const shareLinks = pgTable('share_links', {
   createdAt: createdAt(),
 });
 
+// ---- issue trackers (GitHub Issues, Jira, Linear): where a site's findings are sent ----
+export const issueTrackers = pgTable('issue_trackers', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(), // github | jira | linear
+  /** What is connected, without secrets: "GitHub · acme/shop". */
+  label: text('label').notNull(),
+  /** The whole tracker setting, token included, sealed like site passwords. */
+  config: jsonb('config').$type<{ v: 1; kid: string; dek: string; data: string }>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Findings already sent to a tracker — by fingerprint, so the same problem found again in a
+ *  later scan links to the existing issue instead of opening a duplicate. */
+export const sentIssues = pgTable(
+  'sent_issues',
+  {
+    id: pk(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    fingerprint: text('fingerprint').notNull(),
+    tracker: text('tracker').notNull(),
+    key: text('key').notNull(),
+    url: text('url').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => ({ once: uniqueIndex('sent_issues_once').on(t.projectId, t.fingerprint, t.tracker) }),
+);
+
 // ---- audit log ----
 export const auditLog = pgTable('audit_log', {
   id: pk(),

@@ -235,7 +235,7 @@ Rules in [03 § Verification](03-rulebook.md#5-verification-nothing-reaches-the-
 - **Two files per Quick Scan, Audit and Re-test:** an **owner report** (≈2-page PDF, Arabic first, business language, verdict + top 5 problems + business impact; white-label for agencies — the disclaimer cannot be removed) and a **developer report** (full interactive HTML + PDF). Monitor runs send alerts and update the live report.
 - The **verdict is computed by code** from checklist results and findings ([03 § 14](03-rulebook.md#14-go-live-readiness-checklist)); no model decides it.
 - Large inventories are shown **collapsed by template cluster** in the page tree.
-- Developer outputs: interactive HTML, PDF, JSON (open schema `proov.report.v1`), JUnit XML (CI test reports), a Markdown issue per finding (GitHub/Jira/Linear), a **fix prompt** per finding and a bundle of all of them (for Cursor / Claude Code / Copilot), and an **evidence zip** whose `manifest.json` lists the SHA-256 of every file; CSV later; Slack/email summary on monitors.
+- Developer outputs: interactive HTML, PDF, JSON (open schema `proov.report.v1`), JUnit XML (CI test reports), a Markdown issue per finding, **direct issues in GitHub / Jira / Linear** (one per problem, linked on the finding; `packages/trackers`), **CSV** (formula-safe cells), a **fix prompt** per finding and a bundle of all of them (for Cursor / Claude Code / Copilot), and an **evidence zip** whose `manifest.json` lists the SHA-256 of every file; Slack/email summary on monitors.
 - Every finding also carries **"why this might not be a bug"** — one honest counter-argument per rule, in Arabic and English, fixed text so it cannot be invented.
 - **"What we need from you"**: every coverage gap the customer can close (test account, staging with test payments, domain verification, a Deep scan, robots.txt allowance) is listed as a to-do.
 - **Share links**: read-only report for people without an account; expire (1–90 days), revocable, view-counted; only an HMAC of the token is stored; security details are never included.
@@ -654,6 +654,7 @@ ai-qa/
 │  ├─ verify/         Domain-ownership rules (token, methods, scope, HTTPS gate)
 │  ├─ pipeline/       The scan: gatekeeper → crawl → profile → site checks → page pass → group → verdict → store; plan preview, exports, monitors, share links
 │  ├─ notify/         Email (SMTP) + Slack webhook sender
+│  ├─ trackers/       GitHub Issues, Jira, Linear clients (send verified findings; no stored state)
 │  ├─ client/         Zero-dependency API client shared by apps/cli and apps/mcp (presets, CI gate)
 │  ├─ browser/        Playwright session factory, capture (video/trace/HAR), action executor
 │  ├─ safety/         Action guard, network guard (default-deny writes on prod), denylist, caps, rate limiter
@@ -691,7 +692,7 @@ Dependency rules (enforced):
 | `browser`, `auth-kit` | `core`, `safety` | `ai-gateway` |
 | `apps/gatekeeper` | `core`, `browser`, `safety` | `db`, `auth-kit`, `ai-gateway` (it holds no data and no secrets) |
 | `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage`, `auth-kit` (the worker is where credentials are opened) | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
-| `notify`, `client`, `storage`, `config` | nothing from `@proov/*` | — |
+| `notify`, `client`, `storage`, `config`, `trackers` | nothing from `@proov/*` | — |
 | `ui` | `tokens` | raw colors/sizes (lint rule) |
 | `apps/*` | any package | each other |
 

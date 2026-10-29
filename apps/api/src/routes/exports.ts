@@ -1,5 +1,6 @@
 // Exports: JSON, JUnit (CI), fix prompts for coding agents, Markdown issues, evidence zip.
 //   GET /api/scans/:id/export.json
+//   GET /api/scans/:id/findings.csv       (spreadsheets; formula-safe cells)
 //   GET /api/scans/:id/junit.xml
 //   GET /api/scans/:id/fix-prompts.md
 //   GET /api/scans/:id/evidence.zip
@@ -7,7 +8,7 @@
 //   GET /api/findings/:id/issue.md        (Markdown — paste into GitHub / Jira / Linear)
 
 import { schema } from '@proov/db';
-import { evidenceZip, exportJson, exportJunit, fixPrompt, fixPromptBundle, markdownIssue } from '@proov/pipeline';
+import { evidenceZip, exportCsv, exportJson, exportJunit, fixPrompt, fixPromptBundle, markdownIssue } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { embeddedAssetSrc, isUuid, reportDataFor, scanById, type ApiContext } from '../context.js';
@@ -39,6 +40,14 @@ export function registerExportRoutes(app: FastifyInstance, ctx: ApiContext): voi
     if (!scan) return reply;
     const data = await reportDataFor(ctx, scan);
     return download(reply, 'application/json', `proov-${id.slice(0, 8)}.json`, exportJson(data!, id));
+  });
+
+  app.get('/api/scans/:id/findings.csv', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scan = await finished(id, reply);
+    if (!scan) return reply;
+    const data = await reportDataFor(ctx, scan);
+    return download(reply, 'text/csv; charset=utf-8', `proov-${id.slice(0, 8)}-findings.csv`, exportCsv(data!));
   });
 
   app.get('/api/scans/:id/junit.xml', async (req, reply) => {

@@ -2,7 +2,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import type { ReportData } from '@proov/report';
 import { describe, expect, it } from 'vitest';
-import { evidenceZip, exportJunit, fixPrompt, markdownIssue } from './exports.js';
+import { evidenceZip, exportCsv, exportJunit, fixPrompt, markdownIssue } from './exports.js';
 
 const finding = {
   id: 'f1',
@@ -59,5 +59,23 @@ describe('exports', () => {
     for (const [name, hash] of Object.entries(manifest.files)) {
       expect(createHash('sha256').update(files[name]!).digest('hex')).toBe(hash);
     }
+  });
+
+  it('CSV: one row per finding, Excel-readable Arabic, and no formula ever runs', () => {
+    const tricky: ReportData = {
+      ...data,
+      findings: [
+        { ...finding, title: '=HYPERLINK("https://evil.test","click")', actual: 'He said "hi"\nthen left' },
+        { ...finding, id: 'f3', title: 'نص عربي', steps: ['-1 step', '@mention'] },
+      ],
+    };
+    const csv = exportCsv(tricky);
+    expect(csv.startsWith('\uFEFF"Severity","Type","Title"')).toBe(true);
+    const lines = csv.split('\r\n').filter(Boolean);
+    expect(lines).toHaveLength(3); // header + 2 findings (a newline inside a cell stays inside its quotes)
+    expect(csv).toContain(`"'=HYPERLINK(""https://evil.test"",""click"")"`);
+    expect(csv).toContain('"He said ""hi""\nthen left"');
+    expect(csv).toContain('"نص عربي"');
+    expect(csv).toContain('"1. -1 step\n2. @mention"'); // inside a cell, not at its start: safe as is
   });
 });

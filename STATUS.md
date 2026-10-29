@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 24 projects typecheck, 281 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 25 projects typecheck, 292 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -34,8 +34,9 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 19 |
 | `packages/browser` | Playwright session for Chromium, WebKit (Safari) and Firefox (logged-in contexts with the session guard, site headers on the site only), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines | 13 |
 | `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
-| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) + **protected-site end-to-end test** (firewall wall, staging password, Google-only dashboard, no secret to third parties) + **engines end-to-end test** (Firefox / Safari-only failures) | 50 |
+| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) + **protected-site end-to-end test** (firewall wall, staging password, Google-only dashboard, no secret to third parties) + **engines end-to-end test** (Firefox / Safari-only failures) + issue sending (one issue per problem) + CSV | 54 |
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
+| `packages/trackers` | GitHub Issues, Jira Cloud and Linear clients: check a token, create an issue (Jira's document format), plain-language errors | 7 |
 | `packages/client` | API client for CLI + MCP, presets (Deep adds Safari + Firefox), CI gate | 4 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
 | `apps/web` | The dashboard (React + Vite, black, token-driven): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 11 |
@@ -53,7 +54,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | Hosted test inbox (MX for inbox.proovqa.com + inbound-mail service — the code is built); SMS codes (only if Salla needs them); payments profiles | Mail on proovqa.com, Salla answers, staging sites | 04 Phase 2a / 2b |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
 | Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |
-| Direct Jira / Linear / GitHub issue push, CSV, Playwright project download | — | 04 Phase 3 |
+| Playwright project download | — | 04 Phase 3 |
 | PR checks on preview deployments (beyond `proov ci`) | Hosted API | 04 Phase 4 |
 
 ## Moving to the server (later)

@@ -53,6 +53,9 @@ importers:
       '@proov/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@proov/trackers':
+        specifier: workspace:*
+        version: link:../../packages/trackers
       '@proov/verify':
         specifier: workspace:*
         version: link:../../packages/verify
@@ -309,6 +312,8 @@ importers:
         version: 8.0.1
 
   packages/tokens: {}
+
+  packages/trackers: {}
 
   packages/verify:
     dependencies:

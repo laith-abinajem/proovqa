@@ -24,6 +24,7 @@ const POLICY = {
   crawler: ['core', 'safety'],
   storage: [],
   notify: [],
+  trackers: [],
   client: [],
   gatekeeper: ['core', 'safety'],
   detectors: ['core', 'browser'],

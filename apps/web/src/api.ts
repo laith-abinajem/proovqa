@@ -85,6 +85,8 @@ export interface Finding {
   deterministic?: boolean;
   firstSeen?: string;
   seenInScans?: number;
+  /** The issue opened for it in the site's tracker, if any. */
+  issue?: { tracker: string; key: string; url: string };
 }
 
 export interface ScreenResult {
@@ -123,6 +125,8 @@ export interface ScanDetail {
   securityHidden: number;
   todos: { key: string; en: string; ar: string }[];
   history: { id: string; verdict: Verdict | null; score: number | null; createdAt: string }[];
+  /** The site's issue tracker (GitHub, Jira, Linear), if connected. */
+  tracker: Tracker | null;
 }
 
 export interface Evidence {
@@ -147,6 +151,21 @@ export interface Project {
   lastScan: { id: string; verdict: Verdict | null; status: ScanStatus; createdAt: string } | null;
   logins: { role: string; lastOk: boolean | null }[];
   access: { bypassHeader: boolean; stagingPassword: boolean };
+  /** "GitHub · acme/shop" when an issue tracker is connected. */
+  tracker: string | null;
+}
+
+export interface Tracker {
+  kind: 'github' | 'jira' | 'linear';
+  label: string;
+}
+export const TRACKER_NAME: Record<Tracker['kind'], string> = { github: 'GitHub', jira: 'Jira', linear: 'Linear' };
+
+export interface SentIssue {
+  tracker: string;
+  key: string;
+  url: string;
+  existing: boolean;
 }
 
 /** How Proov reaches a protected site: firewall bypass header and staging password. */
@@ -312,6 +331,11 @@ export const api = {
   saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; kind?: 'password' | 'session'; session?: string; keepDays?: number | null }) =>
     request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
   deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
+  tracker: (projectId: string) => request<{ tracker: Tracker | null }>(`/api/projects/${projectId}/tracker`),
+  connectTracker: (projectId: string, b: Record<string, string>) => request<{ tracker: Tracker }>(`/api/projects/${projectId}/tracker`, json('PUT', b)),
+  disconnectTracker: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/tracker`, json('DELETE')),
+  sendIssue: (findingId: string) => request<SentIssue>(`/api/findings/${findingId}/issue`, json('POST')),
+  sendOpenBugs: (scanId: string) => request<{ sent: SentIssue[]; alreadySent: number; error?: string }>(`/api/scans/${scanId}/issues`, json('POST')),
   access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),
   rotateBypass: (projectId: string) => request<{ header: string; value: string }>(`/api/projects/${projectId}/access/bypass`, json('POST')),
   removeBypass: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/bypass`, json('DELETE')),

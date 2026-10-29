@@ -1,4 +1,4 @@
-import { BadgeCheck, Globe, Lock, RefreshCcw, ShieldCheck, ShieldQuestion } from 'lucide-react';
+import { BadgeCheck, Globe, Lock, RefreshCcw, Send, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
@@ -6,6 +6,7 @@ import { ago, hostOf } from '../format.js';
 import { navigate } from '../router.js';
 import { AccessDialog } from '../components/Access.js';
 import { LoginsDialog } from '../components/Logins.js';
+import { TrackerDialog } from '../components/Tracker.js';
 import { VerifyDialog } from '../components/VerifyDialog.js';
 import { Empty, Grade, Skeleton, useAsync, useToast, VerdictBadge } from '../ui.js';
 
@@ -15,6 +16,7 @@ export function Sites() {
   const [verifying, setVerifying] = useState<Project | null>(null);
   const [loginsOf, setLoginsOf] = useState<Project | null>(null);
   const [accessOf, setAccessOf] = useState<Project | null>(null);
+  const [trackerOf, setTrackerOf] = useState<Project | null>(null);
   const toast = useToast();
   const latest = (p: Project) => (scans.data ?? []).find((s) => s.projectId === p.id && s.status === 'done');
 
@@ -79,6 +81,11 @@ export function Sites() {
                           <ShieldCheck size={11} /> {[p.access.bypassHeader ? 'bypass header' : '', p.access.stagingPassword ? 'staging password' : ''].filter(Boolean).join(' + ')}
                         </span>
                       ) : null}
+                      {p.tracker ? (
+                        <span className="badge" title="Findings can be sent to this issue tracker">
+                          <Send size={11} /> {p.tracker}
+                        </span>
+                      ) : null}
                       {p.logins.length ? (
                         <span className={`badge${p.logins.some((l) => l.lastOk === false) ? ' v-not-ready' : ''}`}>
                           <Lock size={11} /> {p.logins.map((l) => l.role).join(', ')}
@@ -102,6 +109,9 @@ export function Sites() {
                     <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
                       <Lock size={13} /> Logins
                     </button>
+                    <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title="GitHub Issues, Jira or Linear">
+                      <Send size={13} /> Issues
+                    </button>
                     {p.verified ? null : (
                       <button className="btn ghost sm" onClick={() => setVerifying(p)}>
                         Verify
@@ -120,6 +130,15 @@ export function Sites() {
           </div>
         )}
       </div>
+      {trackerOf ? (
+        <TrackerDialog
+          projectId={trackerOf.id}
+          onClose={() => {
+            setTrackerOf(null);
+            projects.reload();
+          }}
+        />
+      ) : null}
       {accessOf ? (
         <AccessDialog
           projectId={accessOf.id}

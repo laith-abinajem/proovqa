@@ -32,6 +32,8 @@ export interface ReportFinding {
   /** Lifecycle on this site: first scan that found it, and how many scans found it. */
   firstSeen?: string;
   seenInScans?: number;
+  /** The issue opened for it in the site's tracker (GitHub, Jira, Linear), if any. */
+  issue?: { tracker: string; key: string; url: string };
 }
 
 export interface ReportPage {

@@ -1,0 +1,206 @@
+// Issue trackers — send a verified finding to where the team already works: GitHub Issues, Jira
+// (Cloud) or Linear. Each client speaks the tracker's documented REST / GraphQL API with the
+// customer's own token; nothing here stores or logs the token. Errors come back as plain
+// sentences ("the token was refused") that the dashboard can show as they are.
+
+export type TrackerKind = 'github' | 'jira' | 'linear';
+
+export interface GithubTracker {
+  kind: 'github';
+  /** A fine-grained token with "Issues: read and write" on the repository. */
+  token: string;
+  /** owner/name */
+  repo: string;
+}
+
+export interface JiraTracker {
+  kind: 'jira';
+  /** https://your-team.atlassian.net */
+  site: string;
+  email: string;
+  /** An API token from id.atlassian.com → Security → API tokens. */
+  token: string;
+  /** Project key, e.g. "WEB". */
+  project: string;
+  /** Issue type name; default "Bug". */
+  issueType?: string;
+}
+
+export interface LinearTracker {
+  kind: 'linear';
+  /** A personal API key (Settings → Security & access → Personal API keys). */
+  apiKey: string;
+  /** Team key, e.g. "ENG". */
+  team: string;
+}
+
+export type TrackerConfig = GithubTracker | JiraTracker | LinearTracker;
+
+export interface NewIssue {
+  title: string;
+  /** Markdown. Jira gets it as plain paragraphs (Jira's own document format). */
+  body: string;
+  labels?: string[];
+}
+
+export interface CreatedIssue {
+  /** "#12", "WEB-34", "ENG-56" */
+  key: string;
+  url: string;
+}
+
+export const TRACKER_NAME: Record<TrackerKind, string> = { github: 'GitHub', jira: 'Jira', linear: 'Linear' };
+
+/** A plain-language description of what is connected (shown in the dashboard, no secrets). */
+export function trackerLabel(t: TrackerConfig): string {
+  return t.kind === 'github' ? `GitHub · ${t.repo}` : t.kind === 'jira' ? `Jira · ${t.project} on ${new URL(t.site).host}` : `Linear · team ${t.team}`;
+}
+
+/** Why a configuration cannot work, or null. */
+export function trackerProblem(t: TrackerConfig): string | null {
+  if (t.kind === 'github') {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(t.repo)) return 'the repository must look like owner/name';
+    if (t.token.length < 20) return 'paste the whole GitHub token';
+  } else if (t.kind === 'jira') {
+    let u: URL;
+    try {
+      u = new URL(t.site);
+    } catch {
+      return 'the Jira address must look like https://your-team.atlassian.net';
+    }
+    if (u.protocol !== 'https:') return 'the Jira address must use https';
+    if (!/^[A-Z][A-Z0-9_]{1,19}$/.test(t.project)) return 'the Jira project key looks like WEB or SHOP (capital letters)';
+    if (!/^[^@\s]+@[^@\s]+$/.test(t.email)) return 'enter the email of the Jira account the token belongs to';
+    if (t.token.length < 10) return 'paste the whole Jira API token';
+  } else {
+    if (!/^[A-Z0-9]{1,10}$/i.test(t.team)) return 'the Linear team key looks like ENG';
+    if (t.apiKey.length < 20) return 'paste the whole Linear API key';
+  }
+  return null;
+}
+
+class TrackerError extends Error {}
+
+async function call(f: typeof fetch, url: string, init: RequestInit, what: string): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await f(url, { ...init, signal: AbortSignal.timeout(20_000) });
+  } catch (e) {
+    throw new TrackerError(`${what} could not be reached (${(e as Error).message})`);
+  }
+  const text = await res.text();
+  if (res.status === 401) throw new TrackerError(`${what} refused the token — check it has not expired`);
+  if (res.status === 403) throw new TrackerError(`${what} says the token may not do this — give it permission to create issues`);
+  if (res.status === 404) throw new TrackerError(`${what} could not find it — check the name, or that the token can see it`);
+  if (!res.ok) throw new TrackerError(`${what} answered HTTP ${res.status}: ${text.slice(0, 200)}`);
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new TrackerError(`${what} sent an answer Proov could not read`);
+  }
+}
+
+const github = (t: GithubTracker, path: string, f: typeof fetch, init: RequestInit = {}) =>
+  call(
+    f,
+    `https://api.github.com/repos/${t.repo}${path}`,
+    { ...init, headers: { authorization: `Bearer ${t.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' } },
+    'GitHub',
+  );
+
+const jira = (t: JiraTracker, path: string, f: typeof fetch, init: RequestInit = {}) =>
+  call(
+    f,
+    `${t.site.replace(/\/+$/, '')}/rest/api/3${path}`,
+    { ...init, headers: { authorization: `Basic ${Buffer.from(`${t.email}:${t.token}`).toString('base64')}`, accept: 'application/json', 'content-type': 'application/json' } },
+    'Jira',
+  );
+
+async function linear(t: LinearTracker, query: string, variables: Record<string, unknown>, f: typeof fetch): Promise<Record<string, unknown>> {
+  const out = (await call(
+    f,
+    'https://api.linear.app/graphql',
+    { method: 'POST', headers: { authorization: t.apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) },
+    'Linear',
+  )) as { data?: Record<string, unknown>; errors?: { message: string }[] };
+  if (out.errors?.length) throw new TrackerError(`Linear: ${out.errors[0]!.message}`);
+  return out.data ?? {};
+}
+
+async function linearTeamId(t: LinearTracker, f: typeof fetch): Promise<string> {
+  const data = await linear(t, 'query Team($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }', { key: t.team.toUpperCase() }, f);
+  const id = (data['teams'] as { nodes?: { id: string }[] } | undefined)?.nodes?.[0]?.id;
+  if (!id) throw new TrackerError(`Linear could not find a team with the key ${t.team.toUpperCase()}`);
+  return id;
+}
+
+/** Jira Cloud's document format: one paragraph per line, code fences as code blocks. */
+export function toJiraDoc(markdown: string): Record<string, unknown> {
+  const content: Record<string, unknown>[] = [];
+  const blocks = markdown.split(/```[a-z]*\n?/);
+  blocks.forEach((block, i) => {
+    if (i % 2 === 1) {
+      if (block.trim()) content.push({ type: 'codeBlock', content: [{ type: 'text', text: block.replace(/\n$/, '') }] });
+      return;
+    }
+    for (const line of block.split('\n')) {
+      const text = line.replace(/^#+\s*/, '').replace(/\*\*/g, '').trim();
+      if (text) content.push({ type: 'paragraph', content: [{ type: 'text', text }] });
+    }
+  });
+  return { type: 'doc', version: 1, content };
+}
+
+/** Check the token and the target (repository, project, team) without creating anything. */
+export async function checkTracker(t: TrackerConfig, f: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    if (t.kind === 'github') {
+      const repo = (await github(t, '', f)) as { has_issues?: boolean; permissions?: { push?: boolean; triage?: boolean } };
+      if (repo.has_issues === false) return { ok: false, message: 'Issues are turned off for this repository' };
+    } else if (t.kind === 'jira') {
+      await jira(t, `/project/${encodeURIComponent(t.project)}`, f);
+    } else {
+      await linearTeamId(t, f);
+    }
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof TrackerError) return { ok: false, message: e.message };
+    throw e;
+  }
+}
+
+/** Create one issue. Throws an Error with a plain-language message when the tracker refuses. */
+export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof fetch = fetch): Promise<CreatedIssue> {
+  if (t.kind === 'github') {
+    const out = (await github(t, '/issues', f, { method: 'POST', body: JSON.stringify({ title: issue.title, body: issue.body, labels: issue.labels ?? [] }) })) as {
+      number: number;
+      html_url: string;
+    };
+    return { key: `#${out.number}`, url: out.html_url };
+  }
+  if (t.kind === 'jira') {
+    const out = (await jira(t, '/issue', f, {
+      method: 'POST',
+      body: JSON.stringify({
+        fields: {
+          project: { key: t.project },
+          summary: issue.title.slice(0, 250),
+          issuetype: { name: t.issueType ?? 'Bug' },
+          description: toJiraDoc(issue.body),
+          labels: (issue.labels ?? []).map((l) => l.replace(/\s+/g, '-')),
+        },
+      }),
+    })) as { key: string };
+    return { key: out.key, url: `${t.site.replace(/\/+$/, '')}/browse/${out.key}` };
+  }
+  const teamId = await linearTeamId(t, f);
+  const data = await linear(
+    t,
+    'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }',
+    { input: { teamId, title: issue.title, description: issue.body } },
+    f,
+  );
+  const created = data['issueCreate'] as { success?: boolean; issue?: { identifier: string; url: string } } | undefined;
+  if (!created?.success || !created.issue) throw new TrackerError('Linear did not create the issue');
+  return { key: created.issue.identifier, url: created.issue.url };
+}

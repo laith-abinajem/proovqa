@@ -98,6 +98,40 @@ export function exportJson(data: ReportData, scanId: string): string {
   );
 }
 
+/** A spreadsheet cell: quoted, and never read as a formula — text that starts with = + - @ (or a
+ *  tab / carriage return) gets a leading apostrophe, so a page title like "=HYPERLINK(…)" from a
+ *  scanned site cannot run in Excel or Sheets. */
+function csvCell(v: unknown): string {
+  let s = v === undefined || v === null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+const CSV_HEAD = ['Severity', 'Type', 'Title', 'Category', 'Page', 'Pages affected', 'Status', 'Since last scan', 'First seen', 'Seen in scans', 'Steps', 'Actual', 'Suggested fix', 'Why this might not be a bug', 'Rule'];
+
+/** Findings as CSV for spreadsheets and trackers that import CSV (Jira, Linear, Asana…). UTF-8
+ *  with a byte-order mark so Excel shows Arabic correctly. */
+export function exportCsv(data: ReportData): string {
+  const rows = data.findings.map((f) => [
+    f.severity,
+    f.type ?? 'bug',
+    f.title,
+    f.category,
+    f.url,
+    f.affectedPages ?? 1,
+    f.customerStatus ?? 'open',
+    f.historyStatus ?? '',
+    f.firstSeen ?? '',
+    f.seenInScans ?? '',
+    (f.steps ?? []).map((s, i) => `${i + 1}. ${s}`).join('\n'),
+    f.actual ?? '',
+    f.fixHint,
+    doubtFor(f.ruleId ?? '').en,
+    f.ruleId ?? '',
+  ]);
+  return '\uFEFF' + [CSV_HEAD, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
 const x = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** JUnit XML: one test case per checklist item + one failing case per verified bug. CI tools render it natively. */

@@ -16,7 +16,8 @@
 //   GET  /bot                                ProovBot identity page (user agent, robots.txt, allowlisting)
 // More routes: routes/exports.ts (JSON, JUnit, fix prompts, evidence zip), routes/share.ts
 // (expiring share links), routes/monitors.ts (scheduled monitoring), routes/preview.ts (plan preview),
-// routes/logins.ts (test logins of a site), routes/access.ts (bypass header, staging password).
+// routes/logins.ts (test logins of a site), routes/access.ts (bypass header, staging password),
+// routes/trackers.ts (GitHub Issues, Jira, Linear).
 
 import { resolveTxt } from 'node:dns/promises';
 import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
@@ -24,7 +25,7 @@ import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
 import { overallScore } from '@proov/core';
 import { createNotifier } from '@proov/notify';
-import { buildReportData, isVerified, listLogins, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, isVerified, listLogins, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, trackerFor, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { generateToken } from '@proov/verify';
@@ -40,6 +41,7 @@ import { registerLoginRoutes } from './routes/logins.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
 import { registerShareRoutes } from './routes/share.js';
+import { registerTrackerRoutes } from './routes/trackers.js';
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
@@ -172,7 +174,8 @@ app.get('/api/scans/:id', async (req, reply) => {
   )
     .reverse()
     .map((h) => ({ id: h.id, verdict: h.verdict, score: overallScore(h.scores), createdAt: h.createdAt }));
-  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], history };
+  const tracker = await trackerFor(db, scan.projectId);
+  return { scan, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], history, tracker };
 });
 
 async function reportHtml(id: string, lang: ReportLang, mode: ReportMode, absolute: boolean, theme: 'dark' | 'light') {
@@ -268,6 +271,7 @@ app.get('/api/projects', async () => {
       lastScan: last ?? null,
       logins,
       access: { bypassHeader: !!access?.bypassSecret, stagingPassword: !!access?.basicAuth },
+      tracker: (await trackerFor(db, p.id))?.label ?? null,
     });
   }
   return out;
@@ -396,6 +400,7 @@ registerMonitorRoutes(app, ctx, alerts);
 registerPreviewRoutes(app, ctx);
 registerLoginRoutes(app, ctx);
 registerAccessRoutes(app, ctx);
+registerTrackerRoutes(app, ctx);
 
 // ---- start ------------------------------------------------------------------------------------
 const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;

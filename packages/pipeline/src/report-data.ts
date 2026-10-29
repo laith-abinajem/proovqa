@@ -42,6 +42,16 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     for (const h of hist) life.set(h.fp, { firstSeen: new Date(h.first).toISOString(), scans: h.n });
   }
 
+  // Issues already opened in the site's tracker for these problems (any earlier scan).
+  const sent = new Map<string, { tracker: string; key: string; url: string }>();
+  if (fps.length) {
+    const rowsSent = await db
+      .select()
+      .from(schema.sentIssues)
+      .where(and(eq(schema.sentIssues.projectId, scan.projectId), inArray(schema.sentIssues.fingerprint, fps)));
+    for (const s of rowsSent) sent.set(s.fingerprint, { tracker: s.tracker, key: s.key, url: s.url });
+  }
+
   let hidden = 0;
   const findings: ReportFinding[] = [];
   for (const r of rows.sort((a, b) => (SEV[a.severity] ?? 9) - (SEV[b.severity] ?? 9) || b.affectedPages - a.affectedPages)) {
@@ -67,6 +77,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       steps: r.steps as string[],
       actual: r.actual,
       whyNotBug: doubtFor(r.ruleId ?? ''),
+      ...(sent.get(r.fingerprint) ? { issue: sent.get(r.fingerprint)! } : {}),
       reproductions: r.reproductions,
       deterministic: r.deterministic,
       expected: r.expected,
