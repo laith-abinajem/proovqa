@@ -11,6 +11,7 @@ const capture = (failed: { url: string; status: number }[]): PageCapture => ({
   mainHeaders: {},
   network: [],
   console: [],
+  api: [],
 });
 
 describe('network findings', () => {

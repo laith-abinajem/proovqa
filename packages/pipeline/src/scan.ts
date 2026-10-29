@@ -11,6 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { analyzeApi, type ApiEndpoint } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
@@ -666,6 +667,20 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       formNotes.push(`${formsTested.length} form(s) were checked without sending: what the server accepts or rejects was not tested. Tick "Submit forms with test data" to test it (it creates test records).`);
     }
 
+    // ---- 4d. the site's own API calls: inventory + passive checks (see api-testing) --------
+    const hist = await loadHistory(db, scan.projectId, scanId);
+    let apiBefore: ApiEndpoint[] = [];
+    if (hist.previousScanId) {
+      const [prev] = await db.select({ coverage: schema.scans.coverage }).from(schema.scans).where(eq(schema.scans.id, hist.previousScanId));
+      apiBefore = (prev?.coverage as { api?: { endpoints?: ApiEndpoint[] } } | null)?.api?.endpoints ?? [];
+    }
+    const apiCalls = pages.flatMap((p) => (p.result?.api ?? []).map((call) => ({ page: p.url, ...(p.role ? { role: p.role } : {}), call })));
+    const api = analyzeApi(apiCalls, apiBefore);
+    for (const f of api.findings) {
+      const p = pages.find((x) => x.url === f.page && x.role === f.role);
+      if (p) cands.push(scope(f.candidate, p, 'chromium'));
+    }
+
     // ---- 5. group, 6. history ------------------------------------------------------------
     await progress(
       { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
@@ -673,7 +688,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     );
     await recheckFailedResources(cands, { userAgent: opts.userAgent, fetchImpl: sf });
     const groups = groupCandidates(cands);
-    const hist = await loadHistory(db, scan.projectId, scanId);
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
     const currentFps = new Set(groups.filter((g) => g.finding.type !== 'needs-review').map((g) => g.finding.fingerprint));
     const fixed = fixedSince(currentFps, hist);
@@ -903,6 +917,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pagesFull: pages.filter((p) => p.full).length,
       pagesLight: lightOnly,
       pagesLoggedIn: tested.filter((p) => p.role).length,
+      api: { calls: apiCalls.length, endpoints: api.endpoints },
       forms: {
         found: formReports.length,
         tested: formsTested.length,

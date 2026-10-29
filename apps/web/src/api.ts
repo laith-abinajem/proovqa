@@ -321,6 +321,29 @@ export interface FormsCoverage {
   reports: FormReport[];
 }
 
+/** One API endpoint the pages called (scan coverage.api.endpoints). */
+export interface ApiEndpoint {
+  key: string;
+  method: string;
+  host: string;
+  path: string;
+  query: string[];
+  calls: number;
+  statuses: Record<string, number>;
+  p50: number | null;
+  p95: number | null;
+  pages: string[];
+  roles: string[];
+  contentType: string;
+  shape: Record<string, string>;
+  sample: string;
+  withCookies: boolean;
+}
+export interface ApiCoverage {
+  calls: number;
+  endpoints: ApiEndpoint[];
+}
+
 export type Engine = 'webkit' | 'firefox';
 export const ENGINE_LABEL: Record<Engine, string> = { webkit: 'Safari', firefox: 'Firefox' };
 

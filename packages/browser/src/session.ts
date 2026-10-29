@@ -5,6 +5,7 @@
 
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
+import { apiCallOf, type ApiCall } from './api-capture.js';
 
 /** A logged-in session (cookies + local storage) to start a context with. */
 export type SessionState = Exclude<NonNullable<Parameters<Browser['newContext']>[0]>['storageState'], string | undefined>;
@@ -38,8 +39,9 @@ export interface ConsoleEntry {
   text: string;
 }
 
-/** Evidence kept per page for the report's Console / Network panel (capped). */
-export const EVIDENCE_LIMITS = { network: 250, console: 80 };
+/** Evidence kept per page for the report's Console / Network panel (capped), and the site's
+ *  own API calls per page. */
+export const EVIDENCE_LIMITS = { network: 250, console: 80, api: 100 };
 
 export interface PageCapture {
   consoleErrors: string[];
@@ -50,6 +52,8 @@ export interface PageCapture {
   mainHeaders: Record<string, string>;
   network: NetworkEntry[];
   console: ConsoleEntry[];
+  /** The site's own fetch / XHR calls (see api-capture.ts). */
+  api: ApiCall[];
 }
 
 export interface Viewport {
@@ -207,6 +211,7 @@ export class BrowserSession {
       mainHeaders: {},
       network: [],
       console: [],
+      api: [],
     };
     const t0 = Date.now();
     const since = () => Date.now() - t0;
@@ -242,6 +247,13 @@ export class BrowserSession {
         (res) => net(r, res?.status() ?? 0),
         () => net(r, 0, 'no response'),
       );
+      if (capture.api.length < EVIDENCE_LIMITS.api) {
+        apiCallOf(r, url).then(
+          (c) => void (c && capture.api.length < EVIDENCE_LIMITS.api && capture.api.push(c)),
+          // The page closed before the answer could be read: that call is simply not recorded.
+          () => undefined,
+        );
+      }
     });
     page.on('requestfailed', (r) => net(r, 0, r.failure()?.errorText ?? 'failed'));
     page.on('request', (r) => {

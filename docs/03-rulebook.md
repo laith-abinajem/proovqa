@@ -236,6 +236,7 @@ Don't:
 - **Server-side validation** (test env / verified, mutation allowed): every client-side rule (required, `maxlength`, `min`/`max`, `pattern`, enum options) is re-sent past the UI. Server accepting what the UI forbids = bug (severity by impact: money/quantity/permissions = S2+).
 - **Double submit:** repeat the same create request; a duplicate record or order = bug.
 - **Contract drift:** compare response shapes with the last scan; removed fields or changed types = History oracle (report as "breaking change" when the UI broke, else observation).
+- *Built (passive part, 2026-10-30):* inventory, speed, error internals, secret fields, credentials in addresses and structure changes from observed traffic (`packages/api-testing`). Not built yet: active checks (server-side validation past the UI, double submit, excess data of other users).
 - **Speed:** flag endpoints with p95 above a threshold *(ours: 1 s for reads, 2 s for writes; tune per profile)*, with the screen they slow down.
 - **Passive security:** CORS `*` with credentials; personal data responses cacheable; stack traces / framework banners in errors; GraphQL introspection on production; tokens in URLs.
 - **Never** on production: mutating requests (except the form submissions the owner allowed — § 10), requests with other users' IDs, high request rates. Multi-role authorization checks only with customer-supplied accounts on a test environment and written consent.

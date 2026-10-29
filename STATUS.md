@@ -14,6 +14,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 5. **Page pass** — public and logged-in pages, 3 at a time, each in its own browser (logged-in pages reuse the saved session and log in again if the site ends it); *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive on 11 screen sizes, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
 5b. **Other engines** (Deep, or ticked) — the key pages again in Safari's engine (WebKit, as an iPhone) and Firefox: script errors, failed requests, pages that do not load, overflow, that engine's screenshot.
 5c. **Forms** — every distinct form on the tested pages, public and logged in (also app screens without a `<form>` and dialogs behind "Add …"): empty, only required, spaces only, wrong values one field at a time, Arabic + emoji + quotes, complete entry. Nothing leaves the browser unless the verified owner ticked *Submit forms with test data*; then the correct entries and at most two wrong ones per form are sent. Login, payment, sign-up / password and CAPTCHA forms are never submitted.
+5d. **API** — every call the pages made to the site's own API: endpoint inventory (statuses, timing, answer structure — never values) and passive checks: slow endpoints, error answers that show internals, secret fields, credentials in addresses, answers that changed since the last scan.
 6. **Group + verify** — same issue across pages = one finding; weak oracles and under-reproduced results go to *Needs review*.
 7. **History** — new / existing / fixed / came back vs the last scan; recurring-issue library.
 8. **Verdict in code** against the go-live checklist; scores per area; coverage + not-covered; customer to-dos.
@@ -40,6 +41,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
 | `packages/trackers` | GitHub Issues, Jira Cloud and Linear clients: check a token, create an issue (Jira's document format), plain-language errors | 7 |
 | `packages/client` | API client for CLI + MCP, presets (Deep adds Safari + Firefox), CI gate | 4 |
+| `packages/api-testing` | API inventory (endpoint templates, timing, structure) + passive API checks and structure changes between scans | 5 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
 | `apps/web` | The dashboard (React + Vite, black, token-driven): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 11 |
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |

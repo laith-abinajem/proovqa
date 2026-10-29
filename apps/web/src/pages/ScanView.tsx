@@ -1,9 +1,10 @@
-import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Braces, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
+import { ApiTab } from '../components/ApiTab.js';
 import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, TRACKER_NAME, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, TRACKER_NAME, type ApiCoverage, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -19,6 +20,7 @@ const TABS = [
   { key: 'findings', label: 'Findings', icon: <Bug size={14} /> },
   { key: 'pages', label: 'Pages', icon: <FileText size={14} /> },
   { key: 'forms', label: 'Forms', icon: <SquarePen size={14} /> },
+  { key: 'api', label: 'API', icon: <Braces size={14} /> },
   { key: 'checklist', label: 'Go-live checklist', icon: <ListChecks size={14} /> },
   { key: 'coverage', label: 'Coverage', icon: <Search size={14} /> },
 ];
@@ -316,7 +318,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
   };
 
   const rep = (mode: string, lang: string, pdf = false) => `/api/scans/${s.id}/report${pdf ? '.pdf' : ''}?mode=${mode}&lang=${lang}`;
-  const tabCount: Record<string, number> = { findings: bugs.length + review.length, pages: detail.pages.length, forms: (cov['forms'] as FormsCoverage | undefined)?.found ?? 0 };
+  const tabCount: Record<string, number> = { findings: bugs.length + review.length, pages: detail.pages.length, forms: (cov['forms'] as FormsCoverage | undefined)?.found ?? 0, api: (cov['api'] as ApiCoverage | undefined)?.endpoints.length ?? 0 };
   const activeTab = tab === 'issues' ? 'findings' : tab;
 
   return (
@@ -457,6 +459,8 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <PagesTab pages={detail.pages} onOpen={setOpenPage} />
       ) : activeTab === 'forms' ? (
         <FormsTab forms={cov['forms'] as FormsCoverage | undefined} />
+      ) : activeTab === 'api' ? (
+        <ApiTab api={cov['api'] as ApiCoverage | undefined} />
       ) : activeTab === 'checklist' ? (
         <ChecklistTab detail={detail} />
       ) : activeTab === 'coverage' ? (

@@ -92,6 +92,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Agencies confirm in the terms that each client authorised the testing.
 - Quick Scan: quotas per account, per IP and per target domain; polite crawl rate; clear user agent with a contact page; opt-out list for site owners who don't want to be scanned.
 - Terms of service forbid testing sites you don't own or control.
+- **API inventory:** built from what the pages already did — no extra request. Field names and types only, never values; credential query values are redacted before anything is stored; secret fields, error internals and credentials in addresses exist only as security findings (hidden from unverified requesters), never in the inventory.
 - **Form testing** ([03 § 10](03-rulebook.md#10-safety-and-ethics)): without "Submit forms with test data", every write a page makes while a form case runs — to the site, a form service on another host, analytics — and every request carrying what Proov typed (a GET subscribe call, a lookup while typing) are stopped in the browser from the first key typed, and so is the page load a submit causes; opening a form's dialog stops writes the same way. Sending needs a verified owner **and** the tick; even then login, payment, sign-up / password and CAPTCHA forms and delete / cancel / log-out buttons are never submitted, wrong entries go out at most twice per form, and every value is synthetic and labelled as a test.
 
 ### C5. Tenant isolation

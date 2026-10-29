@@ -667,7 +667,7 @@ ai-qa/
 │  ├─ crawler/        Discovery, template clustering, state abstraction
 │  ├─ detectors/      L0 detectors (a11y, links, perf, security, SEO, responsive, design, UI states, go-live)
 │  ├─ packs/          Regional packs: arabic-rtl-mena/, english-us/, … (formats, payments, tax, legal links, platform packs, locale rules)
-│  ├─ api-testing/    Endpoint inventory, passive + active API checks, OpenAPI export
+│  ├─ api-testing/    Endpoint inventory, passive + active API checks, OpenAPI export  (built: inventory + passive checks)
 │  ├─ inputs/         ISTQB input engine
 │  ├─ agent/          Charter planner, explorer loop, triage
 │  ├─ verifier/       Reproduction, independent verifier, dedup, history diff, re-test
@@ -693,7 +693,7 @@ Dependency rules (enforced):
 | `report` | `core`, `tokens`, `ai-gateway` (summaries only) | `browser`, `safety` |
 | `browser`, `auth-kit` | `core`, `safety` | `ai-gateway` |
 | `apps/gatekeeper` | `core`, `browser`, `safety` | `db`, `auth-kit`, `ai-gateway` (it holds no data and no secrets) |
-| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage`, `auth-kit` (the worker is where credentials are opened), `inputs` (form testing builds its wrong values with the input engine) | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
+| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage`, `auth-kit` (the worker is where credentials are opened), `inputs` (form testing builds its wrong values with the input engine), `api-testing` (the API inventory and checks) | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
 | `notify`, `client`, `storage`, `config`, `trackers` | nothing from `@proov/*` | — |
 | `ui` | `tokens` | raw colors/sizes (lint rule) |
 | `apps/*` | any package | each other |

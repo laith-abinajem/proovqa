@@ -142,6 +142,15 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/api-testing:
+    dependencies:
+      '@proov/browser':
+        specifier: workspace:*
+        version: link:../browser
+      '@proov/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/auth-kit:
     dependencies:
       playwright:
@@ -241,6 +250,9 @@ importers:
 
   packages/pipeline:
     dependencies:
+      '@proov/api-testing':
+        specifier: workspace:*
+        version: link:../api-testing
       '@proov/auth-kit':
         specifier: workspace:*
         version: link:../auth-kit

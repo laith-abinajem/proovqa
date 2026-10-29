@@ -16,6 +16,7 @@ import { exerciseElements, type ExerciseOptions } from './exercise.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
 import { attachElementShots, capturePageScreenshots, type PageShot } from './screenshots.js';
+import type { ApiCall } from './api-capture.js';
 import { BrowserSession, type ConsoleEntry, type ContextOptions, type NetworkEntry, type Screen, type Viewport } from './session.js';
 
 export interface PageScanOptions extends ContextOptions {
@@ -52,6 +53,8 @@ export interface PageScanResult {
   screens: ScreenResult[];
   /** Console messages and network requests seen while the page loaded and was checked. */
   evidence: { console: ConsoleEntry[]; network: NetworkEntry[] };
+  /** The site's own API calls while the page was open. */
+  api: ApiCall[];
   error?: string;
 }
 
@@ -111,6 +114,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         checkErrors,
         screens: resp.screens,
         evidence: { console: capture.console, network: capture.network },
+        api: capture.api,
       };
     }
     const metrics = await check('performance', () => measurePerformance(page), null);
@@ -145,6 +149,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       checkErrors,
       screens: resp.screens,
       evidence: { console: capture.console, network: capture.network },
+      api: capture.api,
     };
   })();
 
@@ -169,6 +174,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       checkErrors,
       screens: [],
       evidence: { console: [], network: [] },
+      api: [],
       error: firstLine(e),
     };
   } finally {
@@ -188,4 +194,5 @@ export async function runBrowserDetectors(url: string, opts: PageScanOptions = {
     await session.close();
   }
 }
+export { apiCallOf, redactUrl, shapeOf, stackTraceIn, type ApiCall } from './api-capture.js';
 export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome } from './forms.js';
