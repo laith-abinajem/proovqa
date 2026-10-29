@@ -8,7 +8,7 @@
 // leaves the browser unless the case is allowed to send (`send`). A stopped request still counts
 // as "the page let it go", which is what a validation check needs to know.
 
-import type { Page, Request, Route } from 'playwright';
+import type { Frame, Page, Request, Route } from 'playwright';
 import { inPage } from './in-page.js';
 
 export interface FormField {
@@ -379,6 +379,16 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
     const marked = page.locator(`[data-proov-submit="${form.index}"]`).first();
     const submit = (await marked.count()) > 0 ? marked : box.locator('button[type="submit"], input[type="submit"], button:not([type])').first();
     const responded = page.waitForResponse((res) => res.request() === formRequest, { timeout: 8000 }).catch(() => null);
+    // A new document in the tab — also when it keeps the same address (a form posting to itself).
+    let newDocument = false;
+    let landed!: () => void;
+    const arrived = new Promise<void>((r) => (landed = r));
+    const onFrame = (f: Frame) => {
+      if (f !== page.mainFrame()) return;
+      newDocument = true;
+      landed();
+    };
+    page.on('framenavigated', onFrame);
     submitted = true;
     if ((await submit.count()) > 0) await submit.click({ timeout: 3000 }).catch(() => {});
     else {
@@ -386,20 +396,34 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
       if (last) await page.locator(`[data-proov-field="${last.key}"]`).press('Enter').catch(() => {});
     }
     await Promise.race([responded, page.waitForTimeout(2500)]);
-    if (formRequest && !out.stopped) {
+    const sentRequest = formRequest as Request | null;
+    if (sentRequest && !out.stopped) {
       const res = await responded;
       if (res) out.status = res.status();
+      // The answer can arrive before the next page takes over: wait for it, or the old page
+      // would be read while it is being replaced.
+      if (sentRequest.isNavigationRequest()) await Promise.race([arrived, page.waitForTimeout(8000)]);
     }
+    page.off('framenavigated', onFrame);
     await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
-    out.navigated = page.url() !== startUrl;
-    if (!out.navigated) {
-      const seen = await page.evaluate(markInvalid, form.fields.map((f) => f.key));
-      out.invalid = seen.invalid;
-      out.messages = seen.messages.filter((m) => !before.has(m));
-    } else {
-      out.messages = (await page.evaluate(markInvalid, [])).messages.filter((m) => !before.has(m));
+    // A script may still move the page (a redirect after saving): read it once it has arrived.
+    const read = async () => {
+      const navigated = newDocument || page.url() !== startUrl;
+      const seen = await page.evaluate(markInvalid, navigated ? [] : form.fields.map((f) => f.key));
+      return { navigated, ...seen };
+    };
+    let seen: Awaited<ReturnType<typeof read>>;
+    try {
+      seen = await read();
+    } catch (e) {
+      if (!/Execution context was destroyed|navigat/i.test((e as Error).message)) throw e;
+      await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
+      seen = await read();
     }
+    out.navigated = seen.navigated;
+    out.invalid = seen.navigated ? [] : seen.invalid;
+    out.messages = seen.messages.filter((m) => !before.has(m));
     if (opts.shot) {
       const shot = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
       if (shot) out.shot = shot;

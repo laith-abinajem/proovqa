@@ -156,7 +156,8 @@ describe('runFormCase', () => {
 
     const b = await open('/contact');
     const sent = await runFormCase(b.p, b.forms[0]!, valid(b.forms[0]!), { send: true, shot: true });
-    expect(sent).toMatchObject({ attempted: true, stopped: false, status: 200, navigated: false });
+    // The form posts to its own address: a new page at the same address still counts as moving on.
+    expect(sent).toMatchObject({ attempted: true, stopped: false, status: 200, navigated: true });
     expect(sent.messages).toContain('Thanks, we got your message');
     expect(sent.shot?.length).toBeGreaterThan(1000);
     expect(posts.length).toBe(before + 1);
