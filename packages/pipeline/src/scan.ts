@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { LoginInput, VaultKey } from '@proov/auth-kit';
+import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { BrowserSession, SCREENS, scanPageInBrowser, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
@@ -25,11 +25,12 @@ import { and, eq, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
-import { loginsForScan, openLogin, recordLoginResult, type TestInbox } from './logins.js';
+import { loginsForScan, openCredentials, recordLoginResult, type TestInbox } from './logins.js';
 import { pickFullPages } from './plan.js';
 import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
-import { RoleSession } from './role-session.js';
+import { RoleSession, type RoleCredentials } from './role-session.js';
+import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 
 export interface RunOptions {
@@ -170,7 +171,20 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const host = isFile ? '' : new URL(target).hostname;
     const privateTarget = !isFile && (host === 'localhost' || isPrivateOrReservedHost(host));
     const allowPrivate = privateTarget && opts.trustTargets;
-    const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent });
+    // What the site's owner gave us to get past its protection (firewall bypass header, staging
+    // password): sent with every request to the site itself, never to other hosts.
+    let access: Record<string, string> = {};
+    const accessNotes: string[] = [];
+    if (!isFile && opts.vaultKey) {
+      try {
+        access = await siteHeaders(db, opts.vaultKey, scan.projectId);
+      } catch (e) {
+        accessNotes.push(`The site's access settings (bypass header / staging password) could not be opened: ${(e as Error).message} — set them again in Sites → Access.`);
+      }
+    }
+    const sf = siteFetch(access, target);
+    const siteOpt = Object.keys(access).length ? { siteHeaders: { site: target, headers: access } } : {};
+    const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent, fetchImpl: sf });
     await db.insert(schema.gatekeeperChecks).values({
       url: target,
       result: gate.verdict,
@@ -178,7 +192,15 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       facts: gate as unknown as Record<string, unknown>,
     });
     if (gate.verdict === 'unsafe') return await fail(`Refused by the gatekeeper: ${gate.reason}`);
-    if (gate.verdict === 'blocked') return await fail(`Could not scan: ${gate.reason}${gate.reason === 'bot-protection' ? ' — add our bypass header to your WAF or allowlist the scanner' : ''}`);
+    if (gate.verdict === 'blocked') {
+      const help =
+        gate.reason === 'bot-protection'
+          ? access[BYPASS_HEADER]
+            ? ' — the firewall still blocks ProovBot even with the bypass header: check the skip rule in your firewall (Sites → Access shows the exact rule)'
+            : " — add Proov's bypass header to your firewall's skip rule (Sites → Access)"
+          : '';
+      return await fail(`Could not scan: ${gate.reason}${help}`);
+    }
     const startUrl = isFile ? target : (gate.finalUrl ?? target);
 
     // ---- 1. discover pages ---------------------------------------------------------------
@@ -209,6 +231,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     } else {
       await progress({ stage: 'crawl', percent: 5, message: 'Discovering pages (robots.txt, sitemap, links)…' }, true);
       crawl = await crawlSite(startUrl, {
+        fetchImpl: sf,
         maxPages,
         userAgent: opts.userAgent,
         onProgress: (d, t) =>
@@ -267,7 +290,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     let facts: SiteFacts | null = null;
     if (!isFile && crawl) {
       await progress({ stage: 'site', percent: 32, message: 'Checking TLS, redirects, robots, sitemap and links…' }, true);
-      const sc = await runSiteChecks(startUrl, crawl, homeHtml, opts.userAgent);
+      const sc = await runSiteChecks(startUrl, crawl, homeHtml, opts.userAgent, sf);
       facts = sc.facts;
       for (const c of sc.candidates) {
         const brokenUrl = c.ruleId === 'link-broken-internal' ? c.locator : null;
@@ -305,9 +328,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           await loginBrowser.open();
           for (const [ri, row] of saved.entries()) {
             const role = row.role;
-            let input: LoginInput;
+            let creds: RoleCredentials;
             try {
-              input = openLogin(row, vaultKey, opts.inbox);
+              creds = openCredentials(row, vaultKey, opts.inbox);
             } catch (e) {
               const message = (e as Error).message;
               await recordLoginResult(db, row.id, { ok: false, message });
@@ -315,8 +338,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               loginNotes.push(`Pages behind the "${role}" test login — ${message}.`);
               continue;
             }
-            await progress({ stage: 'login', percent: 33, message: `Logging in as "${role}"…` }, true);
-            const run = new RoleSession(row.id, role, input, allowPrivate);
+            await progress({ stage: 'login', percent: 33, message: creds.kind === 'session' ? `Checking the saved session of "${role}"…` : `Logging in as "${role}"…` }, true);
+            const run = new RoleSession(row.id, role, creds, { allowPrivate, ...siteOpt });
             const out = await run.login(loginBrowser);
             await recordLoginResult(db, row.id, out);
             if (!out.ok) {
@@ -330,9 +353,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               maxPages,
               userAgent: opts.userAgent,
               isPublic,
+              fetchImpl: sf,
               onProgress: (d, t) => void progress({ stage: 'login', percent: 34, message: `Pages as "${role}"… ${d} found`, pagesDone: d, pagesTotal: t }),
             });
-            const mine = found.crawl.pages.filter((p) => p.status === 200 && p.html && !run.isLoggedOut(p.finalUrl, p.html ?? undefined) && !isPublic(p.finalUrl));
+            const mine = found.crawl.pages.filter((p) => p.status === 200 && p.html && !run.isLoggedOut(p.finalUrl, p.html ?? undefined, undefined, p.url) && !isPublic(p.finalUrl));
             const work: PageWork[] = mine.map((p, i) => ({
               key: `r${ri}-${i}`,
               url: p.url,
@@ -438,15 +462,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // A page of a logged-in account is tested with that account's session. If it lands on the
     // login form, the site ended the session: log in again (shared by every worker) and retry.
-    const browse = async (session: BrowserSession, p: PageWork, o: PageScanOpts): Promise<PageScanResult> => {
+    const browse = async (session: BrowserSession, p: PageWork, pageOpts: PageScanOpts): Promise<PageScanResult> => {
+      const o = { ...pageOpts, ...siteOpt };
       const run = p.role ? roles.get(p.role) : undefined;
       if (!run?.state) return scanWithRetry(session, p.url, o);
       const gen = run.gen;
       const before = p.html ?? undefined;
       let r = await scanWithRetry(session, p.url, { ...o, storageState: run.state });
-      if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before)) return r;
+      if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before, p.url)) return r;
       if (await run.relogin(session, gen)) r = await scanWithRetry(session, p.url, { ...o, storageState: run.state });
-      if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before)) return r;
+      if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before, p.url)) return r;
       return { ...r, candidates: [], shots: [], error: `the site logged the "${run.role}" test account out (the page showed the login form)` };
     };
 
@@ -523,7 +548,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
       true,
     );
-    await recheckFailedResources(cands, { userAgent: opts.userAgent });
+    await recheckFailedResources(cands, { userAgent: opts.userAgent, fetchImpl: sf });
     const groups = groupCandidates(cands);
     const hist = await loadHistory(db, scan.projectId, scanId);
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
@@ -685,7 +710,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...loginNotes);
+    notCovered.push(...accessNotes, ...loginNotes);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(
@@ -709,6 +734,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         pagesAtOnce: workerCount,
         timezone: 'UTC',
         loggedInAs: [...roles.keys()],
+        siteAccess: { bypassHeader: !!access[BYPASS_HEADER], stagingPassword: !!access['authorization'] },
       },
       // Public pages found, plus the pages only a logged-in account reaches.
       pagesDiscovered: (crawl?.discoveredTotal ?? 1) + logins.reduce((n, l) => n + l.pages, 0),

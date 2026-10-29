@@ -1,0 +1,91 @@
+// Site access — what Proov needs to reach a protected site at all:
+//   - a firewall bypass header: a secret the owner adds to a skip rule in their firewall
+//     (e.g. a Cloudflare WAF custom rule), so bot protection and challenges let ProovBot in.
+//     Safer than allowlisting our IP addresses, which would let every Proov user past the wall.
+//   - a staging password (HTTP basic auth) for preview / staging sites behind a browser prompt.
+// Both are sealed like site passwords and sent only to the site's own host and subdomains.
+
+import { randomBytes } from 'node:crypto';
+import { seal, unseal, type VaultKey } from '@proov/auth-kit';
+import { schema, type Db } from '@proov/db';
+import { isOnSite } from '@proov/safety';
+import { eq } from 'drizzle-orm';
+
+export const BYPASS_HEADER = 'x-proov-bypass';
+
+export interface SiteAccessSummary {
+  /** The bypass header and its value — shown to the owner, who copies them into the firewall. */
+  bypass: { header: string; value: string } | null;
+  basicAuth: { username: string } | null;
+  /** False when a secret was saved under a different vault key and must be set again. */
+  readable: boolean;
+}
+
+async function row(db: Db, projectId: string) {
+  const [r] = await db.select().from(schema.siteAccess).where(eq(schema.siteAccess.projectId, projectId));
+  return r ?? null;
+}
+
+async function upsert(db: Db, projectId: string, set: Partial<typeof schema.siteAccess.$inferInsert>) {
+  await db
+    .insert(schema.siteAccess)
+    .values({ projectId, ...set, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: schema.siteAccess.projectId, set: { ...set, updatedAt: new Date() } });
+}
+
+export async function getSiteAccess(db: Db, vk: VaultKey, projectId: string): Promise<SiteAccessSummary> {
+  const r = await row(db, projectId);
+  const out: SiteAccessSummary = { bypass: null, basicAuth: null, readable: true };
+  if (!r) return out;
+  try {
+    if (r.bypassHeader && r.bypassSecret) out.bypass = { header: r.bypassHeader, value: unseal(r.bypassSecret, vk, projectId) };
+    if (r.basicAuth) out.basicAuth = { username: (JSON.parse(unseal(r.basicAuth, vk, projectId)) as { username: string }).username };
+  } catch {
+    out.readable = false;
+  }
+  return out;
+}
+
+/** Make a new bypass secret (the old one stops working once the firewall rule is updated). */
+export async function rotateBypass(db: Db, vk: VaultKey, projectId: string): Promise<{ header: string; value: string }> {
+  const value = randomBytes(24).toString('base64url');
+  await upsert(db, projectId, { bypassHeader: BYPASS_HEADER, bypassSecret: seal(value, vk, projectId) });
+  return { header: BYPASS_HEADER, value };
+}
+
+export async function clearBypass(db: Db, projectId: string): Promise<void> {
+  await upsert(db, projectId, { bypassHeader: null, bypassSecret: null });
+}
+
+export async function setBasicAuth(db: Db, vk: VaultKey, projectId: string, username: string, password: string): Promise<void> {
+  await upsert(db, projectId, { basicAuth: seal(JSON.stringify({ username, password }), vk, projectId) });
+}
+
+export async function clearBasicAuth(db: Db, projectId: string): Promise<void> {
+  await upsert(db, projectId, { basicAuth: null });
+}
+
+/** The headers Proov sends to the site (bypass header, staging password); {} when none. */
+export async function siteHeaders(db: Db, vk: VaultKey, projectId: string): Promise<Record<string, string>> {
+  const r = await row(db, projectId);
+  if (!r) return {};
+  const h: Record<string, string> = {};
+  if (r.bypassHeader && r.bypassSecret) h[r.bypassHeader] = unseal(r.bypassSecret, vk, projectId);
+  if (r.basicAuth) {
+    const { username, password } = JSON.parse(unseal(r.basicAuth, vk, projectId)) as { username: string; password: string };
+    h['authorization'] = `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`;
+  }
+  return h;
+}
+
+/** `fetch` that adds `headers` to requests on `site` (and its subdomains) only. */
+export function siteFetch(headers: Record<string, string>, site: string, base: typeof fetch = fetch): typeof fetch {
+  if (!Object.keys(headers).length) return base;
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (!isOnSite(url, site)) return base(input, init);
+    const merged = new Headers(init?.headers);
+    for (const [k, v] of Object.entries(headers)) merged.set(k, v);
+    return base(input, { ...init, headers: merged });
+  }) as typeof fetch;
+}

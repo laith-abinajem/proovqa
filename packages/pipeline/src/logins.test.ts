@@ -2,7 +2,7 @@ import { MemoryInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { deleteLogin, listLogins, loginsForScan, loginUrlProblem, openLogin, purgeExpiredLogins, ROLE_NAME, saveLogin } from './logins.js';
+import { deleteLogin, listLogins, loginsForScan, loginUrlProblem, openCredentials, openLogin, purgeExpiredLogins, ROLE_NAME, saveLogin } from './logins.js';
 import { getOrCreateProject } from './project.js';
 import { TEST_DB_URL } from './test-db.js';
 import { customerTodos } from './todos.js';
@@ -76,6 +76,20 @@ describe('saved logins', () => {
     const input = openLogin(row!, vk, { inbox: new MemoryInbox(), domain: 'inbox.test' });
     expect(input.password).toBe('');
     expect(input.mail?.address).toBe(`qa-${projectId.replace(/-/g, '').slice(0, 8)}-member@inbox.test`);
+  });
+
+  it('a saved session keeps only the site cookies, and switching it to a password needs the password', async () => {
+    const projectId = await newProject();
+    await expect(saveLogin(db, vk, projectId, { role: 'sso', kind: 'session', loginUrl: 'https://x.test/dashboard' })).rejects.toThrow(/paste the signed-in session/);
+    const saved = await saveLogin(db, vk, projectId, { role: 'sso', kind: 'session', loginUrl: 'https://x.test/dashboard', session: 'sid=abc; theme=dark' });
+    expect(saved).toMatchObject({ kind: 'session', username: 'saved session', emailLogin: false, authenticator: false });
+    const [row] = await loginsForScan(db, projectId);
+    expect(JSON.stringify(row)).not.toContain('sid=abc');
+    expect(openCredentials(row!, vk)).toMatchObject({ kind: 'session', checkUrl: 'https://x.test/dashboard' });
+    expect(() => openLogin(row!, vk)).toThrow(/saved session/);
+    await expect(saveLogin(db, vk, projectId, { role: 'sso', kind: 'password', loginUrl: 'https://x.test/login', username: 'u' })).rejects.toThrow(/enter the password/);
+    const switched = await saveLogin(db, vk, projectId, { role: 'sso', kind: 'password', loginUrl: 'https://x.test/login', username: 'u', password: 'pw' });
+    expect(switched).toMatchObject({ kind: 'password', sessionExpiresAt: null });
   });
 
   it('editing without a keep period keeps the saved deletion date', async () => {

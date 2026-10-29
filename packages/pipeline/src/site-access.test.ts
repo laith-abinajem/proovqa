@@ -1,0 +1,65 @@
+import { vaultKeyFrom } from '@proov/auth-kit';
+import { createDb, schema } from '@proov/db';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { getOrCreateProject } from './project.js';
+import { BYPASS_HEADER, clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setBasicAuth, siteFetch, siteHeaders } from './site-access.js';
+import { TEST_DB_URL } from './test-db.js';
+
+const db = createDb(TEST_DB_URL);
+const vk = vaultKeyFrom('unit-vault-key-0123456789abcdef0123');
+const newProject = async () => (await getOrCreateProject(db, `https://access-${Math.random().toString(36).slice(2)}.test/`)).projectId;
+
+describe('site access settings', () => {
+  it('makes a bypass secret, seals both secrets, and builds the headers', async () => {
+    const projectId = await newProject();
+    expect(await siteHeaders(db, vk, projectId)).toEqual({});
+    const bypass = await rotateBypass(db, vk, projectId);
+    expect(bypass.header).toBe(BYPASS_HEADER);
+    expect(bypass.value.length).toBeGreaterThanOrEqual(32);
+    await setBasicAuth(db, vk, projectId, 'preview', 'pr3view-pass');
+
+    const [row] = await db.select().from(schema.siteAccess).where(eq(schema.siteAccess.projectId, projectId));
+    expect(JSON.stringify(row)).not.toContain(bypass.value);
+    expect(JSON.stringify(row)).not.toContain('pr3view-pass');
+
+    expect(await getSiteAccess(db, vk, projectId)).toEqual({ bypass, basicAuth: { username: 'preview' }, readable: true });
+    expect(await siteHeaders(db, vk, projectId)).toEqual({ [BYPASS_HEADER]: bypass.value, authorization: `Basic ${Buffer.from('preview:pr3view-pass').toString('base64')}` });
+
+    // A new secret replaces the old one; removing each leaves the other.
+    const again = await rotateBypass(db, vk, projectId);
+    expect(again.value).not.toBe(bypass.value);
+    await clearBasicAuth(db, projectId);
+    expect(Object.keys(await siteHeaders(db, vk, projectId))).toEqual([BYPASS_HEADER]);
+    await clearBypass(db, projectId);
+    expect(await siteHeaders(db, vk, projectId)).toEqual({});
+  });
+
+  it('says when the secrets were sealed with another vault key', async () => {
+    const projectId = await newProject();
+    await rotateBypass(db, vk, projectId);
+    expect((await getSiteAccess(db, vaultKeyFrom('a-different-key-0123456789abcdef'), projectId)).readable).toBe(false);
+  });
+});
+
+describe('siteFetch', () => {
+  it('adds the headers to the site and its subdomains only', async () => {
+    const seen: { url: string; headers: Headers }[] = [];
+    const base = (async (input: string, init?: RequestInit) => {
+      seen.push({ url: input, headers: new Headers(init?.headers) });
+      return new Response('ok');
+    }) as unknown as typeof fetch;
+    const g = siteFetch({ [BYPASS_HEADER]: 's3cret', authorization: 'Basic x' }, 'https://www.shop.test/', base);
+    await g('https://shop.test/robots.txt', { headers: { 'user-agent': 'ProovBot' } });
+    await g('https://cdn.shop.test/app.js');
+    await g('https://www.google-analytics.com/collect');
+    await g('https://shop.test.evil.test/');
+    expect(seen.map((s) => [s.url, s.headers.get(BYPASS_HEADER), s.headers.get('authorization'), s.headers.get('user-agent')])).toEqual([
+      ['https://shop.test/robots.txt', 's3cret', 'Basic x', 'ProovBot'],
+      ['https://cdn.shop.test/app.js', 's3cret', 'Basic x', null],
+      ['https://www.google-analytics.com/collect', null, null, null],
+      ['https://shop.test.evil.test/', null, null, null],
+    ]);
+    expect(siteFetch({}, 'https://shop.test', base)).toBe(base); // nothing to add: plain fetch
+  });
+});

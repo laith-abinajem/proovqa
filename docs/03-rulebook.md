@@ -206,6 +206,7 @@ P1 + auth kit (login, logout, wrong password, lockout message, password reset vi
 - Never solve CAPTCHAs or evade bot protection.
 - Report secrets found on a site redacted, privately, and as S1.
 - Respect the customer's denylist absolutely.
+- Secrets the owner gives for the site (firewall bypass header, staging password, a pasted session) are sent only to the site's own host and subdomains, never to other hosts its pages load.
 - **Logged in** (with a customer's test account, verified sites only): never open a log-out link or a plain link that cancels, deletes, removes, unsubscribes, revokes or disconnects; never click "Log out" / "تسجيل الخروج"; list the links not opened. A page that shows the login form instead of its content means the session ended: log in again (at most 3 times per account per scan), never test the login form as if it were that page. A login that fails is a coverage gap with a to-do, never a bug on its own — the customer's test account may simply be wrong.
 
 ## 11. Agent conduct

@@ -808,6 +808,9 @@ function ChecklistTab({ detail }: { detail: ScanDetail }) {
 const loginLine = (logins: LoginCoverage[]) =>
   logins.length ? logins.map((l) => `${l.role} ${l.ok ? `✓ (${plural(l.pages, 'page')})` : '✗ could not log in'}`).join(' · ') : 'Visitor only — no test login used';
 
+const accessLine = (a?: { bypassHeader: boolean; stagingPassword: boolean }) =>
+  a && (a.bypassHeader || a.stagingPassword) ? [a.bypassHeader ? 'firewall bypass header' : '', a.stagingPassword ? 'staging password' : ''].filter(Boolean).join(' + ') : 'Open site — nothing extra sent';
+
 function CoverageTab({ detail }: { detail: ScanDetail }) {
   const s = detail.scan;
   const cov = (s.coverage ?? {}) as Record<string, unknown>;
@@ -834,6 +837,8 @@ function CoverageTab({ detail }: { detail: ScanDetail }) {
           <div>{cov['verified'] ? 'Yes — active checks on' : 'No — passive checks only'}</div>
           <div>Logged in as</div>
           <div>{loginLine((cov['logins'] as LoginCoverage[] | undefined) ?? [])}</div>
+          <div>Site access</div>
+          <div>{accessLine(((cov['context'] ?? {}) as { siteAccess?: { bypassHeader: boolean; stagingPassword: boolean } }).siteAccess)}</div>
           <div>Site type</div>
           <div>{[s.profile?.platform, ...(s.profile?.profiles ?? []), ...(s.profile?.frameworks ?? [])].filter(Boolean).join(' · ') || '—'}</div>
           <div>HTTPS</div>

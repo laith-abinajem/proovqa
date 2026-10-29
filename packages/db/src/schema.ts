@@ -140,6 +140,12 @@ export const siteLogins = pgTable(
     totp: jsonb('totp').$type<{ v: 1; kid: string; dek: string; data: string }>(),
     /** The site sends sign-in codes or links by email, to this login's Proov inbox address. */
     emailLogin: boolean('email_login').notNull().default(false),
+    /** 'password' (Proov logs in) or 'session' (a pasted signed-in session, for sites whose only
+     *  sign-in is Google / Microsoft; `secret` then holds the session, `login_url` a page only
+     *  that account can open). */
+    kind: text('kind').notNull().default('password'),
+    /** When a pasted session stops working (earliest cookie expiry), if known. */
+    sessionExpiresAt: timestamp('session_expires_at', { withTimezone: true }),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     /** Result of the last login attempt: true worked, false failed, null never tried. */
     lastOk: boolean('last_ok'),
@@ -151,6 +157,20 @@ export const siteLogins = pgTable(
   },
   (t) => ({ byProjectRole: uniqueIndex('site_logins_project_role').on(t.projectId, t.role) }),
 );
+
+// ---- site access: what Proov needs to reach a protected site at all ----
+// Sent only to the site's own host and subdomains; both secrets are sealed like passwords.
+export const siteAccess = pgTable('site_access', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  /** Header the owner's firewall (e.g. a Cloudflare skip rule) lets through; its value is sealed. */
+  bypassHeader: text('bypass_header'),
+  bypassSecret: jsonb('bypass_secret').$type<{ v: 1; kid: string; dek: string; data: string }>(),
+  /** Staging password (HTTP basic auth): sealed {"username","password"}. */
+  basicAuth: jsonb('basic_auth').$type<{ v: 1; kid: string; dek: string; data: string }>(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ---- gatekeeper & consent ----
 export const gatekeeperChecks = pgTable('gatekeeper_checks', {

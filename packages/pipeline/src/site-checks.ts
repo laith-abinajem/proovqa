@@ -35,9 +35,9 @@ function certInfo(host: string): Promise<{ valid: boolean; daysLeft: number | nu
   });
 }
 
-async function status(url: string, ua: string, redirect: RequestRedirect = 'follow'): Promise<{ status: number; location: string | null; url: string } | null> {
+async function status(url: string, ua: string, f: typeof fetch, redirect: RequestRedirect = 'follow'): Promise<{ status: number; location: string | null; url: string } | null> {
   try {
-    const r = await fetch(url, { redirect, headers: { 'user-agent': ua }, signal: AbortSignal.timeout(15_000) });
+    const r = await f(url, { redirect, headers: { 'user-agent': ua }, signal: AbortSignal.timeout(15_000) });
     await r.arrayBuffer().catch(() => null);
     return { status: r.status, location: r.headers.get('location'), url: r.url };
   } catch {
@@ -50,6 +50,8 @@ export async function runSiteChecks(
   crawl: CrawlResult,
   homeHtml: string,
   ua: string,
+  /** Adds the site's access headers (bypass header, staging password) to the site's requests. */
+  fetchImpl: typeof fetch = fetch,
 ): Promise<{ facts: SiteFacts; candidates: DetectorCandidate[] }> {
   const u = new URL(startUrl);
   const out: DetectorCandidate[] = [];
@@ -73,7 +75,7 @@ export async function runSiteChecks(
   // http -> https redirect
   let httpRedirectsToHttps: boolean | null = null;
   if (https) {
-    const r = await status(`http://${u.host}${u.pathname}`, ua, 'manual');
+    const r = await status(`http://${u.host}${u.pathname}`, ua, fetchImpl, 'manual');
     if (r) {
       httpRedirectsToHttps = r.status >= 300 && r.status < 400 && !!r.location && r.location.startsWith('https://');
       if (!httpRedirectsToHttps && r.status < 400) {
@@ -84,7 +86,7 @@ export async function runSiteChecks(
 
   // soft 404
   let soft404: boolean | null = null;
-  const probe = await status(`${u.origin}/proov-404-check-${Math.random().toString(36).slice(2, 10)}`, ua);
+  const probe = await status(`${u.origin}/proov-404-check-${Math.random().toString(36).slice(2, 10)}`, ua, fetchImpl);
   if (probe) {
     soft404 = probe.status === 200;
     if (soft404) {
@@ -104,7 +106,7 @@ export async function runSiteChecks(
   // favicon
   let favicon: boolean | null = /<link[^>]+rel=["'][^"']*icon[^"']*["']/i.test(homeHtml);
   if (!favicon) {
-    const f = await status(`${u.origin}/favicon.ico`, ua);
+    const f = await status(`${u.origin}/favicon.ico`, ua, fetchImpl);
     favicon = !!f && f.status === 200;
   }
   if (!favicon) {

@@ -4,11 +4,26 @@
 // worker, at the moment the login form is filled. Nothing in this module returns, logs or stores
 // them in readable form.
 
-import { mailSource, parseTotp, performLogin, seal, unseal, type Inbox, type LoginInput, type LoginOutcome, type TotpConfig, type VaultKey } from '@proov/auth-kit';
-import { BrowserSession } from '@proov/browser';
+import {
+  checkSession,
+  mailSource,
+  parseSession,
+  parseTotp,
+  performLogin,
+  seal,
+  unseal,
+  type Inbox,
+  type LoginInput,
+  type LoginOutcome,
+  type SessionState,
+  type TotpConfig,
+  type VaultKey,
+} from '@proov/auth-kit';
+import { BrowserSession, type ContextOptions } from '@proov/browser';
 import { inboxAddress } from '@proov/core/inbox';
 import { schema, type Db } from '@proov/db';
 import type { Storage } from '@proov/storage';
+import type { RoleCredentials } from './role-session.js';
 import { and, asc, eq, inArray, isNotNull, lt } from 'drizzle-orm';
 
 type LoginRow = typeof schema.siteLogins.$inferSelect;
@@ -80,13 +95,20 @@ export async function listLogins(db: Db, projectId: string, vk?: VaultKey): Prom
 export interface LoginFields {
   role: string;
   loginUrl: string;
-  username: string;
+  /** Required for password logins; for a saved session, an optional label of the account. */
+  username?: string;
   /** Required for a new role; leave out to keep the saved password. */
   password?: string;
   /** Authenticator setup key or otpauth:// link; null removes it, leave out to keep it. */
   totp?: string | null;
   /** Sign-in codes or links arrive by email (the password may then be empty: email-only login). */
   emailLogin?: boolean;
+  /** 'session': a pasted signed-in session (for sites whose only sign-in is Google / Microsoft);
+   *  `loginUrl` is then a page only the signed-in account can open. */
+  kind?: 'password' | 'session';
+  /** The pasted session (cookie export, Cookie header or storage state); required for a new
+   *  session login, left out to keep the saved one. */
+  session?: string;
   /** Delete automatically after this many days; null keeps it until it is deleted. Left out:
    *  an existing login keeps its date, a new one gets 30 days. */
   keepDays?: number | null;
@@ -99,7 +121,14 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
     .from(schema.siteLogins)
     .where(and(eq(schema.siteLogins.projectId, projectId), eq(schema.siteLogins.role, f.role)))
     .limit(1);
+  const kind = f.kind ?? existing?.kind ?? 'password';
+  if (kind === 'session') return saveSessionLogin(db, vk, projectId, f, existing, now);
+  const username = f.username ?? '';
+  if (!username) throw new Error('enter the username or email of the test account');
   const secret = f.password ? seal(f.password, vk, projectId) : null;
+  // A login switched from a saved session to a password needs the password itself.
+  const fromSession = existing?.kind === 'session';
+  if (fromSession && !secret && !f.emailLogin) throw new Error('enter the password for this account');
   let totp: LoginRow['totp'] | undefined;
   if (f.totp === null) totp = null;
   else if (f.totp !== undefined) {
@@ -108,14 +137,16 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
     totp = seal(JSON.stringify(cfg), vk, projectId);
   }
   const values = {
+    kind: 'password',
+    ...(fromSession ? { sessionExpiresAt: null, ...(secret ? {} : { secret: seal('', vk, projectId) }) } : {}),
     loginUrl: f.loginUrl,
-    username: f.username,
+    username,
     ...(f.keepDays !== undefined || !existing ? { deleteAfter: f.keepDays === null ? null : new Date(now.getTime() + (f.keepDays ?? 30) * 86_400_000) } : {}),
     updatedAt: now,
     ...(totp !== undefined ? { totp } : {}),
     ...(f.emailLogin !== undefined ? { emailLogin: f.emailLogin } : {}),
     // A changed password, setup key, sign-in method, account or address has not been tried yet.
-    ...(secret || totp !== undefined || (f.emailLogin !== undefined && f.emailLogin !== existing?.emailLogin) || existing?.loginUrl !== f.loginUrl || existing?.username !== f.username
+    ...(secret || totp !== undefined || (f.emailLogin !== undefined && f.emailLogin !== existing?.emailLogin) || existing?.loginUrl !== f.loginUrl || existing?.username !== username
       ? { lastOk: null, lastMessage: null }
       : {}),
   };
@@ -134,6 +165,34 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
       .values({ projectId, role: f.role, ...values, secret: secret ?? seal('', vk, projectId) })
       .returning();
   }
+  return summarizeLogin(row!, vk);
+}
+
+async function saveSessionLogin(db: Db, vk: VaultKey, projectId: string, f: LoginFields, existing: LoginRow | undefined, now: Date): Promise<LoginSummary> {
+  let secret: LoginRow['secret'] | null = null;
+  let sessionExpiresAt: Date | null | undefined;
+  if (f.session) {
+    const parsed = parseSession(f.session, f.loginUrl);
+    if ('error' in parsed) throw new Error(`session: ${parsed.error}`);
+    secret = seal(JSON.stringify(parsed.state), vk, projectId);
+    sessionExpiresAt = parsed.expiresAt;
+  } else if (!existing || existing.kind !== 'session') {
+    throw new Error('paste the signed-in session for this account');
+  }
+  const values = {
+    kind: 'session',
+    loginUrl: f.loginUrl,
+    username: f.username || 'saved session',
+    emailLogin: false,
+    totp: null,
+    ...(f.keepDays !== undefined || !existing ? { deleteAfter: f.keepDays === null ? null : new Date(now.getTime() + (f.keepDays ?? 30) * 86_400_000) } : {}),
+    ...(secret ? { secret, sessionExpiresAt: sessionExpiresAt ?? null } : {}),
+    updatedAt: now,
+    ...(secret || existing?.loginUrl !== f.loginUrl ? { lastOk: null, lastMessage: null } : {}),
+  };
+  const [row] = existing
+    ? await db.update(schema.siteLogins).set(values).where(eq(schema.siteLogins.id, existing.id)).returning()
+    : await db.insert(schema.siteLogins).values({ projectId, role: f.role, ...values, secret: secret! }).returning();
   return summarizeLogin(row!, vk);
 }
 
@@ -169,7 +228,14 @@ export async function loginsForScan(db: Db, projectId: string, roles?: string[],
 }
 
 /** The login with its password opened — for the login executor only, never for output. */
+/** How a saved login signs in, opened for the worker: a password login or a pasted session. */
+export function openCredentials(row: LoginRow, vk: VaultKey, inbox?: TestInbox): RoleCredentials {
+  if (row.kind === 'session') return { kind: 'session', state: JSON.parse(unseal(row.secret, vk, row.projectId)) as SessionState, checkUrl: row.loginUrl };
+  return { kind: 'password', input: openLogin(row, vk, inbox) };
+}
+
 export function openLogin(row: LoginRow, vk: VaultKey, inbox?: TestInbox): LoginInput {
+  if (row.kind === 'session') throw new Error('this login is a saved session, not a password login');
   if (row.emailLogin && !inbox) throw new Error('this login gets its sign-in codes by email, but this Proov server has no test inbox set up');
   const totp = row.totp ? (JSON.parse(unseal(row.totp, vk, row.projectId)) as TotpConfig) : undefined;
   return {
@@ -200,16 +266,16 @@ export async function testSavedLogin(
   vk: VaultKey,
   projectId: string,
   id: string,
-  opts: { allowPrivate: boolean; storage?: Storage; inbox?: TestInbox },
+  opts: { allowPrivate: boolean; storage?: Storage; inbox?: TestInbox; siteHeaders?: ContextOptions['siteHeaders'] },
 ): Promise<LoginTestResult | null> {
   const [row] = await db
     .select()
     .from(schema.siteLogins)
     .where(and(eq(schema.siteLogins.projectId, projectId), eq(schema.siteLogins.id, id)));
   if (!row) return null;
-  let input: LoginInput;
+  let creds: RoleCredentials;
   try {
-    input = openLogin(row, vk, opts.inbox);
+    creds = openCredentials(row, vk, opts.inbox);
   } catch (e) {
     const out = { ok: false, message: (e as Error).message, landingUrl: row.loginUrl, ms: 0 };
     await recordLoginResult(db, row.id, out);
@@ -218,8 +284,12 @@ export async function testSavedLogin(
   const session = new BrowserSession();
   await session.open();
   try {
-    const ctx = await session.newContext({ allowPrivate: opts.allowPrivate });
-    const out = await performLogin(ctx, input);
+    const ctx = await session.newContext({
+      allowPrivate: opts.allowPrivate,
+      ...(opts.siteHeaders ? { siteHeaders: opts.siteHeaders } : {}),
+      ...(creds.kind === 'session' ? { storageState: creds.state } : {}),
+    });
+    const out = creds.kind === 'password' ? await performLogin(ctx, creds.input) : await checkSession(ctx, creds.checkUrl);
     let shotKey: string | undefined;
     if (out.ok && opts.storage) {
       // What Proov sees once logged in: the customer checks it is the right account.

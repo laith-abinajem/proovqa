@@ -4,13 +4,15 @@
 //   POST   /api/projects/:id/logins {role, loginUrl, username, password?, totp?, keepDays?}   add or replace a role
 //          (keepDays: 1 | 7 | 30 | 90 days, null = until deleted, left out = keep the current date)
 //          (totp: authenticator setup key or otpauth:// link; null removes it; left out keeps it;
-//           emailLogin: sign-in codes / links come by email to the login's Proov inbox address)
+//           emailLogin: sign-in codes / links come by email to the login's Proov inbox address;
+//           kind "session" + session: a pasted signed-in session for Google / Microsoft-only sign-in,
+//           loginUrl then being a page only that account can open)
 //   DELETE /api/projects/:id/logins/:loginId
 //   POST   /api/projects/:id/logins/:loginId/test      log in now in a fresh browser
 
 import { inboxAddress } from '@proov/core/inbox';
 import { schema } from '@proov/db';
-import { deleteLogin, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, testSavedLogin } from '@proov/pipeline';
+import { deleteLogin, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, siteHeaders, testSavedLogin } from '@proov/pipeline';
 import { isPrivateOrReservedHost } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -23,6 +25,8 @@ interface LoginBody {
   password?: string;
   totp?: string | null;
   emailLogin?: boolean;
+  kind?: string;
+  session?: string;
   keepDays?: number | null;
 }
 
@@ -71,7 +75,10 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (!ROLE_NAME.test(role)) return reply.code(400).send({ error: 'name the account in 1–30 letters or numbers, like "customer" or "admin"' });
     const urlProblem = loginUrlProblem(loginUrl, r.project.origin!, { allowHttp: ctx.cfg.LOCAL_DEV_TRUST_TARGETS && isLocalHost(loginUrl) });
     if (urlProblem) return reply.code(400).send({ error: urlProblem });
-    if (!username || username.length > 200) return reply.code(400).send({ error: 'enter the username or email of the test account' });
+    const kind = b.kind === 'session' ? 'session' : b.kind === 'password' ? 'password' : undefined;
+    const session = typeof b.session === 'string' && b.session.trim() ? b.session.slice(0, 200_000) : undefined;
+    if (kind !== 'session' && (!username || username.length > 200)) return reply.code(400).send({ error: 'enter the username or email of the test account' });
+    if (username.length > 200) return reply.code(400).send({ error: 'the account name is too long' });
     if (password !== undefined && password.length > 500) return reply.code(400).send({ error: 'password too long' });
     const totp = b.totp === null ? null : typeof b.totp === 'string' && b.totp.trim() ? b.totp.trim().slice(0, 1000) : undefined;
     const emailLogin = typeof b.emailLogin === 'boolean' ? b.emailLogin : undefined;
@@ -87,6 +94,8 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
         ...(password ? { password } : {}),
         ...(totp !== undefined ? { totp } : {}),
         ...(emailLogin !== undefined ? { emailLogin } : {}),
+        ...(kind ? { kind } : {}),
+        ...(session ? { session } : {}),
       });
       await ctx.db
         .insert(schema.auditLog)
@@ -95,7 +104,13 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
           actorId: 'local',
           action: 'login.save',
           target: id,
-          meta: { role, passwordChanged: !!password, authenticator: totp === undefined ? 'kept' : totp ? 'set' : 'removed', ...(emailLogin !== undefined ? { emailLogin } : {}) },
+          meta: {
+            role,
+            passwordChanged: !!password,
+            authenticator: totp === undefined ? 'kept' : totp ? 'set' : 'removed',
+            ...(emailLogin !== undefined ? { emailLogin } : {}),
+            ...(kind ? { kind, sessionChanged: !!session } : {}),
+          },
         });
       return saved;
     } catch (e) {
@@ -121,7 +136,13 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (testing.has(loginId)) return reply.code(409).send({ error: 'this login is being tested already' });
     testing.add(loginId);
     try {
-      const out = await testSavedLogin(ctx.db, ctx.vaultKey, id, loginId, { allowPrivate: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, storage: ctx.storage, ...(ctx.inbox ? { inbox: ctx.inbox } : {}) });
+      const headers = await siteHeaders(ctx.db, ctx.vaultKey, id).catch(() => ({}));
+      const out = await testSavedLogin(ctx.db, ctx.vaultKey, id, loginId, {
+        allowPrivate: ctx.cfg.LOCAL_DEV_TRUST_TARGETS,
+        storage: ctx.storage,
+        ...(ctx.inbox ? { inbox: ctx.inbox } : {}),
+        ...(Object.keys(headers).length ? { siteHeaders: { site: r.project.origin!, headers } } : {}),
+      });
       if (!out) return reply.code(404).send({ error: 'not found' });
       await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.test', target: id, meta: { loginId, ok: out.ok } });
       const { shotKey, ...rest } = out;

@@ -48,16 +48,16 @@ export const loginExtraSeconds = (publicEstimateSeconds: number) => 15 + Math.ro
 
 export async function previewPlan(
   target: string,
-  opts: { maxPages: number; maxFullPages: number; trustTargets: boolean; userAgent: string; lightBrowser?: boolean },
+  opts: { maxPages: number; maxFullPages: number; trustTargets: boolean; userAgent: string; lightBrowser?: boolean; fetchImpl?: typeof fetch },
 ): Promise<PlanPreview> {
   const empty = { discoveredTotal: 0, capped: false, skippedByRobots: 0, templates: 0, pages: [], estimateSeconds: 0 };
   if (!/^https?:\/\//i.test(target)) return { ok: false, reason: 'Preview needs a website address (http:// or https://).', ...empty };
   const host = new URL(target).hostname;
   const allowPrivate = (host === 'localhost' || isPrivateOrReservedHost(host)) && opts.trustTargets;
-  const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent });
+  const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
   if (gate.verdict !== 'safe') return { ok: false, reason: gate.reason ?? gate.verdict, ...empty };
   const startUrl = gate.finalUrl ?? target;
-  const crawl = await crawlSite(startUrl, { maxPages: opts.maxPages, userAgent: opts.userAgent });
+  const crawl = await crawlSite(startUrl, { maxPages: opts.maxPages, userAgent: opts.userAgent, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
   if (crawl.robots.blocksProov) return { ok: false, reason: "robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /).", startUrl, ...empty };
   const home = crawl.pages[0];
   if (!home) {

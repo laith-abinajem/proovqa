@@ -1,9 +1,10 @@
-import { BadgeCheck, Globe, Lock, RefreshCcw, ShieldQuestion } from 'lucide-react';
+import { BadgeCheck, Globe, Lock, RefreshCcw, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
 import { ago, hostOf } from '../format.js';
 import { navigate } from '../router.js';
+import { AccessDialog } from '../components/Access.js';
 import { LoginsDialog } from '../components/Logins.js';
 import { VerifyDialog } from '../components/VerifyDialog.js';
 import { Empty, Grade, Skeleton, useAsync, useToast, VerdictBadge } from '../ui.js';
@@ -13,6 +14,7 @@ export function Sites() {
   const scans = useAsync<ScanListItem[]>(() => api.scans(), []);
   const [verifying, setVerifying] = useState<Project | null>(null);
   const [loginsOf, setLoginsOf] = useState<Project | null>(null);
+  const [accessOf, setAccessOf] = useState<Project | null>(null);
   const toast = useToast();
   const latest = (p: Project) => (scans.data ?? []).find((s) => s.projectId === p.id && s.status === 'done');
 
@@ -72,6 +74,11 @@ export function Sites() {
                         </span>
                       )}
                       {s ? <span className="badge">{s.bugs} open bugs</span> : null}
+                      {p.access.bypassHeader || p.access.stagingPassword ? (
+                        <span className="badge" title="Proov sends this site's access settings with every request to it">
+                          <ShieldCheck size={11} /> {[p.access.bypassHeader ? 'bypass header' : '', p.access.stagingPassword ? 'staging password' : ''].filter(Boolean).join(' + ')}
+                        </span>
+                      ) : null}
                       {p.logins.length ? (
                         <span className={`badge${p.logins.some((l) => l.lastOk === false) ? ' v-not-ready' : ''}`}>
                           <Lock size={11} /> {p.logins.map((l) => l.role).join(', ')}
@@ -79,7 +86,7 @@ export function Sites() {
                       ) : null}
                     </div>
                   </div>
-                  <div className="row" style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', gap: 6 }}>
+                  <div className="row wrap" style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', gap: 6 }}>
                     {s ? (
                       <a className="btn sm" href={`#/scan/${s.id}`}>
                         Latest results
@@ -89,6 +96,9 @@ export function Sites() {
                       <RefreshCcw size={13} /> Scan again
                     </button>
                     <span className="sp" />
+                    <button className="btn ghost sm" onClick={() => setAccessOf(p)} title="Firewall bypass header, staging password">
+                      <ShieldCheck size={13} /> Access
+                    </button>
                     <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
                       <Lock size={13} /> Logins
                     </button>
@@ -110,6 +120,16 @@ export function Sites() {
           </div>
         )}
       </div>
+      {accessOf ? (
+        <AccessDialog
+          projectId={accessOf.id}
+          origin={accessOf.origin ?? ''}
+          onClose={() => {
+            setAccessOf(null);
+            projects.reload();
+          }}
+        />
+      ) : null}
       {loginsOf ? (
         <LoginsDialog
           projectId={loginsOf.id}

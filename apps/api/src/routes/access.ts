@@ -1,0 +1,68 @@
+// Site access: what Proov needs to reach a protected site at all.
+//   GET    /api/projects/:id/access                    bypass header (+ value, for the owner's firewall rule), staging username
+//   POST   /api/projects/:id/access/bypass             make a new bypass secret (the old one stops working)
+//   DELETE /api/projects/:id/access/bypass
+//   PUT    /api/projects/:id/access/basic-auth {username, password}   staging password (HTTP basic auth)
+//   DELETE /api/projects/:id/access/basic-auth
+// Secrets are sealed; the staging password never comes back. The bypass value is shown because
+// the owner has to paste it into the firewall rule — it only opens the firewall to requests that
+// carry it, and Proov sends it to the site's own hosts only.
+
+import { schema } from '@proov/db';
+import { clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setBasicAuth } from '@proov/pipeline';
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { isUuid, type ApiContext } from '../context.js';
+
+export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): void {
+  const site = async (id: string, reply: FastifyReply) => {
+    if (!isUuid(id)) return void reply.code(400).send({ error: 'bad id' });
+    const [p] = await ctx.db.select({ id: schema.projects.id, origin: schema.projects.origin }).from(schema.projects).where(eq(schema.projects.id, id));
+    if (!p?.origin || !/^https?:/.test(p.origin)) return void reply.code(404).send({ error: 'site not found' });
+    return p;
+  };
+  const audit = (target: string, action: string) => ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action, target });
+
+  app.get('/api/projects/:id/access', async (req, reply) => {
+    const p = await site((req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    return getSiteAccess(ctx.db, ctx.vaultKey, p.id);
+  });
+
+  app.post('/api/projects/:id/access/bypass', async (req, reply) => {
+    const p = await site((req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    const out = await rotateBypass(ctx.db, ctx.vaultKey, p.id);
+    await audit(p.id, 'access.bypass.rotate');
+    return out;
+  });
+
+  app.delete('/api/projects/:id/access/bypass', async (req, reply) => {
+    const p = await site((req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    await clearBypass(ctx.db, p.id);
+    await audit(p.id, 'access.bypass.remove');
+    return { ok: true };
+  });
+
+  app.put('/api/projects/:id/access/basic-auth', async (req, reply) => {
+    const p = await site((req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    const b = (req.body ?? {}) as { username?: string; password?: string };
+    const username = String(b.username ?? '').trim();
+    const password = typeof b.password === 'string' ? b.password : '';
+    if (!username || username.length > 200 || username.includes(':')) return reply.code(400).send({ error: 'enter the staging username (without ":")' });
+    if (!password || password.length > 500) return reply.code(400).send({ error: 'enter the staging password' });
+    await setBasicAuth(ctx.db, ctx.vaultKey, p.id, username, password);
+    await audit(p.id, 'access.basic-auth.set');
+    return { ok: true };
+  });
+
+  app.delete('/api/projects/:id/access/basic-auth', async (req, reply) => {
+    const p = await site((req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    await clearBasicAuth(ctx.db, p.id);
+    await audit(p.id, 'access.basic-auth.remove');
+    return { ok: true };
+  });
+}

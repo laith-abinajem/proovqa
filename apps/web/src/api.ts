@@ -146,6 +146,14 @@ export interface Project {
   verified: boolean;
   lastScan: { id: string; verdict: Verdict | null; status: ScanStatus; createdAt: string } | null;
   logins: { role: string; lastOk: boolean | null }[];
+  access: { bypassHeader: boolean; stagingPassword: boolean };
+}
+
+/** How Proov reaches a protected site: firewall bypass header and staging password. */
+export interface SiteAccess {
+  bypass: { header: string; value: string } | null;
+  basicAuth: { username: string } | null;
+  readable: boolean;
 }
 
 /** A saved test login of a site. The password never comes back from the API. */
@@ -166,6 +174,10 @@ export interface SiteLogin {
   emailLogin: boolean;
   /** The login's Proov inbox address (when this server has a test inbox). */
   inboxAddress?: string;
+  /** 'password' (Proov logs in) or 'session' (a pasted signed-in session). */
+  kind: 'password' | 'session';
+  /** When a pasted session stops working, if known. */
+  sessionExpiresAt: string | null;
   passwordReadable?: boolean;
 }
 
@@ -292,9 +304,14 @@ export const api = {
     request<{ host: string; token: string; verifiedAt: string | null; methods: { meta: string; file: string; dns: string } }>(`/api/projects/${projectId}/verification`),
   verify: (projectId: string, method: 'meta' | 'file' | 'dns') => request<{ ok: boolean; detail: string }>(`/api/projects/${projectId}/verify`, json('POST', { method })),
   logins: (projectId: string) => request<{ logins: SiteLogin[]; blocked: string | null; keepDays: number[]; inbox: { domain: string } | null }>(`/api/projects/${projectId}/logins`),
-  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; keepDays?: number | null }) =>
+  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; kind?: 'password' | 'session'; session?: string; keepDays?: number | null }) =>
     request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
   deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
+  access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),
+  rotateBypass: (projectId: string) => request<{ header: string; value: string }>(`/api/projects/${projectId}/access/bypass`, json('POST')),
+  removeBypass: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/bypass`, json('DELETE')),
+  setStagingPassword: (projectId: string, b: { username: string; password: string }) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('PUT', b)),
+  removeStagingPassword: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('DELETE')),
   testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),
   monitors: () => request<Monitor[]>('/api/monitors'),
   createMonitor: (b: Record<string, unknown>) => request<Monitor>('/api/monitors', json('POST', b)),

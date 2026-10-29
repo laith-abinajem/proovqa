@@ -1,5 +1,5 @@
 import { inboxAddress } from '@proov/core/inbox';
-import { CheckCircle2, Copy, KeyRound, Loader2, Lock, Mail, Pencil, PlayCircle, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Cookie, Copy, KeyRound, Loader2, Lock, Mail, Pencil, PlayCircle, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type LoginTest, type SiteLogin } from '../api.js';
 import { ago, hostOf } from '../format.js';
@@ -19,6 +19,12 @@ interface Draft {
   removeTotp: boolean;
   /** Sign-in codes or links come by email to the login's Proov inbox address. */
   emailLogin: boolean;
+  /** Proov logs in with a password, or uses a pasted signed-in session (Google / Microsoft). */
+  kind: 'password' | 'session';
+  /** The pasted session; empty keeps the saved one when editing a saved session. */
+  session: string;
+  /** Editing: how the login signed in when it was saved. */
+  savedKind?: 'password' | 'session';
   /** Days to keep, 'none' (until deleted) or 'current' (editing: keep the saved date). */
   keep: string;
   /** Editing: the saved deletion date. */
@@ -36,6 +42,8 @@ const blank = (origin: string, taken: string[]): Draft => ({
   hasTotp: false,
   removeTotp: false,
   emailLogin: false,
+  kind: 'password',
+  session: '',
   keep: '30',
   editing: false,
 });
@@ -55,15 +63,22 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
     if (!draft) return;
     setSaving(true);
     try {
-      const saved = await api.saveLogin(projectId, {
-        role: draft.role.trim(),
-        loginUrl: draft.loginUrl.trim(),
-        username: draft.username.trim(),
-        ...(draft.password ? { password: draft.password } : {}),
-        ...(draft.totp.trim() ? { totp: draft.totp.trim() } : draft.removeTotp ? { totp: null } : {}),
-        emailLogin: draft.emailLogin,
-        ...(draft.keep === 'current' ? {} : { keepDays: draft.keep === 'none' ? null : Number(draft.keep) }),
-      });
+      const keep = draft.keep === 'current' ? {} : { keepDays: draft.keep === 'none' ? null : Number(draft.keep) };
+      const saved = await api.saveLogin(
+        projectId,
+        draft.kind === 'session'
+          ? { role: draft.role.trim(), loginUrl: draft.loginUrl.trim(), username: draft.username.trim(), kind: 'session', ...(draft.session.trim() ? { session: draft.session } : {}), ...keep }
+          : {
+              role: draft.role.trim(),
+              loginUrl: draft.loginUrl.trim(),
+              username: draft.username.trim(),
+              kind: 'password',
+              ...(draft.password ? { password: draft.password } : {}),
+              ...(draft.totp.trim() ? { totp: draft.totp.trim() } : draft.removeTotp ? { totp: null } : {}),
+              emailLogin: draft.emailLogin,
+              ...keep,
+            },
+      );
       setDraft(null);
       res.reload();
       toast(`Login "${saved.role}" saved`);
@@ -113,6 +128,9 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
       hasTotp: l.authenticator,
       removeTotp: false,
       emailLogin: l.emailLogin,
+      kind: l.kind,
+      savedKind: l.kind,
+      session: '',
       keep: 'current',
       deleteAfter: l.deleteAfter,
       editing: true,
@@ -156,6 +174,11 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
                         <div className="row" style={{ gap: 8 }}>
                           <b>{l.role}</b>
                           <LoginStatus l={l} />
+                          {l.kind === 'session' ? (
+                            <span className="badge" title="A pasted signed-in session (for Google / Microsoft sign-in). Proov cannot renew it: paste a new one when it expires.">
+                              <Cookie size={11} /> saved session{l.sessionExpiresAt ? ` · until ${new Date(l.sessionExpiresAt).toLocaleDateString()}` : ''}
+                            </span>
+                          ) : null}
                           {l.emailLogin ? (
                             <span className="badge" title={`Sign-in codes or links come by email to ${l.inboxAddress ?? 'the Proov inbox'}`}>
                               <Mail size={11} /> email sign-in
@@ -283,7 +306,11 @@ function LoginForm({
   useEffect(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
   const set = (k: keyof Draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
   // A site that signs in by email only has no password.
-  const ready = draft.role.trim() && draft.loginUrl.trim() && draft.username.trim() && (draft.editing || draft.password || draft.emailLogin);
+  const ready =
+    draft.kind === 'session'
+      ? draft.role.trim() && draft.loginUrl.trim() && (draft.session.trim() || draft.savedKind === 'session')
+      : // A site that signs in by email only has no password.
+        draft.role.trim() && draft.loginUrl.trim() && draft.username.trim() && ((draft.editing && draft.savedKind === 'password') || draft.password || draft.emailLogin);
   return (
     <form
       ref={ref}
@@ -295,7 +322,22 @@ function LoginForm({
         if (ready) onSave();
       }}
     >
-      <div className="eyebrow">{draft.editing ? `Edit "${draft.role}"` : 'New test login'}</div>
+      <div className="row wrap" style={{ gap: 10 }}>
+        <div className="eyebrow">{draft.editing ? `Edit "${draft.role}"` : 'New test login'}</div>
+        <span className="sp" />
+        <span className="seg" role="radiogroup" aria-label="How this account signs in">
+          <button type="button" className={draft.kind === 'password' ? 'on' : ''} aria-pressed={draft.kind === 'password'} onClick={() => setDraft({ ...draft, kind: 'password' })}>
+            Password
+          </button>
+          <button type="button" className={draft.kind === 'session' ? 'on' : ''} aria-pressed={draft.kind === 'session'} onClick={() => setDraft({ ...draft, kind: 'session', ...(!draft.editing ? { loginUrl: draft.loginUrl.replace(/\/login\/?$/, '/') } : {}) })}>
+            Google / Microsoft sign-in
+          </button>
+        </span>
+      </div>
+      {draft.kind === 'session' ? (
+        <SessionFields draft={draft} setDraft={setDraft} />
+      ) : (
+        <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
         <label className="field">
           Kind of account
@@ -409,6 +451,8 @@ function LoginForm({
           </div>
         )}
       </div>
+        </>
+      )}
       {view}
       <div className="row">
         <span className="faint" style={{ fontSize: 12.5 }}>
@@ -423,5 +467,63 @@ function LoginForm({
         </button>
       </div>
     </form>
+  );
+}
+
+const KEEP_SELECT = (draft: Draft, onChange: (v: string) => void) => (
+  <select className="select" value={draft.keep} onChange={(e) => onChange(e.target.value)}>
+    {draft.editing ? <option value="current">{draft.deleteAfter ? `Until ${new Date(draft.deleteAfter).toLocaleDateString()} (as now)` : 'Until I delete it (as now)'}</option> : null}
+    {Object.entries(KEEP_LABEL).map(([v, label]) => (
+      <option key={v} value={v}>
+        {label}
+      </option>
+    ))}
+  </select>
+);
+
+/** A pasted signed-in session, for sites whose only sign-in is Google, Microsoft or another
+ *  identity provider — Proov never automates those providers' login pages. */
+function SessionFields({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) => void }) {
+  const set = (k: keyof Draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
+  return (
+    <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+        <label className="field">
+          Kind of account
+          <input className="input" value={draft.role} onChange={set('role')} placeholder="customer, admin, staff…" disabled={draft.editing} maxLength={30} />
+        </label>
+        <label className="field">
+          A page only this account can open
+          <input className="input mono" value={draft.loginUrl} onChange={set('loginUrl')} placeholder="https://yoursite.com/dashboard" dir="ltr" spellCheck={false} />
+        </label>
+        <label className="field">
+          Account (optional label)
+          <input className="input" value={draft.username} onChange={set('username')} placeholder="e.g. qa@company.com (Google)" dir="ltr" />
+        </label>
+        <label className="field">
+          Keep this login
+          {KEEP_SELECT(draft, (v) => setDraft({ ...draft, keep: v }))}
+        </label>
+      </div>
+      <label className="field">
+        Signed-in session
+        <textarea
+          className="input mono"
+          rows={4}
+          value={draft.session}
+          onChange={set('session')}
+          placeholder={draft.savedKind === 'session' ? 'Saved — paste a new one only when it has expired' : 'Paste the cookie export (JSON) or the Cookie header here'}
+          spellCheck={false}
+          dir="ltr"
+          style={{ resize: 'vertical' }}
+        />
+      </label>
+      <div className="faint" style={{ fontSize: 12.5 }}>
+        <Cookie size={12} style={{ verticalAlign: '-2px' }} /> For sites whose only sign-in is <b>Google, Microsoft</b> or another provider — Proov never automates their login pages. In
+        your browser, sign in to the site with the <b>test account</b>, then copy its session: with the Cookie-Editor extension (Export → JSON), or in the developer tools (Network → any
+        request to the site → Request headers → Cookie). Proov keeps only this site's cookies, encrypts them, and cannot renew them: when the session ends, the scan says so and you paste a
+        new one. A session is as powerful as the account — never paste your own.
+      </div>
+    </>
   );
 }

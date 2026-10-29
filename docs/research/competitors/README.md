@@ -79,7 +79,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Their strength | Our plan |
 |---|---|
 | Plain-English flow tests (login, checkout, onboarding) | Agent flow pass — Phase 2a, needs the Claude key ([04 Roadmap](../../04-roadmap.md#phase-2a--audit-core-weeks-714)) |
-| Test inboxes, OTP, TOTP, SSO sessions (QA.tech, TestSprite) | Password logins per role, authenticator-app (TOTP) codes and email codes / magic links to a Proov inbox address are built (`packages/auth-kit`); the hosted inbox needs mail on proovqa.com; SSO session import — Phase 2a |
+| Test inboxes, OTP, TOTP, SSO sessions (QA.tech, TestSprite) | Password logins per role, authenticator-app (TOTP) codes, email codes / magic links to a Proov inbox address, pasted sessions for SSO-only sites, firewall bypass header and staging password are built (`packages/auth-kit`, `packages/pipeline/src/site-access.ts`); the hosted inbox needs mail on proovqa.com |
 | Personas and peer benchmark (Testers.ai) | After the experience library has enough scans — Phase 3 |
 | Knowledge graph of the app (QA.tech) | Site brief + page inventory already cover the base; graph view later |
 | PR checks on preview deployments | Phase 4 (the CLI already gives the CI contract) |

@@ -1,10 +1,11 @@
 // One test account's logged-in session during a scan: log in, find the pages only that account
 // can see, and log in again when the site ends the session (at most MAX_RELOGINS times).
 // The password stays inside this object for the length of the scan and is only ever typed into
-// the login form by the auth kit.
+// the login form by the auth kit. An account whose only sign-in is Google / Microsoft comes as a
+// pasted session instead: it is checked, used as it is, and cannot be renewed by Proov.
 
-import { hasPasswordField, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
-import type { BrowserSession, RenderedPage, SessionState } from '@proov/browser';
+import { checkSession, hasPasswordField, looksLikeSignIn, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
+import type { BrowserSession, ContextOptions, RenderedPage, SessionState } from '@proov/browser';
 import { crawlSite, sameSite, type CrawlResult } from '@proov/crawler';
 import { loggedInUrlRisk } from '@proov/safety';
 
@@ -17,6 +18,9 @@ const RISK_REASON = {
   'changes-data': 'looks like it changes data (cancel, delete, remove…)',
 } as const;
 
+/** How the account signs in: Proov logs in with a password, or uses a pasted session. */
+export type RoleCredentials = { kind: 'password'; input: LoginInput } | { kind: 'session'; state: SessionState; checkUrl: string };
+
 export class RoleSession {
   state: SessionState | null = null;
   outcome: LoginOutcome | null = null;
@@ -27,9 +31,15 @@ export class RoleSession {
   constructor(
     readonly loginId: string,
     readonly role: string,
-    private readonly input: LoginInput,
-    private readonly allowPrivate: boolean,
+    private readonly creds: RoleCredentials,
+    /** Every browser context of this account: private-address policy and the site's access headers. */
+    private readonly ctxOpts: Pick<ContextOptions, 'allowPrivate' | 'siteHeaders'>,
   ) {}
+
+  /** The address the account signs in at (password logins) or the page that proves the session. */
+  private get entryUrl(): string {
+    return this.creds.kind === 'password' ? this.creds.input.loginUrl : this.creds.checkUrl;
+  }
 
   /** Changes every time a new login replaces the session. */
   get gen(): number {
@@ -37,13 +47,14 @@ export class RoleSession {
   }
 
   private get formUrl(): string {
-    return this.outcome?.formUrl ?? this.input.loginUrl;
+    return this.outcome?.formUrl ?? this.entryUrl;
   }
 
   private async attempt(session: BrowserSession): Promise<LoginOutcome> {
-    const ctx = await session.newContext({ allowPrivate: this.allowPrivate });
+    const creds = this.creds;
+    const ctx = await session.newContext({ ...this.ctxOpts, ...(creds.kind === 'session' ? { storageState: creds.state } : {}) });
     try {
-      const out = await performLogin(ctx, this.input);
+      const out = creds.kind === 'password' ? await performLogin(ctx, creds.input) : await checkSession(ctx, creds.checkUrl);
       if (out.ok) {
         this.state = await ctx.storageState();
         this.generation++;
@@ -64,7 +75,8 @@ export class RoleSession {
   async relogin(session: BrowserSession, seenGen: number): Promise<boolean> {
     if (this.generation !== seenGen) return !!this.state;
     if (this.pending) return this.pending;
-    if (this.relogins >= MAX_RELOGINS) return false;
+    // A pasted session cannot be renewed by Proov: when it ends, the owner pastes a new one.
+    if (this.creds.kind === 'session' || this.relogins >= MAX_RELOGINS) return false;
     this.relogins++;
     this.pending = this.attempt(session)
       .then((out) => out.ok)
@@ -77,29 +89,42 @@ export class RoleSession {
   /** True when a page that should be logged in ended on the login form instead. `before` is
    *  the same page's HTML when it was known to be logged in (a page that has its own password
    *  field, like "change password", is then not mistaken for a logout). */
-  isLoggedOut(finalUrl: string, html?: string, before?: string): boolean {
-    const atForm = samePage(finalUrl, this.formUrl) || samePage(finalUrl, this.input.loginUrl);
+  isLoggedOut(finalUrl: string, html?: string, before?: string, requested?: string): boolean {
+    if (before !== undefined && !!html && hasPasswordField(html) && !hasPasswordField(before)) return true;
+    if (this.creds.kind === 'session') {
+      // No login form of our own to compare with: a redirect to a sign-in page means it ended.
+      return (!requested || !samePage(finalUrl, requested)) && looksLikeSignIn(finalUrl);
+    }
+    const atForm = samePage(finalUrl, this.formUrl) || samePage(finalUrl, this.creds.input.loginUrl);
     if (atForm) {
       // The login form and the logged-in start page can share an address ("/"): there, only a
       // showing password field means logged out.
       const formIsStart = !!this.outcome && samePage(this.outcome.landingUrl, this.formUrl);
       return formIsStart ? hasPasswordField(html ?? '') : true;
     }
-    return before !== undefined && !!html && hasPasswordField(html) && !hasPasswordField(before);
+    return false;
   }
 
   /** Is the session still logged in? (Loads the page the login landed on.) */
   private async alive(session: BrowserSession, ctx: BrowserContext): Promise<boolean> {
-    const landing = this.outcome?.landingUrl ?? this.input.loginUrl;
+    const landing = this.outcome?.landingUrl ?? this.entryUrl;
     const r = await session.render(ctx, landing);
-    return r.status > 0 && !this.isLoggedOut(r.finalUrl, r.body ?? '');
+    return r.status > 0 && !this.isLoggedOut(r.finalUrl, r.body ?? '', undefined, landing);
   }
 
   /** Crawl the site as this account. Pages for which `isPublic` is true were already tested as
    *  a visitor; they are visited last (and left out of the result by the caller). */
   async discover(
     session: BrowserSession,
-    o: { startUrl: string; maxPages: number; userAgent: string; isPublic: (url: string) => boolean; onProgress?: (done: number, total: number) => void },
+    o: {
+      startUrl: string;
+      maxPages: number;
+      userAgent: string;
+      isPublic: (url: string) => boolean;
+      onProgress?: (done: number, total: number) => void;
+      /** For robots.txt: adds the site's access headers. */
+      fetchImpl?: typeof fetch;
+    },
   ): Promise<{ crawl: CrawlResult; start: string; offSite: boolean }> {
     if (!this.state || !this.outcome) throw new Error('discover() before a successful login');
     const landing = this.outcome.landingUrl;
@@ -107,7 +132,7 @@ export class RoleSession {
     const start = offSite ? o.startUrl : landing;
     const contexts: BrowserContext[] = [];
     const fresh = async () => {
-      const c = await session.newContext({ allowPrivate: this.allowPrivate, storageState: this.state! });
+      const c = await session.newContext({ ...this.ctxOpts, storageState: this.state! });
       contexts.push(c);
       return c;
     };
@@ -115,7 +140,7 @@ export class RoleSession {
     let ctxGen = this.generation;
     const fetchPage = async (url: string): Promise<RenderedPage> => {
       let r = await session.render(ctx, url);
-      if (!r.body || !this.isLoggedOut(r.finalUrl, r.body)) return r;
+      if (!r.body || !this.isLoggedOut(r.finalUrl, r.body, undefined, url)) return r;
       // Ended on the login form: this account may not open the page, or the session ended.
       const seen = ctxGen;
       if (await this.alive(session, ctx)) return r;
@@ -135,10 +160,12 @@ export class RoleSession {
         sitemaps: false,
         maxExternalChecks: 0,
         extraStarts: offSite ? [] : [o.startUrl],
+        ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}),
         skipUrl: (u) => {
           const risk = loggedInUrlRisk(u);
           if (risk) return RISK_REASON[risk];
-          return samePage(u, this.formUrl) || samePage(u, this.input.loginUrl) ? 'is the login page' : null;
+          if (this.creds.kind === 'session') return looksLikeSignIn(u) ? 'is a sign-in page' : null;
+          return samePage(u, this.formUrl) || samePage(u, this.creds.input.loginUrl) ? 'is the login page' : null;
         },
         prefer: (u) => !o.isPublic(u),
         ...(o.onProgress ? { onProgress: (d: number, t: number) => o.onProgress!(d, t) } : {}),

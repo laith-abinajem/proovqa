@@ -4,7 +4,7 @@
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
 import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
-import { isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
+import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
 
 /** A logged-in session (cookies + local storage) to start a context with. */
 export type SessionState = Exclude<NonNullable<Parameters<Browser['newContext']>[0]>['storageState'], string | undefined>;
@@ -96,6 +96,9 @@ export interface ContextOptions {
    *  end the session (logout URLs) are then blocked, and so are page loads of plain links that
    *  change data (…/cancel, …/delete), so a logged-in test can never press them. */
   storageState?: SessionState;
+  /** Headers for the site's own requests only (its host and subdomains): the firewall bypass
+   *  header and the staging password. Third-party requests never carry them. */
+  siteHeaders?: { site: string; headers: Record<string, string> };
 }
 
 export class BrowserSession {
@@ -134,7 +137,8 @@ export class BrowserSession {
         .catch(() => {});
     });
     const loggedIn = !!opts.storageState;
-    if (!opts.allowPrivate || loggedIn) {
+    const site = opts.siteHeaders && Object.keys(opts.siteHeaders.headers).length ? opts.siteHeaders : null;
+    if (!opts.allowPrivate || loggedIn || site) {
       await ctx.route('**/*', (route) => {
         const req = route.request();
         const u = req.url();
@@ -148,6 +152,7 @@ export class BrowserSession {
           const risk = loggedInUrlRisk(u);
           if (risk === 'ends-session' || (risk === 'changes-data' && req.isNavigationRequest())) return route.abort('blockedbyclient');
         }
+        if (site && isOnSite(u, site.site)) return route.continue({ headers: { ...req.headers(), ...site.headers } });
         return route.continue();
       });
     }

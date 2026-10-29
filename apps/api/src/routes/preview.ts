@@ -4,7 +4,7 @@
 // accounts the scan will also log in as and adds their time to the estimate.
 
 import { schema } from '@proov/db';
-import { isVerified, listLogins, loginExtraSeconds, originOf, previewPlan } from '@proov/pipeline';
+import { isVerified, listLogins, loginExtraSeconds, originOf, previewPlan, siteFetch, siteHeaders } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { cleanTarget, type ApiContext } from '../context.js';
@@ -14,7 +14,12 @@ export function registerPreviewRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; lightBrowser?: boolean; logins?: boolean };
     const t = cleanTarget(b.target);
     if ('error' in t) return reply.code(400).send(t);
+    // A protected site is previewed with its access settings (bypass header, staging password).
+    const { origin: siteOrigin, isFile: targetIsFile } = originOf(t.target);
+    const [site] = targetIsFile ? [] : await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.origin, siteOrigin)).limit(1);
+    const headers = site ? await siteHeaders(ctx.db, ctx.vaultKey, site.id).catch(() => ({})) : {};
     const preview = await previewPlan(t.target, {
+      fetchImpl: siteFetch(headers, t.target),
       maxPages: Math.min(Math.max(1, Number(b.maxPages ?? ctx.cfg.SCAN_MAX_PAGES)), 500),
       maxFullPages: Math.min(Math.max(0, Number(b.maxFullPages ?? ctx.cfg.SCAN_MAX_FULL_PAGES)), 50),
       trustTargets: ctx.cfg.LOCAL_DEV_TRUST_TARGETS,

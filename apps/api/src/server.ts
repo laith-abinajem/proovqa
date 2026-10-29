@@ -16,7 +16,7 @@
 //   GET  /bot                                ProovBot identity page (user agent, robots.txt, allowlisting)
 // More routes: routes/exports.ts (JSON, JUnit, fix prompts, evidence zip), routes/share.ts
 // (expiring share links), routes/monitors.ts (scheduled monitoring), routes/preview.ts (plan preview),
-// routes/logins.ts (test logins of a site).
+// routes/logins.ts (test logins of a site), routes/access.ts (bypass header, staging password).
 
 import { resolveTxt } from 'node:dns/promises';
 import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
@@ -34,6 +34,7 @@ import { chromium, type Browser } from 'playwright';
 import { artifactPath as art, cleanTarget, hideSecurityFor, isUuid, type ApiContext } from './context.js';
 import fastifyStatic from '@fastify/static';
 import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
+import { registerAccessRoutes } from './routes/access.js';
 import { registerExportRoutes } from './routes/exports.js';
 import { registerLoginRoutes } from './routes/logins.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
@@ -257,7 +258,16 @@ app.get('/api/projects', async () => {
       .orderBy(desc(schema.scans.createdAt))
       .limit(1);
     const logins = (await listLogins(db, p.id)).map((l) => ({ role: l.role, lastOk: l.lastOk }));
-    out.push({ id: p.id, name: p.name, origin: p.origin, verified: await isVerified(db, p.id), lastScan: last ?? null, logins });
+    const [access] = await db.select().from(schema.siteAccess).where(eq(schema.siteAccess.projectId, p.id));
+    out.push({
+      id: p.id,
+      name: p.name,
+      origin: p.origin,
+      verified: await isVerified(db, p.id),
+      lastScan: last ?? null,
+      logins,
+      access: { bypassHeader: !!access?.bypassSecret, stagingPassword: !!access?.basicAuth },
+    });
   }
   return out;
 });
@@ -384,6 +394,7 @@ registerShareRoutes(app, ctx);
 registerMonitorRoutes(app, ctx, alerts);
 registerPreviewRoutes(app, ctx);
 registerLoginRoutes(app, ctx);
+registerAccessRoutes(app, ctx);
 
 // ---- start ------------------------------------------------------------------------------------
 const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;
