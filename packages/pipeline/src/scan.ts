@@ -32,6 +32,7 @@ import { isVerified, type ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
 import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
+import { compareShots } from './visual.js';
 
 export interface RunOptions {
   db: Db;
@@ -630,9 +631,40 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const scores = computeScores(groups, { browserRan, rtl: profile.rtl || profile.locales.includes('ar') });
 
     // ---- 8. store pages + results + screenshots ------------------------------------------
-    await progress({ stage: 'store', percent: 93, message: 'Saving screenshots and results…' }, true);
+    await progress({ stage: 'store', percent: 93, message: 'Saving screenshots and comparing them with the last scan…' }, true);
     const pageIds = new Map<string, string>();
     const pageShotKey = new Map<string, string>();
+    // The same pages in the site's previous scan, to show what looks different now.
+    const previousShots = new Map<string, { viewport: string; key: string }[]>();
+    if (hist.previousScanId) {
+      const prev = await db
+        .select({ pageId: schema.pageResults.pageId, role: schema.pageResults.role, shots: schema.pageResults.screenshots })
+        .from(schema.pageResults)
+        .where(eq(schema.pageResults.scanId, hist.previousScanId));
+      for (const r of prev) previousShots.set(`${r.pageId}|${r.role ?? ''}`, r.shots ?? []);
+    }
+    const compareWithPrevious = async (pageId: string, p: PageWork, idx: number): Promise<NonNullable<typeof schema.pageResults.$inferInsert.visual> | null> => {
+      const before = previousShots.get(`${pageId}|${p.role ?? ''}`);
+      if (!before || !hist.previousScanId) return null;
+      const out: { viewport: string; changedPercent: number; previousKey: string; diffKey?: string }[] = [];
+      for (const viewport of ['desktop', 'mobile']) {
+        const prev = before.find((x) => x.viewport === viewport);
+        const cur = p.savedShots?.find((x) => x.viewport === viewport);
+        if (!prev || !cur) continue;
+        try {
+          const [a, b] = await Promise.all([storage.get(prev.key), storage.get(cur.key)]);
+          const c = a && b ? compareShots(a.body, b.body) : null;
+          if (!c) continue;
+          const diffKey = `scans/${scanId}/pages/${idx}-diff-${viewport}.jpg`;
+          const keep = c.changedPercent >= 0.5 && (await saveShot(diffKey, c.diff));
+          out.push({ viewport, changedPercent: c.changedPercent, previousKey: prev.key, ...(keep ? { diffKey } : {}) });
+        } catch (e) {
+          // Information only: a comparison that cannot run leaves the page without one.
+          console.warn(`[scan] screenshot comparison failed for ${p.url}: ${(e as Error).message}`);
+        }
+      }
+      return out.length ? { previousScanId: hist.previousScanId, shots: out } : null;
+    };
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i]!;
       const hostOf = isFile ? 'local' : new URL(p.url).host;
@@ -684,6 +716,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         checkErrors: p.result?.checkErrors.length ? p.result.checkErrors : null,
         screens: p.result?.screens.length ? p.result.screens : null,
         evidence: p.result && (p.result.evidence.network.length || p.result.evidence.console.length) ? p.result.evidence : null,
+        visual: await compareWithPrevious(pageId, p, i),
       });
     }
 

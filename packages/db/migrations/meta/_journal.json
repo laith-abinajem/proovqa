@@ -71,6 +71,13 @@
       "when": 1793293336337,
       "tag": "0009_large_robbie_robertson",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793294242369,
+      "tag": "0010_vengeful_piledriver",
+      "breakpoints": true
     }
   ]
 }

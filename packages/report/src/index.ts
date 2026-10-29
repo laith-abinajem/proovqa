@@ -55,6 +55,9 @@ export interface ReportPage {
   screens?: { name: string; width: number; height: number; group: string; label: string; ok: boolean; contentWidth?: number }[] | null;
   /** Tested logged in as this saved test account (absent = as a visitor). */
   role?: string;
+  /** Compared with the same page in the previous scan: share of pixels changed per screen size,
+   *  with the previous screenshot and a picture marking the change. */
+  visual?: { previousScanId: string; shots: { viewport: string; changedPercent: number; before: string; diff?: string }[] };
 }
 
 export interface ReportChecklistRow {

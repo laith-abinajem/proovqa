@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import type { Finding, PageResult } from '../api.js';
+import { href } from '../router.js';
 import { Drawer, SeverityTag } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
 
@@ -66,6 +67,8 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
       ) : (
         <div className="callout">No screenshots for this page.</div>
       )}
+
+      {page.visual?.shots.length ? <SinceLastScan page={page} /> : null}
 
       {screens.length ? (
         <>
@@ -138,6 +141,48 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
         )}
       </div>
     </Drawer>
+  );
+}
+
+/** The page next to how it looked in the previous scan, with the changed pixels marked. */
+function SinceLastScan({ page }: { page: PageResult }) {
+  const shots = page.visual!.shots;
+  const [viewport, setViewport] = useState(shots[0]!.viewport);
+  const [show, setShow] = useState<'before' | 'now' | 'diff'>('diff');
+  const v = shots.find((s) => s.viewport === viewport) ?? shots[0]!;
+  const now = page.shots.find((s) => s.viewport === v.viewport)?.src;
+  const src = show === 'before' ? v.before : show === 'diff' ? (v.diff ?? now) : now;
+  return (
+    <>
+      <h2 className="sec">
+        Since the last scan ·{' '}
+        <span style={{ color: v.changedPercent >= 10 ? 'var(--verdict-risks)' : 'inherit' }}>{v.changedPercent < 0.5 ? 'looks the same' : `${v.changedPercent}% looks different`}</span>
+      </h2>
+      <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
+        <span className="seg">
+          {shots.map((s) => (
+            <button key={s.viewport} className={s.viewport === v.viewport ? 'on' : ''} onClick={() => setViewport(s.viewport)}>
+              {VIEW_LABEL[s.viewport] ?? s.viewport} · {s.changedPercent}%
+            </button>
+          ))}
+        </span>
+        <span className="seg">
+          {(['before', 'now', 'diff'] as const).map((k) => (
+            <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)} disabled={k === 'diff' && !v.diff}>
+              {{ before: 'Before', now: 'Now', diff: 'What changed' }[k]}
+            </button>
+          ))}
+        </span>
+        <a className="faint" style={{ fontSize: 12 }} href={href({ name: 'scan', id: page.visual!.previousScanId, tab: 'pages' })}>
+          previous scan →
+        </a>
+      </div>
+      {src ? (
+        <div className="shot-frame" style={{ maxWidth: v.viewport === 'mobile' ? 320 : '100%', maxHeight: 420, overflow: 'auto' }}>
+          <img src={src} alt={`${show} — ${VIEW_LABEL[v.viewport] ?? v.viewport}`} />
+        </div>
+      ) : null}
+    </>
   );
 }
 

@@ -24,6 +24,11 @@
     "@proov/safety": "workspace:*",
     "@proov/storage": "workspace:*",
     "drizzle-orm": "0.36.0",
-    "fflate": "0.8.2"
+    "fflate": "0.8.2",
+    "jpeg-js": "0.4.4",
+    "pixelmatch": "6.0.0"
+  },
+  "devDependencies": {
+    "@types/pixelmatch": "5.2.6"
   }
 }

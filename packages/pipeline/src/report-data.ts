@@ -116,6 +116,21 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       checkErrors: x.r.checkErrors,
       screens: x.r.screens ?? null,
       ...(x.r.role ? { role: x.r.role } : {}),
+      ...(x.r.visual
+        ? {
+            visual: {
+              previousScanId: x.r.visual.previousScanId,
+              shots: await Promise.all(
+                x.r.visual.shots.map(async (v) => ({
+                  viewport: v.viewport,
+                  changedPercent: v.changedPercent,
+                  before: await opts.assetSrc(v.previousKey),
+                  ...(v.diffKey ? { diff: await opts.assetSrc(v.diffKey) } : {}),
+                })),
+              ),
+            },
+          }
+        : {}),
     });
   }
 

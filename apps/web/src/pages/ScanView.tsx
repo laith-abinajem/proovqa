@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Down
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, PRESETS, TRACKER_NAME, type Finding, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, TRACKER_NAME, type Finding, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -562,6 +562,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
       <div className="stack" style={{ gap: 16 }}>
         {detail.todos.length ? <TodoCards todos={detail.todos} scan={s} /> : null}
         {logins.length ? <LoginsPanel logins={logins} /> : null}
+        <ChangedPanel pages={detail.pages} scanId={s.id} />
         <div className="panel">
           <div className="panel-head">
             <span className="title">Score by area</span>
@@ -610,6 +611,40 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
             </div>
           </div>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Pages that look different since the previous scan (5% or more of the screen). */
+function ChangedPanel({ pages, scanId }: { pages: PageResult[]; scanId: string }) {
+  const compared = pages.filter((p) => pageChange(p) !== null);
+  if (!compared.length) return null;
+  const changed = compared.filter((p) => (pageChange(p) ?? 0) >= 5).sort((a, b) => (pageChange(b) ?? 0) - (pageChange(a) ?? 0));
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <span className="title">Looks different since the last scan</span>
+        <span className="sp" />
+        <a className="btn ghost sm" href={href({ name: 'scan', id: scanId, tab: 'pages' })}>
+          Pages <ArrowRight size={13} />
+        </a>
+      </div>
+      <div className="list">
+        {changed.length ? (
+          changed.slice(0, 6).map((p) => (
+            <div key={`${p.role ?? ''}|${p.url}`} className="item">
+              <span className="ellipsis muted" style={{ flex: 1 }}>
+                {p.title || shortUrl(p.url)}
+              </span>
+              <span className="num" style={{ color: (pageChange(p) ?? 0) >= 10 ? 'var(--verdict-risks)' : 'inherit' }}>
+                {pageChange(p)}%
+              </span>
+            </div>
+          ))
+        ) : (
+          <div className="item faint">All {plural(compared.length, 'page')} look the same as last time.</div>
+        )}
       </div>
     </div>
   );
@@ -794,6 +829,11 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
                   {p.role ? (
                     <span className="badge" title={`Tested logged in as "${p.role}"`}>
                       <Lock size={10} /> {p.role}
+                    </span>
+                  ) : null}
+                  {(pageChange(p) ?? 0) >= 1 ? (
+                    <span className={`badge${(pageChange(p) ?? 0) >= 10 ? ' v-ready-with-risks' : ''}`} title="Share of the page that looks different since the last scan">
+                      changed {pageChange(p)}%
                     </span>
                   ) : null}
                   {screens.length ? <span className={`badge ${fits === screens.length ? 'v-ready' : 'v-not-ready'}`}>{fits}/{screens.length} screens</span> : null}

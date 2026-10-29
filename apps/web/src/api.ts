@@ -115,7 +115,12 @@ export interface PageResult {
   screens?: ScreenResult[] | null;
   /** Tested logged in as this saved test account (absent = as a visitor). */
   role?: string;
+  /** Compared with the same page in the previous scan. */
+  visual?: { previousScanId: string; shots: { viewport: string; changedPercent: number; before: string; diff?: string }[] };
 }
+
+/** The biggest visual change of a page since the previous scan, in percent (null: not compared). */
+export const pageChange = (p: PageResult): number | null => (p.visual?.shots.length ? Math.max(...p.visual.shots.map((s) => s.changedPercent)) : null);
 
 export interface ScanDetail {
   scan: Scan;

@@ -264,6 +264,9 @@ export const pageResults = pgTable('page_results', {
   status: pageStatus('status').notNull(),
   /** Tested logged in as this role (site_logins.role); null = tested as a visitor. */
   role: text('role'),
+  /** Compared with the same page in the site's previous scan: share of pixels changed per screen
+   *  size, the previous screenshot and a picture marking the change. */
+  visual: jsonb('visual').$type<{ previousScanId: string; shots: { viewport: string; changedPercent: number; previousKey: string; diffKey?: string }[] }>(),
   httpStatus: integer('http_status'),
   elementsTested: integer('elements_tested').notNull().default(0),
   elementsTotal: integer('elements_total').notNull().default(0),

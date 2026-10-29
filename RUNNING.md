@@ -68,7 +68,8 @@ Set `EMBEDDED_WORKER=false` in `.env` and run `pnpm worker` in another terminal 
 
 ```bash
 pnpm -r typecheck
-pnpm -r test         # needs Postgres running (DB tests use a separate proov_test database) and Chromium
+pnpm -r test         # needs Postgres running (DB tests use a separate proov_test database) and the browsers;
+                     # the pipeline's files run one at a time (real scans inside) — about 4–6 minutes
 pnpm boundaries
 ```
 
