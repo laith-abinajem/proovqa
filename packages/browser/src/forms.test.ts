@@ -1,0 +1,234 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { findForms, runFormCase, type FoundForm } from './forms.js';
+import { BrowserSession } from './session.js';
+
+const posts: { path: string; body: string }[] = [];
+/** GET requests that carried an entry (a JSONP subscribe call). */
+const gets: string[] = [];
+/** A form service on another host (localhost vs 127.0.0.1), like Formspree or HubSpot. */
+const servicePosts: string[] = [];
+let server: Server;
+let service: Server;
+let base = '';
+let serviceBase = '';
+const session = new BrowserSession();
+
+const page = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title></head><body>${body}</body></html>`;
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    const html = (s: string, status = 200) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(page(s));
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        posts.push({ path: req.url ?? '', body });
+        if (req.url === '/api/items') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}');
+        return html('<h1 role="status">Thanks, we got your message</h1>');
+      });
+      return;
+    }
+    if (req.url?.startsWith('/subscribe?')) {
+      // Classic newsletter embed: the email goes out in a script address (JSONP), not a POST.
+      gets.push(req.url);
+      return res.writeHead(200, { 'content-type': 'text/javascript' }).end('subscribed({ "result": "success" })');
+    }
+    switch (req.url) {
+      case '/jsonp':
+        return html(`<form id="nl"><label>Email <input type="email" name="email" required></label><button>Subscribe</button></form><p id="out" role="status"></p>
+          <script>window.subscribed = () => (document.getElementById('out').textContent = 'You are on the list');
+          document.getElementById('nl').onsubmit = (e) => { e.preventDefault(); const s = document.createElement('script'); s.src = '/subscribe?email=' + encodeURIComponent(e.target.email.value) + '&c=subscribed'; document.head.appendChild(s); };</script>`);
+      case '/autosave':
+        // Saves a draft on every key, before anything is submitted.
+        return html(`<form method="post" action="/contact"><label>Note <textarea name="note" required></textarea></label><button>Send</button></form>
+          <script>document.querySelector('textarea').addEventListener('input', (e) => fetch('/api/draft', { method: 'POST', body: e.target.value }));</script>`);
+      case '/contact':
+        return html(`<form method="post" action="/contact">
+          <label for="n">Name *</label><input id="n" name="name" required>
+          <label>Email <input type="email" name="email" required></label>
+          <label>Phone <input type="tel" name="phone" pattern="[0-9+ ]{7,15}"></label>
+          <label>Age <input type="number" name="age" min="18" max="99"></label>
+          <label>Topic <select name="topic" required><option value="">Choose</option><option value="sales">Sales</option></select></label>
+          <label>Message <textarea name="message" required maxlength="500"></textarea></label>
+          <label><input type="checkbox" name="terms" required> I agree</label>
+          <button>Send</button></form>`);
+      case '/js-form':
+        // Validated by its own script: no browser validation, an error drawn next to the field.
+        return html(`<form method="post" action="/contact" novalidate id="f"><div><label for="e">Email</label><input id="e" name="email"><span class="error" id="err"></span></div><button>Join</button></form>
+          <script>document.getElementById('f').onsubmit = (ev) => { const v = document.getElementById('e').value; if (!/@/.test(v)) { ev.preventDefault(); document.getElementById('err').textContent = 'Enter a valid email'; } };</script>`);
+      case '/app':
+        // An app screen: fields and a Save button, no <form>; Save calls an API that fails.
+        return html(`<div class="panel"><label>Customer name <input name="customer" required></label><label>Notes <textarea name="notes"></textarea></label>
+          <button id="save">Save</button></div><script>document.getElementById('save').onclick = () => fetch('/api/items', { method: 'POST', body: JSON.stringify({ name: document.querySelector('[name=customer]').value }) });</script>`);
+      case '/service':
+        // Posts to a form service on another host; the page sends an analytics beacon when a
+        // field is invalid (never the form's own request).
+        return html(`<form method="post" action="${serviceBase}/f/abc"><label>Email <input type="email" name="email" required></label><button>Subscribe</button></form>
+          <script>document.addEventListener('invalid', () => navigator.sendBeacon('/collect', 'invalid'), true);</script>`);
+      case '/other':
+        return html(`<form role="search" action="/search"><input type="search" name="q"><button>Search</button></form>
+          <form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button>Log in</button></form>
+          <form method="post" action="/account/password"><label>New password <input type="password" name="pw"></label><button>Save</button></form>`);
+      default:
+        return html('<h1>Search results</h1>');
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  service = createServer((req, res) => {
+    servicePosts.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page('<h1 role="status">You are subscribed</h1>'));
+  });
+  // No host: listens on both IPv4 and IPv6, whichever "localhost" resolves to.
+  await new Promise<void>((r) => service.listen(0, r));
+  serviceBase = `http://localhost:${(service.address() as AddressInfo).port}`;
+  await session.open();
+}, 60_000);
+
+afterAll(async () => {
+  await session.close();
+  await new Promise<void>((r) => server.close(() => r()));
+  await new Promise<void>((r) => service.close(() => r()));
+});
+
+const open = async (path: string) => {
+  const ctx = await session.newContext({ allowPrivate: true });
+  const p = await ctx.newPage();
+  await p.goto(base + path);
+  return { ctx, p, forms: await findForms(p) };
+};
+const byName = (f: FoundForm, name: string) => f.fields.find((x) => x.name === name)!.key;
+
+describe('findForms', () => {
+  it('reads every field: type, required (attribute or *), limits, options', async () => {
+    const { ctx, forms } = await open('/contact');
+    expect(forms).toHaveLength(1);
+    const f = forms[0]!;
+    expect(f).toMatchObject({ kind: 'data', method: 'post', formless: false, submitLabel: 'Send' });
+    const fields = Object.fromEntries(f.fields.map((x) => [x.name, x]));
+    expect(fields['name']).toMatchObject({ type: 'text', required: true, label: 'Name *' });
+    expect(fields['email']).toMatchObject({ type: 'email', required: true });
+    expect(fields['phone']).toMatchObject({ type: 'tel', required: false, pattern: '[0-9+ ]{7,15}' });
+    expect(fields['age']).toMatchObject({ type: 'number', min: 18, max: 99 });
+    expect(fields['topic']).toMatchObject({ type: 'select', required: true, options: ['sales'] });
+    expect(fields['message']).toMatchObject({ type: 'textarea', required: true, maxLength: 500 });
+    expect(fields['terms']).toMatchObject({ type: 'checkbox', required: true });
+    await ctx.close();
+  }, 60_000);
+
+  it('finds app screens without a <form>, and tells search, login and change-password forms apart', async () => {
+    const app = await open('/app');
+    expect(app.forms).toHaveLength(1);
+    expect(app.forms[0]).toMatchObject({ formless: true, submitLabel: 'Save', kind: 'data' });
+    await app.ctx.close();
+    const other = await open('/other');
+    expect(other.forms.map((f) => f.kind)).toEqual(['search', 'login', 'account']);
+    await other.ctx.close();
+  }, 60_000);
+});
+
+describe('runFormCase', () => {
+  it('an empty form is stopped by the browser, with every required field marked', async () => {
+    const { ctx, p, forms } = await open('/contact');
+    const f = forms[0]!;
+    const r = await runFormCase(p, f, {}, { send: false });
+    expect(r.attempted).toBe(false);
+    expect(r.invalid.sort()).toEqual(['name', 'email', 'topic', 'message', 'terms'].map((n) => byName(f, n)).sort());
+    await ctx.close();
+  }, 60_000);
+
+  it('a correct entry goes out; without permission Proov stops it, with permission the server answers', async () => {
+    const valid = (f: FoundForm) => ({
+      [byName(f, 'name')]: 'Proov Test',
+      [byName(f, 'email')]: 'qa@proovqa.com',
+      [byName(f, 'topic')]: 'sales',
+      [byName(f, 'message')]: 'Hello',
+      [byName(f, 'terms')]: true,
+    });
+    const before = posts.length;
+    const a = await open('/contact');
+    const stopped = await runFormCase(a.p, a.forms[0]!, valid(a.forms[0]!), { send: false });
+    expect(stopped).toMatchObject({ attempted: true, stopped: true, invalid: [] });
+    expect(posts.length).toBe(before); // nothing reached the server
+    await a.ctx.close();
+
+    const b = await open('/contact');
+    const sent = await runFormCase(b.p, b.forms[0]!, valid(b.forms[0]!), { send: true, shot: true });
+    expect(sent).toMatchObject({ attempted: true, stopped: false, status: 200, navigated: false });
+    expect(sent.messages).toContain('Thanks, we got your message');
+    expect(sent.shot?.length).toBeGreaterThan(1000);
+    expect(posts.length).toBe(before + 1);
+    await b.ctx.close();
+  }, 60_000);
+
+  it('sees an error message a script draws next to a field', async () => {
+    const { ctx, p, forms } = await open('/js-form');
+    const r = await runFormCase(p, forms[0]!, { [byName(forms[0]!, 'email')]: 'not-an-email' }, { send: false });
+    expect(r.attempted).toBe(false);
+    expect(r.invalid).toEqual([byName(forms[0]!, 'email')]);
+    expect(r.messages).toContain('Enter a valid email');
+    await ctx.close();
+  }, 60_000);
+
+  it('an app screen: Save is stopped without permission, and a server error shows with it', async () => {
+    const a = await open('/app');
+    const f = a.forms[0]!;
+    expect(await runFormCase(a.p, f, { [byName(f, 'customer')]: 'Proov Test' }, { send: false })).toMatchObject({ attempted: true, stopped: true });
+    await a.ctx.close();
+    const b = await open('/app');
+    expect(await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'customer')]: 'Proov Test' }, { send: true })).toMatchObject({ attempted: true, status: 500 });
+    await b.ctx.close();
+  }, 60_000);
+
+  it('a form that posts to a form service on another host: stopped without permission, sent with it; a beacon is never the form', async () => {
+    const before = posts.length;
+    const a = await open('/service');
+    const f = a.forms[0]!;
+    // Empty: the browser stops it. The beacon the page sends meanwhile is not the form's request,
+    // and without permission it is stopped too.
+    expect(await runFormCase(a.p, f, {}, { send: false })).toMatchObject({ attempted: false, stopped: false, invalid: [byName(f, 'email')] });
+    expect(await runFormCase(a.p, f, { [byName(f, 'email')]: 'qa@proovqa.com' }, { send: false })).toMatchObject({ attempted: true, stopped: true });
+    expect(servicePosts).toEqual([]);
+    expect(posts.length).toBe(before);
+    await a.ctx.close();
+
+    const b = await open('/service');
+    // With permission the beacon goes through — proof it was sent above — and still is not the form.
+    expect(await runFormCase(b.p, b.forms[0]!, {}, { send: true })).toMatchObject({ attempted: false });
+    await expect.poll(() => posts.slice(before).map((x) => x.path)).toEqual(['/collect']);
+    const sent = await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'email')]: 'qa@proovqa.com' }, { send: true });
+    expect(sent).toMatchObject({ attempted: true, stopped: false, status: 200, navigated: true });
+    expect(servicePosts).toEqual(['POST /f/abc']);
+    await b.ctx.close();
+  }, 60_000);
+
+  it('a newsletter that subscribes with a GET (JSONP): the entry never leaves without permission, and is the form’s request with it', async () => {
+    const a = await open('/jsonp');
+    const f = a.forms[0]!;
+    expect(await runFormCase(a.p, f, { [byName(f, 'email')]: 'qa@proovqa.com' }, { send: false })).toMatchObject({ attempted: true, stopped: true });
+    expect(gets).toEqual([]);
+    await a.ctx.close();
+    const b = await open('/jsonp');
+    const sent = await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'email')]: 'qa@proovqa.com' }, { send: true });
+    expect(sent).toMatchObject({ attempted: true, stopped: false, status: 200 });
+    expect(sent.messages).toContain('You are on the list');
+    expect(gets).toEqual(['/subscribe?email=qa%40proovqa.com&c=subscribed']);
+    await b.ctx.close();
+  }, 60_000);
+
+  it('a page that saves while you type: nothing is saved without permission', async () => {
+    const before = posts.length;
+    const { ctx, p, forms } = await open('/autosave');
+    const r = await runFormCase(p, forms[0]!, { [byName(forms[0]!, 'note')]: 'Proov test note' }, { send: false });
+    expect(r).toMatchObject({ attempted: true, stopped: true, scriptErrors: [] });
+    expect(posts.length).toBe(before);
+    await ctx.close();
+    // With permission the drafts do go out — proof they were stopped above.
+    const b = await open('/autosave');
+    await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'note')]: 'Proov test note' }, { send: true });
+    expect(posts.slice(before).map((x) => x.path)).toContain('/api/draft');
+    await b.ctx.close();
+  }, 60_000);
+});

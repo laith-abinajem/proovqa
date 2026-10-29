@@ -1,0 +1,419 @@
+// Form testing in the browser: find every form on a page (with or without a <form> tag), and run
+// one test case on it — fill the fields, press its submit button, and record what happened:
+// did the page let the data go out, what did the server answer, which fields show an error,
+// which messages appeared. The cases themselves (what to type, what should happen) are chosen
+// by the scan; this module only does and observes.
+//
+// Safety: while a case runs, every request the form sends to the site is stopped before it
+// leaves the browser unless the case is allowed to send (`send`). A stopped request still counts
+// as "the page let it go", which is what a validation check needs to know.
+
+import type { Page, Request, Route } from 'playwright';
+import { inPage } from './in-page.js';
+
+export interface FormField {
+  /** Stable id within the page load: data-proov-field="<form>-<n>". */
+  key: string;
+  tag: 'input' | 'textarea' | 'select';
+  /** input type, "textarea", "select", or "radio" (a radio group is one field). */
+  type: string;
+  name: string;
+  label: string;
+  /** Marked required: the required attribute, aria-required, or a "*" in its label. */
+  required: boolean;
+  minLength?: number;
+  maxLength?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  pattern?: string;
+  autocomplete?: string;
+  /** Option values (select, radio group). */
+  options?: string[];
+}
+
+export type FormKind = 'search' | 'login' | 'account' | 'payment' | 'newsletter' | 'data';
+
+export interface FoundForm {
+  /** data-proov-form="<index>" on this page load. */
+  index: number;
+  /** The same form on another page (or after a reload) has the same signature. */
+  signature: string;
+  kind: FormKind;
+  method: 'get' | 'post';
+  action: string;
+  /** True for a group of fields and a save button without a <form> element (common in apps). */
+  formless: boolean;
+  submitLabel: string;
+  hasCaptcha: boolean;
+  fields: FormField[];
+}
+
+interface RawForm {
+  index: number;
+  action: string;
+  method: string;
+  formless: boolean;
+  submitLabel: string;
+  hasCaptcha: boolean;
+  hasPayment: boolean;
+  isSearch: boolean;
+  text: string;
+  fields: FormField[];
+}
+
+// Buttons that save a group of fields when there is no <form> element.
+const SAVE_WORDS = '^\\s*(save|submit|send|create|add|update|confirm|continue|apply|حفظ|إرسال|ارسال|إنشاء|إضافة|اضافة|تحديث|تأكيد)\\b';
+
+const findInPage = inPage((saveWords: string): RawForm[] => {
+  const SAVE = new RegExp(saveWords, 'i');
+  const SKIP_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
+  const visible = (el: Element) => {
+    const r = (el as HTMLElement).getBoundingClientRect();
+    const s = getComputedStyle(el as HTMLElement);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const textOf = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const labelOf = (el: HTMLElement): string => {
+    const id = el.getAttribute('id');
+    const forLabel = id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+    const byIds = (el.getAttribute('aria-labelledby') ?? '')
+      .split(/\s+/)
+      .map((x) => textOf(x ? document.getElementById(x) : null))
+      .join(' ')
+      .trim();
+    return (
+      textOf(forLabel) ||
+      textOf(el.closest('label')) ||
+      el.getAttribute('aria-label') ||
+      byIds ||
+      el.getAttribute('placeholder') ||
+      el.getAttribute('name') ||
+      ''
+    ).slice(0, 80);
+  };
+  const out: RawForm[] = [];
+  const containers: { el: HTMLElement; formless: boolean; submit: HTMLElement | null }[] = [];
+  for (const f of Array.from(document.querySelectorAll('form'))) {
+    containers.push({ el: f, formless: false, submit: f.querySelector('button[type="submit"], input[type="submit"], button:not([type])') });
+  }
+  // Fields and a save button with no <form> around them: the smallest box around each save
+  // button that has a field in it. Smallest first, so a dialog's "Save" wins over a page-wide
+  // "Add …" button whose box would swallow the dialog.
+  const loose: { el: HTMLElement; submit: HTMLElement; size: number }[] = [];
+  for (const b of Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], input[type="button"]'))) {
+    if (b.closest('form') || !visible(b)) continue;
+    const label = textOf(b) || (b as HTMLInputElement).value || b.getAttribute('aria-label') || '';
+    if (!SAVE.test(label)) continue;
+    let box: HTMLElement | null = b.parentElement;
+    for (let up = 0; box && up < 6; up++, box = box.parentElement) {
+      if (Array.from(box.querySelectorAll('input:not([type="hidden"]), textarea, select')).some(visible)) break;
+    }
+    if (box) loose.push({ el: box, submit: b, size: box.querySelectorAll('*').length });
+  }
+  for (const l of loose.sort((a, b) => a.size - b.size)) {
+    if (!containers.some((c) => c.el === l.el || c.el.contains(l.el) || l.el.contains(c.el))) containers.push({ el: l.el, formless: true, submit: l.submit });
+  }
+
+  let index = 0;
+  for (const c of containers) {
+    const controls = Array.from(c.el.querySelectorAll<HTMLInputElement>('input, textarea, select')).filter(
+      (el) => !SKIP_TYPES.includes((el.type || '').toLowerCase()) && visible(el) && !el.disabled && !el.readOnly && (!c.formless || !el.closest('form')),
+    );
+    if (!controls.length) continue;
+    c.el.setAttribute('data-proov-form', String(index));
+    c.submit?.setAttribute('data-proov-submit', String(index));
+    const fields: FormField[] = [];
+    const radios = new Map<string, FormField>();
+    controls.forEach((el, i) => {
+      const type = (el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : el.type || 'text').toLowerCase();
+      const key = `${index}-${i}`;
+      el.setAttribute('data-proov-field', key);
+      const label = labelOf(el);
+      const required = el.required || el.getAttribute('aria-required') === 'true' || /\*\s*$/.test(label);
+      if (type === 'radio') {
+        const group = radios.get(el.name);
+        if (group) {
+          group.options!.push(el.value);
+          group.required ||= required;
+          return;
+        }
+      }
+      const num = (v: string | null) => (v !== null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : undefined);
+      const f: FormField = {
+        key,
+        tag: el.tagName.toLowerCase() as FormField['tag'],
+        type,
+        name: el.name || el.id || '',
+        label: type === 'radio' ? textOf(el.closest('fieldset')?.querySelector('legend') ?? null) || el.name : label,
+        required,
+      };
+      if (el.minLength > 0) f.minLength = el.minLength;
+      if (el.maxLength > 0 && el.maxLength < 1_000_000) f.maxLength = el.maxLength;
+      if (num(el.getAttribute('min')) !== undefined) f.min = num(el.getAttribute('min'))!;
+      if (num(el.getAttribute('max')) !== undefined) f.max = num(el.getAttribute('max'))!;
+      if (num(el.getAttribute('step')) !== undefined) f.step = num(el.getAttribute('step'))!;
+      if (el.getAttribute('pattern')) f.pattern = el.getAttribute('pattern')!;
+      if (el.getAttribute('autocomplete')) f.autocomplete = el.getAttribute('autocomplete')!;
+      if (type === 'select') f.options = Array.from((el as unknown as HTMLSelectElement).options).map((o) => o.value).filter(Boolean).slice(0, 20);
+      if (type === 'radio') {
+        f.options = [el.value];
+        radios.set(el.name, f);
+      }
+      fields.push(f);
+    });
+    const form = c.el.tagName === 'FORM' ? (c.el as HTMLFormElement) : null;
+    const submitLabel = c.submit ? textOf(c.submit) || (c.submit as HTMLInputElement).value || c.submit.getAttribute('aria-label') || '' : '';
+    out.push({
+      index,
+      action: form?.action ?? '',
+      method: (form?.method || (c.formless ? 'post' : 'get')).toLowerCase(),
+      formless: c.formless,
+      submitLabel: submitLabel.slice(0, 60),
+      hasCaptcha: !!c.el.querySelector('.g-recaptcha, .h-captcha, .cf-turnstile, iframe[src*="captcha"], iframe[src*="turnstile"]'),
+      hasPayment: !!c.el.querySelector('[autocomplete^="cc-"], input[name*="card" i], iframe[src*="stripe"], iframe[src*="payment"], iframe[src*="checkout"]'),
+      isSearch: c.el.getAttribute('role') === 'search' || !!c.el.querySelector('input[type="search"]') || !!c.el.closest('[role="search"]'),
+      text: textOf(c.el).slice(0, 300),
+      fields,
+    });
+    index++;
+  }
+  return out;
+});
+
+const NEWSLETTER = /newsletter|subscribe|mailing list|اشترك|النشرة/i;
+
+function kindOf(f: RawForm): FormKind {
+  const passwords = f.fields.filter((x) => x.type === 'password');
+  // "New password", "Change password", "Confirm": a password being set, not one to sign in with.
+  const setsPassword = passwords.some((x) => x.autocomplete === 'new-password' || /\bnew\b|change|confirm|repeat|جديدة?|تأكيد|تغيير/i.test(`${x.name} ${x.label}`));
+  if (f.hasPayment) return 'payment';
+  if (passwords.length === 1 && !setsPassword && f.fields.length <= 3) return 'login';
+  if (passwords.length) return 'account'; // sign-up, change password
+  const text = f.fields.filter((x) => !['checkbox', 'radio', 'select'].includes(x.type));
+  if (f.isSearch || (text.length === 1 && f.method === 'get' && /^(q|s|search|query|keyword|term)$/i.test(text[0]!.name))) return 'search';
+  if (text.length === 1 && text[0]!.type === 'email' && NEWSLETTER.test(f.text)) return 'newsletter';
+  return 'data';
+}
+
+/** Every form on the page, with its fields. Marks them with data-proov-form / data-proov-field. */
+export async function findForms(page: Page): Promise<FoundForm[]> {
+  const raw = await page.evaluate(findInPage, SAVE_WORDS);
+  return raw.map((f) => {
+    let action = '';
+    try {
+      action = f.action ? new URL(f.action).pathname : '';
+    } catch {
+      action = f.action;
+    }
+    return {
+      index: f.index,
+      signature: [f.formless ? 'formless' : f.method, action, f.submitLabel.toLowerCase(), ...f.fields.map((x) => `${x.type}:${x.name}`).sort()].join('|'),
+      kind: kindOf(f),
+      method: f.method === 'get' ? 'get' : 'post',
+      action: f.action,
+      formless: f.formless,
+      submitLabel: f.submitLabel,
+      hasCaptcha: f.hasCaptcha,
+      fields: f.fields,
+    };
+  });
+}
+
+/** What to enter: a value per field key (text), true/false for a checkbox, null = leave empty. */
+export type FormValues = Record<string, string | boolean | null>;
+
+export interface CaseOutcome {
+  /** The page let the form's data go out (a request or a page load with it). */
+  attempted: boolean;
+  /** Proov stopped that request before it left the browser. */
+  stopped: boolean;
+  /** HTTP status of the form's request, when it was sent. */
+  status?: number;
+  /** Fields the page marked as wrong (browser validation, aria-invalid, or an error next to it). */
+  invalid: string[];
+  /** Messages that appeared after pressing submit (errors, "saved", toasts). */
+  messages: string[];
+  /** Script errors thrown while the form was sent. */
+  scriptErrors: string[];
+  navigated: boolean;
+  /** Fields Proov could not fill (gone, or not editable). */
+  notFilled: string[];
+  /** The page after submitting (JPEG). */
+  shot?: Uint8Array;
+}
+
+const markInvalid = inPage((keys: string[]): { invalid: string[]; messages: string[] } => {
+  const ERR = '[role="alert"], .error, .errors, .invalid-feedback, .help-block.error, .field-error, .form-error, [class*="error" i], [class*="invalid" i]';
+  const visible = (el: Element) => {
+    const r = (el as HTMLElement).getBoundingClientRect();
+    const s = getComputedStyle(el as HTMLElement);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const invalid: string[] = [];
+  for (const key of keys) {
+    const el = document.querySelector<HTMLInputElement>(`[data-proov-field="${key}"]`);
+    if (!el) continue;
+    // The browser's own message counts only when it was shown: its "invalid" event fired on
+    // submit (a form with novalidate, or a script-only form, never shows one).
+    const shown = ((window as unknown as { __proovInvalid?: string[] }).__proovInvalid ?? []).includes(key);
+    let bad = shown || el.getAttribute('aria-invalid') === 'true';
+    if (!bad) {
+      const described = (el.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id ? document.getElementById(id) : null));
+      bad = described.some((d) => !!d && visible(d) && /\S/.test(d.textContent ?? '') && d.matches(ERR));
+    }
+    if (!bad) {
+      // An error message drawn right next to the field (in its own wrapper).
+      let box: Element | null = el.parentElement;
+      for (let up = 0; box && up < 2 && !bad; up++, box = box.parentElement) {
+        bad = Array.from(box.querySelectorAll(ERR)).some((e) => e !== el && !e.contains(el) && visible(e) && /\S/.test(e.textContent ?? ''));
+      }
+    }
+    if (bad) invalid.push(key);
+  }
+  const MSG = '[role="alert"], [role="status"], [aria-live], .alert, .toast, .Toastify, .notification, .notice, .snackbar, .flash, .success, .message, .invalid-feedback, .error';
+  const messages = Array.from(document.querySelectorAll(MSG))
+    .filter(visible)
+    .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+    .filter((t) => t.length > 1 && t.length < 300);
+  return { invalid, messages: [...new Set(messages)] };
+});
+
+const listenInvalid = inPage(() => {
+  const w = window as unknown as { __proovInvalid: string[] };
+  w.__proovInvalid = [];
+  document.addEventListener('invalid', (e) => w.__proovInvalid.push((e.target as Element).getAttribute('data-proov-field') ?? ''), true);
+});
+
+// Hosts that only collect analytics, ads or error reports: a write to them is never a form's own.
+const TELEMETRY =
+  /(^|\.)(google-analytics\.com|analytics\.google\.com|googletagmanager\.com|doubleclick\.net|googleadservices\.com|facebook\.(com|net)|sentry\.io|segment\.(io|com)|mixpanel\.com|amplitude\.com|hotjar\.(com|io)|clarity\.ms|posthog\.com|bing\.com|tiktok\.com|linkedin\.com|snapchat\.com|ads-twitter\.com|pinterest\.com|cloudflareinsights\.com|nr-data\.net|datadoghq\.(com|eu)|fullstory\.com|heapanalytics\.com|bugsnag\.com|lr-ingest\.io|yandex\.ru)$/i;
+
+const isWrite = (r: Request) => !['GET', 'HEAD', 'OPTIONS'].includes(r.method());
+
+const isTelemetry = (r: Request) => {
+  if (r.resourceType() === 'ping') return true; // navigator.sendBeacon
+  try {
+    return TELEMETRY.test(new URL(r.url()).hostname);
+  } catch {
+    return false;
+  }
+};
+
+/** Fill a form with `values`, press its submit button, and record what happened. Without `send`,
+ *  nothing Proov types and no write leaves the browser: every write from the page (to any host,
+ *  analytics included) and every request that carries the entry are stopped, from the first key
+ *  typed to the end of the case. A search box keeps its GET requests: a search only reads. */
+export async function runFormCase(page: Page, form: FoundForm, values: FormValues, opts: { send: boolean; shot?: boolean; file?: { name: string; mimeType: string; buffer: Buffer } }): Promise<CaseOutcome> {
+  const out: CaseOutcome = { attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [] };
+  const box = page.locator(`[data-proov-form="${form.index}"]`).first();
+  // What was typed into free-text fields, long enough to recognise in an address (a GET
+  // subscribe call, a JSONP script, a lookup while typing).
+  const typed = form.fields
+    .filter((f) => !['checkbox', 'radio', 'select', 'file', 'number', 'range', 'date', 'datetime-local', 'time', 'month', 'week', 'color'].includes(f.type))
+    .map((f) => values[f.key])
+    .filter((v): v is string => typeof v === 'string' && v.trim().length >= 4);
+  const carriesEntry = (r: Request) => {
+    if (!typed.length) return false;
+    const raw = r.url();
+    let url = raw;
+    try {
+      url = decodeURIComponent(raw.replace(/\+/g, '%20'));
+    } catch {
+      // A malformed escape: match against the raw address.
+    }
+    return typed.some((v) => url.includes(v) || raw.includes(encodeURIComponent(v)));
+  };
+  let submitted = false;
+  let formRequest: Request | null = null;
+  let blockedOther = false;
+  // The form's own request, once submit is pressed: a page load in this tab, a write
+  // (POST/PUT/PATCH/DELETE) or a request carrying the entry — to any host but analytics (the
+  // site, or the form service it posts to: Formspree, HubSpot, Mailchimp …).
+  const isFormRequest = (r: Request) => (r.isNavigationRequest() ? r.frame() === page.mainFrame() : (isWrite(r) || carriesEntry(r)) && !isTelemetry(r));
+  const handler = (route: Route) => {
+    const r = route.request();
+    const search = form.kind === 'search' && r.method() === 'GET';
+    if (submitted && isFormRequest(r)) {
+      out.attempted = true;
+      formRequest ??= r;
+      if (opts.send || search) return route.fallback();
+      out.stopped = true;
+      return route.abort('blockedbyclient');
+    }
+    if (!opts.send && !search && (isWrite(r) || carriesEntry(r))) {
+      blockedOther = true;
+      return route.abort('blockedbyclient');
+    }
+    return route.fallback();
+  };
+  const onError = (e: Error) => out.scriptErrors.push(e.message.slice(0, 300));
+  // Installed before the first key: a page that saves while you type is stopped too.
+  await page.route('**/*', handler);
+  page.on('pageerror', onError);
+  try {
+    for (const f of form.fields) {
+      const v = values[f.key];
+      const el = page.locator(`[data-proov-field="${f.key}"]`).first();
+      try {
+        if (f.type === 'checkbox') {
+          if (v === true) await el.check({ timeout: 2000 });
+          else await el.uncheck({ timeout: 2000 });
+        } else if (f.type === 'radio') {
+          if (typeof v === 'string' && v) await page.locator(`input[type="radio"][name="${f.name}"][value="${v.replace(/"/g, '\\"')}"]`).first().check({ timeout: 2000 });
+        } else if (f.type === 'select') {
+          if (typeof v === 'string' && v) await el.selectOption(v, { timeout: 2000 });
+        } else if (f.type === 'file') {
+          if (v && opts.file) await el.setInputFiles(opts.file, { timeout: 2000 });
+        } else {
+          await el.fill(typeof v === 'string' ? v : '', { timeout: 2000 });
+        }
+      } catch {
+        out.notFilled.push(f.key);
+      }
+    }
+
+    const before = new Set((await page.evaluate(markInvalid, [])).messages);
+    await page.evaluate(listenInvalid);
+    const startUrl = page.url();
+    const marked = page.locator(`[data-proov-submit="${form.index}"]`).first();
+    const submit = (await marked.count()) > 0 ? marked : box.locator('button[type="submit"], input[type="submit"], button:not([type])').first();
+    const responded = page.waitForResponse((res) => res.request() === formRequest, { timeout: 8000 }).catch(() => null);
+    submitted = true;
+    if ((await submit.count()) > 0) await submit.click({ timeout: 3000 }).catch(() => {});
+    else {
+      const last = form.fields.filter((f) => !['checkbox', 'radio', 'select', 'file'].includes(f.type)).at(-1);
+      if (last) await page.locator(`[data-proov-field="${last.key}"]`).press('Enter').catch(() => {});
+    }
+    await Promise.race([responded, page.waitForTimeout(2500)]);
+    if (formRequest && !out.stopped) {
+      const res = await responded;
+      if (res) out.status = res.status();
+    }
+    await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+    out.navigated = page.url() !== startUrl;
+    if (!out.navigated) {
+      const seen = await page.evaluate(markInvalid, form.fields.map((f) => f.key));
+      out.invalid = seen.invalid;
+      out.messages = seen.messages.filter((m) => !before.has(m));
+    } else {
+      out.messages = (await page.evaluate(markInvalid, [])).messages.filter((m) => !before.has(m));
+    }
+    if (opts.shot) {
+      const shot = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
+      if (shot) out.shot = shot;
+    }
+  } finally {
+    page.off('pageerror', onError);
+    await page.unroute('**/*', handler).catch(() => {});
+  }
+  // When Proov stopped the request, the page's own code sees a failed network call ("Failed to
+  // fetch") — that error is caused by Proov, not by the site.
+  if (out.stopped || blockedOther) out.scriptErrors = out.scriptErrors.filter((m) => !/failed to fetch|networkerror|load failed|network request failed|aborted|ERR_BLOCKED/i.test(m));
+  return out;
+}
+
+/** Buttons that open a form ("Add customer", "New quote", "إضافة"), for forms that only appear
+ *  in a dialog. Never a delete / cancel / log-out control. */
+export const OPENS_FORM = /^\s*(\+\s*)?(add|new|create|إضافة|اضافة|جديد|إنشاء)\b/i;

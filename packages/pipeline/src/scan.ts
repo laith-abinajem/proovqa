@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
+import { inboxAddress } from '@proov/core/inbox';
 import { BrowserSession, ENGINE_NAME, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
@@ -32,6 +33,7 @@ import { isVerified, type ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
 import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
+import { testForms, type FormReport } from './forms.js';
 import { compareShots } from './visual.js';
 
 export interface RunOptions {
@@ -608,6 +610,62 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       await s.close().catch((e: unknown) => console.warn(`[scan] closing ${name} failed: ${(e as Error).message}`));
     }
 
+    // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
+    let formReports: FormReport[] = [];
+    const formNotes: string[] = [];
+    const sendForms = so.submitForms === true && verified;
+    if (so.submitForms && !verified) formNotes.push('Submitting forms was asked for, but it is only done on sites whose owner is verified — forms were checked without sending.');
+    // Pages with fields: the key pages first, then every other page that has an input on it.
+    const formPages = pages
+      .filter((p) => p.tested && !p.result?.error && /<(form|input|textarea|select)\b/i.test(p.result?.html || p.html || ''))
+      .sort((a, b) => Number(b.full) - Number(a.full))
+      .slice(0, 25);
+    if (useBrowser && so.forms !== false && formPages.length) {
+      const fs = new BrowserSession();
+      try {
+        await fs.open();
+        await progress({ stage: 'browser', percent: 87, message: 'Finding and testing forms…' }, true);
+        const r = await testForms(
+          formPages.map((p) => ({ url: p.url, ...(p.role ? { role: p.role } : {}) })),
+          {
+            submit: sendForms,
+            email: opts.inbox ? inboxAddress(scan.projectId, 'forms', opts.inbox.domain) : 'proov-test@proovqa.com',
+            maxForms: Math.max(5, Math.ceil(maxFull * 1.5)),
+            contextFor: (t) => {
+              const state = t.role ? roles.get(t.role)?.state : undefined;
+              return fs.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            },
+            // The site may end the session while forms are tested: log in again, as for pages.
+            checkSession: async (t, finalUrl, html) => {
+              const run = t.role ? roles.get(t.role) : undefined;
+              const before = pages.find((p) => p.url === t.url && p.role === t.role)?.html ?? undefined;
+              if (!run?.state || !run.isLoggedOut(finalUrl, html, before, t.url)) return 'live';
+              return (await run.relogin(fs, run.gen)) ? 'renewed' : 'ended';
+            },
+            saveShot: async (name, body) => {
+              const key = `scans/${scanId}/forms/${name}.jpg`;
+              return (await saveShot(key, body)) ? key : null;
+            },
+            onProgress: (d, t) => void progress({ stage: 'browser', percent: 88, message: `Testing forms — ${d} of ${t} done` }),
+          },
+        );
+        formReports = r.reports;
+        formNotes.push(...r.notes);
+        for (const { candidate, target: t } of r.candidates) {
+          const p = pages.find((x) => x.url === t.url && x.role === t.role);
+          if (p) cands.push(scope(candidate, p, 'chromium'));
+        }
+      } catch (e) {
+        formNotes.push(`Forms could not be tested: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await fs.close().catch((e: unknown) => console.warn(`[scan] closing the forms browser failed: ${(e as Error).message}`));
+      }
+    }
+    const formsTested = formReports.filter((f) => f.tested);
+    if (formsTested.length && !sendForms && formsTested.some((f) => f.kind !== 'search')) {
+      formNotes.push(`${formsTested.length} form(s) were checked without sending: what the server accepts or rejects was not tested. Tick "Submit forms with test data" to test it (it creates test records).`);
+    }
+
     // ---- 5. group, 6. history ------------------------------------------------------------
     await progress(
       { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
@@ -807,13 +865,13 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...accessNotes, ...loginNotes);
+    notCovered.push(...accessNotes, ...loginNotes, ...formNotes);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(
         roles.size
-          ? 'Critical journeys beyond logging in (sign-up, checkout, forms) — needs the AI flow agent (Claude key).'
-          : 'Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).',
+          ? 'Journeys across several pages beyond logging in (sign-up, checkout) — needs the AI flow agent (Claude key).'
+          : 'Journeys across several pages (login, sign-up, checkout) — needs the AI flow agent (Claude key).',
       );
     }
     if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');
@@ -845,6 +903,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pagesFull: pages.filter((p) => p.full).length,
       pagesLight: lightOnly,
       pagesLoggedIn: tested.filter((p) => p.role).length,
+      forms: {
+        found: formReports.length,
+        tested: formsTested.length,
+        cases: formReports.reduce((n, f) => n + f.cases.length, 0),
+        submitted: sendForms,
+        created: formReports.reduce((n, f) => n + f.created, 0),
+        reports: formReports,
+      },
       logins,
       templates: new Set(pages.map((p) => p.pattern)).size,
       elementsTested,

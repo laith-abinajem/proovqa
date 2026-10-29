@@ -16,6 +16,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [busy, setBusy] = useState<'scan' | 'preview' | null>(null);
   const [plan, setPlan] = useState<PlanPreview | null>(null);
   const [loggedIn, setLoggedIn] = useState(true);
+  const [submitForms, setSubmitForms] = useState(false);
   const [engines, setEngines] = useState<Engine[]>([...PRESETS.standard.engines]);
   const pickPreset = (p: PresetName) => {
     setPreset(p);
@@ -58,7 +59,16 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
 
   const body = () => {
     const { maxPages, maxFullPages, lightBrowser } = PRESETS[preset];
-    return { target: target.trim(), maxPages, maxFullPages, lightBrowser, engines, envType: env, ...(roles.length && !loggedIn ? { logins: false } : {}) };
+    return {
+      target: target.trim(),
+      maxPages,
+      maxFullPages,
+      lightBrowser,
+      engines,
+      envType: env,
+      ...(submitForms ? { submitForms: true } : {}),
+      ...(roles.length && !loggedIn ? { logins: false } : {}),
+    };
   };
 
   const start = async () => {
@@ -140,6 +150,13 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
               <Lock size={12} /> Also logged in as {roles.join(', ')}
             </label>
           ) : null}
+          <label
+            className="row"
+            style={{ gap: 6 }}
+            title="Off: forms are filled and checked in the page, and nothing they send reaches the site. On: correct entries (and up to two wrong ones the page lets out) are sent, creating test records marked “Proov test”. Login, payment and account forms are never sent."
+          >
+            <input type="checkbox" checked={submitForms} onChange={(e) => setSubmitForms(e.target.checked)} /> Submit forms with test data
+          </label>
           <span className="sp" />
           <label className="row" style={{ gap: 6 }}>
             Environment

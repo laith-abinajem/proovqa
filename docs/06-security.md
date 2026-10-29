@@ -60,7 +60,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Opened only inside the worker at the moment the form is filled. Every message the login executor returns is scrubbed of the password, and the end-to-end test asserts the password is absent from the scan row, page results, findings, the report data and the audit log.
 - Only for **owner-verified** sites; the login page must be on the site or its subdomains, over HTTPS (plain HTTP only for local addresses in development) — the vault can never be used to log into someone else's site.
 - Kept 30 days by default (1 / 7 / 30 / 90 days or until deleted), then deleted with the after-login screenshot by the scheduler and before every scan.
-- Logged-in browsing cannot log the account out or follow cancel / delete links; on production the write guard still blocks every change.
+- Logged-in browsing cannot log the account out or follow cancel / delete links; on production the write guard still blocks every change except the form submissions below.
 - Authenticator setup keys (TOTP seeds) are sealed the same way, in their own column; they are returned as a yes/no only, scrubbed from every login message, and removable without touching the password. A seed bypasses the account's two-step login, so the dialog asks for test accounts only.
 - Sign-in emails (codes, magic links) reach only the login's own Proov inbox address, are read as untrusted data (a code goes only into the site's code field, a link is opened only on the site or a subdomain), never stored in results (a link's token is stripped from the reported address), and deleted once used. An email-only login stores an empty sealed password.
 - Site access secrets — the firewall bypass header and the staging password — are sealed per project and sent only to the site's own host and subdomains (`isOnSite`, `packages/safety/src/site.ts`): the HTTP client adds them per request, the browser adds them per request after the same check, so scripts, CDNs and analytics on the site's pages never receive them (asserted by the protected-site end-to-end test). The bypass value is shown to the owner, who must paste it into the firewall rule; the staging password is never returned.
@@ -92,6 +92,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Agencies confirm in the terms that each client authorised the testing.
 - Quick Scan: quotas per account, per IP and per target domain; polite crawl rate; clear user agent with a contact page; opt-out list for site owners who don't want to be scanned.
 - Terms of service forbid testing sites you don't own or control.
+- **Form testing** ([03 § 10](03-rulebook.md#10-safety-and-ethics)): without "Submit forms with test data", every write a page makes while a form case runs — to the site, a form service on another host, analytics — and every request carrying what Proov typed (a GET subscribe call, a lookup while typing) are stopped in the browser from the first key typed, and so is the page load a submit causes; opening a form's dialog stops writes the same way. Sending needs a verified owner **and** the tick; even then login, payment, sign-up / password and CAPTCHA forms and delete / cancel / log-out buttons are never submitted, wrong entries go out at most twice per form, and every value is synthetic and labelled as a test.
 
 ### C5. Tenant isolation
 
@@ -189,6 +190,7 @@ Not before Phase 5, and only on an explicit founder decision.
 | No cross-tenant reads | Row-level security + tests that try to read another tenant's rows |
 | No raw site content in our UI | Lint rule against raw-HTML rendering + XSS test pages in the bug zoo |
 | No unverified active testing | Scan scheduler refuses active modes for unverified domains |
+| A form sends nothing without permission | `packages/browser/src/forms.test.ts` (site, other-host form service, beacon) + `packages/pipeline/src/forms.e2e.test.ts` (whole scan: zero requests reach the server) |
 | No dangerous URL ever reaches a browser | URL-intake test suite: bad schemes, private IPs in every encoding, DNS rebinding, look-alike domains, threat-listed domains |
 | Abuse can't burn our budget | Load test proves rate limits and per-account caps hold |
 | Uploads can't reach our network | Malicious-file test suite (external `$ref`, entity expansion, bombs) runs in CI |

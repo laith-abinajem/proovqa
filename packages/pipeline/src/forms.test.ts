@@ -1,0 +1,123 @@
+// The form cases Proov builds and how it judges each outcome — no browser needed.
+
+import type { CaseOutcome, FormField, FoundForm } from '@proov/browser';
+import { describe, expect, it } from 'vitest';
+import { casesFor, judge, noTestValue } from './forms.js';
+
+const EMAIL = 'qa-forms@inbox.proovqa.com';
+
+const field = (key: string, type: string, label: string, more: Partial<FormField> = {}): FormField => ({ key, tag: type === 'textarea' ? 'textarea' : 'input', type, name: key, label, required: false, ...more });
+
+const form = (fields: FormField[], more: Partial<FoundForm> = {}): FoundForm => ({ index: 0, signature: 's', kind: 'data', method: 'post', action: '/contact', formless: false, submitLabel: 'Send', hasCaptcha: false, fields, ...more });
+
+const contact = form([
+  field('name', 'text', 'Name *', { required: true }),
+  field('email', 'email', 'Email', { required: true }),
+  field('phone', 'tel', 'Phone'),
+  field('message', 'textarea', 'Message', { required: true, maxLength: 500 }),
+]);
+
+const outcome = (o: Partial<CaseOutcome>): CaseOutcome => ({ attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [], ...o });
+const caseNamed = (name: string) => casesFor(contact, EMAIL).find((c) => c.name === name || c.name.startsWith(name))!;
+
+describe('casesFor', () => {
+  it('tries a form the way a QA engineer would: empty, required only, spaces, wrong values, Arabic, correct', () => {
+    const cases = casesFor(contact, EMAIL);
+    const names = cases.map((c) => c.name);
+    expect(names[0]).toBe('Empty form');
+    expect(names.at(-1)).toBe('Complete, correct entry');
+    expect(names).toEqual(expect.arrayContaining(['Only the required fields', 'Spaces only in required fields', 'Phone: letters in a phone number', 'Arabic, emoji and quotes']));
+    expect(names.some((n) => n.startsWith('Email:'))).toBe(true);
+    expect(names.some((n) => n.startsWith('Message: maxLength+1'))).toBe(true);
+
+    // Optional means optional: the phone is left empty.
+    expect(caseNamed('Only the required fields').values).toMatchObject({ phone: null, email: EMAIL });
+    // Spaces go into free-text fields only — the email format check would hide the answer.
+    expect(caseNamed('Spaces only in required fields').values).toMatchObject({ name: '   ', message: '   ', email: EMAIL });
+    // The correct entry says what it is, and uses the site's Proov inbox.
+    const correct = caseNamed('Complete, correct entry').values;
+    expect(correct['email']).toBe(EMAIL);
+    expect(String(correct['message'])).toContain('[QA TEST');
+
+    // A wrong-value case changes one field and keeps every other one correct.
+    const wrong = cases.filter((c) => c.field);
+    expect(wrong.length).toBeGreaterThan(0);
+    expect(wrong.length).toBeLessThanOrEqual(8);
+    for (const c of wrong) {
+      const changed = Object.keys(c.values).filter((k) => c.values[k] !== correct[k]);
+      expect(changed, c.name).toEqual([c.field!.key]);
+      expect(c).toMatchObject({ expected: 'stopped', probe: true });
+    }
+  });
+
+  it('a search box gets a word and mixed text; a form with no required field skips the empty and required-only cases', () => {
+    const search = form([field('q', 'search', 'Search')], { kind: 'search', method: 'get' });
+    expect(casesFor(search, EMAIL).map((c) => c.name)).toEqual(['Search for a word', 'Arabic, emoji and quotes']);
+    const names = casesFor(form([field('note', 'text', 'Note'), field('city', 'text', 'City')]), EMAIL).map((c) => c.name);
+    expect(names).not.toContain('Empty form');
+    expect(names).not.toContain('Only the required fields');
+    expect(names).toContain('Complete, correct entry');
+  });
+});
+
+describe('test values', () => {
+  it('phone numbers are reserved fictional ones, used whole — never cut, padded or made up', () => {
+    const optional = form([field('name', 'text', 'Name', { required: true }), field('phone', 'tel', 'Phone', { maxLength: 8 })]);
+    expect(casesFor(optional, EMAIL).find((c) => c.name === 'Complete, correct entry')!.values['phone']).toBeNull();
+    expect(caseNamed('Complete, correct entry').values['phone']).toBe('+12025550123');
+    const dashes = form([field('phone', 'tel', 'Phone', { required: true, pattern: '[0-9]{3}-[0-9]{3}-[0-9]{4}' })]);
+    expect(casesFor(dashes, EMAIL).at(-1)!.values['phone']).toBe('202-555-0123');
+  });
+
+  it('a required field no safe value fits: only the empty form is tried, and noTestValue names it', () => {
+    const local = form([field('name', 'text', 'Name', { required: true }), field('mobile', 'tel', 'Mobile *', { required: true, pattern: '07[0-9]{8}' })]);
+    expect(casesFor(local, EMAIL).map((c) => c.name)).toEqual(['Empty form']);
+    expect(noTestValue(local, EMAIL).map((f) => f.key)).toEqual(['mobile']);
+    expect(noTestValue(contact, EMAIL)).toEqual([]);
+  });
+});
+
+describe('judge', () => {
+  const name = 'Form "Send" on /contact';
+
+  it('a server failure is an S2 bug, whatever was entered', () => {
+    const j = judge(caseNamed('Complete, correct entry'), outcome({ attempted: true, status: 500 }), contact, name);
+    expect(j.result).toBe('bug');
+    expect(j.candidate).toMatchObject({ ruleId: 'form-server-error', severity: 'S2' });
+  });
+
+  it('a wrong entry: stopped with the field marked is right; stopped without a word is a bug', () => {
+    const bad = caseNamed('Email:');
+    expect(judge(bad, outcome({ invalid: ['email'] }), contact, name)).toMatchObject({ result: 'ok', detail: expect.stringContaining('Email marked as wrong') });
+    expect(judge(bad, outcome({}), contact, name).candidate).toMatchObject({ ruleId: 'form-error-not-shown', severity: 'S3' });
+  });
+
+  it('a wrong entry the server saves is a bug; spaces only is for review', () => {
+    const phone = judge(caseNamed('Phone: letters'), outcome({ attempted: true, status: 200, messages: ['Thanks'] }), contact, name);
+    expect(phone.result).toBe('bug');
+    expect(phone.candidate).toMatchObject({ ruleId: 'form-invalid-accepted', severity: 'S2' });
+    const spaces = judge(caseNamed('Spaces only'), outcome({ attempted: true, status: 200 }), contact, name);
+    expect(spaces.result).toBe('review');
+    expect(spaces.candidate).toMatchObject({ ruleId: 'form-invalid-accepted', severity: 'S3', needsReview: true });
+    // The server refused it and the page says so: right.
+    expect(judge(caseNamed('Phone: letters'), outcome({ attempted: true, status: 422, messages: ['Phone is invalid'] }), contact, name).result).toBe('ok');
+  });
+
+  it('a wrong entry the page let out, not sent: for review, saying why it was not sent', () => {
+    const j = judge(caseNamed('Phone: letters'), outcome({ attempted: true, stopped: true }), contact, name, 'two wrong entries were already sent for this form');
+    expect(j).toMatchObject({ result: 'review', detail: expect.stringContaining('two wrong entries were already sent') });
+    expect(j.candidate).toMatchObject({ ruleId: 'form-validation-missing', needsReview: true });
+  });
+
+  it('a correct entry: the page’s own reason for not sending is shown; an optional field it demands is a bug; a dead button is a bug', () => {
+    expect(judge(caseNamed('Complete, correct entry'), outcome({ attempted: true, stopped: true }), contact, name, 'this kind of form is never sent').detail).toBe('Accepted by the page (not sent: this kind of form is never sent).');
+    const optional = judge(caseNamed('Only the required fields'), outcome({ invalid: ['phone'] }), contact, name);
+    expect(optional.candidate).toMatchObject({ ruleId: 'form-optional-required', title: expect.stringContaining('"Phone"') });
+    expect(judge(caseNamed('Complete, correct entry'), outcome({}), contact, name).candidate).toMatchObject({ ruleId: 'form-submit-does-nothing', severity: 'S2' });
+  });
+
+  it('a script error while sending is a bug, even when the server answered', () => {
+    const j = judge(caseNamed('Complete, correct entry'), outcome({ attempted: true, status: 200, scriptErrors: ['TypeError: x is undefined'] }), contact, name);
+    expect(j.candidate).toMatchObject({ ruleId: 'form-script-error' });
+  });
+});

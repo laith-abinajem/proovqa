@@ -186,7 +186,7 @@ How we check: geometry checks in code first (element x-positions mirrored betwee
 ## 9. Profile packs
 
 ### P1 Small page
-Full detectors on every page (small sites are small) · every form with input design (verified domains; on production client-side only + one real submission if allowed) · contact/lead form **submission accepted** (success message, no error); delivery confirmed only if the owner ticks "I received the test message" · WhatsApp/phone/map links **well-formed** · social links resolve · RTL pack.
+Full detectors on every page (small sites are small) · every form with input design (checked in the page without sending; with "Submit forms with test data" on a verified site, the correct entries and up to two wrong entries per form are sent — § 10) · contact/lead form **submission accepted** (success message, no error); delivery confirmed only if the owner ticks "I received the test message" · WhatsApp/phone/map links **well-formed** · social links resolve · RTL pack.
 
 ### P2 Content site
 P1 (full checks on representatives, light on the rest) + crawl coverage and template clusters · search (Arabic normalisation, special characters, empty results) · pagination/filters match the API, filter state kept in the URL (shareable, survives Back) · hreflang/canonical across the site's locales · sitemap vs reality · 404 page exists and is helpful.
@@ -200,8 +200,8 @@ P1 + auth kit (login, logout, wrong password, lockout message, password reset vi
 ## 10. Safety and ethics
 
 - Active testing only on domains the customer has verified. Unverified domains: passive, polite, public pages only.
-- Production: no real payments or deletes; orders, form submissions and signups only when the customer ticked that permission, within the submission cap. Only synthetic, clearly-marked test data; never invented phone numbers.
-- Invalid-input tests on production stay client-side; server-side validation only on test environments.
+- Production: no real payments or deletes; orders and form submissions only when the verified owner ticked that permission ("Submit forms with test data"), within the submission cap. Only synthetic, clearly-marked test data ("Proov Test", messages marked "[QA TEST — please ignore]"); phone numbers only from the range reserved for fiction (555-01xx), never invented ones. Proov never creates accounts.
+- **Forms** (any environment): without the permission, nothing Proov types and no write leaves the browser, from the first key typed to the end of the case — writes to any host (the site, a form service, analytics), any request that carries the entry (a GET subscribe call, a lookup while typing) and the page load a submit causes are stopped; a search box keeps its GET requests (a search only reads). Invalid-input tests then stay client-side. This in-page check also runs on unverified sites; forms behind a login need a verified site (test logins do). With it, the correct entries are sent, plus at most **two wrong entries per form** that the page itself let out (to learn whether the server rejects them). Never submitted, whatever the permission: login forms (tested only through the owner's test logins), payment forms (never filled), sign-up and password forms, forms with a CAPTCHA, and buttons that delete, cancel or log out. Opening a form's dialog ("Add customer") never saves anything: the site's writes are stopped while it opens. The report counts the test records created and asks the owner to delete them.
 - Never attempt attacks: no injection payloads, brute force, forced browsing, auth bypass, or rate abuse — even if the customer asks, unless a future written-authorization mode exists.
 - Never solve CAPTCHAs or evade bot protection.
 - Report secrets found on a site redacted, privately, and as S1.
@@ -238,7 +238,7 @@ Don't:
 - **Contract drift:** compare response shapes with the last scan; removed fields or changed types = History oracle (report as "breaking change" when the UI broke, else observation).
 - **Speed:** flag endpoints with p95 above a threshold *(ours: 1 s for reads, 2 s for writes; tune per profile)*, with the screen they slow down.
 - **Passive security:** CORS `*` with credentials; personal data responses cacheable; stack traces / framework banners in errors; GraphQL introspection on production; tokens in URLs.
-- **Never** on production: mutating requests, requests with other users' IDs, high request rates. Multi-role authorization checks only with customer-supplied accounts on a test environment and written consent.
+- **Never** on production: mutating requests (except the form submissions the owner allowed — § 10), requests with other users' IDs, high request rates. Multi-role authorization checks only with customer-supplied accounts on a test environment and written consent.
 - Evidence always includes a redacted `curl` command that reproduces the finding.
 
 ## 13. Design and UI rules

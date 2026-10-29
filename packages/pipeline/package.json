@@ -19,6 +19,7 @@
     "@proov/db": "workspace:*",
     "@proov/detectors": "workspace:*",
     "@proov/gatekeeper": "workspace:*",
+    "@proov/inputs": "workspace:*",
     "@proov/profiler": "workspace:*",
     "@proov/report": "workspace:*",
     "@proov/safety": "workspace:*",

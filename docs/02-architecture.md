@@ -549,8 +549,10 @@ Most small businesses have no staging site. On production everything risky is of
 
 **Submission caps** (shown on the consent screen): on production, each allowed form or action gets **one** real valid submission per scan (re-tests and Monitor runs included in that count per run). Invalid-input tests on production stay **client-side** — we stop before anything invalid reaches the server; server-side validation is tested only on test environments. Test environments also have caps (configurable) so a mislabelled environment can't be flooded.
 
+**Built today — form testing (scan step 4c, `packages/pipeline/src/forms.ts`).** One checkbox, *Submit forms with test data*, stands in for the per-form choices below until the consent screen exists (founder, 2026-10-29: a site may have a test account on its live version, so the owner decides, in any environment). Without it, every case runs in the page, and from the first key typed every write the page makes — to the site, a form service on another host, analytics — and every request carrying the entry are stopped in the browser. With it (verified owner only), per form and scan: the correct entries (only the required fields; Arabic, emoji and quotes; the complete entry — at most three) and **at most two wrong entries** the page itself let out are sent; the report counts the test records created. Login, payment, sign-up / password and CAPTCHA forms and delete / cancel / log-out buttons are never submitted. Not built yet: the per-form choice, the consent record and the created-records ledger.
+
 - After the page inventory, the same choice is offered **per form** ("allow this form?"), so the customer decides form by form; new forms found later are untested until allowed.
-- We never invent phone numbers: a made-up valid Gulf number belongs to a real person.
+- We never invent phone numbers: a made-up valid Gulf number belongs to a real person. Form tests use only numbers reserved for fiction (202-555-01xx), whole — never cut or padded to fit a field; a required phone field that takes none of them gets only the empty-form case.
 - Choices are stored in the **consent record** (who, when, IP, terms version), and the report shows "actions you allowed".
 
 ### Test data cleanup (customer checkbox)
@@ -691,7 +693,7 @@ Dependency rules (enforced):
 | `report` | `core`, `tokens`, `ai-gateway` (summaries only) | `browser`, `safety` |
 | `browser`, `auth-kit` | `core`, `safety` | `ai-gateway` |
 | `apps/gatekeeper` | `core`, `browser`, `safety` | `db`, `auth-kit`, `ai-gateway` (it holds no data and no secrets) |
-| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage`, `auth-kit` (the worker is where credentials are opened) | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
+| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage`, `auth-kit` (the worker is where credentials are opened), `inputs` (form testing builds its wrong values with the input engine) | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
 | `notify`, `client`, `storage`, `config`, `trackers` | nothing from `@proov/*` | — |
 | `ui` | `tokens` | raw colors/sizes (lint rule) |
 | `apps/*` | any package | each other |

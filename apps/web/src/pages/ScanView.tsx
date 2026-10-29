@@ -1,8 +1,9 @@
-import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
+import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, TRACKER_NAME, type Finding, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, TRACKER_NAME, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -17,6 +18,7 @@ const TABS = [
   { key: 'overview', label: 'Summary', icon: <Layers size={14} /> },
   { key: 'findings', label: 'Findings', icon: <Bug size={14} /> },
   { key: 'pages', label: 'Pages', icon: <FileText size={14} /> },
+  { key: 'forms', label: 'Forms', icon: <SquarePen size={14} /> },
   { key: 'checklist', label: 'Go-live checklist', icon: <ListChecks size={14} /> },
   { key: 'coverage', label: 'Coverage', icon: <Search size={14} /> },
 ];
@@ -86,6 +88,7 @@ function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
     lightBrowser: o['lightBrowser'] !== false,
     envType: o['envType'] === 'test' ? 'test' : 'production',
     ...(o['logins'] === false ? { logins: false } : {}),
+    ...(o['submitForms'] === true ? { submitForms: true } : {}),
     ...(Array.isArray(o['engines']) ? { engines: (o['engines'] as unknown[]).filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox') } : {}),
   };
 }
@@ -313,7 +316,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
   };
 
   const rep = (mode: string, lang: string, pdf = false) => `/api/scans/${s.id}/report${pdf ? '.pdf' : ''}?mode=${mode}&lang=${lang}`;
-  const tabCount: Record<string, number> = { findings: bugs.length + review.length, pages: detail.pages.length };
+  const tabCount: Record<string, number> = { findings: bugs.length + review.length, pages: detail.pages.length, forms: (cov['forms'] as FormsCoverage | undefined)?.found ?? 0 };
   const activeTab = tab === 'issues' ? 'findings' : tab;
 
   return (
@@ -452,6 +455,8 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <FindingsTab findings={findings} pages={detail.pages} onChanged={onChanged} onOpenDrawer={setOpenFinding} tracker={detail.tracker} />
       ) : activeTab === 'pages' ? (
         <PagesTab pages={detail.pages} onOpen={setOpenPage} />
+      ) : activeTab === 'forms' ? (
+        <FormsTab forms={cov['forms'] as FormsCoverage | undefined} />
       ) : activeTab === 'checklist' ? (
         <ChecklistTab detail={detail} />
       ) : activeTab === 'coverage' ? (
@@ -563,6 +568,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
         {detail.todos.length ? <TodoCards todos={detail.todos} scan={s} /> : null}
         {logins.length ? <LoginsPanel logins={logins} /> : null}
         <ChangedPanel pages={detail.pages} scanId={s.id} />
+        <FormsPanel forms={cov['forms'] as FormsCoverage | undefined} scanId={s.id} />
         <div className="panel">
           <div className="panel-head">
             <span className="title">Score by area</span>
@@ -611,6 +617,33 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
             </div>
           </div>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Forms tested in this scan, at a glance. */
+function FormsPanel({ forms, scanId }: { forms: FormsCoverage | undefined; scanId: string }) {
+  if (!forms?.found) return null;
+  const n = formCounts(forms);
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <SquarePen size={14} />
+        <span className="title">Forms</span>
+        <span className="sp" />
+        <a className="btn ghost sm" href={href({ name: 'scan', id: scanId, tab: 'forms' })}>
+          All cases <ArrowRight size={13} />
+        </a>
+      </div>
+      <div className="list">
+        <div className="item muted">
+          {plural(forms.tested, 'form')} tested with {plural(n.cases, 'case')} — {n.bugs ? <b style={{ color: 'var(--verdict-not-ready)' }}>{plural(n.bugs, 'problem')}</b> : 'no problems'}
+          {n.review ? `, ${n.review} to review` : ''}.
+        </div>
+        <div className="item faint" style={{ fontSize: 12.5 }}>
+          {forms.submitted ? `${plural(forms.created, 'test record')} created on the site.` : 'Sending was off: nothing reached the site.'}
+        </div>
       </div>
     </div>
   );

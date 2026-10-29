@@ -188,3 +188,4 @@ export async function runBrowserDetectors(url: string, opts: PageScanOptions = {
     await session.close();
   }
 }
+export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome } from './forms.js';

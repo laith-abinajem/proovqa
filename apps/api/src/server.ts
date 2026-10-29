@@ -96,7 +96,7 @@ app.get('/api/health', async () => {
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown };
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean };
   const t = cleanTarget(b.target);
   if ('error' in t) return reply.code(400).send(t);
   const target = t.target;
@@ -108,6 +108,8 @@ app.post('/api/scans', async (req, reply) => {
   if (b.lightBrowser === false) options.lightBrowser = false;
   if (b.logins === false) options.logins = false;
   if (Array.isArray(b.roles)) options.roles = b.roles.filter((r): r is string => typeof r === 'string').slice(0, 20);
+  if (b.forms === false) options.forms = false;
+  if (b.submitForms === true) options.submitForms = true;
   if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
   const scanId = await queueScan(db, target, options);
   return { scanId };
@@ -381,7 +383,7 @@ app.get('/api/patterns', async () => db.select().from(schema.issuePatterns).orde
 app.get('/artifacts/*', async (req, reply) => {
   const key = (req.params as { '*': string })['*'];
   // Only the keys Proov writes: page and finding screenshots, and the after-login screenshot.
-  const allowed = /^scans\/[0-9a-f-]{36}\/(pages|findings)\/[\w.-]+\.jpg$/i.test(key) || /^logins\/[0-9a-f-]{36}\/landing\.jpg$/i.test(key);
+  const allowed = /^scans\/[0-9a-f-]{36}\/(pages|findings|forms)\/[\w.-]+\.jpg$/i.test(key) || /^logins\/[0-9a-f-]{36}\/landing\.jpg$/i.test(key);
   if (!allowed) return reply.code(400).send({ error: 'bad key' });
   let obj;
   try {

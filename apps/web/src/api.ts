@@ -298,6 +298,29 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
+/** One form and what each test case did (scan coverage.forms.reports). */
+export interface FormReport {
+  pageUrl: string;
+  role?: string;
+  kind: 'search' | 'login' | 'account' | 'payment' | 'newsletter' | 'data';
+  submitLabel: string;
+  openedWith?: string;
+  fields: { label: string; type: string; required: boolean }[];
+  tested: boolean;
+  note?: string;
+  cases: { name: string; entered: string; expected: 'stopped' | 'accepted'; result: 'ok' | 'bug' | 'review'; detail: string; sent: boolean; status?: number; ms: number }[];
+  shotKey?: string;
+  created: number;
+}
+export interface FormsCoverage {
+  found: number;
+  tested: number;
+  cases: number;
+  submitted: boolean;
+  created: number;
+  reports: FormReport[];
+}
+
 export type Engine = 'webkit' | 'firefox';
 export const ENGINE_LABEL: Record<Engine, string> = { webkit: 'Safari', firefox: 'Firefox' };
 
@@ -311,6 +334,8 @@ export interface ScanRequest {
   logins?: boolean;
   /** Also check the key pages in Safari's engine (WebKit) and Firefox. */
   engines?: Engine[];
+  /** Let correct form entries reach the server (creates test records). */
+  submitForms?: boolean;
 }
 
 export const api = {

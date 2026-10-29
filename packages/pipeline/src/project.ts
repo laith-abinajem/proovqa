@@ -19,6 +19,10 @@ export interface ScanOptions {
   roles?: string[];
   /** Also check the key pages in these engines: Safari's (WebKit, as an iPhone) and Firefox. */
   engines?: ('webkit' | 'firefox')[];
+  /** Test the forms (default true). */
+  forms?: boolean;
+  /** Let correct form entries reach the server (creates records, marked as Proov tests). */
+  submitForms?: boolean;
 }
 
 export function originOf(target: string): { origin: string; name: string; isFile: boolean } {

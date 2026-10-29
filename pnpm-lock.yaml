@@ -262,6 +262,9 @@ importers:
       '@proov/gatekeeper':
         specifier: workspace:*
         version: link:../gatekeeper
+      '@proov/inputs':
+        specifier: workspace:*
+        version: link:../inputs
       '@proov/profiler':
         specifier: workspace:*
         version: link:../profiler
