@@ -90,8 +90,10 @@ describe('other browser engines (end to end)', () => {
     expect(home.shots!.map((s) => s.viewport)).toEqual(expect.arrayContaining(engines.map((e) => (e === 'webkit' ? 'webkit-mobile' : 'firefox-desktop'))));
 
     const [done] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
-    const ctx = (done!.coverage as { context: { engines: string[] } }).context;
-    expect(ctx.engines[0]).toMatch(/^Chromium /);
-    expect(ctx.engines.some((e) => e.startsWith('Firefox '))).toBe(true);
+    const cov = done!.coverage as { context: { engines: string[] }; notCovered: string[] };
+    expect(cov.context.engines[0]).toMatch(/^Chromium /);
+    expect(cov.context.engines.some((e) => e.startsWith('Firefox '))).toBe(true);
+    // The engines were asked for: the report never says they were "not used in this scan".
+    expect(cov.notCovered.filter((n) => n.includes('not used in this scan'))).toEqual([]);
   }, 300_000);
 });

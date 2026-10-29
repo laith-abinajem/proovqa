@@ -818,8 +818,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');
     notCovered.push(...engineNotes);
+    // What this says depends on what was asked for, not only on what ran (an engine that failed to
+    // start already has its own note above).
     if (enginesUsed.some((e) => e.startsWith('WebKit'))) notCovered.push("Real iPhones and Android phones — the key pages were checked in Safari's engine (WebKit), not on real devices.");
-    else notCovered.push('Safari (WebKit) and Firefox — not used in this scan (tick them, or run a Deep scan); real phones are not covered.');
+    else if (!(useBrowser ? (so.engines ?? []) : []).length) notCovered.push('Safari (WebKit) and Firefox — not used in this scan (tick them, or run a Deep scan); real phones are not covered.');
+    else notCovered.push("Real iPhones and Android phones — not covered; Safari's engine (WebKit) did not run in this scan.");
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
     const coverage = {
