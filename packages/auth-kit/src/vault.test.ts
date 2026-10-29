@@ -6,7 +6,7 @@ const owner = '7b1d1f0e-0000-4000-8000-000000000001';
 
 describe('vault', () => {
   it('round-trips a secret, including non-Latin text', () => {
-    for (const secret of ['hunter2', 'كلمة-سر-٢٠٢٦', 'p@ss w0rd "quoted" \\ ✓']) {
+    for (const secret of ['hunter2', 'كلمة-سر-٢٠٢٦', 'p@ss w0rd "quoted" \\ ✓', '']) {
       expect(unseal(seal(secret, key, owner), key, owner)).toBe(secret);
     }
   });

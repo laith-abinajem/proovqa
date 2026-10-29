@@ -45,7 +45,8 @@ function encrypt(key: Buffer, plain: Buffer, aad: string): string {
 
 function decrypt(key: Buffer, packed: string, aad: string): Buffer {
   const buf = Buffer.from(packed, 'base64');
-  if (buf.length < 29) throw new Error('sealed secret is malformed');
+  // iv (12) + tag (16) + ciphertext; an empty secret (email-only login) has no ciphertext.
+  if (buf.length < 28) throw new Error('sealed secret is malformed');
   const d = createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));
   d.setAAD(Buffer.from(aad, 'utf8'));
   d.setAuthTag(buf.subarray(12, 28));

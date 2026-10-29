@@ -4,8 +4,8 @@
 // Results go to Postgres + object storage; `scan` also writes reports to ./out/.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { vaultKeyFrom } from '@proov/auth-kit';
-import { loadConfig } from '@proov/config';
+import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
+import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
 import { buildReportData, createScan, runScan, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
@@ -27,6 +27,7 @@ const runOpts = {
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
   vaultKey: vaultKeyFrom(cfg.VAULT_KEY),
+  ...(inboxUrl(cfg) ? { inbox: { inbox: new MailpitInbox(inboxUrl(cfg)!), domain: cfg.INBOX_DOMAIN } } : {}),
 };
 
 const [cmd, ...rest] = process.argv.slice(2);

@@ -19,8 +19,8 @@
 // routes/logins.ts (test logins of a site).
 
 import { resolveTxt } from 'node:dns/promises';
-import { vaultKeyFrom } from '@proov/auth-kit';
-import { loadConfig } from '@proov/config';
+import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
+import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
 import { overallScore } from '@proov/core';
 import { createNotifier } from '@proov/notify';
@@ -50,7 +50,9 @@ const storage = createStorage({
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
 const port = cfg.API_PORT;
 const vaultKey = vaultKeyFrom(cfg.VAULT_KEY);
-const ctx: ApiContext = { cfg, db, storage, vaultKey };
+const mailUrl = inboxUrl(cfg);
+const inbox = mailUrl ? { inbox: new MailpitInbox(mailUrl), domain: cfg.INBOX_DOMAIN } : undefined;
+const ctx: ApiContext = { cfg, db, storage, vaultKey, ...(inbox ? { inbox } : {}) };
 const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
 
 const runOpts = {
@@ -61,6 +63,7 @@ const runOpts = {
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
   vaultKey,
+  ...(inbox ? { inbox } : {}),
 };
 
 

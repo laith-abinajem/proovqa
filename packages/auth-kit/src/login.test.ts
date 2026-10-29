@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mailSource, MemoryInbox } from './inbox.js';
 import { hasPasswordField, performLogin, samePage, scrub } from './login.js';
 import { parseTotp, totpCode, type TotpConfig } from './totp.js';
 
@@ -12,6 +13,10 @@ const USER = 'qa@shop.test';
 const PASS = 'Corr3ct-H0rse!';
 const TOTP = parseTotp('JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP') as TotpConfig;
 /** The site accepts the current code and the one before it (normal clock tolerance). */
+// The test account's mailbox: the site "sends" its sign-in emails here.
+const inbox = new MemoryInbox();
+const emailCodes = new Set<string>();
+const magicTokens = new Set<string>();
 const codeOk = (code: string | null) => !!code && [Date.now(), Date.now() - 30_000].some((t) => totpCode(TOTP, t) === code);
 
 const page = (body: string) => `<!doctype html><html><head><meta charset="utf-8"><title>t</title></head><body>${body}</body></html>`;
@@ -103,6 +108,39 @@ beforeAll(async () => {
           ? res.writeHead(302, { location: '/account', 'set-cookie': 'sid=good; Path=/' }).end()
           : html('<p class="error">Invalid authentication code.</p><form method="post" action="/otp/code"><input name="otp" autocomplete="one-time-code"><button>Verify</button></form>');
       }
+      case 'GET /email-code':
+      case 'GET /email-never':
+        return html(form(url.pathname));
+      case 'POST /email-code': {
+        // Password right: a 6-digit code goes to the account's email.
+        if (!ok(await body(req))) return html(form('/email-code'));
+        const code = String(100000 + Math.floor(Math.random() * 900000));
+        emailCodes.add(code);
+        inbox.deliver(USER, { subject: 'Your sign-in code', html: `<p>Hi! Since 2019 we keep your account safe.</p><p>Your verification code:</p><h2>${code}</h2>` });
+        return html('<h1>Check your email</h1><p>We sent a 6-digit code to your email.</p><form method="post" action="/email-code/verify"><input name="code"><button>Verify</button></form>', 200, { 'set-cookie': 'pre=1; Path=/' });
+      }
+      case 'POST /email-code/verify': {
+        const code = (await body(req)).get('code') ?? '';
+        if (!emailCodes.delete(code)) return html('<p class="error">That code is not right.</p><form method="post" action="/email-code/verify"><input name="code"><button>Verify</button></form>');
+        return res.writeHead(302, { location: '/account', 'set-cookie': 'sid=good; Path=/' }).end();
+      }
+      case 'POST /email-never':
+        // Says it sent a code, but the email never arrives.
+        return ok(await body(req)) ? html('<p>We sent a code to your email.</p><form method="post" action="/x"><input name="otp" autocomplete="one-time-code"><button>Verify</button></form>') : html(form('/email-never'));
+      case 'GET /magic':
+        // No password at all: "email me a sign-in link".
+        return html('<h1>Sign in</h1><form method="post" action="/magic"><label>Email <input type="email" name="email"></label><button>Email me a sign-in link</button></form>');
+      case 'POST /magic': {
+        const email = (await body(req)).get('email') ?? '';
+        if (email === USER) {
+          const token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+          magicTokens.add(token);
+          inbox.deliver(USER, { subject: 'Sign in to Shop', html: `<a href="${base}/help">Help</a> <a href="${base}/magic/verify?token=${token}">Sign in to Shop</a> <a href="${base}/unsubscribe?t=${token}">Unsubscribe</a>` });
+        }
+        return html('<h1>Check your email</h1><p>We sent you a sign-in link.</p>');
+      }
+      case 'GET /magic/verify':
+        return magicTokens.delete(url.searchParams.get('token') ?? '') ? res.writeHead(302, { location: '/account', 'set-cookie': 'sid=good; Path=/' }).end() : html('<h1>This link has expired</h1>', 410);
       case 'GET /gift':
         return html(form('/gift'));
       case 'POST /gift':
@@ -126,10 +164,14 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
-const login = async (path: string, password = PASS, totp?: TotpConfig) => {
+const login = async (path: string, password = PASS, totp?: TotpConfig, mail?: { waitMs: number }) => {
   const ctx = await browser.newContext();
   try {
-    const out = await performLogin(ctx, { loginUrl: base + path, username: USER, password, ...(totp ? { totp } : {}) }, { timeoutMs: 90_000 });
+    const out = await performLogin(
+      ctx,
+      { loginUrl: base + path, username: USER, password, ...(totp ? { totp } : {}), ...(mail ? { mail: mailSource(inbox, USER, base, 50) } : {}) },
+      { timeoutMs: 90_000, ...(mail ? { emailWaitMs: mail.waitMs } : {}) },
+    );
     return { out, state: await ctx.storageState() };
   } finally {
     await ctx.close();
@@ -178,7 +220,7 @@ describe('performLogin', () => {
   it('names a two-step code request when no authenticator key was given', async () => {
     const { out } = await login('/otp');
     expect(out).toMatchObject({ ok: false, failure: 'two-factor' });
-    expect(out.message).toContain('authenticator setup key');
+    expect(out.message).toContain("account's setup key");
   }, 60_000);
 
   it('types the authenticator code on a two-step login', async () => {
@@ -213,6 +255,33 @@ describe('performLogin', () => {
     expect(out.message).toContain('setup key');
     expect(JSON.stringify(out)).not.toContain(wrong.secret);
   }, 120_000);
+
+  it('types the code the site emailed after the password, and deletes the email', async () => {
+    const { out, state } = await login('/email-code', PASS, undefined, { waitMs: 10_000 });
+    expect(out).toMatchObject({ ok: true });
+    expect(out.message).toContain('sign-in email');
+    expect(state.cookies.some((c) => c.name === 'sid' && c.value === 'good')).toBe(true);
+    expect(inbox.size).toBe(0);
+  }, 60_000);
+
+  it('opens the emailed sign-in link on a site with no password, and never reports its token', async () => {
+    const { out } = await login('/magic', '', undefined, { waitMs: 10_000 });
+    expect(out).toMatchObject({ ok: true });
+    expect(samePage(out.landingUrl, `${base}/account`)).toBe(true);
+    expect(JSON.stringify(out)).not.toContain('token=');
+  }, 60_000);
+
+  it('says so when the sign-in email never arrives', async () => {
+    const { out } = await login('/email-never', PASS, undefined, { waitMs: 1500 });
+    expect(out).toMatchObject({ ok: false, failure: 'no-email' });
+    expect(out.message).toContain(USER);
+  }, 60_000);
+
+  it('without email sign-in, an emailed code is named, not guessed', async () => {
+    const { out } = await login('/email-code');
+    expect(out).toMatchObject({ ok: false, failure: 'two-factor' });
+    expect(out.message).toContain('email sign-in');
+  }, 60_000);
 
   it('never uses a newsletter box as a login form', async () => {
     const before = posts.filter((p) => p === '/subscribe').length;

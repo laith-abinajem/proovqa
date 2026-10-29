@@ -1,8 +1,9 @@
-import { CheckCircle2, KeyRound, Loader2, Lock, Pencil, PlayCircle, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { inboxAddress } from '@proov/core/inbox';
+import { CheckCircle2, Copy, KeyRound, Loader2, Lock, Mail, Pencil, PlayCircle, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type LoginTest, type SiteLogin } from '../api.js';
 import { ago, hostOf } from '../format.js';
-import { Empty, Modal, Skeleton, useAsync, useToast } from '../ui.js';
+import { Empty, Modal, Skeleton, useAsync, useCopy, useToast } from '../ui.js';
 
 const KEEP_LABEL: Record<string, string> = { '1': '1 day', '7': '7 days', '30': '30 days', '90': '90 days', none: 'Until I delete it' };
 
@@ -16,6 +17,8 @@ interface Draft {
   /** Editing a login that has a saved setup key. */
   hasTotp: boolean;
   removeTotp: boolean;
+  /** Sign-in codes or links come by email to the login's Proov inbox address. */
+  emailLogin: boolean;
   /** Days to keep, 'none' (until deleted) or 'current' (editing: keep the saved date). */
   keep: string;
   /** Editing: the saved deletion date. */
@@ -32,6 +35,7 @@ const blank = (origin: string, taken: string[]): Draft => ({
   totp: '',
   hasTotp: false,
   removeTotp: false,
+  emailLogin: false,
   keep: '30',
   editing: false,
 });
@@ -57,6 +61,7 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
         username: draft.username.trim(),
         ...(draft.password ? { password: draft.password } : {}),
         ...(draft.totp.trim() ? { totp: draft.totp.trim() } : draft.removeTotp ? { totp: null } : {}),
+        emailLogin: draft.emailLogin,
         ...(draft.keep === 'current' ? {} : { keepDays: draft.keep === 'none' ? null : Number(draft.keep) }),
       });
       setDraft(null);
@@ -99,7 +104,19 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
   };
 
   const edit = (l: SiteLogin) =>
-    setDraft({ role: l.role, loginUrl: l.loginUrl, username: l.username, password: '', totp: '', hasTotp: l.authenticator, removeTotp: false, keep: 'current', deleteAfter: l.deleteAfter, editing: true });
+    setDraft({
+      role: l.role,
+      loginUrl: l.loginUrl,
+      username: l.username,
+      password: '',
+      totp: '',
+      hasTotp: l.authenticator,
+      removeTotp: false,
+      emailLogin: l.emailLogin,
+      keep: 'current',
+      deleteAfter: l.deleteAfter,
+      editing: true,
+    });
 
   return (
     <Modal title={`Test logins · ${hostOf(origin)}`} onClose={onClose} wide>
@@ -139,6 +156,11 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
                         <div className="row" style={{ gap: 8 }}>
                           <b>{l.role}</b>
                           <LoginStatus l={l} />
+                          {l.emailLogin ? (
+                            <span className="badge" title={`Sign-in codes or links come by email to ${l.inboxAddress ?? 'the Proov inbox'}`}>
+                              <Mail size={11} /> email sign-in
+                            </span>
+                          ) : null}
                           {l.authenticator ? (
                             <span className="badge" title="Two-step login: Proov types the code from the saved authenticator setup key">
                               <Smartphone size={11} /> 2-step
@@ -176,7 +198,14 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
           </div>
 
           {draft ? (
-            <LoginForm draft={draft} setDraft={setDraft} saving={saving} onSave={() => void save()} onCancel={() => setDraft(null)} />
+            <LoginForm
+              draft={draft}
+              setDraft={setDraft}
+              saving={saving}
+              onSave={() => void save()}
+              onCancel={() => setDraft(null)}
+              inboxFor={res.data?.inbox ? (role: string) => inboxAddress(projectId, role, res.data!.inbox!.domain) : null}
+            />
           ) : (
             <div className="row" style={{ marginTop: 14 }}>
               <span className="sp" />
@@ -231,12 +260,30 @@ function TestResult({ r }: { r: LoginTest }) {
   );
 }
 
-function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft; setDraft: (d: Draft) => void; saving: boolean; onSave: () => void; onCancel: () => void }) {
+function LoginForm({
+  draft,
+  setDraft,
+  saving,
+  onSave,
+  onCancel,
+  inboxFor,
+}: {
+  draft: Draft;
+  setDraft: (d: Draft) => void;
+  saving: boolean;
+  onSave: () => void;
+  onCancel: () => void;
+  /** The Proov inbox address for a role; null when this server has no test inbox. */
+  inboxFor: ((role: string) => string) | null;
+}) {
+  const { copy, view } = useCopy();
+  const address = inboxFor && draft.role.trim() ? inboxFor(draft.role.trim()) : null;
   const ref = useRef<HTMLFormElement>(null);
   // The form opens under the list: bring it into view inside the scrolling dialog.
   useEffect(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
   const set = (k: keyof Draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
-  const ready = draft.role.trim() && draft.loginUrl.trim() && draft.username.trim() && (draft.editing || draft.password);
+  // A site that signs in by email only has no password.
+  const ready = draft.role.trim() && draft.loginUrl.trim() && draft.username.trim() && (draft.editing || draft.password || draft.emailLogin);
   return (
     <form
       ref={ref}
@@ -252,7 +299,19 @@ function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
         <label className="field">
           Kind of account
-          <input className="input" value={draft.role} onChange={set('role')} placeholder="customer, admin, staff…" disabled={draft.editing} maxLength={30} />
+          <input
+            className="input"
+            value={draft.role}
+            onChange={(e) => {
+              // The username follows the role's Proov address while it is still the filled-in one.
+              const role = e.target.value;
+              const auto = draft.emailLogin && inboxFor && (!draft.username.trim() || draft.username === inboxFor(draft.role.trim()));
+              setDraft({ ...draft, role, ...(auto && role.trim() ? { username: inboxFor(role.trim()) } : {}) });
+            }}
+            placeholder="customer, admin, staff…"
+            disabled={draft.editing}
+            maxLength={30}
+          />
         </label>
         <label className="field">
           Login page
@@ -270,7 +329,7 @@ function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft
             value={draft.password}
             onChange={set('password')}
             autoComplete="new-password"
-            placeholder={draft.editing ? 'Leave empty to keep the saved password' : ''}
+            placeholder={draft.editing ? 'Leave empty to keep the saved password' : draft.emailLogin ? 'Leave empty if the site signs in by email only' : ''}
             dir="ltr"
           />
         </label>
@@ -305,13 +364,52 @@ function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft
       <div className="faint" style={{ fontSize: 12.5 }}>
         <Smartphone size={12} style={{ verticalAlign: '-2px' }} /> If this account asks for a code from an authenticator app (Google Authenticator, Authy, 1Password…), open its two-step
         settings on the site, choose <i>“Can't scan the QR code?”</i> and paste the setup key — or the otpauth:// link — here. Proov then makes the same code the phone app would. Codes sent
-        by email or text message are not supported yet.
+        by text message are not supported yet.
         {draft.hasTotp ? (
           <label className="row" style={{ gap: 6, marginTop: 8 }}>
             <input type="checkbox" checked={draft.removeTotp} onChange={(e) => setDraft({ ...draft, removeTotp: e.target.checked, totp: '' })} /> Remove the saved setup key
           </label>
         ) : null}
       </div>
+      <div className="panel panel-pad stack" style={{ gap: 8, background: 'var(--raised)' }}>
+        <label className="row" style={{ gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={draft.emailLogin}
+            disabled={!inboxFor}
+            onChange={(e) => setDraft({ ...draft, emailLogin: e.target.checked, ...(e.target.checked && !draft.username.trim() && address ? { username: address } : {}) })}
+          />
+          <Mail size={14} /> Sign-in codes or links come by email
+        </label>
+        {!inboxFor ? (
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            Email sign-in needs the Proov test inbox, which is not set up on this server yet.
+          </div>
+        ) : draft.emailLogin ? (
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            {address ? (
+              <>
+                Register this test account with the email{' '}
+                <span className="mono" style={{ color: 'var(--text)' }} dir="ltr">
+                  {address}
+                </span>{' '}
+                <button type="button" className="btn ghost sm" title="Copy the address" onClick={() => void copy('Address', address)}>
+                  <Copy size={12} />
+                </button>{' '}
+                (or forward the site's sign-in emails to it). Proov reads the code or sign-in link the site sends there, uses it once and deletes the email. For sites without
+                passwords, leave the password empty.
+              </>
+            ) : (
+              'Name the kind of account first: each one gets its own Proov inbox address.'
+            )}
+          </div>
+        ) : (
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            Turn this on when the site emails a one-time code after the password, or signs in with an emailed link instead of a password.
+          </div>
+        )}
+      </div>
+      {view}
       <div className="row">
         <span className="faint" style={{ fontSize: 12.5 }}>
           Saving tests the login right away.

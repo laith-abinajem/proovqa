@@ -3,10 +3,12 @@
 //   GET    /api/projects/:id/logins                    saved logins + whether they can be used
 //   POST   /api/projects/:id/logins {role, loginUrl, username, password?, totp?, keepDays?}   add or replace a role
 //          (keepDays: 1 | 7 | 30 | 90 days, null = until deleted, left out = keep the current date)
-//          (totp: authenticator setup key or otpauth:// link; null removes it; left out keeps it)
+//          (totp: authenticator setup key or otpauth:// link; null removes it; left out keeps it;
+//           emailLogin: sign-in codes / links come by email to the login's Proov inbox address)
 //   DELETE /api/projects/:id/logins/:loginId
 //   POST   /api/projects/:id/logins/:loginId/test      log in now in a fresh browser
 
+import { inboxAddress } from '@proov/core/inbox';
 import { schema } from '@proov/db';
 import { deleteLogin, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, testSavedLogin } from '@proov/pipeline';
 import { isPrivateOrReservedHost } from '@proov/safety';
@@ -20,6 +22,7 @@ interface LoginBody {
   username?: string;
   password?: string;
   totp?: string | null;
+  emailLogin?: boolean;
   keepDays?: number | null;
 }
 
@@ -50,7 +53,8 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     const r = await projectFor(id);
     if (!r) return reply.code(404).send({ error: 'site not found' });
-    return { logins: await listLogins(ctx.db, id, ctx.vaultKey), blocked: r.blocked, keepDays: KEEP_DAYS };
+    const logins = (await listLogins(ctx.db, id, ctx.vaultKey)).map((l) => ({ ...l, ...(ctx.inbox ? { inboxAddress: inboxAddress(id, l.role, ctx.inbox.domain) } : {}) }));
+    return { logins, blocked: r.blocked, keepDays: KEEP_DAYS, inbox: ctx.inbox ? { domain: ctx.inbox.domain } : null };
   });
 
   app.post('/api/projects/:id/logins', async (req, reply) => {
@@ -70,6 +74,8 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (!username || username.length > 200) return reply.code(400).send({ error: 'enter the username or email of the test account' });
     if (password !== undefined && password.length > 500) return reply.code(400).send({ error: 'password too long' });
     const totp = b.totp === null ? null : typeof b.totp === 'string' && b.totp.trim() ? b.totp.trim().slice(0, 1000) : undefined;
+    const emailLogin = typeof b.emailLogin === 'boolean' ? b.emailLogin : undefined;
+    if (emailLogin && !ctx.inbox) return reply.code(400).send({ error: 'this Proov server has no test inbox set up, so email sign-in is not available' });
     const keepDays = b.keepDays === undefined ? undefined : b.keepDays === null ? null : Number(b.keepDays);
     if (typeof keepDays === 'number' && !(KEEP_DAYS as readonly number[]).includes(keepDays)) return reply.code(400).send({ error: `keepDays must be one of ${KEEP_DAYS.join(', ')} or null` });
     try {
@@ -80,10 +86,17 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
         ...(keepDays !== undefined ? { keepDays } : {}),
         ...(password ? { password } : {}),
         ...(totp !== undefined ? { totp } : {}),
+        ...(emailLogin !== undefined ? { emailLogin } : {}),
       });
       await ctx.db
         .insert(schema.auditLog)
-        .values({ actorType: 'user', actorId: 'local', action: 'login.save', target: id, meta: { role, passwordChanged: !!password, authenticator: totp === undefined ? 'kept' : totp ? 'set' : 'removed' } });
+        .values({
+          actorType: 'user',
+          actorId: 'local',
+          action: 'login.save',
+          target: id,
+          meta: { role, passwordChanged: !!password, authenticator: totp === undefined ? 'kept' : totp ? 'set' : 'removed', ...(emailLogin !== undefined ? { emailLogin } : {}) },
+        });
       return saved;
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
@@ -108,7 +121,7 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (testing.has(loginId)) return reply.code(409).send({ error: 'this login is being tested already' });
     testing.add(loginId);
     try {
-      const out = await testSavedLogin(ctx.db, ctx.vaultKey, id, loginId, { allowPrivate: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, storage: ctx.storage });
+      const out = await testSavedLogin(ctx.db, ctx.vaultKey, id, loginId, { allowPrivate: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, storage: ctx.storage, ...(ctx.inbox ? { inbox: ctx.inbox } : {}) });
       if (!out) return reply.code(404).send({ error: 'not found' });
       await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.test', target: id, meta: { loginId, ok: out.ok } });
       const { shotKey, ...rest } = out;

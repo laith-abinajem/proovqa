@@ -6,7 +6,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./score": "./src/score.ts"
+    "./score": "./src/score.ts",
+    "./inbox": "./src/inbox.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

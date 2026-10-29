@@ -162,6 +162,10 @@ export interface SiteLogin {
   updatedAt: string;
   /** Two-step login: the authenticator setup key is saved. */
   authenticator: boolean;
+  /** Sign-in codes or links come by email to the login's Proov inbox address. */
+  emailLogin: boolean;
+  /** The login's Proov inbox address (when this server has a test inbox). */
+  inboxAddress?: string;
   passwordReadable?: boolean;
 }
 
@@ -287,8 +291,8 @@ export const api = {
   verification: (projectId: string) =>
     request<{ host: string; token: string; verifiedAt: string | null; methods: { meta: string; file: string; dns: string } }>(`/api/projects/${projectId}/verification`),
   verify: (projectId: string, method: 'meta' | 'file' | 'dns') => request<{ ok: boolean; detail: string }>(`/api/projects/${projectId}/verify`, json('POST', { method })),
-  logins: (projectId: string) => request<{ logins: SiteLogin[]; blocked: string | null; keepDays: number[] }>(`/api/projects/${projectId}/logins`),
-  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; keepDays?: number | null }) =>
+  logins: (projectId: string) => request<{ logins: SiteLogin[]; blocked: string | null; keepDays: number[]; inbox: { domain: string } | null }>(`/api/projects/${projectId}/logins`),
+  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; keepDays?: number | null }) =>
     request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
   deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
   testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),

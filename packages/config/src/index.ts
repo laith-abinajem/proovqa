@@ -66,6 +66,12 @@ const Schema = z
      *  (>= 32 chars) in production. Changing it makes saved passwords unreadable: they must
      *  be entered again. */
     VAULT_KEY: z.string().min(16).default('dev-only-vault-key-change-me-00000000000000'),
+    /** The test inbox that receives sign-in codes and links for test accounts (Mailpit's API
+     *  locally). In development it defaults to the docker-compose Mailpit; unset in production =
+     *  email sign-in is off until an inbound-mail service is connected. */
+    INBOX_URL: z.string().url().optional(),
+    /** Domain of the test accounts' inbox addresses (qa-<site>-<role>@INBOX_DOMAIN). */
+    INBOX_DOMAIN: z.string().default('inbox.proovqa.com'),
     ANTHROPIC_API_KEY: z.string().optional(),
     SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
     API_PORT: z.coerce.number().default(3001),
@@ -112,6 +118,11 @@ export function loadConfig(env?: NodeJS.ProcessEnv): Config {
   }
   if (!env) cached = parsed.data;
   return parsed.data;
+}
+
+/** Where the test inbox is, or null when email sign-in is off. */
+export function inboxUrl(cfg: Config): string | null {
+  return cfg.INBOX_URL ?? (cfg.NODE_ENV === 'production' ? null : 'http://localhost:8025');
 }
 
 /** True when a real Claude key is present (otherwise the stub model client is used). */

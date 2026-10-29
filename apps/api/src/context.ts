@@ -2,6 +2,7 @@
 
 import type { VaultKey } from '@proov/auth-kit';
 import type { Config } from '@proov/config';
+import type { TestInbox } from '@proov/pipeline';
 import { schema, type Db } from '@proov/db';
 import { buildReportData, isVerified } from '@proov/pipeline';
 import type { ReportData } from '@proov/report';
@@ -14,6 +15,8 @@ export interface ApiContext {
   storage: Storage;
   /** Opens and seals site-login passwords (from VAULT_KEY). */
   vaultKey: VaultKey;
+  /** Test inbox for logins whose sign-in codes or links come by email; absent = off. */
+  inbox?: TestInbox;
 }
 
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);

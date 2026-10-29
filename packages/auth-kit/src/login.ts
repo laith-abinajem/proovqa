@@ -6,12 +6,15 @@
 //   - a "Log in" button that opens the form in a dialog
 //   - two-step login with an authenticator app: after the password the site asks for a code;
 //     with the account's setup key Proov types the current code (one box or one box per digit)
+//   - codes and sign-in links sent by email, to the test account's Proov inbox address: after
+//     the password, or instead of one ("email me a sign-in link")
 // Success is judged from what changed, never from guesses: the password field is gone or we
 // left the login page, AND the session changed (new cookie or stored token). The password is
 // typed into the field by this code only; it is never logged, stored in results or shown — every
 // message that leaves this module is scrubbed of it (and of the authenticator setup key).
 
 import type { BrowserContext, Locator, Page } from 'playwright';
+import type { MailSource, SignInMail } from './inbox.js';
 import { msLeftInWindow, totpCode, type TotpConfig } from './totp.js';
 
 export type SessionState = Awaited<ReturnType<BrowserContext['storageState']>>;
@@ -22,9 +25,11 @@ export interface LoginInput {
   password: string;
   /** Setup key of the account's authenticator app, for sites with two-step login. */
   totp?: TotpConfig;
+  /** The account's Proov inbox, for sites that email a sign-in code or link. */
+  mail?: MailSource;
 }
 
-export type LoginFailure = 'unreachable' | 'no-form' | 'rejected' | 'captcha' | 'two-factor' | 'error';
+export type LoginFailure = 'unreachable' | 'no-form' | 'rejected' | 'captcha' | 'two-factor' | 'no-email' | 'error';
 
 export interface LoginOutcome {
   ok: boolean;
@@ -70,6 +75,8 @@ const MAYBE_CODE = visible(['input[name="code"]', 'input[id="code"]', 'input[nam
 const CODE_WORDS = /authenticat|verification code|security code|two.?(factor|step)|2fa|one.?time|6.?digit|رمز التحقق|المصادقة|رمز الأمان/i;
 // A code split into one box per digit.
 const DIGIT_BOXES = 'input[maxlength="1"][inputmode="numeric"]:visible, input[maxlength="1"][type="tel"]:visible, input[maxlength="1"][autocomplete="one-time-code"]:visible, input[maxlength="1"][type="number"]:visible';
+// The page says a code or link was sent by email.
+const EMAIL_SENT = /check your (e-?mail|inbox)|we('ve| have)? (just )?(sent|emailed)|sent (you )?(a|an|the) .{0,30}(code|link)|e-?mailed you|magic link|sign.?in link|login link|code to your e-?mail|تحقق من بريدك|أرسلنا/i;
 const CODE_SUBMIT_NAME = /^\s*(verify|confirm|continue|submit|next|log ?in|sign ?in|تحقق|تأكيد|متابعة|دخول|التالي)\s*$/i;
 const ERROR_TEXT =
   '[role="alert"]:visible, .error:visible, .errors:visible, .alert-danger:visible, .alert-error:visible, .invalid-feedback:visible, .notice-error:visible, #login_error:visible, .form-error:visible, .field-error:visible';
@@ -169,38 +176,43 @@ async function codeFields(page: Page): Promise<Locator[] | null> {
   return CODE_WORDS.test(text) ? [generic] : null;
 }
 
-/** Type the authenticator code and send it. A code typed in its last seconds can expire before
- *  the site checks it, so Proov waits for a fresh one then, and tries once more with the next
- *  code if the first is refused. */
-async function enterCode(ctx: BrowserContext, page: Page, totp: TotpConfig, before: string): Promise<Omit<LoginOutcome, 'ms' | 'formUrl'>> {
+/** Type a one-time code into the code field(s), send it, and say whether it logged in: the code
+ *  field is gone and the session changed or the site moved on. */
+async function submitCode(ctx: BrowserContext, page: Page, fields: Locator[], code: string, before: string): Promise<boolean> {
   const codePage = page.url();
+  if (fields.length === 1) await fields[0]!.fill(code);
+  else for (let i = 0; i < fields.length; i++) await fields[i]!.fill(code[i] ?? '');
+  const last = fields[fields.length - 1]!;
+  const form = await formOf(fields[0]!);
+  const btn = form
+    ? await first(form, FORM_SUBMIT)
+    : await (async () => {
+        const b = page.getByRole('button', { name: CODE_SUBMIT_NAME }).first();
+        return (await b.count()) > 0 && (await b.isVisible()) ? b : null;
+      })();
+  const reloaded = page.waitForEvent('load', { timeout: 15_000 }).catch(() => {});
+  // Some sites send the code by themselves after the last digit: the button may be gone already.
+  if (btn) await btn.click({ timeout: 5000 }).catch(() => {});
+  else await last.press('Enter').catch(() => {});
+  await Promise.race([
+    page.waitForURL((u) => !samePage(u.href, codePage), { timeout: 15_000 }).catch(() => {}),
+    last.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {}),
+    reloaded,
+  ]);
+  await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+  return !(await codeFields(page)) && (sessionFingerprint(await ctx.storageState()) !== before || !samePage(page.url(), codePage));
+}
+
+/** Type the authenticator code. A code typed in its last seconds can expire before the site
+ *  checks it, so Proov waits for a fresh one then, and tries once more with the next code if
+ *  the first is refused. */
+async function enterCode(ctx: BrowserContext, page: Page, totp: TotpConfig, before: string): Promise<Omit<LoginOutcome, 'ms' | 'formUrl'>> {
   for (let tryNo = 0; tryNo < 2; tryNo++) {
     if (tryNo > 0 || msLeftInWindow(totp) < 5000) await page.waitForTimeout(msLeftInWindow(totp) + 500);
     const fields = await codeFields(page);
     if (!fields) break;
-    const code = totpCode(totp);
-    if (fields.length === 1) await fields[0]!.fill(code);
-    else for (let i = 0; i < fields.length; i++) await fields[i]!.fill(code[i] ?? '');
-    const last = fields[fields.length - 1]!;
-    const form = await formOf(fields[0]!);
-    const btn = form
-      ? await first(form, FORM_SUBMIT)
-      : await (async () => {
-          const b = page.getByRole('button', { name: CODE_SUBMIT_NAME }).first();
-          return (await b.count()) > 0 && (await b.isVisible()) ? b : null;
-        })();
-    const reloaded = page.waitForEvent('load', { timeout: 15_000 }).catch(() => {});
-    // Some sites send the code by themselves after the last digit: the button may be gone already.
-    if (btn) await btn.click({ timeout: 5000 }).catch(() => {});
-    else await last.press('Enter').catch(() => {});
-    await Promise.race([
-      page.waitForURL((u) => !samePage(u.href, codePage), { timeout: 15_000 }).catch(() => {}),
-      last.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {}),
-      reloaded,
-    ]);
-    await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => {});
-    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-    if (!(await codeFields(page)) && (sessionFingerprint(await ctx.storageState()) !== before || !samePage(page.url(), codePage))) {
+    if (await submitCode(ctx, page, fields, totpCode(totp), before)) {
       return { ok: true, landingUrl: page.url(), message: `Logged in with an authenticator code; the site opened ${page.url()}.` };
     }
   }
@@ -213,6 +225,49 @@ async function enterCode(ctx: BrowserContext, page: Page, totp: TotpConfig, befo
   };
 }
 
+/** Finish a login with the code or sign-in link the site emailed to the account's Proov inbox. */
+async function emailStep(ctx: BrowserContext, page: Page, mail: MailSource, sinceMs: number, before: string, waitMs: number): Promise<Omit<LoginOutcome, 'ms' | 'formUrl'>> {
+  let got: SignInMail | null;
+  try {
+    got = await mail.next(sinceMs, waitMs);
+  } catch (e) {
+    return { ok: false, failure: 'error', landingUrl: page.url(), message: `The Proov inbox could not be read (${(e as Error).message}).` };
+  }
+  if (!got) {
+    return {
+      ok: false,
+      failure: 'no-email',
+      landingUrl: page.url(),
+      message: `No sign-in email reached ${mail.address} within ${Math.round(waitMs / 1000)} s. Check that the test account's email is this address and that this site sends email.`,
+    };
+  }
+  const fields = await codeFields(page);
+  if (got.code && fields) {
+    if (await submitCode(ctx, page, fields, got.code, before)) {
+      return { ok: true, landingUrl: page.url(), message: `Logged in with the code from the sign-in email; the site opened ${page.url()}.` };
+    }
+    const said = await visibleText(page, ERROR_TEXT);
+    return { ok: false, failure: 'rejected', landingUrl: page.url(), message: `The site did not accept the code from its own email${said ? ` — it said: "${said}"` : ''}.` };
+  }
+  if (got.link) {
+    await page.goto(got.link, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    // The link carries a token: never report it back, even when the site stays on it.
+    const landing = samePage(page.url(), got.link) ? new URL(page.url()).origin + new URL(page.url()).pathname : page.url();
+    const loggedIn = sessionFingerprint(await ctx.storageState()) !== before && (await page.locator(PASSWORD).count()) === 0 && !(await codeFields(page));
+    return loggedIn
+      ? { ok: true, landingUrl: landing, message: `Logged in with the sign-in link from email; the site opened ${landing}.` }
+      : { ok: false, failure: 'rejected', landingUrl: landing, message: 'The sign-in link from the email did not log in (it may have expired or been used already).' };
+  }
+  return { ok: false, failure: 'rejected', landingUrl: page.url(), message: 'The sign-in email had a code, but the page has no field to type it in.' };
+}
+
+/** Does the page say a code or link was sent by email? */
+async function saysEmailed(page: Page): Promise<boolean> {
+  return EMAIL_SENT.test(await page.locator('body').innerText({ timeout: 2000 }).catch(() => ''));
+}
+
 async function visibleText(page: Page, selector: string): Promise<string> {
   const loc = page.locator(selector);
   const n = Math.min(await loc.count(), 5);
@@ -223,7 +278,7 @@ async function visibleText(page: Page, selector: string): Promise<string> {
   return '';
 }
 
-async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Promise<Omit<LoginOutcome, 'ms'>> {
+async function attempt(ctx: BrowserContext, page: Page, input: LoginInput, emailWaitMs: number): Promise<Omit<LoginOutcome, 'ms'>> {
   const res = await page.goto(input.loginUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   const status = res?.status() ?? 0;
   if (status >= 400) return { ok: false, failure: 'unreachable', landingUrl: page.url(), message: `The login page answered HTTP ${status}. Check the login page address.` };
@@ -250,14 +305,23 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
 
   if (!f.password && f.user) {
     // Two-step login: the username or email first, then the password on the next step.
+    const userPage = page.url();
+    const beforeUser = sessionFingerprint(await ctx.storageState());
+    const sinceUser = Date.now() - 2000;
     await f.user.fill(input.username);
     await submit(page, f, f.user);
-    const appeared = await page
-      .locator(PASSWORD)
-      .first()
-      .waitFor({ state: 'visible', timeout: 10_000 })
-      .then(() => true)
-      .catch(() => false);
+    // Next comes a password field — or, on sites without passwords, word that an email was sent.
+    const passwordStep = page.locator(PASSWORD).first();
+    await Promise.race([
+      passwordStep.waitFor({ state: 'visible', timeout: 10_000 }),
+      page.getByText(EMAIL_SENT).first().waitFor({ state: 'visible', timeout: 10_000 }),
+      page.locator(`${ONE_TIME_CODE}, ${DIGIT_BOXES}`).first().waitFor({ state: 'visible', timeout: 10_000 }),
+    ]).catch(() => {});
+    const appeared = await passwordStep.isVisible();
+    if (!appeared && input.mail && ((await codeFields(page)) || (await saysEmailed(page)))) {
+      // No password at all: the site emails a sign-in code or link instead.
+      return { ...(await emailStep(ctx, page, input.mail, sinceUser, beforeUser, emailWaitMs)), formUrl: userPage };
+    }
     if (!appeared) {
       const said = await visibleText(page, ERROR_TEXT);
       return {
@@ -276,6 +340,7 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
 
   const loginPage = page.url();
   const before = sessionFingerprint(await ctx.storageState());
+  const sinceMs = Date.now() - 2000; // sign-in emails sent from now on (with a little clock slack)
   // Listen for the reload before submitting: a fast server can finish it while the click returns.
   const reloaded = page.waitForEvent('load', { timeout: 15_000 }).catch(() => {});
   await submit(page, f, password);
@@ -292,19 +357,23 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
   const changed = sessionFingerprint(await ctx.storageState()) !== before;
   const left = !samePage(page.url(), loginPage);
   const passwordShowing = (await page.locator(PASSWORD).count()) > 0;
-  // Two-step login: the password was accepted and the site now asks for a one-time code.
+  // Two-step login: the password was accepted and the site now asks for a one-time code, from
+  // an authenticator app or sent by email.
   if (!passwordShowing && (await codeFields(page))) {
-    if (!input.totp) {
-      return {
-        ok: false,
-        failure: 'two-factor',
-        landingUrl: page.url(),
-        message:
-          "The site asked for a one-time code (two-step login). Add the test account's authenticator setup key to this login, or use a test account without two-step login. Codes sent by email or text message are not supported yet.",
-        formUrl: loginPage,
-      };
-    }
-    return { ...(await enterCode(ctx, page, input.totp, before)), formUrl: loginPage };
+    if (input.mail && (!input.totp || (await saysEmailed(page)))) return { ...(await emailStep(ctx, page, input.mail, sinceMs, before, emailWaitMs)), formUrl: loginPage };
+    if (input.totp) return { ...(await enterCode(ctx, page, input.totp, before)), formUrl: loginPage };
+    return {
+      ok: false,
+      failure: 'two-factor',
+      landingUrl: page.url(),
+      message:
+        "The site asked for a one-time code (two-step login). If the code comes from an authenticator app, add the account's setup key to this login; if it comes by email, turn on email sign-in for this login and give the test account its Proov inbox address. Codes sent by text message are not supported yet.",
+      formUrl: loginPage,
+    };
+  }
+  // Password accepted, and the site emailed a link to confirm this sign-in.
+  if (!passwordShowing && input.mail && !(left && changed) && (await saysEmailed(page))) {
+    return { ...(await emailStep(ctx, page, input.mail, sinceMs, before, emailWaitMs)), formUrl: loginPage };
   }
   // A logged-in page may have its own password field ("change password"), so leaving the login
   // page with a new session counts even when a password field is visible.
@@ -332,17 +401,20 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
 
 /** Log in inside `ctx`. On success the context holds the logged-in session (cookies and
  *  storage) — use it directly, or save it with ctx.storageState() for fresh contexts. */
-export async function performLogin(ctx: BrowserContext, input: LoginInput, opts: { timeoutMs?: number } = {}): Promise<LoginOutcome> {
+export async function performLogin(ctx: BrowserContext, input: LoginInput, opts: { timeoutMs?: number; emailWaitMs?: number } = {}): Promise<LoginOutcome> {
   const t0 = Date.now();
-  // A two-step login may wait for a fresh authenticator code (up to one period) and retry once.
-  const timeoutMs = opts.timeoutMs ?? (input.totp ? 60_000 + 2 * input.totp.period * 1000 : 60_000);
+  // How long a sign-in email may take to arrive.
+  const emailWaitMs = opts.emailWaitMs ?? 60_000;
+  // A two-step login may wait for a fresh authenticator code (up to one period) and retry once,
+  // or wait for an email.
+  const timeoutMs = opts.timeoutMs ?? 60_000 + (input.totp ? 2 * input.totp.period * 1000 : 0) + (input.mail ? emailWaitMs : 0);
   const secrets = [input.password, input.totp?.secret ?? ''];
   const page = await ctx.newPage();
   page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const out = await Promise.race([
-      attempt(ctx, page, input),
+      attempt(ctx, page, input, emailWaitMs),
       new Promise<Omit<LoginOutcome, 'ms'>>((resolve) => {
         timer = setTimeout(() => resolve({ ok: false, failure: 'error', landingUrl: input.loginUrl, message: `The login did not finish within ${Math.round(timeoutMs / 1000)} s.` }), timeoutMs);
       }),

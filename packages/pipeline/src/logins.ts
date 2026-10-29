@@ -4,13 +4,20 @@
 // worker, at the moment the login form is filled. Nothing in this module returns, logs or stores
 // them in readable form.
 
-import { parseTotp, performLogin, seal, unseal, type LoginInput, type LoginOutcome, type TotpConfig, type VaultKey } from '@proov/auth-kit';
+import { mailSource, parseTotp, performLogin, seal, unseal, type Inbox, type LoginInput, type LoginOutcome, type TotpConfig, type VaultKey } from '@proov/auth-kit';
 import { BrowserSession } from '@proov/browser';
+import { inboxAddress } from '@proov/core/inbox';
 import { schema, type Db } from '@proov/db';
 import type { Storage } from '@proov/storage';
 import { and, asc, eq, inArray, isNotNull, lt } from 'drizzle-orm';
 
 type LoginRow = typeof schema.siteLogins.$inferSelect;
+
+/** The test inbox that receives sign-in emails, and the domain of its addresses. */
+export interface TestInbox {
+  inbox: Inbox;
+  domain: string;
+}
 
 /** What the API and dashboard may see of a login: everything except the secret. */
 export interface LoginSummary {
@@ -26,6 +33,8 @@ export interface LoginSummary {
   updatedAt: Date;
   /** The account uses two-step login and its authenticator setup key is saved. */
   authenticator: boolean;
+  /** Sign-in codes or links come by email to the login's Proov inbox address. */
+  emailLogin: boolean;
   /** False when the password (or setup key) was saved under a different vault key and must be
    *  entered again. */
   passwordReadable?: boolean;
@@ -76,6 +85,8 @@ export interface LoginFields {
   password?: string;
   /** Authenticator setup key or otpauth:// link; null removes it, leave out to keep it. */
   totp?: string | null;
+  /** Sign-in codes or links arrive by email (the password may then be empty: email-only login). */
+  emailLogin?: boolean;
   /** Delete automatically after this many days; null keeps it until it is deleted. Left out:
    *  an existing login keeps its date, a new one gets 30 days. */
   keepDays?: number | null;
@@ -102,8 +113,11 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
     ...(f.keepDays !== undefined || !existing ? { deleteAfter: f.keepDays === null ? null : new Date(now.getTime() + (f.keepDays ?? 30) * 86_400_000) } : {}),
     updatedAt: now,
     ...(totp !== undefined ? { totp } : {}),
-    // A changed password, setup key, account or address has not been tried yet.
-    ...(secret || totp !== undefined || existing?.loginUrl !== f.loginUrl || existing?.username !== f.username ? { lastOk: null, lastMessage: null } : {}),
+    ...(f.emailLogin !== undefined ? { emailLogin: f.emailLogin } : {}),
+    // A changed password, setup key, sign-in method, account or address has not been tried yet.
+    ...(secret || totp !== undefined || (f.emailLogin !== undefined && f.emailLogin !== existing?.emailLogin) || existing?.loginUrl !== f.loginUrl || existing?.username !== f.username
+      ? { lastOk: null, lastMessage: null }
+      : {}),
   };
   let row: LoginRow | undefined;
   if (existing) {
@@ -113,8 +127,12 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
       .where(eq(schema.siteLogins.id, existing.id))
       .returning();
   } else {
-    if (!secret) throw new Error('a password is required for a new login');
-    [row] = await db.insert(schema.siteLogins).values({ projectId, role: f.role, ...values, secret }).returning();
+    // A site that signs in by email link or code only has no password: an empty one is sealed.
+    if (!secret && !f.emailLogin) throw new Error('a password is required for a new login (or turn on email sign-in for sites that log in by email only)');
+    [row] = await db
+      .insert(schema.siteLogins)
+      .values({ projectId, role: f.role, ...values, secret: secret ?? seal('', vk, projectId) })
+      .returning();
   }
   return summarizeLogin(row!, vk);
 }
@@ -151,9 +169,16 @@ export async function loginsForScan(db: Db, projectId: string, roles?: string[],
 }
 
 /** The login with its password opened — for the login executor only, never for output. */
-export function openLogin(row: LoginRow, vk: VaultKey): LoginInput {
+export function openLogin(row: LoginRow, vk: VaultKey, inbox?: TestInbox): LoginInput {
+  if (row.emailLogin && !inbox) throw new Error('this login gets its sign-in codes by email, but this Proov server has no test inbox set up');
   const totp = row.totp ? (JSON.parse(unseal(row.totp, vk, row.projectId)) as TotpConfig) : undefined;
-  return { loginUrl: row.loginUrl, username: row.username, password: unseal(row.secret, vk, row.projectId), ...(totp ? { totp } : {}) };
+  return {
+    loginUrl: row.loginUrl,
+    username: row.username,
+    password: unseal(row.secret, vk, row.projectId),
+    ...(totp ? { totp } : {}),
+    ...(row.emailLogin && inbox ? { mail: mailSource(inbox.inbox, inboxAddress(row.projectId, row.role, inbox.domain), row.loginUrl) } : {}),
+  };
 }
 
 export async function recordLoginResult(db: Db, id: string, out: Pick<LoginOutcome, 'ok' | 'message'>): Promise<void> {
@@ -175,7 +200,7 @@ export async function testSavedLogin(
   vk: VaultKey,
   projectId: string,
   id: string,
-  opts: { allowPrivate: boolean; storage?: Storage },
+  opts: { allowPrivate: boolean; storage?: Storage; inbox?: TestInbox },
 ): Promise<LoginTestResult | null> {
   const [row] = await db
     .select()
@@ -184,7 +209,7 @@ export async function testSavedLogin(
   if (!row) return null;
   let input: LoginInput;
   try {
-    input = openLogin(row, vk);
+    input = openLogin(row, vk, opts.inbox);
   } catch (e) {
     const out = { ok: false, message: (e as Error).message, landingUrl: row.loginUrl, ms: 0 };
     await recordLoginResult(db, row.id, out);

@@ -9,7 +9,8 @@ import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseTotp, totpCode, vaultKeyFrom, type TotpConfig } from '@proov/auth-kit';
+import { MemoryInbox, parseTotp, totpCode, vaultKeyFrom, type TotpConfig } from '@proov/auth-kit';
+import { inboxAddress } from '@proov/core/inbox';
 import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
@@ -29,6 +30,10 @@ const STAFF = 'qa+staff@shop.test';
 const STAFF_KEY = 'KRSXG5CTMVRXEZLUKN2XAZLSKNSWC4TF';
 const staffTotp = parseTotp(STAFF_KEY) as TotpConfig;
 const pending = new Set<string>();
+// Accounts registered with their Proov inbox address get a code by email after the password.
+const inbox = new MemoryInbox();
+const INBOX_DOMAIN = 'inbox.test';
+const emailCodes = new Map<string, string>();
 
 const db = createDb(TEST_DB_URL);
 const vaultKey = vaultKeyFrom('e2e-vault-key-0123456789abcdef0123');
@@ -83,6 +88,14 @@ beforeAll(async () => {
           pending.add(id);
           return send(200, doc('Two-step verification', `<form method="post" action="/login/code"><input type="hidden" name="pending" value="${id}"><label>Authentication code <input name="otp" autocomplete="one-time-code" inputmode="numeric"></label><button type="submit">Verify</button></form>`));
         }
+        const email = p.get('email') ?? '';
+        if (email.endsWith(`@${INBOX_DOMAIN}`) && p.get('password') === PASS) {
+          const code = String(100000 + Math.floor(Math.random() * 900000));
+          const id = randomBytes(8).toString('hex');
+          emailCodes.set(id, code);
+          inbox.deliver(email, { subject: 'Your sign-in code', text: `Your Test shop sign-in code is ${code}. It expires in 10 minutes.` });
+          return send(200, doc('Check your email', `<p>We sent a 6-digit code to your email.</p><form method="post" action="/login/email"><input type="hidden" name="pending" value="${id}"><input name="code" inputmode="numeric"><button type="submit">Verify</button></form>`));
+        }
         if (p.get('email') !== USER || p.get('password') !== PASS) {
           return send(200, doc('Log in', `${nav}<p class="error" role="alert">Wrong email or password.</p><form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button type="submit">Log in</button></form>`));
         }
@@ -99,6 +112,16 @@ beforeAll(async () => {
           return send(200, doc('Two-step verification', '<p class="error">Invalid code.</p>'));
         }
         pending.delete(id);
+        logins++;
+        const sid = randomBytes(8).toString('hex');
+        sessions.set(sid, SESSION_LOADS);
+        return redirect('/account', { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` });
+      }
+      case 'POST /login/email': {
+        const p = await readBody(req);
+        const id = p.get('pending') ?? '';
+        if (!emailCodes.has(id) || emailCodes.get(id) !== p.get('code')) return send(200, doc('Check your email', '<p class="error">Wrong code.</p>'));
+        emailCodes.delete(id);
         logins++;
         const sid = randomBytes(8).toString('hex');
         sessions.set(sid, SESSION_LOADS);
@@ -152,7 +175,7 @@ async function freshScan(options: { maxPages: number; maxFullPages: number }) {
 }
 
 const run = (scanId: string) =>
-  runScan(scanId, { db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 8, maxFullPages: 2 }, vaultKey });
+  runScan(scanId, { db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 8, maxFullPages: 2 }, vaultKey, inbox: { inbox, domain: INBOX_DOMAIN } });
 
 describe('scanning behind a test login (end to end)', () => {
   it('tests the account pages logged in, logs in again when the site ends the session, and never logs out or cancels', async () => {
@@ -221,6 +244,20 @@ describe('scanning behind a test login (end to end)', () => {
     expect(cov.logins[0]).toMatchObject({ role: 'staff', ok: true, pages: 3 });
     expect(cov.logins[0]!.message).toContain('authenticator code');
     expect(JSON.stringify(done)).not.toContain(STAFF_KEY);
+  }, 300_000);
+
+  it('logs in an account that gets a sign-in code by email, at its Proov inbox address', async () => {
+    const { scanId, projectId } = await freshScan({ maxPages: 6, maxFullPages: 1 });
+    const address = inboxAddress(projectId, 'editor', INBOX_DOMAIN);
+    await saveLogin(db, vaultKey, projectId, { role: 'editor', loginUrl: `${base}/login`, username: address, password: PASS, emailLogin: true, keepDays: 1 });
+
+    const out = await run(scanId);
+    expect(out.status).toBe('done');
+    const [done] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+    const cov = done!.coverage as { logins: LoginCoverage[] };
+    expect(cov.logins[0]).toMatchObject({ role: 'editor', ok: true, pages: 3 });
+    expect(cov.logins[0]!.message).toContain('sign-in email');
+    expect(inbox.size).toBe(0); // every used sign-in email was deleted
   }, 300_000);
 
   it('a wrong password is reported as a gap with a to-do, and the scan still finishes', async () => {

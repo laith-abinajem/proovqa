@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasAiKey, loadConfig, parseDotEnv } from './index.js';
+import { hasAiKey, inboxUrl, loadConfig, parseDotEnv } from './index.js';
 
 describe('parseDotEnv', () => {
   it('parses KEY=VALUE lines, skips comments, strips quotes', () => {
@@ -24,6 +24,11 @@ describe('loadConfig', () => {
 
   it('refuses dev trust in production', () => {
     expect(() => loadConfig({ NODE_ENV: 'production', LOCAL_DEV_TRUST_TARGETS: 'true' })).toThrow(/production/);
+  });
+  it('uses the local Mailpit as the test inbox in development only', () => {
+    expect(inboxUrl(loadConfig({}))).toBe('http://localhost:8025');
+    expect(inboxUrl(loadConfig({ NODE_ENV: 'production', SHARE_SECRET: 'x'.repeat(40), VAULT_KEY: 'k'.repeat(40) }))).toBeNull();
+    expect(inboxUrl(loadConfig({ INBOX_URL: 'https://inbox.internal.test' }))).toBe('https://inbox.internal.test');
   });
   it('refuses the dev vault key in production and accepts a real one', () => {
     const share = 'x'.repeat(40);

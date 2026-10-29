@@ -25,7 +25,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
-import { loginsForScan, openLogin, recordLoginResult } from './logins.js';
+import { loginsForScan, openLogin, recordLoginResult, type TestInbox } from './logins.js';
 import { pickFullPages } from './plan.js';
 import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
@@ -43,6 +43,8 @@ export interface RunOptions {
   pageConcurrency?: number;
   /** Opens saved site logins. Without it, logged-in testing is skipped (and the report says so). */
   vaultKey?: VaultKey;
+  /** The test inbox for logins that get their sign-in codes or links by email. */
+  inbox?: TestInbox;
 }
 
 /** How logging in as one saved test account went, for the report. */
@@ -305,7 +307,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             const role = row.role;
             let input: LoginInput;
             try {
-              input = openLogin(row, vaultKey);
+              input = openLogin(row, vaultKey, opts.inbox);
             } catch (e) {
               const message = (e as Error).message;
               await recordLoginResult(db, row.id, { ok: false, message });

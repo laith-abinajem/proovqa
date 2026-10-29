@@ -138,6 +138,8 @@ export const siteLogins = pgTable(
     secret: jsonb('secret').$type<{ v: 1; kid: string; dek: string; data: string }>().notNull(),
     /** Sealed authenticator-app setup key (TOTP), for accounts with two-step login. */
     totp: jsonb('totp').$type<{ v: 1; kid: string; dek: string; data: string }>(),
+    /** The site sends sign-in codes or links by email, to this login's Proov inbox address. */
+    emailLogin: boolean('email_login').notNull().default(false),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     /** Result of the last login attempt: true worked, false failed, null never tried. */
     lastOk: boolean('last_ok'),

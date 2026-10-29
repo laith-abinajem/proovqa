@@ -50,6 +50,13 @@
       "when": 1793287779798,
       "tag": "0006_bumpy_blacklash",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793288995403,
+      "tag": "0007_parched_amphibian",
+      "breakpoints": true
     }
   ]
 }

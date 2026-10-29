@@ -1,4 +1,4 @@
-import { vaultKeyFrom } from '@proov/auth-kit';
+import { MemoryInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
@@ -65,6 +65,17 @@ describe('saved logins', () => {
     expect((await saveLogin(db, vk, projectId, { role: 'staff', loginUrl: 'https://x.test/login', username: 's@x.test', totp: null, keepDays: 7 })).authenticator).toBe(false);
     const [after] = await loginsForScan(db, projectId);
     expect(openLogin(after!, vk).totp).toBeUndefined();
+  });
+
+  it('email sign-in: no password needed, and the login reads the Proov inbox address', async () => {
+    const projectId = await newProject();
+    const saved = await saveLogin(db, vk, projectId, { role: 'member', loginUrl: 'https://x.test/signin', username: 'qa@inbox.test', emailLogin: true });
+    expect(saved).toMatchObject({ emailLogin: true, lastOk: null });
+    const [row] = await loginsForScan(db, projectId);
+    expect(() => openLogin(row!, vk)).toThrow(/no test inbox/);
+    const input = openLogin(row!, vk, { inbox: new MemoryInbox(), domain: 'inbox.test' });
+    expect(input.password).toBe('');
+    expect(input.mail?.address).toBe(`qa-${projectId.replace(/-/g, '').slice(0, 8)}-member@inbox.test`);
   });
 
   it('editing without a keep period keeps the saved deletion date', async () => {

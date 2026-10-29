@@ -1,0 +1,1 @@
+ALTER TABLE "site_logins" ADD COLUMN "email_login" boolean DEFAULT false NOT NULL;

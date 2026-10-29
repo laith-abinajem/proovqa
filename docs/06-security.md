@@ -62,6 +62,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Kept 30 days by default (1 / 7 / 30 / 90 days or until deleted), then deleted with the after-login screenshot by the scheduler and before every scan.
 - Logged-in browsing cannot log the account out or follow cancel / delete links; on production the write guard still blocks every change.
 - Authenticator setup keys (TOTP seeds) are sealed the same way, in their own column; they are returned as a yes/no only, scrubbed from every login message, and removable without touching the password. A seed bypasses the account's two-step login, so the dialog asks for test accounts only.
+- Sign-in emails (codes, magic links) reach only the login's own Proov inbox address, are read as untrusted data (a code goes only into the site's code field, a link is opened only on the site or a subdomain), never stored in results (a link's token is stripped from the reported address), and deleted once used. An email-only login stores an empty sealed password.
 - Still to do: step-up 2FA before adding or replacing credentials (needs our own user accounts), canary secrets across every artifact type once videos and traces exist, cloud KMS when hosted.
 
 ### C2. The AI agent cannot be turned against the customer
