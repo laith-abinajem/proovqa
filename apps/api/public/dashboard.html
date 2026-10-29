@@ -135,6 +135,28 @@ ul.clean{margin:0;padding-inline-start:18px;color:var(--muted)}
 .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--text);color:#000;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:500;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.on{opacity:1}
+/* live progress */
+.live{margin-top:18px;padding:20px}
+.live .top2{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.live .pct{font-size:30px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.live .pbar{height:6px;margin-top:10px}
+.live .pbar i{transition:width .8s ease}
+.steps2{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:18px}
+@media(max-width:820px){.steps2{grid-template-columns:repeat(2,1fr)}}
+.step{border:1px solid var(--border);border-radius:10px;padding:10px 11px;transition:border-color .3s,background .3s}
+.step .n{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:7px}
+.step .d{font-size:11.5px;color:var(--faint);margin-top:3px}
+.step .ic{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--faint);display:grid;place-items:center;font-size:10px;flex:none}
+.step.done .ic{background:var(--ok);border-color:var(--ok);color:#000}.step.done .ic::after{content:"✓";font-weight:700}
+.step.active{border-color:color-mix(in srgb,var(--blue) 60%,var(--border));background:color-mix(in srgb,var(--blue) 6%,var(--surface))}
+.step.active .ic{border-color:var(--blue);border-top-color:transparent;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.counters{display:flex;gap:26px;margin-top:18px;flex-wrap:wrap}
+.counters b{font-size:20px;font-variant-numeric:tabular-nums}.counters span{display:block;font-size:12px;color:var(--faint)}
+.feed{margin-top:16px;border-top:1px solid var(--border)}
+.feed .it{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--hair);font-size:13px;animation:fadein .4s ease}
+.feed .it .u{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+@keyframes fadein{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media(max-width:720px){.top{gap:10px;padding:0 12px}.nav{overflow-x:auto;scrollbar-width:none}.nav a{padding:6px 8px;white-space:nowrap}#health,.top>a.faint,.brand span+span{display:none}main{padding:20px 14px 60px}.newscan{flex-wrap:wrap}.newscan input{flex:1 1 100%}.newscan .btn{flex:1}}
 </style>
 </head>
@@ -194,7 +216,7 @@ document.addEventListener('click', (e) => {
 async function health() {
   try {
     const h = await api('/api/health');
-    $('#health').innerHTML = `<span class="chip ${h.ai ? 'on' : 'off'}">AI agent: ${h.ai ? 'on' : 'off (no key)'}</span> <span class="chip ${h.trust ? 'on' : ''}">${h.trust ? 'Local dev trust: on' : 'Verified domains only'}</span>`;
+    $('#health').innerHTML = `${h.storage && h.storage !== 'ok' ? `<span class="chip off" title="${esc(h.storage)}">Storage down — screenshots can't be saved</span> ` : ''}<span class="chip ${h.ai ? 'on' : 'off'}">AI agent: ${h.ai ? 'on' : 'off (no key)'}</span> <span class="chip ${h.trust ? 'on' : ''}">${h.trust ? 'Local dev trust: on' : 'Verified domains only'}</span>`;
   } catch {}
 }
 
@@ -253,22 +275,42 @@ async function viewScans() {
     } catch (err) { openModal(`<div class="err">${esc(err.message)}</div>`); }
     finally { $('#preview').disabled = false; }
   };
+  const rowHtml = (s) => {
+    const p = s.progress || {};
+    const st = s.status === 'done' ? (s.verdict || 'ready-with-risks') : s.status;
+    const live = s.status === 'running' || s.status === 'queued';
+    return `<div>${vchip(st)}</div>
+        <div><div style="font-weight:500;word-break:break-all">${esc(s.target)}</div>
+          ${live ? `<div class="faint" style="font-size:12px">${esc(p.message || '')}</div><div class="pbar"><i style="width:${+p.percent || 2}%"></i></div>` : s.status === 'failed' ? `<div class="faint" style="font-size:12px">${esc(s.error || '')}</div>` : ''}</div>
+        <div class="muted">${s.pagesTested != null ? esc(s.pagesTested) + ' pages' : live && p.pagesTotal ? esc(p.pagesDone ?? 0) + '/' + esc(p.pagesTotal) + ' pages' : ''}</div>
+        <div class="muted">${s.status === 'done' ? esc(s.bugs) + ' bugs' : ''}</div>
+        <div class="faint">${esc(ago(s.createdAt))}</div>`;
+  };
+  let shownIds = '';
   const refresh = async () => {
     let scans = [];
     try { scans = await api('/api/scans'); } catch (e) { $('#list').innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
     if (!scans.length) { $('#list').innerHTML = '<div class="empty">No scans yet — paste a URL above.</div>'; return; }
-    $('#list').innerHTML = scans.map((s) => {
-      const p = s.progress || {};
-      const st = s.status === 'done' ? (s.verdict || 'ready-with-risks') : s.status;
-      return `<div class="row" data-id="${esc(s.id)}">
-        <div>${vchip(st)}</div>
-        <div><div style="font-weight:500;word-break:break-all">${esc(s.target)}</div>
-          ${s.status === 'running' || s.status === 'queued' ? `<div class="faint" style="font-size:12px">${esc(p.message || '')}</div><div class="pbar"><i style="width:${+p.percent || 2}%"></i></div>` : s.status === 'failed' ? `<div class="faint" style="font-size:12px">${esc(s.error || '')}</div>` : ''}</div>
-        <div class="muted">${s.pagesTested != null ? esc(s.pagesTested) + ' pages' : ''}</div>
-        <div class="muted">${s.status === 'done' ? esc(s.bugs) + ' bugs' : ''}</div>
-        <div class="faint">${esc(ago(s.createdAt))}</div></div>`;
-    }).join('');
-    for (const r of document.querySelectorAll('.row')) r.onclick = () => (location.hash = '#/scan/' + r.dataset.id);
+    const ids = scans.map((s) => s.id).join(',');
+    if (ids !== shownIds) {
+      // New or removed scans: build the list once.
+      shownIds = ids;
+      $('#list').innerHTML = scans.map((s) => `<div class="row" data-id="${esc(s.id)}"></div>`).join('');
+      for (const r of document.querySelectorAll('.row')) r.onclick = () => (location.hash = '#/scan/' + r.dataset.id);
+    }
+    // Same scans: only rows whose content changed are touched — no flashing.
+    for (const s of scans) {
+      const row = document.querySelector(`.row[data-id="${s.id}"]`);
+      const html = rowHtml(s);
+      if (row && row.dataset.h !== html) {
+        const bar = row.querySelector('.pbar i');
+        const prevWidth = bar ? bar.style.width : null;
+        row.innerHTML = html;
+        row.dataset.h = html;
+        const nb = row.querySelector('.pbar i');
+        if (nb && prevWidth) { const w = nb.style.width; nb.style.width = prevWidth; requestAnimationFrame(() => (nb.style.width = w)); }
+      }
+    }
     if (scans.some((s) => s.status === 'running' || s.status === 'queued')) pollTimer = setTimeout(refresh, 2000);
   };
   refresh();
@@ -276,32 +318,97 @@ async function viewScans() {
 
 // ------------------------------------------------------------------ scan detail
 let state = { tab: 'findings', type: 'bug', sev: '', cat: '', q: '' };
+const STEPS = [
+  ['gatekeeper', 'Safety check', 'safe and reachable'],
+  ['crawl', 'Find pages', 'robots, sitemap, links'],
+  ['site', 'Site checks', 'TLS, headers, links'],
+  ['pages', 'Test pages', 'real browser, every page'],
+  ['verify', 'Verify', 'group, reproduce, verdict'],
+  ['store', 'Save report', 'screenshots + results'],
+];
+const stepIndex = (stage) => {
+  if (stage === 'browser' || stage === 'light') return 3;
+  if (stage === 'queued') return -1;
+  return STEPS.findIndex((x) => x[0] === stage);
+};
+const depthLabel = { full: 'full browser test', light: 'light check', html: 'HTML check' };
+
+function renderProgressShell(s) {
+  $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a>
+    <div class="head" style="margin-top:14px"><div style="flex:1 1 420px;min-width:0"><h1>${esc(s.target)}</h1><div class="muted" style="margin-top:3px">Scan in progress — you can leave this page; it keeps running.</div></div></div>
+    <div class="card live">
+      <div class="top2"><div class="muted" id="pmsg"></div><div class="pct" id="ppct">0%</div></div>
+      <div class="pbar"><i id="pbar" style="width:2%"></i></div>
+      <div class="steps2">${STEPS.map((x, i) => `<div class="step" id="st-${i}"><div class="n"><span class="ic"></span>${esc(x[1])}</div><div class="d" id="std-${i}">${esc(x[2])}</div></div>`).join('')}</div>
+      <div class="counters"><div><b id="cpages">—</b><span>pages tested</span></div><div><b id="cissues">—</b><span>raw results (before verifying)</span></div><div><b id="ctime">0:00</b><span>elapsed</span></div></div>
+      <div class="feed" id="pfeed"></div>
+    </div>`;
+}
+
+let lastFeed = '';
+function updateProgress(s) {
+  const p = s.progress || {};
+  const pct = Math.max(2, +p.percent || 0);
+  $('#pbar').style.width = pct + '%';
+  $('#ppct').textContent = (+p.percent || 0) + '%';
+  $('#pmsg').textContent = s.status === 'queued' ? 'Waiting for a worker…' : p.message || 'Starting…';
+  const cur = stepIndex(p.stage);
+  STEPS.forEach((_, i) => {
+    const el = $('#st-' + i);
+    el.classList.toggle('done', i < cur);
+    el.classList.toggle('active', i === cur);
+  });
+  if (p.pagesTotal) $('#std-3').textContent = `${p.pagesDone ?? 0} of ${p.pagesTotal} pages`;
+  if (p.stage === 'crawl' && p.pagesDone) $('#std-1').textContent = `${p.pagesDone} found`;
+  $('#cpages').textContent = p.pagesTotal ? `${p.pagesDone ?? 0}/${p.pagesTotal}` : '—';
+  $('#cissues').textContent = p.issuesSoFar != null ? p.issuesSoFar : '—';
+  const started = s.startedAt ? new Date(s.startedAt) : null;
+  if (started) { const sec = Math.max(0, Math.round((Date.now() - started) / 1000)); $('#ctime').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
+  const feed = JSON.stringify(p.recent || []);
+  if (feed !== lastFeed) {
+    lastFeed = feed;
+    $('#pfeed').innerHTML = (p.recent || []).map((r) => `<div class="it"><span class="dot ${r.error ? 'not-tested' : r.issues ? 'issues' : 'pass'}"></span><span class="u">${esc(r.url)}</span><span class="faint" style="font-size:12px">${esc(depthLabel[r.depth] || r.depth)}</span><span style="min-width:74px;text-align:end;font-size:12.5px" class="${r.error ? 'faint' : r.issues ? '' : 'muted'}">${r.error ? 'retry failed' : r.issues ? r.issues + ' result' + (r.issues > 1 ? 's' : '') : 'clean'}</span></div>`).join('');
+  }
+}
+
+function renderFailed(s) {
+  const o = s.options || {};
+  const m = /^Scan error during (\w+): (.*)$/.exec(s.error || '');
+  const step = m ? (STEPS[stepIndex(m[1])] || [m[1], m[1]])[1] : null;
+  $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a><h1 style="margin-top:14px">${esc(s.target)}</h1>
+    <div class="card pad" style="margin-top:16px;border-color:color-mix(in srgb,var(--bad) 40%,var(--border))">
+      <div style="font-weight:600;color:var(--bad)">${step ? `The scan stopped during “${esc(step)}”` : 'The scan could not run'}</div>
+      <div class="muted" style="margin-top:6px">${esc(m ? m[2] : s.error || 'Unknown error')}</div>
+      <div class="faint" style="margin-top:10px;font-size:12.5px">Nothing is charged for a failed scan. If it was a network or storage hiccup, running it again usually works.</div>
+      <div class="actions"><button class="btn primary sm" id="rerun">Run again</button><a class="btn sm" href="#/">All scans</a></div>
+    </div>`;
+  $('#rerun').onclick = async () => {
+    $('#rerun').disabled = true;
+    try {
+      const r = await api('/api/scans', { method: 'POST', body: JSON.stringify({ target: s.target, ...o }) });
+      location.hash = '#/scan/' + r.scanId;
+    } catch (err) { alert(err.message); $('#rerun').disabled = false; }
+  };
+}
+
 async function viewScan(id) {
   $('#app').innerHTML = '<div class="empty">Loading…</div>';
-  let d;
-  try { d = await api('/api/scans/' + id); } catch (e) { $('#app').innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
-  const s = d.scan;
-  if (s.status === 'queued' || s.status === 'running') {
-    const p = s.progress || {};
-    $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a>
-      <div class="head" style="margin-top:14px"><div><h1>${esc(s.target)}</h1><div class="muted">${esc(p.message || 'Starting…')}</div></div></div>
-      <div class="card pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between"><b>${esc((p.stage || s.status).toUpperCase())}</b><span class="muted">${+p.percent || 0}%</span></div>
-      <div class="pbar" style="height:6px"><i style="width:${+p.percent || 2}%"></i></div>
-      ${p.pagesTotal ? `<div class="faint" style="margin-top:8px;font-size:12.5px">${esc(p.pagesDone)} / ${esc(p.pagesTotal)} pages</div>` : ''}
-      <ul class="clean" style="margin-top:14px;font-size:13px">
-        <li>Gatekeeper safety check → discover every page (robots, sitemap, links)</li>
-        <li>Site checks: TLS, redirects, soft-404, broken links, security headers</li>
-        <li>Light checks on every page · full browser test (screenshots, accessibility, mobile, speed, dead clicks) on key pages</li>
-        <li>Group &amp; verify findings → verdict</li></ul></div>`;
-    pollTimer = setTimeout(() => viewScan(id), 1500);
-    return;
-  }
-  if (s.status === 'failed') {
-    $('#app').innerHTML = `<a href="#/" class="muted">← All scans</a><h1 style="margin-top:14px">${esc(s.target)}</h1>
-      <div class="card pad err" style="margin-top:16px">${esc(s.error || 'Scan failed')}</div>`;
-    return;
-  }
-  renderScan(d);
+  let shell = false;
+  lastFeed = '';
+  const tick = async () => {
+    let d;
+    try { d = await api('/api/scans/' + id); } catch (e) { if (!shell) $('#app').innerHTML = `<div class="empty err">${esc(e.message)}</div>`; else pollTimer = setTimeout(tick, 3000); return; }
+    const s = d.scan;
+    if (s.status === 'queued' || s.status === 'running') {
+      if (!shell) { renderProgressShell(s); shell = true; }
+      updateProgress(s);
+      pollTimer = setTimeout(tick, 1500);
+      return;
+    }
+    if (s.status === 'failed') return renderFailed(s);
+    renderScan(d);
+  };
+  await tick();
 }
 
 function renderScan(d) {

@@ -20,6 +20,15 @@ done
 
 set -a; . ./.env; set +a
 
+# The S3 gateway answers only after its master and volume servers are up; starting the API
+# earlier made the first screenshot requests fail.
+echo -n "• waiting for storage"
+for _ in $(seq 1 60); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "${S3_ENDPOINT:-http://localhost:9102}/" || true)
+  if [ "$code" != "000" ]; then echo " ✓"; break; fi
+  echo -n "."; sleep 1
+done
+
 echo "• applying database migrations…"
 pnpm --filter @proov/db db:migrate
 

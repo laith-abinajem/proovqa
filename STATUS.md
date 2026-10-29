@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 22 projects typecheck, 166 tests pass, boundaries OK. What is missing is the **AI flow agent** (logins, checkout, plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 22 projects typecheck, 171 tests pass, boundaries OK. What is missing is the **AI flow agent** (logins, checkout, plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -24,14 +24,14 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/safety` | SSRF guard, default-deny production writes, action guard, caps | 17 |
 | `packages/config` | One env reader (zod); refuses unsafe production settings | 5 |
 | `packages/db` | Schema, 3 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
-| `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys | 4 |
+| `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure | 8 |
 | `packages/gatekeeper` | First-contact checks | 7 |
 | `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out), sitemaps, BFS, templates | 6 |
 | `packages/profiler` | P1–P4, platform, payments, locales | 5 |
 | `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 19 |
 | `packages/browser` | Playwright session, axe, Arabic contrast, perf, responsive, screenshots, dead clicks, deadlines | 9 |
 | `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
-| `packages/pipeline` | The scan, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** | 21 |
+| `packages/pipeline` | The scan, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) | 22 |
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
 | `packages/client` | API client for CLI + MCP, presets, CI gate | 4 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |

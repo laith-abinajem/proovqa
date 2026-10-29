@@ -50,6 +50,10 @@ export interface Progress {
   message: string;
   pagesDone?: number;
   pagesTotal?: number;
+  /** Raw results so far (before grouping and verification). */
+  issuesSoFar?: number;
+  /** Last pages tested, newest first — the live feed on the progress screen. */
+  recent?: { url: string; depth: 'full' | 'light' | 'html'; issues: number; error?: string }[];
 }
 
 interface PageWork {
@@ -101,7 +105,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   const isFile = !/^https?:\/\//i.test(target);
 
   let lastWrite = 0;
+  let stage = 'start';
   const progress = async (p: Progress, force = false) => {
+    stage = p.stage;
     const now = Date.now();
     if (!force && now - lastWrite < 600) return;
     lastWrite = now;
@@ -243,21 +249,25 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     const testable = pages.filter((p) => p.status === 200 && p.html);
     let done = 0;
+    const recent: NonNullable<Progress['recent']> = [];
     for (const p of pages) {
       if (!(p.status === 200 && p.html)) {
         p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
         continue;
       }
       done++;
+      const before = cands.length;
       await progress(
         {
           stage: p.full ? 'browser' : 'light',
           percent: 35 + Math.round((50 * done) / Math.max(1, testable.length)),
-          message: `${p.full ? 'Full browser test' : 'Checking'} ${done}/${testable.length}: ${p.url}`,
-          pagesDone: done,
+          message: `${p.full ? 'Full browser test' : 'Light check'} ${done}/${testable.length}: ${p.url}`,
+          pagesDone: done - 1,
           pagesTotal: testable.length,
+          issuesSoFar: cands.length,
+          recent,
         },
-        p.full,
+        true,
       );
       if (p.full && session) {
         const r = await scanWithRetry(session, p.url, {
@@ -290,6 +300,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
       }
       p.tested = true;
+      const depth = p.full ? 'full' : lightBrowser && session && !p.result?.error ? 'light' : 'html';
+      recent.unshift({ url: p.url, depth, issues: cands.length - before, ...(p.result?.error ? { error: p.result.error } : {}) });
+      recent.length = Math.min(recent.length, 8);
     }
     if (session) {
       await session.close().catch(() => {});
@@ -298,7 +311,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const browserRan = pages.some((p) => p.full && p.result && !p.result.error);
 
     // ---- 5. group, 6. history ------------------------------------------------------------
-    await progress({ stage: 'verify', percent: 88, message: 'Grouping and verifying findings…' }, true);
+    await progress(
+      { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
+      true,
+    );
     const groups = groupCandidates(cands);
     const hist = await loadHistory(db, scan.projectId, scanId);
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
@@ -319,6 +335,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     await progress({ stage: 'store', percent: 93, message: 'Saving screenshots and results…' }, true);
     const pageIds = new Map<string, string>();
     const pageShotKey = new Map<string, string>();
+    // Screenshots are evidence, not results: if storage stays down after its retries, the scan
+    // is still saved and the report says how many screenshots are missing.
+    const shotErrors: string[] = [];
+    const saveShot = async (key: string, body: Uint8Array): Promise<boolean> => {
+      try {
+        await storage.put(key, Buffer.from(body), 'image/jpeg');
+        return true;
+      } catch (e) {
+        shotErrors.push((e as Error).message);
+        return false;
+      }
+    };
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i]!;
       const hostOf = isFile ? 'local' : new URL(p.url).host;
@@ -352,7 +380,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       const shots: { viewport: string; key: string }[] = [];
       for (const s of p.result?.shots ?? []) {
         const key = `scans/${scanId}/pages/${i}-${s.viewport}.jpg`;
-        await storage.put(key, Buffer.from(s.body), 'image/jpeg');
+        if (!(await saveShot(key, s.body))) continue;
         shots.push({ viewport: s.viewport, key });
         if (s.viewport === 'desktop') pageShotKey.set(p.key, key);
       }
@@ -411,8 +439,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         if (!findingId) continue;
         if (g.shot) {
           const key = `scans/${scanId}/findings/${i}.jpg`;
-          await storage.put(key, Buffer.from(g.shot), 'image/jpeg');
-          await db.insert(schema.evidence).values({ findingId, type: 'screenshot', objectKey: key });
+          if (await saveShot(key, g.shot)) await db.insert(schema.evidence).values({ findingId, type: 'screenshot', objectKey: key });
         }
         const pageShot = pageShotKey.get(g.pageKeys[0] ?? '');
         if (pageShot) await db.insert(schema.evidence).values({ findingId, type: 'page-screenshot', objectKey: pageShot });
@@ -458,6 +485,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     const timedOut = pages.filter((p) => p.result?.error?.startsWith('page timed out')).length;
     if (timedOut) notCovered.push(`${timedOut} page(s) hit the per-page time limit and got light checks only.`);
+    if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) notCovered.push('Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).');
     if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');
@@ -495,6 +523,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     return { scanId, status: 'done', verdict, findingCount: groups.length, pagesTested: tested.length };
   } catch (e) {
     if (session) await session.close().catch(() => {});
-    return await fail(`Scan error: ${(e as Error).message}`);
+    return await fail(`Scan error during ${stage}: ${(e as Error).message}`);
   }
 }

@@ -68,7 +68,13 @@ app.addHook('onSend', async (_req, reply, payload) => {
 
 app.get('/', async (_req, reply) => reply.type('text/html').send(DASHBOARD_HTML));
 app.get('/bot', async (_req, reply) => reply.type('text/html').send(BOT_HTML));
-app.get('/api/health', async () => ({ ok: true, trust: cfg.LOCAL_DEV_TRUST_TARGETS, ai: !!cfg.ANTHROPIC_API_KEY }));
+app.get('/api/health', async () => {
+  const storageError = await storage.check().then(
+    () => null,
+    (e: unknown) => (e as Error).message,
+  );
+  return { ok: !storageError, trust: cfg.LOCAL_DEV_TRUST_TARGETS, ai: !!cfg.ANTHROPIC_API_KEY, storage: storageError ? `down: ${storageError}` : 'ok' };
+});
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
@@ -300,7 +306,13 @@ app.get('/api/patterns', async () => db.select().from(schema.issuePatterns).orde
 app.get('/artifacts/*', async (req, reply) => {
   const key = (req.params as { '*': string })['*'];
   if (!/^scans\/[0-9a-f-]{36}\/(pages|findings)\/[\w.-]+\.jpg$/i.test(key)) return reply.code(400).send({ error: 'bad key' });
-  const obj = await storage.get(key);
+  let obj;
+  try {
+    obj = await storage.get(key);
+  } catch (e) {
+    console.error(`  [artifacts] storage unavailable for ${key}: ${(e as Error).message}`);
+    return reply.code(503).send({ error: `storage unavailable: ${(e as Error).message}` });
+  }
   if (!obj) return reply.code(404).send({ error: 'not found' });
   return reply.type(obj.contentType).header('cache-control', 'private, max-age=86400').send(obj.body);
 });

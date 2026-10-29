@@ -75,4 +75,22 @@ describe('bug zoo P1 over HTTP (end to end)', () => {
     expect(pages.map((p) => p.url)).toContain(`${base}/about`);
     expect(findings.filter((f) => f.url === `${base}/about`)).toEqual([]);
   }, 240_000);
+
+  it('still saves the scan when storage is down (screenshots are listed as missing)', async () => {
+    const down = {
+      put: async () => {
+        throw new Error('socket hang up');
+      },
+      get: async () => null,
+      check: async () => {
+        throw new Error('socket hang up');
+      },
+    };
+    const scanId = await createScan(db, `${base}/`, { maxPages: 2, maxFullPages: 1, envType: 'test' });
+    const out = await runScan(scanId, { db, storage: down, trustTargets: true, userAgent: 'ProovBot/0.1', defaults: { maxPages: 2, maxFullPages: 1 } });
+    expect(out.status).toBe('done');
+    expect(out.findingCount).toBeGreaterThan(0);
+    const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+    expect(JSON.stringify(scan!.coverage)).toContain('could not be saved (storage error: socket hang up)');
+  }, 240_000);
 });

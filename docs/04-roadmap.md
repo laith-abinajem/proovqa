@@ -50,7 +50,7 @@ Trust first, region second, scale third. Sell from Phase 1 — never build more 
 
 ### Build progress (updated 2026-10-29)
 
-Reviewed against the plan after each milestone; the plan stays the source of truth. Gate today: **22 workspace projects typecheck, 166 tests pass, package boundaries OK** (`pnpm -r typecheck && pnpm -r test && pnpm boundaries`; CI runs the same with Postgres + Chromium).
+Reviewed against the plan after each milestone; the plan stays the source of truth. Gate today: **22 workspace projects typecheck, 171 tests pass, package boundaries OK** (`pnpm -r typecheck && pnpm -r test && pnpm boundaries`; CI runs the same with Postgres + Chromium).
 
 **Phase 0 — done** (exit criterion met: a scan runs end to end on the bug zoo and stores results).
 
@@ -101,6 +101,7 @@ Reviewed against the plan after each milestone; the plan stays the source of tru
 **Review notes.**
 - *2026-10-28:* the first end-to-end scan surfaced a verdict bug (non-blocking failures did not give "Ready with risks"); fixed `computeVerdict` + tests.
 - *2026-10-29:* scanning a real 41-page site found five problems in Proov itself, all fixed with tests: (1) the Arabic contrast check silently failed under the dev runner (esbuild `__name` helper leaked into the page) — every in-page function now goes through `inPage()`, enforced by a source-scan test; (2) one slow page could stall a whole scan — per-page deadlines + browser restart; (3) Cloudflare Turnstile's normal 401 probe was reported as a bug — known bot-check endpoints ignored, resources grouped by URL without one-time tokens; (4) `noindex` on sign-up pages blocked the verdict — only the home page is a blocker now; (5) light pages had no screenshots — light browser pass. Long scans could also be reclaimed by a second worker — job heartbeat added. Result on the same site: verdict changed from a false "Not ready" to the correct "Ready with risks", screenshots on 35 of 39 pages.
+- *2026-10-29 (after a machine restart):* a scan failed at the very end with "socket hang up". Root cause: the storage driver cached its first failure (storage container still starting) and every later save failed with it — screenshots also stopped loading. Fixed: failures are never cached, transient storage errors are retried, a missing object (null) is told apart from an outage (error), screenshot saves can no longer fail a scan (missing ones are listed in coverage), the error names the stage, `/api/health` reports storage, `pnpm dev` waits for storage. Tests added for each. The progress screen no longer redraws itself every 1.5 s (founder feedback): it updates in place, with steps, counters and a live feed of tested pages; a failed scan shows the stage and a **Run again** button. Same site afterwards: screenshots on 39 of 39 pages.
 
 ## Phase 1 — Quick Scan (weeks 3–6)
 
