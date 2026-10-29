@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
 import { ago, hostOf } from '../format.js';
+import { tr } from '../i18n.js';
 import { navigate } from '../router.js';
 import { AccessDialog } from '../components/Access.js';
 import { LoginsDialog } from '../components/Logins.js';
@@ -33,12 +34,12 @@ export function Sites() {
   const list = (projects.data ?? []).filter((p) => /^https?:/.test(p.origin ?? ''));
   return (
     <>
-      <TopBar crumbs={[{ label: 'Sites' }]} />
+      <TopBar crumbs={[{ label: tr('Sites', 'المواقع') }]} />
       <div className="content">
         <div className="page-head">
           <div>
-            <h1>Sites</h1>
-            <div className="sub">Every website you have scanned. Verify you own a site to unlock click-through checks, full security details and testing behind a login.</div>
+            <h1>{tr('Sites', 'المواقع')}</h1>
+            <div className="sub">{tr('Every website you have scanned. Verify you own a site to unlock click-through checks, full security details and testing behind a login.', 'كل المواقع التي فحصتها. وثّق ملكيتك لأي موقع لتفعيل اختبارات النقر، وتفاصيل الأمان الكاملة، والاختبار بعد تسجيل الدخول.')}</div>
           </div>
         </div>
         {projects.loading ? (
@@ -59,7 +60,7 @@ export function Sites() {
                           {hostOf(p.origin ?? p.name)}
                         </div>
                         <div className="faint" style={{ fontSize: 12 }}>
-                          {s ? `scanned ${ago(s.finishedAt)}` : 'not scanned yet'}
+                          {s ? tr(`scanned ${ago(s.finishedAt)}`, `آخر فحص ${ago(s.finishedAt)}`) : tr('not scanned yet', 'لم يُفحص بعد')}
                         </div>
                       </div>
                       <Grade score={s?.score ?? null} large />
@@ -68,21 +69,21 @@ export function Sites() {
                       {s?.verdict ? <VerdictBadge value={s.verdict} /> : null}
                       {p.verified ? (
                         <span className="badge v-ready">
-                          <BadgeCheck size={12} /> verified owner
+                          <BadgeCheck size={12} /> {tr('verified owner', 'مالك موثّق')}
                         </span>
                       ) : (
                         <span className="badge">
-                          <ShieldQuestion size={12} /> not verified
+                          <ShieldQuestion size={12} /> {tr('not verified', 'غير موثّق')}
                         </span>
                       )}
-                      {s ? <span className="badge">{s.bugs} open bugs</span> : null}
+                      {s ? <span className="badge">{tr(`${s.bugs} open bugs`, `أخطاء مفتوحة: ${s.bugs}`)}</span> : null}
                       {p.access.bypassHeader || p.access.stagingPassword ? (
-                        <span className="badge" title="Proov sends this site's access settings with every request to it">
-                          <ShieldCheck size={11} /> {[p.access.bypassHeader ? 'bypass header' : '', p.access.stagingPassword ? 'staging password' : ''].filter(Boolean).join(' + ')}
+                        <span className="badge" title={tr("Proov sends this site's access settings with every request to it", 'يرسل Proov إعدادات الوصول الخاصة بهذا الموقع مع كل طلب إليه')}>
+                          <ShieldCheck size={11} /> {[p.access.bypassHeader ? tr('bypass header', 'ترويسة التجاوز') : '', p.access.stagingPassword ? tr('staging password', 'كلمة مرور بيئة الاختبار') : ''].filter(Boolean).join(' + ')}
                         </span>
                       ) : null}
                       {p.tracker ? (
-                        <span className="badge" title="Findings can be sent to this issue tracker">
+                        <span className="badge" title={tr('Findings can be sent to this issue tracker', 'يمكن إرسال النتائج إلى أداة تتبع المشكلات هذه')}>
                           <Send size={11} /> {p.tracker}
                         </span>
                       ) : null}
@@ -96,25 +97,25 @@ export function Sites() {
                   <div className="row wrap" style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', gap: 6 }}>
                     {s ? (
                       <a className="btn sm" href={`#/scan/${s.id}`}>
-                        Latest results
+                        {tr('Latest results', 'أحدث النتائج')}
                       </a>
                     ) : null}
                     <button className="btn sm" onClick={() => void rescan(p)}>
-                      <RefreshCcw size={13} /> Scan again
+                      <RefreshCcw size={13} /> {tr('Scan again', 'أعد الفحص')}
                     </button>
                     <span className="sp" />
-                    <button className="btn ghost sm" onClick={() => setAccessOf(p)} title="Firewall bypass header, staging password">
-                      <ShieldCheck size={13} /> Access
+                    <button className="btn ghost sm" onClick={() => setAccessOf(p)} title={tr('Firewall bypass header, staging password', 'ترويسة تجاوز جدار الحماية، كلمة مرور بيئة الاختبار')}>
+                      <ShieldCheck size={13} /> {tr('Access', 'الوصول')}
                     </button>
                     <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
-                      <Lock size={13} /> Logins
+                      <Lock size={13} /> {tr('Logins', 'حسابات الاختبار')}
                     </button>
-                    <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title="GitHub Issues, Jira or Linear">
-                      <Send size={13} /> Issues
+                    <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title={tr('GitHub Issues, Jira or Linear', 'GitHub Issues أو Jira أو Linear')}>
+                      <Send size={13} /> {tr('Issues', 'المشكلات')}
                     </button>
                     {p.verified ? null : (
                       <button className="btn ghost sm" onClick={() => setVerifying(p)}>
-                        Verify
+                        {tr('Verify', 'توثيق')}
                       </button>
                     )}
                   </div>
@@ -124,8 +125,8 @@ export function Sites() {
           </div>
         ) : (
           <div className="panel">
-            <Empty icon={<Globe size={18} />} title="No sites yet">
-              <a href="#/new">Scan your first site →</a>
+            <Empty icon={<Globe size={18} />} title={tr('No sites yet', 'لا توجد مواقع بعد')}>
+              <a href="#/new">{tr('Scan your first site →', 'افحص موقعك الأول ←')}</a>
             </Empty>
           </div>
         )}

@@ -1,5 +1,6 @@
 import type { ScanListItem } from '../api.js';
 import { ago, duration, shortUrl } from '../format.js';
+import { tr } from '../i18n.js';
 import { navigate } from '../router.js';
 import { Bar, Grade, VerdictBadge } from '../ui.js';
 
@@ -11,13 +12,13 @@ export function ScanTable({ scans, compact = false }: { scans: ScanListItem[]; c
       <table className="table">
         <thead>
           <tr>
-            <th>Site</th>
-            <th>Result</th>
-            <th>Score</th>
-            <th>Bugs</th>
-            {compact ? null : <th>Pages</th>}
-            {compact ? null : <th>Took</th>}
-            <th style={{ textAlign: 'end' }}>When</th>
+            <th>{tr('Site', 'الموقع')}</th>
+            <th>{tr('Result', 'النتيجة')}</th>
+            <th>{tr('Score', 'التقييم')}</th>
+            <th>{tr('Bugs', 'الأخطاء')}</th>
+            {compact ? null : <th>{tr('Pages', 'الصفحات')}</th>}
+            {compact ? null : <th>{tr('Took', 'المدة')}</th>}
+            <th style={{ textAlign: 'end' }}>{tr('When', 'الوقت')}</th>
           </tr>
         </thead>
         <tbody>
@@ -26,7 +27,7 @@ export function ScanTable({ scans, compact = false }: { scans: ScanListItem[]; c
             return (
               <tr key={s.id} className="click" onClick={() => navigate({ name: 'scan', id: s.id, tab: 'overview' })}>
                 <td style={{ maxWidth: compact ? 220 : 360 }}>
-                  <div className="ellipsis" style={{ fontWeight: 500 }}>
+                  <div className="ellipsis" style={{ fontWeight: 500 }} dir="ltr">
                     {shortUrl(s.target)}
                   </div>
                   {live ? (
@@ -76,14 +77,14 @@ export function LiveRow({ scan }: { scan: ScanListItem }) {
       <span className="dot live" />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="row">
-          <span className="ellipsis" style={{ fontWeight: 500 }}>
+          <span className="ellipsis" style={{ fontWeight: 500 }} dir="ltr">
             {shortUrl(scan.target)}
           </span>
           <span className="sp" />
           <span className="faint num">{p.percent ?? 0}%</span>
         </div>
         <div className="faint ellipsis" style={{ fontSize: 12, margin: '3px 0 7px' }}>
-          {scan.status === 'queued' ? 'Waiting for a worker…' : p.message}
+          {scan.status === 'queued' ? tr('Waiting for a worker…', 'بانتظار خادم فحص متاح…') : p.message}
         </div>
         <Bar value={p.percent ?? 2} color="var(--info)" />
       </div>

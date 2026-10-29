@@ -2,6 +2,7 @@ import { toStylesheet } from '@proov/tokens';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
+import { LangProvider } from './i18n.js';
 import './styles.css';
 import { ToastProvider } from './ui.js';
 
@@ -12,8 +13,13 @@ document.head.prepend(tokens);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ToastProvider>
-      <App />
-    </ToastProvider>
+    <LangProvider>
+      {(lang) => (
+        // A new key re-renders everything in the chosen language.
+        <ToastProvider key={lang}>
+          <App />
+        </ToastProvider>
+      )}
+    </LangProvider>
   </StrictMode>,
 );

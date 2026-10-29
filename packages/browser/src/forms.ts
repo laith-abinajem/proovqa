@@ -28,6 +28,8 @@ export interface FormField {
   step?: number;
   pattern?: string;
   autocomplete?: string;
+  /** File types a file input asks for (its accept attribute). */
+  accept?: string;
   /** Option values (select, radio group). */
   options?: string[];
 }
@@ -155,6 +157,7 @@ const findInPage = inPage((saveWords: string): RawForm[] => {
       if (num(el.getAttribute('step')) !== undefined) f.step = num(el.getAttribute('step'))!;
       if (el.getAttribute('pattern')) f.pattern = el.getAttribute('pattern')!;
       if (el.getAttribute('autocomplete')) f.autocomplete = el.getAttribute('autocomplete')!;
+      if (type === 'file' && el.getAttribute('accept')) f.accept = el.getAttribute('accept')!;
       if (type === 'select') f.options = Array.from((el as unknown as HTMLSelectElement).options).map((o) => o.value).filter(Boolean).slice(0, 20);
       if (type === 'radio') {
         f.options = [el.value];
@@ -218,6 +221,13 @@ export async function findForms(page: Page): Promise<FoundForm[]> {
       fields: f.fields,
     };
   });
+}
+
+/** A file to upload into a file field. */
+export interface SampleFile {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
 }
 
 /** What to enter: a value per field key (text), true/false for a checkbox, null = leave empty. */
@@ -326,7 +336,7 @@ async function recordOf(req: Request, res: Response): Promise<NonNullable<CaseOu
  *  nothing Proov types and no write leaves the browser: every write from the page (to any host,
  *  analytics included) and every request that carries the entry are stopped, from the first key
  *  typed to the end of the case. A search box keeps its GET requests: a search only reads. */
-export async function runFormCase(page: Page, form: FoundForm, values: FormValues, opts: { send: boolean; shot?: boolean; file?: { name: string; mimeType: string; buffer: Buffer } }): Promise<CaseOutcome> {
+export async function runFormCase(page: Page, form: FoundForm, values: FormValues, opts: { send: boolean; shot?: boolean; file?: SampleFile; files?: Record<string, SampleFile> }): Promise<CaseOutcome> {
   const out: CaseOutcome = { attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [] };
   const box = page.locator(`[data-proov-form="${form.index}"]`).first();
   // What was typed into free-text fields, long enough to recognise in an address (a GET
@@ -386,7 +396,9 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
         } else if (f.type === 'select') {
           if (typeof v === 'string' && v) await el.selectOption(v, { timeout: 2000 });
         } else if (f.type === 'file') {
-          if (v && opts.file) await el.setInputFiles(opts.file, { timeout: 2000 });
+          // true = the sample file; a name = one of opts.files (a wrong type …).
+          const file = typeof v === 'string' ? opts.files?.[v] : v ? opts.file : undefined;
+          if (file) await el.setInputFiles(file, { timeout: 2000 });
         } else {
           await el.fill(typeof v === 'string' ? v : '', { timeout: 2000 });
         }

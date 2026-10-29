@@ -5,6 +5,7 @@ import { shortUrl, siteFor } from '../format.js';
 import { LoginsDialog } from './Logins.js';
 import { VerifyDialog } from './VerifyDialog.js';
 import { navigate } from '../router.js';
+import { tr } from '../i18n.js';
 import { Modal, useAsync, useToast } from '../ui.js';
 
 /** The command box: paste a URL, pick a size, preview the plan or scan. */
@@ -116,22 +117,23 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             placeholder="https://yourstore.com"
-            aria-label="Website address"
+            aria-label={tr('Website address', 'عنوان الموقع')}
             autoComplete="off"
             spellCheck={false}
+            dir="ltr"
           />
           <button type="button" className="btn" onClick={() => void preview()} disabled={!target.trim() || busy !== null}>
             {busy === 'preview' ? <Loader2 size={14} className="spin" /> : <Eye size={14} />}
-            Preview plan
+            {tr('Preview plan', 'معاينة الخطة')}
           </button>
           <button className="btn primary" disabled={!target.trim() || busy !== null}>
             {busy === 'scan' ? <Loader2 size={14} className="spin" /> : null}
-            Scan
-            <ArrowRight size={14} />
+            {tr('Scan', 'فحص')}
+            <ArrowRight size={14} className="flip-rtl" />
           </button>
         </div>
         <div className="opts">
-          <span className="seg" role="radiogroup" aria-label="Scan size">
+          <span className="seg" role="radiogroup" aria-label={tr('Scan size', 'حجم الفحص')}>
             {(Object.keys(PRESETS) as PresetName[]).map((p) => (
               <button key={p} type="button" className={preset === p ? 'on' : ''} onClick={() => pickPreset(p)} aria-pressed={preset === p}>
                 {PRESETS[p].label}
@@ -139,8 +141,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             ))}
           </span>
           <span className="faint">{PRESETS[preset].note}</span>
-          <span className="row" style={{ gap: 4 }} title="Also check the key pages in Safari's engine (as an iPhone) and Firefox">
-            <span className="faint">Also in</span>
+          <span className="row" style={{ gap: 4 }} title={tr("Also check the key pages in Safari's engine (as an iPhone) and Firefox", 'افحص الصفحات الأساسية أيضًا بمحرك Safari (كجهاز iPhone) وفي Firefox')}>
+            <span className="faint">{tr('Also in', 'أيضًا في')}</span>
             {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
               <button key={e} type="button" className={`chip${engines.includes(e) ? ' on' : ''}`} aria-pressed={engines.includes(e)} onClick={() => toggleEngine(e)}>
                 {ENGINE_LABEL[e]}
@@ -148,26 +150,32 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             ))}
           </span>
           {roles.length ? (
-            <label className="row" style={{ gap: 6 }} title="Uses the test logins saved for this site (Sites → Logins)">
+            <label className="row" style={{ gap: 6 }} title={tr('Uses the test logins saved for this site (Sites → Logins)', 'يستخدم حسابات الاختبار المحفوظة لهذا الموقع (المواقع ← حسابات الاختبار)')}>
               <input type="checkbox" checked={loggedIn} onChange={(e) => setLoggedIn(e.target.checked)} />
-              <Lock size={12} /> Also logged in as {roles.join(', ')}
+              <Lock size={12} /> {tr('Also logged in as', 'أيضًا بعد تسجيل الدخول بحساب')} {roles.join(tr(', ', '، '))}
             </label>
           ) : null}
           <label
             className="row"
             style={{ gap: 6 }}
-            title="Off: forms are filled and checked in the page, and nothing they send reaches the site. On: correct entries (and up to two wrong ones the page lets out) are sent, creating test records marked “Proov test”. Login, payment and account forms are never sent."
+            title={tr(
+              'Off: forms are filled and checked in the page, and nothing they send reaches the site. On: correct entries (and up to two wrong ones the page lets out) are sent, creating test records marked “Proov test”. Login, payment and account forms are never sent.',
+              'عند الإيقاف: تُعبّأ النماذج وتُفحص داخل الصفحة، ولا يصل شيء مما ترسله إلى الموقع. عند التشغيل: تُرسَل الإدخالات الصحيحة (وحتى إدخالين خاطئين إن سمحت الصفحة بمرورهما)، فتُنشأ سجلات اختبار موسومة بـ «Proov test». لا تُرسَل نماذج الدخول والدفع والحساب أبدًا.',
+            )}
           >
-            <input type="checkbox" checked={submitForms} onChange={(e) => setSubmitForms(e.target.checked)} /> Submit forms with test data
+            <input type="checkbox" checked={submitForms} onChange={(e) => setSubmitForms(e.target.checked)} /> {tr('Submit forms with test data', 'إرسال النماذج ببيانات اختبار')}
           </label>
           <label
             className="row"
             style={{ gap: 6 }}
-            title="Verified sites only. This many sessions per test account (and as visitors) log in at the same time, then load the key pages and repeat the site's own API reads together, in short capped bursts — reads only. Finds logins that fail together, sessions that end each other, and pages that fail or slow down only under parallel use."
+            title={tr(
+              "Verified sites only. This many sessions per test account (and as visitors) log in at the same time, then load the key pages and repeat the site's own API reads together, in short capped bursts — reads only. Finds logins that fail together, sessions that end each other, and pages that fail or slow down only under parallel use.",
+              'للمواقع المُوثَّقة فقط. يسجّل هذا العدد من الجلسات لكل حساب اختبار (وكزوّار) الدخول في الوقت نفسه، ثم تُحمّل الصفحات الأساسية وتُكرّر قراءات API الخاصة بالموقع معًا، على دفعات قصيرة ومحدودة — قراءة فقط. يكشف الدخول الذي يفشل عند التزامن، والجلسات التي يُنهي بعضها بعضًا، والصفحات التي تفشل أو تبطؤ عند الاستخدام المتوازي فقط.',
+            )}
           >
-            <Users size={12} /> Many users at once
+            <Users size={12} /> {tr('Many users at once', 'عدة مستخدمين في وقت واحد')}
             <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={users} onChange={(e) => setUsers(Number(e.target.value))}>
-              <option value={0}>off</option>
+              <option value={0}>{tr('off', 'إيقاف')}</option>
               <option value={5}>5</option>
               <option value={10}>10</option>
               {env === 'test' ? <option value={25}>25</option> : null}
@@ -175,10 +183,10 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
           </label>
           <span className="sp" />
           <label className="row" style={{ gap: 6 }}>
-            Environment
+            {tr('Environment', 'البيئة')}
             <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={env} onChange={(e) => setEnv(e.target.value as 'production' | 'test')}>
-              <option value="production">Live site (read-only)</option>
-              <option value="test">Staging / test</option>
+              <option value="production">{tr('Live site (read-only)', 'الموقع المباشر (قراءة فقط)')}</option>
+              <option value="test">{tr('Staging / test', 'بيئة تجريبية / اختبار')}</option>
             </select>
           </label>
         </div>
@@ -186,10 +194,17 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
           <div className="callout info row wrap" style={{ margin: '0 12px 12px', gap: 10 }}>
             <Lock size={15} style={{ flex: 'none' }} />
             <span style={{ flex: '1 1 320px' }}>
-              This site opens with a login page (<span className="mono">{shortUrl(wall!.loginUrl)}</span>). Without a test login Proov can only test what a visitor sees — mostly that login page.
+              {tr('This site opens with a login page (', 'يفتح هذا الموقع على صفحة دخول (')}
+              <span className="mono" dir="ltr">
+                {shortUrl(wall!.loginUrl)}
+              </span>
+              {tr(
+                '). Without a test login Proov can only test what a visitor sees — mostly that login page.',
+                '). بدون حساب اختبار لا يستطيع Proov إلا اختبار ما يراه الزائر — وهو غالبًا صفحة الدخول هذه.',
+              )}
             </span>
             <button type="button" className="btn primary sm" onClick={() => void addLogin()}>
-              <Lock size={13} /> Add a test login
+              <Lock size={13} /> {tr('Add a test login', 'إضافة حساب اختبار')}
             </button>
           </div>
         ) : null}
@@ -218,7 +233,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
 function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () => void; onStart: () => void }) {
   if (!plan.ok) {
     return (
-      <Modal title="This site can't be scanned" onClose={onClose}>
+      <Modal title={tr("This site can't be scanned", 'لا يمكن فحص هذا الموقع')} onClose={onClose}>
         <div className="callout">{plan.reason}</div>
       </Modal>
     );
@@ -226,21 +241,33 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
   const n = (k: string) => plan.pages.filter((p) => p.pass === k).length;
   const minutes = Math.max(1, Math.ceil(plan.estimateSeconds / 60));
   return (
-    <Modal title={`Test plan · ${plan.startUrl ?? ''}`} onClose={onClose} wide>
+    <Modal title={tr(`Test plan · ${plan.startUrl ?? ''}`, `خطة الاختبار · ${plan.startUrl ?? ''}`)} onClose={onClose} wide>
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="grid-cells cols-4">
-          <Cell label="Pages planned" value={plan.pages.length} hint={`${plan.discoveredTotal} discovered${plan.capped ? ' (capped)' : ''}`} />
-          <Cell label="Full browser tests" value={n('full')} hint={`${n('light')} light checks`} />
-          <Cell label="Page kinds" value={plan.templates} hint={plan.profile ? [plan.profile.platform, ...(plan.profile.profiles ?? [])].filter(Boolean).join(' · ') : ''} />
-          <Cell label="Estimated time" value={`~${minutes}`} hint={plan.logins ? `minutes, incl. logged-in pages` : 'minutes'} />
+          <Cell
+            label={tr('Pages planned', 'الصفحات المخطط لها')}
+            value={plan.pages.length}
+            hint={tr(`${plan.discoveredTotal} discovered${plan.capped ? ' (capped)' : ''}`, `المكتشفة: ${plan.discoveredTotal}${plan.capped ? ' (بلغت الحد الأقصى)' : ''}`)}
+          />
+          <Cell label={tr('Full browser tests', 'اختبارات المتصفح الكاملة')} value={n('full')} hint={tr(`${n('light')} light checks`, `فحوص خفيفة: ${n('light')}`)} />
+          <Cell label={tr('Page kinds', 'أنواع الصفحات')} value={plan.templates} hint={plan.profile ? [plan.profile.platform, ...(plan.profile.profiles ?? [])].filter(Boolean).join(' · ') : ''} />
+          <Cell
+            label={tr('Estimated time', 'الوقت المتوقع')}
+            value={`~${minutes}`}
+            hint={plan.logins ? tr('minutes, incl. logged-in pages', 'دقائق، مع صفحات ما بعد تسجيل الدخول') : tr('minutes', 'دقائق')}
+          />
         </div>
       </div>
       {plan.logins ? (
         <div className="callout info row" style={{ gap: 8, marginBottom: 16 }}>
           <Lock size={14} style={{ flex: 'none' }} />
           <span>
-            Also logs in as <b>{plan.logins.roles.join(', ')}</b> and tests the pages only {plan.logins.roles.length > 1 ? 'those accounts' : 'that account'} can see (about{' '}
-            {Math.max(1, Math.round(plan.logins.extraSeconds / 60))} min more). They are not listed here: they are found after logging in.
+            {tr('Also logs in as ', 'يسجّل الدخول أيضًا بحساب ')}
+            <b>{plan.logins.roles.join(tr(', ', '، '))}</b>
+            {tr(
+              ` and tests the pages only ${plan.logins.roles.length > 1 ? 'those accounts' : 'that account'} can see (about ${Math.max(1, Math.round(plan.logins.extraSeconds / 60))} min more). They are not listed here: they are found after logging in.`,
+              ` ويختبر الصفحات التي لا يراها إلا ${plan.logins.roles.length > 1 ? 'هذه الحسابات' : 'هذا الحساب'} (نحو ${Math.max(1, Math.round(plan.logins.extraSeconds / 60))} دقيقة إضافية). لا تظهر هنا لأنها تُكتشف بعد تسجيل الدخول.`,
+            )}
           </span>
         </div>
       ) : null}
@@ -248,9 +275,9 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
         <table className="table">
           <thead>
             <tr>
-              <th>Page</th>
-              <th>Kind</th>
-              <th>Test</th>
+              <th>{tr('Page', 'الصفحة')}</th>
+              <th>{tr('Kind', 'النوع')}</th>
+              <th>{tr('Test', 'الاختبار')}</th>
             </tr>
           </thead>
           <tbody>
@@ -258,20 +285,20 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
               <tr key={p.url}>
                 <td style={{ maxWidth: 420 }}>
                   <div className="ellipsis">{p.title || p.url}</div>
-                  <div className="faint ellipsis" style={{ fontSize: 12 }}>
+                  <div className="faint ellipsis" style={{ fontSize: 12 }} dir="ltr">
                     {p.url}
                   </div>
                 </td>
-                <td className="mono faint" style={{ fontSize: 12 }}>
+                <td className="mono faint" style={{ fontSize: 12 }} dir="ltr">
                   {p.pattern}
                 </td>
                 <td className="nowrap">
                   {p.pass === 'full' ? (
                     <span className="badge" style={{ color: 'var(--highlight)' }}>
-                      Full browser{p.critical ? ' · key page' : ''}
+                      {tr(`Full browser${p.critical ? ' · key page' : ''}`, `متصفح كامل${p.critical ? ' · صفحة أساسية' : ''}`)}
                     </span>
                   ) : p.pass === 'light' ? (
-                    <span className="badge">Light</span>
+                    <span className="badge">{tr('Light', 'خفيف')}</span>
                   ) : (
                     <span className="badge v-not-ready">HTTP {p.status}</span>
                   )}
@@ -282,13 +309,15 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
         </table>
       </div>
       <div className="row" style={{ marginTop: 16 }}>
-        {plan.skippedByRobots ? <span className="faint">{plan.skippedByRobots} page(s) skipped by robots.txt</span> : null}
+        {plan.skippedByRobots ? (
+          <span className="faint">{tr(`${plan.skippedByRobots} page(s) skipped by robots.txt`, `صفحات تخطّاها الفحص بسبب robots.txt: ${plan.skippedByRobots}`)}</span>
+        ) : null}
         <span className="sp" />
         <button className="btn" onClick={onClose}>
-          Close
+          {tr('Close', 'إغلاق')}
         </button>
         <button className="btn primary" onClick={onStart}>
-          Start this scan <ArrowRight size={14} />
+          {tr('Start this scan', 'بدء هذا الفحص')} <ArrowRight size={14} className="flip-rtl" />
         </button>
       </div>
     </Modal>

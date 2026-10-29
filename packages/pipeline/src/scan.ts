@@ -15,7 +15,7 @@ import { analyzeApi, type ApiEndpoint } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { BrowserSession, checkConditions, checkPrivacy, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { BrowserSession, checkConditions, checkPrivacy, checkResilience, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -656,6 +656,28 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
+    // ---- 4b4. when a third party is down: home + one key page (resilience.ts) ---------------
+    let resilience: { pages: number; hosts: { host: string; held: boolean }[] } | null = null;
+    const resiliencePages = pages.filter((p) => !p.role && p.full && p.tested && !p.result?.error).slice(0, 2);
+    if (useBrowser && resiliencePages.length) {
+      const rs = new BrowserSession();
+      try {
+        await rs.open();
+        await progress({ stage: 'browser', percent: 86, message: 'Checking what happens when a third-party service is down…' }, true);
+        resilience = { pages: 0, hosts: [] };
+        for (const p of resiliencePages) {
+          const r = await checkResilience(rs, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt });
+          resilience.pages++;
+          for (const h of r.hosts) if (!resilience.hosts.some((x) => x.host === h.host)) resilience.hosts.push(h);
+          for (const c of r.candidates) cands.push(scope(c, p, 'chromium'));
+        }
+      } catch (e) {
+        conditionNotes.push(`Third-party outage checks could not run: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await rs.close().catch((e: unknown) => console.warn(`[scan] closing the resilience browser failed: ${(e as Error).message}`));
+      }
+    }
+
     // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
     let formReports: FormReport[] = [];
     const formNotes: string[] = [];
@@ -1067,6 +1089,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...(concurrency ? { concurrency } : {}),
       ...(conditions ? { conditions } : {}),
       ...(privacy ? { privacy } : {}),
+      ...(resilience ? { resilience } : {}),
       forms: {
         found: formReports.length,
         tested: formsTested.length,

@@ -2,6 +2,7 @@ import { Activity, ArrowRight, Bug, Globe, LayoutDashboard, Plus, Radar, Search,
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, type ScanListItem } from '../api.js';
 import { ago, hostOf, VERDICT_LABEL } from '../format.js';
+import { tr } from '../i18n.js';
 
 interface Option {
   id: string;
@@ -39,20 +40,20 @@ export function CommandPalette() {
 
   const options = useMemo<Option[]>(() => {
     const base: Option[] = [
-      { id: 'new', label: 'New scan', hint: 'Paste a URL', icon: <Plus size={15} />, go: nav('#/new') },
-      { id: 'home', label: 'Overview', icon: <LayoutDashboard size={15} />, go: nav('#/') },
-      { id: 'scans', label: 'Scans', icon: <Activity size={15} />, go: nav('#/scans') },
-      { id: 'issues', label: 'Issues', icon: <Bug size={15} />, go: nav('#/issues') },
-      { id: 'sites', label: 'Sites', icon: <Globe size={15} />, go: nav('#/sites') },
-      { id: 'monitors', label: 'Monitors', icon: <Radar size={15} />, go: nav('#/monitors') },
-      { id: 'learning', label: 'Learning', icon: <Sparkles size={15} />, go: nav('#/learning') },
-      { id: 'settings', label: 'Integrations', icon: <Settings size={15} />, go: nav('#/settings') },
+      { id: 'new', label: tr('New scan', 'فحص جديد'), hint: tr('Paste a URL', 'الصق عنوان URL'), icon: <Plus size={15} />, go: nav('#/new') },
+      { id: 'home', label: tr('Overview', 'نظرة عامة'), icon: <LayoutDashboard size={15} />, go: nav('#/') },
+      { id: 'scans', label: tr('Scans', 'الفحوصات'), icon: <Activity size={15} />, go: nav('#/scans') },
+      { id: 'issues', label: tr('Issues', 'المشكلات'), icon: <Bug size={15} />, go: nav('#/issues') },
+      { id: 'sites', label: tr('Sites', 'المواقع'), icon: <Globe size={15} />, go: nav('#/sites') },
+      { id: 'monitors', label: tr('Monitors', 'المراقبة'), icon: <Radar size={15} />, go: nav('#/monitors') },
+      { id: 'learning', label: tr('Learning', 'التعلّم'), icon: <Sparkles size={15} />, go: nav('#/learning') },
+      { id: 'settings', label: tr('Integrations', 'التكاملات'), icon: <Settings size={15} />, go: nav('#/settings') },
     ];
     const recent = scans.slice(0, 30).map<Option>((s) => ({
       id: s.id,
       label: hostOf(s.target),
       hint: `${s.status === 'done' ? VERDICT_LABEL[s.verdict ?? ''] ?? '' : VERDICT_LABEL[s.status] ?? s.status} · ${ago(s.createdAt)}`,
-      icon: <ArrowRight size={15} />,
+      icon: <ArrowRight size={15} className="flip-rtl" />,
       go: nav(`#/scan/${s.id}`),
     }));
     const all = [...base, ...recent];
@@ -69,13 +70,13 @@ export function CommandPalette() {
   return (
     <>
       <div className="overlay" onClick={() => setOpen(false)} />
-      <div className="palette" role="dialog" aria-label="Command palette">
+      <div className="palette" role="dialog" aria-label={tr('Command palette', 'لوحة الأوامر')}>
         <div className="row" style={{ paddingInlineStart: 16 }}>
           <Search size={16} className="faint" />
           <input
             autoFocus
             value={q}
-            placeholder="Jump to a page, site or scan…"
+            placeholder={tr('Jump to a page, site or scan…', 'انتقل إلى صفحة أو موقع أو فحص…')}
             onChange={(e) => {
               setQ(e.target.value);
               setSel(0);
@@ -95,7 +96,7 @@ export function CommandPalette() {
               {o.hint ? <span className="faint" style={{ fontSize: 12 }}>{o.hint}</span> : null}
             </div>
           ))}
-          {!options.length ? <div className="empty" style={{ padding: 20 }}>No matches</div> : null}
+          {!options.length ? <div className="empty" style={{ padding: 20 }}>{tr('No matches', 'لا توجد نتائج مطابقة')}</div> : null}
         </div>
       </div>
     </>

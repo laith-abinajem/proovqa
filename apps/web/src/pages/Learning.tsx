@@ -2,6 +2,7 @@ import { Sparkles } from 'lucide-react';
 import { TopBar } from '../App.js';
 import { api, type Pattern } from '../api.js';
 import { CATEGORY_LABEL } from '../format.js';
+import { tr } from '../i18n.js';
 import { Empty, SeverityTag, Skeleton, Stat, useAsync } from '../ui.js';
 
 export function Learning() {
@@ -11,19 +12,19 @@ export function Learning() {
   const rejected = rows.reduce((n, r) => n + r.rejected, 0);
   return (
     <>
-      <TopBar crumbs={[{ label: 'Learning' }]} />
+      <TopBar crumbs={[{ label: tr('Learning', 'التعلّم') }]} />
       <div className="content">
         <div className="page-head">
           <div>
-            <h1>What Proov has learned</h1>
-            <div className="sub">The issues Proov keeps finding across every site it tests. Each “Not a bug” you mark makes the rule more careful; each accepted finding confirms it.</div>
+            <h1>{tr('What Proov has learned', 'ما تعلّمه Proov')}</h1>
+            <div className="sub">{tr('The issues Proov keeps finding across every site it tests. Each “Not a bug” you mark makes the rule more careful; each accepted finding confirms it.', 'المشكلات التي يجدها Proov مرارًا في كل المواقع التي يختبرها. كل نتيجة تضع عليها «ليس خطأ» تجعل القاعدة أكثر حذرًا، وكل نتيجة مقبولة تؤكدها.')}</div>
           </div>
         </div>
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="grid-cells cols-3">
-            <Stat label="Issue types seen" value={rows.length} />
-            <Stat label="Confirmed by people" value={confirmed} hint="accepted risk or won't fix" />
-            <Stat label="Rejected by people" value={rejected} hint="marked not a bug" />
+            <Stat label={tr('Issue types seen', 'أنواع المشكلات المرصودة')} value={rows.length} />
+            <Stat label={tr('Confirmed by people', 'أكدها المراجعون')} value={confirmed} hint={tr("accepted risk or won't fix", 'خطر مقبول أو لن تُصلح')} />
+            <Stat label={tr('Rejected by people', 'رفضها المراجعون')} value={rejected} hint={tr('marked not a bug', 'وُسمت بأنها ليست خطأ')} />
           </div>
         </div>
         <div className="panel">
@@ -35,12 +36,12 @@ export function Learning() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Issue</th>
-                  <th>Area</th>
-                  <th>Severity</th>
-                  <th>Sites</th>
-                  <th>Times found</th>
-                  <th>Confirmed / rejected</th>
+                  <th>{tr('Issue', 'المشكلة')}</th>
+                  <th>{tr('Area', 'المجال')}</th>
+                  <th>{tr('Severity', 'الخطورة')}</th>
+                  <th>{tr('Sites', 'المواقع')}</th>
+                  <th>{tr('Times found', 'مرات الرصد')}</th>
+                  <th>{tr('Confirmed / rejected', 'مؤكدة / مرفوضة')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -48,7 +49,7 @@ export function Learning() {
                   <tr key={r.ruleId}>
                     <td>
                       {r.title}
-                      <div className="mono faint" style={{ fontSize: 11.5 }}>
+                      <div className="mono faint" style={{ fontSize: 11.5 }} dir="ltr">
                         {r.ruleId}
                       </div>
                     </td>
@@ -66,8 +67,8 @@ export function Learning() {
               </tbody>
             </table>
           ) : (
-            <Empty icon={<Sparkles size={18} />} title="Nothing learned yet">
-              Run a few scans — patterns appear here as Proov sees them on more sites.
+            <Empty icon={<Sparkles size={18} />} title={tr('Nothing learned yet', 'لا يوجد ما تعلّمه بعد')}>
+              {tr('Run a few scans — patterns appear here as Proov sees them on more sites.', 'شغّل بعض الفحوصات — ستظهر الأنماط هنا كلما رصدها Proov في مواقع أكثر.')}
             </Empty>
           )}
         </div>

@@ -151,6 +151,15 @@ button {
   font-size: 13.5px;
   position: relative;
 }
+button.nav-item {
+  width: 100%;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: start;
+  cursor: pointer;
+}
 .nav-item:hover {
   background: var(--raised);
   color: var(--text);
@@ -1210,4 +1219,20 @@ h2.sec {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Arabic dashboard (i18n.tsx sets <html lang="ar" dir="rtl">): Arabic font; arrows point the
+   other way. Code, addresses and numbers keep their own direction where marked dir="ltr". */
+html[lang='ar'] body {
+  font-family: var(--font-arabic);
+}
+[dir='rtl'] .flip-rtl {
+  transform: scaleX(-1);
+}
+/* Small caps-style labels use a spaced monospace look in English; Arabic letters must join, so
+   in Arabic they keep the Arabic font with normal spacing (and a touch larger). */
+html[lang='ar'] :is(.eyebrow, h2.sec, .table th, .kpi .k) {
+  font-family: var(--font-arabic);
+  letter-spacing: normal;
+  font-size: 12px;
 }

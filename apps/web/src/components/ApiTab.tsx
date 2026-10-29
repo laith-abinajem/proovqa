@@ -2,6 +2,7 @@ import { Braces, Lock } from 'lucide-react';
 import { useState } from 'react';
 import type { ApiCoverage, ApiEndpoint } from '../api.js';
 import { plural, shortUrl } from '../format.js';
+import { tr } from '../i18n.js';
 import { Empty, Stat } from '../ui.js';
 
 /** Same thresholds as the API check (packages/api-testing): reads 1 s, writes 2 s. */
@@ -23,8 +24,11 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
   if (!endpoints.length) {
     return (
       <div className="panel">
-        <Empty icon={<Braces size={18} />} title="No API calls seen">
-          The tested pages did not call the site’s own API (fetch or XHR) while they loaded. Server-rendered sites often have none.
+        <Empty icon={<Braces size={18} />} title={tr('No API calls seen', 'لم نرصد أي استدعاء API')}>
+          {tr(
+            'The tested pages did not call the site’s own API (fetch or XHR) while they loaded. Server-rendered sites often have none.',
+            'لم تستدعِ الصفحات المفحوصة API الخاص بالموقع (fetch أو XHR) أثناء تحميلها. المواقع التي تُعرض من الخادم غالباً لا تستخدمه.',
+          )}
         </Empty>
       </div>
     );
@@ -34,25 +38,28 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
     <div className="stack" style={{ gap: 14 }}>
       <div className="panel">
         <div className="grid-cells cols-4">
-          <Stat label="Endpoints" value={n.endpoints} hint={`${plural(api!.calls, 'call')} seen`} />
-          <Stat label="Slow" value={n.slow} hint="over 1 s (reads) or 2 s (writes)" tone={n.slow ? 'warn' : undefined} />
-          <Stat label="With errors" value={n.failing} hint="answered 4xx or 5xx" tone={n.failing ? 'bad' : undefined} />
-          <Stat label="Logged in" value={endpoints.filter((e) => e.roles.length).length} hint="seen with a test account" />
+          <Stat label={tr('Endpoints', 'نقاط النهاية')} value={n.endpoints} hint={tr(`${plural(api!.calls, 'call')} seen`, `رصدنا ${plural(api!.calls, 'call')}`)} />
+          <Stat label={tr('Slow', 'بطيئة')} value={n.slow} hint={tr('over 1 s (reads) or 2 s (writes)', 'أكثر من 1 ث (قراءة) أو 2 ث (كتابة)')} tone={n.slow ? 'warn' : undefined} />
+          <Stat label={tr('With errors', 'فيها أخطاء')} value={n.failing} hint={tr('answered 4xx or 5xx', 'ردّت بـ 4xx أو 5xx')} tone={n.failing ? 'bad' : undefined} />
+          <Stat label={tr('Logged in', 'بعد تسجيل الدخول')} value={endpoints.filter((e) => e.roles.length).length} hint={tr('seen with a test account', 'رُصدت بحساب تجريبي')} />
         </div>
         <div className="faint" style={{ margin: '0 16px 14px', fontSize: 13 }}>
-          Read from what the pages did — Proov sends no extra request. Problems (slow, failing, leaking, changed since the last scan) are in Findings.
+          {tr(
+            'Read from what the pages did — Proov sends no extra request. Problems (slow, failing, leaking, changed since the last scan) are in Findings.',
+            'مأخوذة مما فعلته الصفحات — لا يرسل Proov أي طلب إضافي. المشكلات (البطء، الفشل، تسريب البيانات، التغيّر منذ الفحص السابق) تجدها في النتائج.',
+          )}
         </div>
       </div>
       <div className="panel" style={{ overflowX: 'auto' }}>
         <table className="table" style={{ fontSize: 13 }}>
           <thead>
             <tr>
-              <th>Endpoint</th>
-              <th>Calls</th>
-              <th>Answers</th>
-              <th>Median</th>
+              <th>{tr('Endpoint', 'نقطة النهاية')}</th>
+              <th>{tr('Calls', 'الاستدعاءات')}</th>
+              <th>{tr('Answers', 'الردود')}</th>
+              <th>{tr('Median', 'الوسيط')}</th>
               <th>p95</th>
-              <th>Fields</th>
+              <th>{tr('Fields', 'الحقول')}</th>
             </tr>
           </thead>
           <tbody>
@@ -66,12 +73,12 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
                       <span className="badge" style={{ fontFamily: 'var(--font-mono)' }}>
                         {e.method}
                       </span>
-                      <span className="ellipsis" style={{ fontFamily: 'var(--font-mono)' }} title={e.path}>
+                      <span className="ellipsis" style={{ fontFamily: 'var(--font-mono)' }} title={e.path} dir="ltr">
                         {e.path}
                         {e.query.length ? <span className="faint">?{e.query.join('&')}</span> : null}
                       </span>
                       {e.roles.length ? (
-                        <span className="badge" title="Seen with a test account">
+                        <span className="badge" title={tr('Seen with a test account', 'رُصدت بحساب تجريبي')}>
                           <Lock size={10} /> {e.roles.join(', ')}
                         </span>
                       ) : null}
@@ -97,21 +104,21 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
                     <td colSpan={6} style={{ background: 'var(--bg)' }}>
                       <div className="stack" style={{ gap: 8, padding: '4px 0' }}>
                         <div>
-                          <span className="eyebrow">Example</span> <code style={{ wordBreak: 'break-all' }}>{e.sample}</code>
+                          <span className="eyebrow">{tr('Example', 'مثال')}</span> <code style={{ wordBreak: 'break-all' }} dir="ltr">{e.sample}</code>
                         </div>
                         <div>
-                          <span className="eyebrow">Called from</span> {e.pages.map((p) => shortUrl(p)).join(' · ')}
+                          <span className="eyebrow">{tr('Called from', 'استُدعيت من')}</span> {e.pages.map((p) => shortUrl(p)).join(' · ')}
                         </div>
                         {fields.length ? (
                           <div className="row wrap" style={{ gap: 4 }}>
                             {fields.map((f) => (
-                              <span key={f} className="badge" style={{ fontFamily: 'var(--font-mono)' }}>
+                              <span key={f} className="badge" style={{ fontFamily: 'var(--font-mono)' }} dir="ltr">
                                 {f} <span className="faint">{e.shape[f]}</span>
                               </span>
                             ))}
                           </div>
                         ) : (
-                          <div className="faint">No JSON structure recorded ({e.contentType || 'no content type'}).</div>
+                          <div className="faint">{tr(`No JSON structure recorded (${e.contentType || 'no content type'}).`, `لم تُسجَّل بنية JSON (${e.contentType || 'بلا نوع محتوى'}).`)}</div>
                         )}
                       </div>
                     </td>

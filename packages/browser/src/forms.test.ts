@@ -67,6 +67,10 @@ beforeAll(async () => {
         // field is invalid (never the form's own request).
         return html(`<form method="post" action="${serviceBase}/f/abc"><label>Email <input type="email" name="email" required></label><button>Subscribe</button></form>
           <script>document.addEventListener('invalid', () => navigator.sendBeacon('/collect', 'invalid'), true);</script>`);
+      case '/upload':
+        // Asks for an image and checks it in a script before sending.
+        return html(`<form method="post" action="/contact" enctype="multipart/form-data" id="u"><label>Photo <input type="file" name="photo" accept="image/*" required></label><span class="error" id="perr"></span><button>Upload</button></form>
+          <script>document.getElementById('u').onsubmit = (e) => { const f = e.target.photo.files[0]; if (f && !f.type.startsWith('image/')) { e.preventDefault(); document.getElementById('perr').textContent = 'Please choose an image'; } };</script>`);
       case '/other':
         return html(`<form role="search" action="/search"><input type="search" name="q"><button>Search</button></form>
           <form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button>Log in</button></form>
@@ -230,6 +234,21 @@ describe('runFormCase', () => {
     const b = await open('/autosave');
     await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'note')]: 'Proov test note' }, { send: true });
     expect(posts.slice(before).map((x) => x.path)).toContain('/api/draft');
+    await b.ctx.close();
+  }, 60_000);
+
+  it('uploads: the field’s accept types are read; a wrong-type file is stopped by the page, an image goes out', async () => {
+    const files = { 'wrong-type': { name: 'proov-test.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') } };
+    const png = { name: 'proov-test.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64') };
+    const a = await open('/upload');
+    const f = a.forms[0]!;
+    expect(f.fields[0]).toMatchObject({ type: 'file', accept: 'image/*', required: true });
+    const wrong = await runFormCase(a.p, f, { [byName(f, 'photo')]: 'wrong-type' }, { send: false, file: png, files });
+    expect(wrong).toMatchObject({ attempted: false });
+    expect(wrong.messages).toContain('Please choose an image');
+    await a.ctx.close();
+    const b = await open('/upload');
+    expect(await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'photo')]: true }, { send: false, file: png, files })).toMatchObject({ attempted: true, stopped: true });
     await b.ctx.close();
   }, 60_000);
 });

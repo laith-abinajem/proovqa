@@ -1,12 +1,22 @@
 import { AlertOctagon, Check, CircleHelp, ClipboardCopy, ExternalLink, FileText, Loader2, RotateCcw, Send, ShieldAlert, ThumbsDown } from 'lucide-react';
 import { useState } from 'react';
 import { api, TRACKER_NAME, type CustomerStatus, type Finding, type PageResult, type Tracker } from '../api.js';
-import { ago, CATEGORY_LABEL, SEVERITY_LABEL } from '../format.js';
+import { ago, CATEGORY_LABEL, dateTimeText, SEVERITY_LABEL } from '../format.js';
+import { tr } from '../i18n.js';
 import { SeverityTag, useCopy, useToast } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
 
-const STATUS_LABEL: Record<string, string> = { disputed: 'Marked not a bug', 'accepted-risk': 'Risk accepted', 'wont-fix': "Won't fix" };
-const VIEW_LABEL: Record<string, string> = { element: 'The problem', mobile: 'Phone', tablet: 'Tablet', desktop: 'Desktop' };
+const STATUS_LABEL = (): Record<string, string> => ({
+  disputed: tr('Marked not a bug', 'صُنِّف بأنه ليس خطأ'),
+  'accepted-risk': tr('Risk accepted', 'تم قبول المخاطرة'),
+  'wont-fix': tr("Won't fix", 'لن يتم إصلاحه'),
+});
+const VIEW_LABEL = (): Record<string, string> => ({
+  element: tr('The problem', 'موضع المشكلة'),
+  mobile: tr('Phone', 'الهاتف'),
+  tablet: tr('Tablet', 'الجهاز اللوحي'),
+  desktop: tr('Desktop', 'سطح المكتب'),
+});
 
 export interface VerdictUpdate {
   verdict: string;
@@ -33,7 +43,8 @@ export function FindingDetail({
     try {
       const r = await api.sendIssue(finding.id);
       onChanged({ ...finding, issue: { tracker: r.tracker, key: r.key, url: r.url } });
-      toast(r.existing ? `Already in ${TRACKER_NAME[r.tracker as Tracker['kind']] ?? r.tracker} as ${r.key}` : `Created ${r.key}`);
+      const name = TRACKER_NAME[r.tracker as Tracker['kind']] ?? r.tracker;
+      toast(r.existing ? tr(`Already in ${name} as ${r.key}`, `موجودة مسبقًا في ${name} برقم ${r.key}`) : tr(`Created ${r.key}`, `تم إنشاء ${r.key}`));
     } catch (e) {
       toast((e as Error).message, true);
     } finally {
@@ -56,7 +67,7 @@ export function FindingDetail({
     try {
       const r = await api.setFindingStatus(finding.id, s);
       onChanged({ ...finding, customerStatus: s }, { verdict: r.verdict, reasons: r.reasons });
-      toast(s === 'open' ? 'Reopened' : STATUS_LABEL[s] ?? 'Updated');
+      toast(s === 'open' ? tr('Reopened', 'تمت إعادة الفتح') : STATUS_LABEL()[s] ?? tr('Updated', 'تم التحديث'));
     } catch (e) {
       toast((e as Error).message, true);
     }
@@ -71,21 +82,28 @@ export function FindingDetail({
       <div>
         <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
           <SeverityTag value={finding.severity} />
-          <div style={{ fontWeight: 600, fontSize: 16, lineHeight: 1.35 }}>{finding.title}</div>
+          <div style={{ fontWeight: 600, fontSize: 16, lineHeight: 1.35 }} dir="auto">
+            {finding.title}
+          </div>
         </div>
         <div className="row wrap" style={{ gap: 6, marginTop: 10 }}>
           <span className="badge">{SEVERITY_LABEL[finding.severity]}</span>
           <span className="badge">{CATEGORY_LABEL[finding.category] ?? finding.category}</span>
           {isBug ? (
             <span className="badge v-ready">
-              <Check size={11} /> Verified{finding.deterministic ? ' · rule check' : ` · reproduced ${reps}/${reps}`}
+              <Check size={11} />{' '}
+              {tr(`Verified${finding.deterministic ? ' · rule check' : ` · reproduced ${reps}/${reps}`}`, `مؤكَّد${finding.deterministic ? ' · فحص بالقاعدة' : ` · تكرّر ${reps}/${reps}`}`)}
             </span>
           ) : null}
-          {finding.historyStatus === 'new' ? <span className="badge tag-new">new</span> : null}
-          {finding.historyStatus === 'regressed' ? <span className="badge tag-regressed">came back</span> : null}
-          {finding.seenInScans && finding.seenInScans > 1 ? <span className="badge">seen in {finding.seenInScans} scans · first {ago(finding.firstSeen)}</span> : null}
-          {finding.affectedPages && finding.affectedPages > 1 ? <span className="badge">{finding.affectedPages} pages</span> : null}
-          {status !== 'open' ? <span className="badge v-ready-with-risks">{STATUS_LABEL[status]}</span> : null}
+          {finding.historyStatus === 'new' ? <span className="badge tag-new">{tr('new', 'جديد')}</span> : null}
+          {finding.historyStatus === 'regressed' ? <span className="badge tag-regressed">{tr('came back', 'عاد من جديد')}</span> : null}
+          {finding.seenInScans && finding.seenInScans > 1 ? (
+            <span className="badge">
+              {tr(`seen in ${finding.seenInScans} scans · first ${ago(finding.firstSeen)}`, `رُصد في ${finding.seenInScans} من الفحوصات · أول مرة ${ago(finding.firstSeen)}`)}
+            </span>
+          ) : null}
+          {finding.affectedPages && finding.affectedPages > 1 ? <span className="badge">{tr(`${finding.affectedPages} pages`, `الصفحات المتأثرة: ${finding.affectedPages}`)}</span> : null}
+          {status !== 'open' ? <span className="badge v-ready-with-risks">{STATUS_LABEL()[status]}</span> : null}
         </div>
       </div>
 
@@ -93,24 +111,26 @@ export function FindingDetail({
       <div className={`assess ${isBug ? 'bug' : 'review'}`}>
         <div className="row" style={{ gap: 8, fontWeight: 600 }}>
           {isBug ? <AlertOctagon size={15} /> : <CircleHelp size={15} />}
-          {isBug ? 'Verified bug' : finding.type === 'needs-review' ? 'Needs review — not proven' : 'Note — not a bug'}
+          {isBug ? tr('Verified bug', 'خطأ مؤكَّد') : finding.type === 'needs-review' ? tr('Needs review — not proven', 'يحتاج إلى مراجعة — غير مُثبَت') : tr('Note — not a bug', 'ملاحظة — ليس خطأ')}
         </div>
         <div className="assess-grid">
-          <div className="eyebrow">What Proov saw</div>
-          <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{finding.actual ?? finding.title}</div>
+          <div className="eyebrow">{tr('What Proov saw', 'ما رصده Proov')}</div>
+          <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} dir="auto">
+            {finding.actual ?? finding.title}
+          </div>
           {finding.expected && finding.expected !== 'Conforms to the rule' ? (
             <>
-              <div className="eyebrow">Expected</div>
+              <div className="eyebrow">{tr('Expected', 'المتوقع')}</div>
               <div>{finding.expected}</div>
             </>
           ) : null}
-          <div className="eyebrow">How to fix</div>
+          <div className="eyebrow">{tr('How to fix', 'طريقة الإصلاح')}</div>
           <div>{finding.fixHint}</div>
         </div>
       </div>
       {finding.whyNotBug ? (
         <div className="doubt">
-          <b>Why this might not be a bug:</b> {finding.whyNotBug.en}
+          <b>{tr('Why this might not be a bug:', 'لماذا قد لا يكون هذا خطأ:')}</b> {tr(finding.whyNotBug.en, finding.whyNotBug.ar)}
         </div>
       ) : null}
 
@@ -120,19 +140,22 @@ export function FindingDetail({
             <div className="seg" style={{ marginBottom: 8 }}>
               {shots.map((s) => (
                 <button key={s.viewport} className={shot.viewport === s.viewport ? 'on' : ''} onClick={() => setShotView(s.viewport)}>
-                  {VIEW_LABEL[s.viewport] ?? s.viewport}
+                  {VIEW_LABEL()[s.viewport] ?? s.viewport}
                 </button>
               ))}
             </div>
           ) : null}
-          <a className="shot-frame evidence" href={shot.src} target="_blank" rel="noreferrer" title="Open full size">
-            <img src={shot.src} alt={`${VIEW_LABEL[shot.viewport] ?? shot.viewport} screenshot`} />
+          <a className="shot-frame evidence" href={shot.src} target="_blank" rel="noreferrer" title={tr('Open full size', 'فتح بالحجم الكامل')}>
+            <img
+              src={shot.src}
+              alt={tr(`${VIEW_LABEL()[shot.viewport] ?? shot.viewport} screenshot`, `لقطة شاشة: ${VIEW_LABEL()[shot.viewport] ?? shot.viewport}`)}
+            />
           </a>
         </div>
       ) : null}
 
       <div>
-        <div className="eyebrow">Steps to see it</div>
+        <div className="eyebrow">{tr('Steps to see it', 'خطوات ظهور المشكلة')}</div>
         <ol style={{ margin: '6px 0 0', paddingInlineStart: 20, color: 'var(--text-muted)' }}>
           {steps.map((s, i) => (
             <li key={i} style={{ marginBottom: 4, wordBreak: 'break-word' }}>
@@ -146,7 +169,7 @@ export function FindingDetail({
         {allPages ? (
           <details style={{ marginTop: 8 }}>
             <summary className="muted" style={{ cursor: 'pointer', fontSize: 12.5 }}>
-              All affected pages
+              {tr('All affected pages', 'كل الصفحات المتأثرة')}
             </summary>
             <div className="code" style={{ marginTop: 8 }} dir="ltr">
               {allPages.replace('All affected pages: ', '').split(' , ').join('\n')}
@@ -158,19 +181,19 @@ export function FindingDetail({
       {finding.videoSrc || finding.traceSrc ? (
         <div>
           <div className="eyebrow" style={{ marginBottom: 8 }}>
-            Recording of the page
+            {tr('Recording of the page', 'تسجيل للصفحة')}
           </div>
           {finding.videoSrc ? <video className="shot-frame" src={finding.videoSrc} controls muted preload="metadata" style={{ width: '100%' }} /> : null}
           {finding.traceSrc ? (
             <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
               <a href={finding.traceSrc} download>
-                Download the Playwright trace
+                {tr('Download the Playwright trace', 'تنزيل ملف تتبّع Playwright')}
               </a>{' '}
-              — open it at{' '}
-              <a href="https://trace.playwright.dev" target="_blank" rel="noreferrer">
+              {tr('— open it at', '— افتحه في')}{' '}
+              <a href="https://trace.playwright.dev" target="_blank" rel="noreferrer" dir="ltr">
                 trace.playwright.dev
               </a>{' '}
-              to step through the page load, its network and the DOM.
+              {tr('to step through the page load, its network and the DOM.', 'لتتبّع تحميل الصفحة وطلبات الشبكة وDOM خطوة بخطوة.')}
             </div>
           ) : null}
         </div>
@@ -179,44 +202,44 @@ export function FindingDetail({
       {page?.id && page.hasEvidence ? (
         <div>
           <div className="eyebrow" style={{ marginBottom: 8 }}>
-            Evidence from the page
+            {tr('Evidence from the page', 'أدلة من الصفحة')}
           </div>
           <EvidenceDock pageResultId={page.id} {...(failingUrl ? { focusUrl: failingUrl } : {})} />
         </div>
       ) : null}
 
       <div className="row wrap" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-        <button className="btn primary sm" onClick={() => void copy('Fix prompt', api.fixPrompt(finding.id))}>
-          <ClipboardCopy size={14} /> Copy fix prompt
+        <button className="btn primary sm" onClick={() => void copy(tr('Fix prompt', 'موجّه الإصلاح'), api.fixPrompt(finding.id))}>
+          <ClipboardCopy size={14} /> {tr('Copy fix prompt', 'نسخ موجّه الإصلاح')}
         </button>
-        <button className="btn sm" onClick={() => void copy('Issue', api.issueMarkdown(finding.id))}>
-          <FileText size={14} /> Copy as issue
+        <button className="btn sm" onClick={() => void copy(tr('Issue', 'التذكرة'), api.issueMarkdown(finding.id))}>
+          <FileText size={14} /> {tr('Copy as issue', 'نسخ كتذكرة')}
         </button>
         {finding.issue ? (
-          <a className="btn sm" href={finding.issue.url} target="_blank" rel="noreferrer" title="The issue opened for this problem">
+          <a className="btn sm" href={finding.issue.url} target="_blank" rel="noreferrer" title={tr('The issue opened for this problem', 'التذكرة المفتوحة لهذه المشكلة')}>
             {TRACKER_NAME[finding.issue.tracker as Tracker['kind']] ?? finding.issue.tracker} {finding.issue.key} <ExternalLink size={12} />
           </a>
         ) : tracker ? (
-          <button className="btn sm" disabled={sending} onClick={() => void send()} title={`Open an issue in ${tracker.label}`}>
-            {sending ? <Loader2 size={14} className="spin" /> : <Send size={14} />} Send to {TRACKER_NAME[tracker.kind]}
+          <button className="btn sm" disabled={sending} onClick={() => void send()} title={tr(`Open an issue in ${tracker.label}`, `فتح تذكرة في ${tracker.label}`)}>
+            {sending ? <Loader2 size={14} className="spin" /> : <Send size={14} />} {tr(`Send to ${TRACKER_NAME[tracker.kind]}`, `إرسال إلى ${TRACKER_NAME[tracker.kind]}`)}
           </button>
         ) : null}
         <span className="sp" />
         {status === 'open' ? (
           <>
-            <button className="btn sm" onClick={() => void setStatus('accepted-risk')} title="Known and accepted — stops affecting the verdict">
-              <ShieldAlert size={14} /> Accept risk
+            <button className="btn sm" onClick={() => void setStatus('accepted-risk')} title={tr('Known and accepted — stops affecting the verdict', 'معروفة ومقبولة — لم تعد تؤثر في الحكم')}>
+              <ShieldAlert size={14} /> {tr('Accept risk', 'قبول المخاطرة')}
             </button>
             <button className="btn sm" onClick={() => void setStatus('wont-fix')}>
-              <Check size={14} /> Won't fix
+              <Check size={14} /> {tr("Won't fix", 'لن يتم إصلاحه')}
             </button>
-            <button className="btn sm danger" onClick={() => void setStatus('disputed')} title="Teaches Proov: this rule was wrong here">
-              <ThumbsDown size={14} /> Not a bug
+            <button className="btn sm danger" onClick={() => void setStatus('disputed')} title={tr('Teaches Proov: this rule was wrong here', 'يتعلّم Proov أن هذه القاعدة كانت خاطئة هنا')}>
+              <ThumbsDown size={14} /> {tr('Not a bug', 'ليس خطأ')}
             </button>
           </>
         ) : (
           <button className="btn sm" onClick={() => void setStatus('open')}>
-            <RotateCcw size={14} /> Reopen
+            <RotateCcw size={14} /> {tr('Reopen', 'إعادة الفتح')}
           </button>
         )}
       </div>
@@ -234,7 +257,7 @@ export function HistorySquares({ items, current }: { items: { id: string; verdic
         <a
           key={h.id}
           href={`#/scan/${h.id}`}
-          title={`${new Date(h.createdAt).toLocaleString()} · ${h.verdict ?? ''} · score ${h.score ?? '—'}`}
+          title={tr(`${dateTimeText(h.createdAt)} · ${h.verdict ?? ''} · score ${h.score ?? '—'}`, `${dateTimeText(h.createdAt)} · ${h.verdict ?? ''} · النتيجة ${h.score ?? '—'}`)}
           className={`sq v-${h.verdict ?? 'failed'}${h.id === current ? ' cur' : ''}`}
         />
       ))}

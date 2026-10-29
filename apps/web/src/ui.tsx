@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Finding, Severity } from './api.js';
 import { SEVERITY_LABEL, VERDICT_LABEL } from './format.js';
+import { tr } from './i18n.js';
 
 export function VerdictBadge({ value, large = false }: { value: string; large?: boolean }) {
   return <span className={`badge with-dot verdict v-${value}${large ? ' lg' : ''}`}>{VERDICT_LABEL[value] ?? value}</span>;
@@ -102,7 +103,7 @@ export function Modal({ title, onClose, children, wide = false }: { title: React
         <div className="head">
           <div style={{ fontWeight: 600 }}>{title}</div>
           <span className="sp" />
-          <button className="btn ghost icon" onClick={onClose} aria-label="Close">
+          <button className="btn ghost icon" onClick={onClose} aria-label={tr('Close', 'إغلاق')}>
             <X size={16} />
           </button>
         </div>
@@ -124,7 +125,7 @@ export function Drawer({ title, onClose, children, actions }: { title: ReactNode
           </div>
           <span className="sp" />
           {actions}
-          <button className="btn ghost icon" onClick={onClose} aria-label="Close">
+          <button className="btn ghost icon" onClick={onClose} aria-label={tr('Close', 'إغلاق')}>
             <X size={16} />
           </button>
         </div>
@@ -182,7 +183,7 @@ export function useCopy() {
       try {
         value = await text;
         await navigator.clipboard.writeText(value);
-        toast(`${label} copied`);
+        toast(tr(`${label} copied`, `تم نسخ ${label}`));
       } catch (e) {
         if (value) setFallback({ label, text: value });
         else toast((e as Error).message, true);
@@ -193,9 +194,9 @@ export function useCopy() {
   const view = fallback ? (
     <Modal title={fallback.label} onClose={() => setFallback(null)}>
       <div className="faint" style={{ marginBottom: 8 }}>
-        Copy it from here:
+        {tr('Copy it from here:', 'انسخه من هنا:')}
       </div>
-      <pre className="code" style={{ maxHeight: '60vh', overflow: 'auto' }}>
+      <pre className="code" style={{ maxHeight: '60vh', overflow: 'auto' }} dir="ltr">
         {fallback.text}
       </pre>
     </Modal>

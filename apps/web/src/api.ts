@@ -1,5 +1,7 @@
 // Typed client for the Proov API (same origin; Vite proxies it in development).
 
+import { tr } from './i18n.js';
+
 export type Verdict = 'ready' | 'ready-with-risks' | 'not-ready';
 export type ScanStatus = 'queued' | 'running' | 'partial' | 'done' | 'failed';
 export type Severity = 'S1' | 'S2' | 'S3' | 'S4';
@@ -453,9 +455,43 @@ export const api = {
 };
 
 /** Effort presets — the same numbers as PRESETS in packages/client. */
+// Labels and notes are getters, so they follow the dashboard's language when read.
 export const PRESETS = {
-  quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false, engines: [] as Engine[], label: 'Quick', note: '≈10 pages · ~2 min' },
-  standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true, engines: [] as Engine[], label: 'Standard', note: '≈40 pages · ~3 min' },
-  deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true, engines: ['webkit', 'firefox'] as Engine[], label: 'Deep', note: '≈150 pages · ~12 min' },
+  quick: {
+    maxPages: 10,
+    maxFullPages: 3,
+    lightBrowser: false,
+    engines: [] as Engine[],
+    get label() {
+      return tr('Quick', 'سريع');
+    },
+    get note() {
+      return tr('≈10 pages · ~2 min', '≈10 صفحات · ~2 د');
+    },
+  },
+  standard: {
+    maxPages: 40,
+    maxFullPages: 10,
+    lightBrowser: true,
+    engines: [] as Engine[],
+    get label() {
+      return tr('Standard', 'قياسي');
+    },
+    get note() {
+      return tr('≈40 pages · ~3 min', '≈40 صفحة · ~3 د');
+    },
+  },
+  deep: {
+    maxPages: 150,
+    maxFullPages: 30,
+    lightBrowser: true,
+    engines: ['webkit', 'firefox'] as Engine[],
+    get label() {
+      return tr('Deep', 'معمّق');
+    },
+    get note() {
+      return tr('≈150 pages · ~12 min', '≈150 صفحة · ~12 د');
+    },
+  },
 } as const;
 export type PresetName = keyof typeof PRESETS;

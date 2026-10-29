@@ -61,6 +61,16 @@ describe('casesFor', () => {
   });
 });
 
+describe('uploads', () => {
+  it('a field that asks for certain file types gets a plain-text file; one that takes any file does not', () => {
+    const images = form([field('name', 'text', 'Name', { required: true }), field('photo', 'file', 'Photo', { accept: 'image/*' })]);
+    const c = casesFor(images, EMAIL).find((x) => x.name === 'Photo: a file of the wrong type')!;
+    expect(c).toMatchObject({ expected: 'stopped', probe: true, values: { photo: 'wrong-type', name: 'Proov Test' } });
+    expect(casesFor(form([field('doc', 'file', 'Doc', { accept: '.pdf,.txt' })]), EMAIL).some((x) => x.name.includes('wrong type'))).toBe(false);
+    expect(casesFor(form([field('any', 'file', 'Any')]), EMAIL).some((x) => x.name.includes('wrong type'))).toBe(false);
+  });
+});
+
 describe('test values', () => {
   it('phone numbers are reserved fictional ones, used whole — never cut, padded or made up', () => {
     const optional = form([field('name', 'text', 'Name', { required: true }), field('phone', 'tel', 'Phone', { maxLength: 8 })]);

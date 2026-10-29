@@ -305,6 +305,19 @@ export function casesFor(form: FoundForm, email: string): CaseSpec[] {
       });
     }
   }
+  // An upload that asks for certain types (images, PDFs …) gets a plain-text file: the page or
+  // the server must refuse it (browsers do not enforce "accept" for a script-set file).
+  for (const f of form.fields) {
+    if (f.type !== 'file' || !f.accept || /(^|,)\s*(\.txt|text\/\*|text\/plain|\*\/\*)\s*(,|$)/i.test(f.accept)) continue;
+    wrong.push({
+      name: `${fieldName(f)}: a file of the wrong type`,
+      entered: `${fieldName(f)}: proov-test.txt (plain text; the field asks for ${f.accept})`,
+      expected: 'stopped',
+      values: { ...valid, [f.key]: 'wrong-type' },
+      probe: true,
+      field: f,
+    });
+  }
   out.push(...wrong.slice(0, 8));
   const texts = form.fields.filter((f) => isText(f) && f.type !== 'email' && f.type !== 'tel' && f.type !== 'url' && f.type !== 'password' && valid[f.key] !== null && !f.pattern);
   if (texts.length) {
@@ -334,12 +347,20 @@ function skipReason(form: FoundForm): string | null {
   return null;
 }
 
+/** Named files a case can upload instead of the sample (see casesFor). */
+const OTHER_FILES = {
+  'wrong-type': { name: 'proov-test.txt', mimeType: 'text/plain', buffer: Buffer.from('Proov test file — plain text, not the type this field asks for (proovqa.com/bot)\n') },
+};
+
 const SAMPLE_FILE = {
   name: 'proov-test.png',
   mimeType: 'image/png',
   // 1×1 transparent PNG
   buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'),
 };
+
+/** Every run of a case uploads the same files (the probe and the second try included). */
+const UPLOADS = { file: SAMPLE_FILE, files: OTHER_FILES };
 
 interface Judged {
   result: FormCaseResult['result'];
@@ -703,7 +724,7 @@ export async function testForms(
           report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: opened.missing, sent: false, ms: Date.now() - t0 });
           continue;
         }
-        let o = await runFormCase(opened.page, opened.form, c.values, { send: sendFirst, shot: isLast, file: SAMPLE_FILE });
+        let o = await runFormCase(opened.page, opened.form, c.values, { send: sendFirst, shot: isLast, ...UPLOADS });
         let sent = sendFirst && o.attempted && !o.stopped;
         if (c.probe && canSend && o.attempted && o.stopped && probes < 2) {
           // The page let a wrong entry out: send it once to see what the server does with it.
@@ -711,7 +732,7 @@ export async function testForms(
           await opened.page.close().catch(() => {});
           const again = await reopen(loc, opts, false, ctxs);
           if ('page' in again) {
-            o = await runFormCase(again.page, again.form, c.values, { send: true });
+            o = await runFormCase(again.page, again.form, c.values, { send: true, ...UPLOADS });
             sent = o.attempted && !o.stopped;
           }
         }
@@ -721,7 +742,7 @@ export async function testForms(
         if (j.result === 'bug' && !sent && j.candidate && !j.candidate.deterministic) {
           const retry = await reopen(loc, opts, !opts.submit, ctxs);
           if ('page' in retry) {
-            const o2 = await runFormCase(retry.page, retry.form, c.values, { send: false });
+            const o2 = await runFormCase(retry.page, retry.form, c.values, { send: false, ...UPLOADS });
             const j2 = judge(c, o2, retry.form, formName, whyNotSent);
             if (j2.result !== 'bug') j = { result: 'review', detail: `${j.detail} (Not repeated on a second try.)` };
           }

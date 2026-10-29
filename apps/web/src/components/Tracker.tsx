@@ -1,35 +1,36 @@
 import { ExternalLink, Loader2, Send, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, TRACKER_NAME, type Tracker } from '../api.js';
+import { tr } from '../i18n.js';
 import { Modal, Skeleton, useAsync, useToast } from '../ui.js';
 
 type Kind = Tracker['kind'];
 
-const FIELDS: Record<Kind, { key: string; label: string; placeholder: string; secret?: boolean }[]> = {
+const FIELDS: Record<Kind, { key: string; label: string; placeholder: string; secret?: boolean; optional?: boolean }[]> = {
   github: [
-    { key: 'repo', label: 'Repository', placeholder: 'owner/name' },
-    { key: 'token', label: 'Token', placeholder: 'github_pat_…', secret: true },
+    { key: 'repo', get label() { return tr('Repository', 'المستودع'); }, placeholder: 'owner/name' },
+    { key: 'token', get label() { return tr('Token', 'رمز الوصول'); }, placeholder: 'github_pat_…', secret: true },
   ],
   jira: [
-    { key: 'site', label: 'Jira address', placeholder: 'https://your-team.atlassian.net' },
-    { key: 'project', label: 'Project key', placeholder: 'WEB' },
-    { key: 'email', label: 'Account email', placeholder: 'you@company.com' },
-    { key: 'token', label: 'API token', placeholder: 'ATATT…', secret: true },
-    { key: 'issueType', label: 'Issue type (optional)', placeholder: 'Bug' },
+    { key: 'site', get label() { return tr('Jira address', 'عنوان Jira'); }, placeholder: 'https://your-team.atlassian.net' },
+    { key: 'project', get label() { return tr('Project key', 'مفتاح المشروع'); }, placeholder: 'WEB' },
+    { key: 'email', get label() { return tr('Account email', 'بريد الحساب'); }, placeholder: 'you@company.com' },
+    { key: 'token', get label() { return tr('API token', 'رمز API'); }, placeholder: 'ATATT…', secret: true },
+    { key: 'issueType', get label() { return tr('Issue type (optional)', 'نوع التذكرة (اختياري)'); }, placeholder: 'Bug', optional: true },
   ],
   linear: [
-    { key: 'team', label: 'Team key', placeholder: 'ENG' },
-    { key: 'apiKey', label: 'API key', placeholder: 'lin_api_…', secret: true },
+    { key: 'team', get label() { return tr('Team key', 'مفتاح الفريق'); }, placeholder: 'ENG' },
+    { key: 'apiKey', get label() { return tr('API key', 'مفتاح API'); }, placeholder: 'lin_api_…', secret: true },
   ],
 };
 
 const HOW: Record<Kind, { text: string; link: string }> = {
   github: {
-    text: 'Create a fine-grained token for this repository only, with "Issues: Read and write".',
+    get text() { return tr('Create a fine-grained token for this repository only, with "Issues: Read and write".', 'أنشئ رمز وصول من نوع fine-grained لهذا المستودع فقط، بصلاحية "Issues: Read and write".'); },
     link: 'https://github.com/settings/personal-access-tokens/new',
   },
-  jira: { text: 'Create an API token for the Jira account that should open the issues.', link: 'https://id.atlassian.com/manage-profile/security/api-tokens' },
-  linear: { text: 'Create a personal API key (Settings → Security & access).', link: 'https://linear.app/settings/account/security' },
+  jira: { get text() { return tr('Create an API token for the Jira account that should open the issues.', 'أنشئ رمز API لحساب Jira الذي سيفتح التذاكر.'); }, link: 'https://id.atlassian.com/manage-profile/security/api-tokens' },
+  linear: { get text() { return tr('Create a personal API key (Settings → Security & access).', 'أنشئ مفتاح API شخصيًا (Settings ← Security & access).'); }, link: 'https://linear.app/settings/account/security' },
 };
 
 /** Connect a site to GitHub Issues, Jira or Linear, so findings can be sent there in one click. */
@@ -41,13 +42,13 @@ export function TrackerDialog({ projectId, onClose }: { projectId: string; onClo
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const connected = res.data?.tracker ?? null;
-  const ready = FIELDS[kind].filter((f) => !f.label.includes('optional')).every((f) => values[f.key]?.trim());
+  const ready = FIELDS[kind].filter((f) => !f.optional).every((f) => values[f.key]?.trim());
 
   const connect = async () => {
     setBusy(true);
     try {
       const r = await api.connectTracker(projectId, { kind, ...values });
-      toast(`Connected: ${r.tracker.label}`);
+      toast(tr(`Connected: ${r.tracker.label}`, `تم الاتصال: ${r.tracker.label}`));
       setValues({});
       res.reload();
     } catch (e) {
@@ -61,13 +62,16 @@ export function TrackerDialog({ projectId, onClose }: { projectId: string; onClo
     await api.disconnectTracker(projectId);
     setConfirm(false);
     res.reload();
-    toast('Disconnected');
+    toast(tr('Disconnected', 'تم قطع الاتصال'));
   };
 
   return (
-    <Modal title="Issue tracker" onClose={onClose}>
+    <Modal title={tr('Issue tracker', 'نظام تتبّع التذاكر')} onClose={onClose}>
       <p className="muted" style={{ marginTop: 0 }}>
-        Send verified bugs straight to where your team works. Each problem becomes one issue — found again in a later scan, it links to the same issue instead of opening a new one.
+        {tr(
+          'Send verified bugs straight to where your team works. Each problem becomes one issue — found again in a later scan, it links to the same issue instead of opening a new one.',
+          'أرسل الأخطاء المؤكَّدة مباشرةً إلى حيث يعمل فريقك. تتحول كل مشكلة إلى تذكرة واحدة — وإذا ظهرت مجددًا في فحص لاحق، تُربط بالتذكرة نفسها بدل فتح تذكرة جديدة.',
+        )}
       </p>
       {res.loading && !res.data ? (
         <Skeleton h={120} />
@@ -75,10 +79,10 @@ export function TrackerDialog({ projectId, onClose }: { projectId: string; onClo
         <div className="panel panel-pad row" style={{ gap: 10 }}>
           <Send size={16} />
           <span style={{ flex: 1 }}>
-            Connected to <b>{connected.label}</b>
+            {tr('Connected to', 'متصل بـ')} <b>{connected.label}</b>
           </span>
           <button className="btn ghost sm danger" onClick={() => void disconnect()}>
-            <Trash2 size={13} /> {confirm ? 'Disconnect?' : 'Disconnect'}
+            <Trash2 size={13} /> {confirm ? tr('Disconnect?', 'قطع الاتصال؟') : tr('Disconnect', 'قطع الاتصال')}
           </button>
         </div>
       ) : (
@@ -91,7 +95,7 @@ export function TrackerDialog({ projectId, onClose }: { projectId: string; onClo
             if (ready) void connect();
           }}
         >
-          <span className="seg" role="radiogroup" aria-label="Tracker">
+          <span className="seg" role="radiogroup" aria-label={tr('Tracker', 'نظام التتبّع')}>
             {(Object.keys(FIELDS) as Kind[]).map((k) => (
               <button key={k} type="button" className={kind === k ? 'on' : ''} aria-pressed={kind === k} onClick={() => (setKind(k), setValues({}))}>
                 {TRACKER_NAME[k]}
@@ -118,14 +122,14 @@ export function TrackerDialog({ projectId, onClose }: { projectId: string; onClo
           <div className="faint" style={{ fontSize: 12.5 }}>
             {HOW[kind].text}{' '}
             <a href={HOW[kind].link} target="_blank" rel="noreferrer">
-              Open <ExternalLink size={11} />
+              {tr('Open', 'فتح')} <ExternalLink size={11} />
             </a>{' '}
-            The token is encrypted, used only to open issues, and never shown again. Proov checks it before saving.
+            {tr('The token is encrypted, used only to open issues, and never shown again. Proov checks it before saving.', 'يُشفَّر الرمز ويُستخدم لفتح التذاكر فقط، ولن يُعرض مرة أخرى. يتحقق Proov منه قبل الحفظ.')}
           </div>
           <div className="row">
             <span className="sp" />
             <button className="btn primary" disabled={!ready || busy}>
-              {busy ? <Loader2 size={14} className="spin" /> : null} Check and connect
+              {busy ? <Loader2 size={14} className="spin" /> : null} {tr('Check and connect', 'تحقّق واربط')}
             </button>
           </div>
         </form>

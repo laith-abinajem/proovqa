@@ -2,6 +2,7 @@ import { Bot, Copy, GitBranch, Plug, Terminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { TopBar } from '../App.js';
 import { api, type Health } from '../api.js';
+import { tr } from '../i18n.js';
 import { useAsync, useCopy } from '../ui.js';
 
 const origin = typeof window === 'undefined' ? 'http://localhost:3001' : window.location.origin;
@@ -27,42 +28,42 @@ export function SettingsPage() {
   const cli = `pnpm proov ci https://staging.yoursite.com --api ${origin} --fail-on S2 --junit proov.xml`;
   return (
     <>
-      <TopBar crumbs={[{ label: 'Integrations' }]} />
+      <TopBar crumbs={[{ label: tr('Integrations', 'التكاملات') }]} />
       <div className="content">
         <div className="page-head">
           <div>
-            <h1>Integrations</h1>
-            <div className="sub">Run Proov from your terminal, your CI pipeline or your coding agent.</div>
+            <h1>{tr('Integrations', 'التكاملات')}</h1>
+            <div className="sub">{tr('Run Proov from your terminal, your CI pipeline or your coding agent.', 'شغّل Proov من الطرفية أو من مسار CI أو من وكيل البرمجة لديك.')}</div>
           </div>
         </div>
         <div className="stack" style={{ gap: 16 }}>
-          <Block icon={<Terminal size={16} />} title="Command line" text="Run a scan and fail on bugs at or above a severity. Exit codes: 0 passed · 1 failed the gate · 2 scan failed · 3 timed out.">
-            <Snippet text={cli} onCopy={() => void copy('Command', cli)} />
+          <Block icon={<Terminal size={16} />} title={tr('Command line', 'سطر الأوامر')} text={tr('Run a scan and fail on bugs at or above a severity. Exit codes: 0 passed · 1 failed the gate · 2 scan failed · 3 timed out.', 'شغّل فحصًا يفشل عند وجود أخطاء بدرجة خطورة محددة أو أعلى. رموز الخروج: 0 نجح · 1 لم يجتز الشرط · 2 فشل الفحص · 3 انتهت المهلة.')}>
+            <Snippet text={cli} onCopy={() => void copy(tr('Command', 'الأمر'), cli)} />
           </Block>
-          <Block icon={<GitBranch size={16} />} title="GitHub Actions" text="Test every preview deployment and attach the JUnit report to the run. Ready for when Proov is hosted and the CLI is published to npm — today the same command runs from this repo (above).">
-            <Snippet text={CI_YAML} onCopy={() => void copy('Workflow', CI_YAML)} />
+          <Block icon={<GitBranch size={16} />} title="GitHub Actions" text={tr('Test every preview deployment and attach the JUnit report to the run. Ready for when Proov is hosted and the CLI is published to npm — today the same command runs from this repo (above).', 'اختبر كل نشر تجريبي وأرفق تقرير JUnit بالتشغيل. جاهز لحين استضافة Proov ونشر CLI على npm — أما اليوم فيعمل الأمر نفسه من هذا المستودع (أعلاه).')}>
+            <Snippet text={CI_YAML} onCopy={() => void copy(tr('Workflow', 'سير العمل'), CI_YAML)} />
           </Block>
-          <Block icon={<Plug size={16} />} title="Coding agents (MCP)" text="Claude Code, Cursor and other MCP clients can start scans, read verified bugs and fetch fix prompts. Tools: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan.">
-            <Snippet text={mcp} onCopy={() => void copy('Command', mcp)} />
+          <Block icon={<Plug size={16} />} title={tr('Coding agents (MCP)', 'وكلاء البرمجة (MCP)')} text={tr('Claude Code, Cursor and other MCP clients can start scans, read verified bugs and fetch fix prompts. Tools: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan.', 'يمكن لـ Claude Code وCursor وغيرهما من عملاء MCP بدء الفحوصات وقراءة الأخطاء المؤكدة وجلب أوامر الإصلاح. الأدوات: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan.')}>
+            <Snippet text={mcp} onCopy={() => void copy(tr('Command', 'الأمر'), mcp)} />
           </Block>
-          <Block icon={<Bot size={16} />} title="ProovBot" text="Send this page to site owners and IT: what our bot does, its user agent, robots.txt rules and how to allow it through a firewall.">
+          <Block icon={<Bot size={16} />} title="ProovBot" text={tr('Send this page to site owners and IT: what our bot does, its user agent, robots.txt rules and how to allow it through a firewall.', 'أرسل هذه الصفحة إلى أصحاب المواقع وفرق تقنية المعلومات: ما يفعله الروبوت، ووكيل المستخدم الخاص به، وقواعد robots.txt، وكيفية السماح له عبر جدار الحماية.')}>
             <a className="btn sm" href="/bot" target="_blank" rel="noreferrer">
-              Open the ProovBot page
+              {tr('Open the ProovBot page', 'افتح صفحة ProovBot')}
             </a>
           </Block>
           <div className="panel">
             <div className="panel-head">
-              <span className="title">System</span>
+              <span className="title">{tr('System', 'النظام')}</span>
             </div>
             <div className="panel-pad kv">
               <div>API</div>
-              <div className="mono">{origin}</div>
-              <div>Storage</div>
-              <div>{health.data ? (health.data.storage === 'ok' ? 'OK' : health.data.storage) : '…'}</div>
-              <div>AI agent</div>
-              <div>{health.data ? (health.data.ai ? 'On' : 'Off — add ANTHROPIC_API_KEY to enable login, checkout and feature tests') : '…'}</div>
-              <div>Local dev trust</div>
-              <div>{health.data ? (health.data.trust ? 'On (every site treated as verified — development only)' : 'Off') : '…'}</div>
+              <div className="mono" dir="ltr">{origin}</div>
+              <div>{tr('Storage', 'التخزين')}</div>
+              <div>{health.data ? (health.data.storage === 'ok' ? tr('OK', 'سليم') : health.data.storage) : '…'}</div>
+              <div>{tr('AI agent', 'وكيل الذكاء الاصطناعي')}</div>
+              <div>{health.data ? (health.data.ai ? tr('On', 'يعمل') : tr('Off — add ANTHROPIC_API_KEY to enable login, checkout and feature tests', 'متوقف — أضف ANTHROPIC_API_KEY لتفعيل اختبارات تسجيل الدخول والدفع والميزات')) : '…'}</div>
+              <div>{tr('Local dev trust', 'الثقة في التطوير المحلي')}</div>
+              <div>{health.data ? (health.data.trust ? tr('On (every site treated as verified — development only)', 'مفعّلة (يُعامل كل موقع كموقع موثّق — للتطوير فقط)') : tr('Off', 'غير مفعّلة')) : '…'}</div>
             </div>
           </div>
         </div>
@@ -91,11 +92,11 @@ function Block({ icon, title, text, children }: { icon: ReactNode; title: string
 
 function Snippet({ text, onCopy }: { text: string; onCopy: () => void }) {
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative' }} dir="ltr">
       <pre className="code" style={{ margin: 0, paddingInlineEnd: 44 }}>
         {text}
       </pre>
-      <button className="btn ghost sm" style={{ position: 'absolute', top: 6, insetInlineEnd: 6 }} onClick={onCopy} aria-label="Copy">
+      <button className="btn ghost sm" style={{ position: 'absolute', top: 6, insetInlineEnd: 6 }} onClick={onCopy} aria-label={tr('Copy', 'نسخ')}>
         <Copy size={13} />
       </button>
     </div>

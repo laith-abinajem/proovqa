@@ -1,6 +1,7 @@
 import { ClipboardCopy, Terminal, Wifi } from 'lucide-react';
 import { useState } from 'react';
 import { api, type Evidence } from '../api.js';
+import { tr } from '../i18n.js';
 import { Skeleton, useAsync, useCopy } from '../ui.js';
 
 /** A request as a cURL command (for reproducing it in a terminal). Quotes are escaped for POSIX shells. */
@@ -34,17 +35,17 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
       <div className="row" style={{ padding: '0 10px', borderBottom: '1px solid var(--border)', gap: 0 }}>
         <nav className="tabs" style={{ margin: 0, borderBottom: 0 }}>
           <a className={tab === 'network' ? 'on' : ''} href="#" onClick={(e) => (e.preventDefault(), setTab('network'))}>
-            <Wifi size={13} /> Network <span className="n">{data?.network.length ?? '…'}</span>
-            {netErrors ? <span className="n" style={{ color: 'var(--verdict-not-ready)' }}>{netErrors} failed</span> : null}
+            <Wifi size={13} /> {tr('Network', 'الشبكة')} <span className="n">{data?.network.length ?? '…'}</span>
+            {netErrors ? <span className="n" style={{ color: 'var(--verdict-not-ready)' }}>{tr(`${netErrors} failed`, `${netErrors} فاشلة`)}</span> : null}
           </a>
           <a className={tab === 'console' ? 'on' : ''} href="#" onClick={(e) => (e.preventDefault(), setTab('console'))}>
-            <Terminal size={13} /> Console <span className="n">{data?.console.length ?? '…'}</span>
-            {consErrors ? <span className="n" style={{ color: 'var(--verdict-not-ready)' }}>{consErrors} errors</span> : null}
+            <Terminal size={13} /> {tr('Console', 'وحدة التحكم')} <span className="n">{data?.console.length ?? '…'}</span>
+            {consErrors ? <span className="n" style={{ color: 'var(--verdict-not-ready)' }}>{tr(`${consErrors} errors`, `${consErrors} أخطاء`)}</span> : null}
           </a>
         </nav>
         <span className="sp" />
         <label className="row faint" style={{ fontSize: 12, gap: 6 }}>
-          <input type="checkbox" checked={onlyErrors} onChange={(e) => setOnlyErrors(e.target.checked)} /> Only errors
+          <input type="checkbox" checked={onlyErrors} onChange={(e) => setOnlyErrors(e.target.checked)} /> {tr('Only errors', 'الأخطاء فقط')}
         </label>
       </div>
       {ev.loading ? (
@@ -54,10 +55,10 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
       ) : tab === 'network' ? (
         <>
           <div className="row" style={{ padding: '8px 10px', borderBottom: '1px solid var(--hairline)' }}>
-            <input className="input mono" style={{ flex: 1, fontSize: 12 }} placeholder="Filter by URL" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input mono" style={{ flex: 1, fontSize: 12 }} placeholder={tr('Filter by URL', 'تصفية حسب URL')} value={q} onChange={(e) => setQ(e.target.value)} />
             {blocked ? (
-              <span className="faint" style={{ fontSize: 12 }} title="Proov blocks data-changing requests while it clicks through a live site">
-                {blocked} blocked by Proov's safe mode (not errors)
+              <span className="faint" style={{ fontSize: 12 }} title={tr('Proov blocks data-changing requests while it clicks through a live site', 'يحظر Proov الطلبات التي تغيّر البيانات أثناء تنقّله في موقع مباشر')}>
+                {tr(`${blocked} blocked by Proov's safe mode (not errors)`, `${blocked} محظورة بالوضع الآمن في Proov (ليست أخطاء)`)}
               </span>
             ) : null}
           </div>
@@ -66,11 +67,11 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
               <table className="table" style={{ fontSize: 12 }}>
                 <thead>
                   <tr>
-                    <th>Status</th>
-                    <th>Method</th>
+                    <th>{tr('Status', 'الحالة')}</th>
+                    <th>{tr('Method', 'الطريقة')}</th>
                     <th>URL</th>
-                    <th>Type</th>
-                    <th style={{ textAlign: 'end' }}>Time</th>
+                    <th>{tr('Type', 'النوع')}</th>
+                    <th style={{ textAlign: 'end' }}>{tr('Time', 'الوقت')}</th>
                     <th />
                   </tr>
                 </thead>
@@ -78,12 +79,12 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
                   {net.map((n, i) => (
                     <tr key={i}>
                       {blockedBySafeMode(n) ? (
-                        <td className="mono faint nowrap" title="Proov blocks data-changing requests while it clicks through a live site — not the site's fault">
-                          blocked by Proov
+                        <td className="mono faint nowrap" title={tr("Proov blocks data-changing requests while it clicks through a live site — not the site's fault", 'يحظر Proov الطلبات التي تغيّر البيانات أثناء تنقّله في موقع مباشر — وليس ذلك خطأ من الموقع')}>
+                          {tr('blocked by Proov', 'حظره Proov')}
                         </td>
                       ) : (
                         <td className="mono nowrap" style={{ color: statusColor(n.status), fontWeight: 600 }} title={n.failure}>
-                          {n.status || 'failed'}
+                          {n.status || tr('failed', 'فشل')}
                         </td>
                       )}
                       <td className="mono faint">{n.method}</td>
@@ -97,7 +98,7 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
                         {n.ms !== null ? `${n.ms} ms` : '—'}
                       </td>
                       <td style={{ textAlign: 'end' }}>
-                        <button className="btn ghost sm" title="Copy as cURL" onClick={() => void copy('cURL', asCurl(n))}>
+                        <button className="btn ghost sm" title={tr('Copy as cURL', 'نسخ كأمر cURL')} onClick={() => void copy('cURL', asCurl(n))}>
                           <ClipboardCopy size={12} />
                         </button>
                       </td>
@@ -107,7 +108,7 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
               </table>
             ) : (
               <div className="empty" style={{ padding: 24 }}>
-                {onlyErrors ? 'No failed requests on this page.' : 'No requests recorded.'}
+                {onlyErrors ? tr('No failed requests on this page.', 'لا توجد طلبات فاشلة في هذه الصفحة.') : tr('No requests recorded.', 'لم تُسجَّل أي طلبات.')}
               </div>
             )}
           </div>
@@ -118,7 +119,7 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
             <div className="list">
               {cons.map((c, i) => (
                 <div key={i} className="item mono" style={{ alignItems: 'flex-start', fontSize: 12 }}>
-                  <span style={{ color: c.type === 'warning' ? 'var(--verdict-risks)' : 'var(--verdict-not-ready)', minWidth: 70 }}>{c.type === 'pageerror' ? 'uncaught' : c.type}</span>
+                  <span style={{ color: c.type === 'warning' ? 'var(--verdict-risks)' : 'var(--verdict-not-ready)', minWidth: 70 }}>{c.type === 'pageerror' ? tr('uncaught', 'غير معالَج') : c.type}</span>
                   <span className="faint" style={{ minWidth: 54 }}>
                     {(c.at / 1000).toFixed(1)}s
                   </span>
@@ -130,7 +131,7 @@ export function EvidenceDock({ pageResultId, focusUrl }: { pageResultId: string;
             </div>
           ) : (
             <div className="empty" style={{ padding: 24 }}>
-              {onlyErrors ? 'No console errors on this page.' : 'Nothing logged.'}
+              {onlyErrors ? tr('No console errors on this page.', 'لا توجد أخطاء في وحدة التحكم في هذه الصفحة.') : tr('Nothing logged.', 'لم يُسجَّل أي شيء.')}
             </div>
           )}
         </div>

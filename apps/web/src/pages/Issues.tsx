@@ -4,6 +4,7 @@ import { TopBar } from '../App.js';
 import { api, type Finding, type Severity, type SiteFinding } from '../api.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
 import { ago, CATEGORY_LABEL, hostOf, SEVERITY_LABEL, shortUrl } from '../format.js';
+import { tr } from '../i18n.js';
 import { Empty, SeverityTag, Skeleton, Stat, useAsync } from '../ui.js';
 
 export function Issues() {
@@ -23,12 +24,12 @@ export function Issues() {
 
   return (
     <>
-      <TopBar crumbs={[{ label: 'Issues' }]} />
+      <TopBar crumbs={[{ label: tr('Issues', 'المشكلات') }]} />
       <div className="content">
         <div className="page-head">
           <div>
-            <h1>Issues</h1>
-            <div className="sub">Every open, verified bug across your sites — from each site's latest scan. Fix the blockers first.</div>
+            <h1>{tr('Issues', 'المشكلات')}</h1>
+            <div className="sub">{tr("Every open, verified bug across your sites — from each site's latest scan. Fix the blockers first.", 'كل الأخطاء المفتوحة والمؤكدة في مواقعك — من آخر فحص لكل موقع. ابدأ بإصلاح العوائق.')}</div>
           </div>
         </div>
         <div className="panel" style={{ marginBottom: 16 }}>
@@ -46,13 +47,13 @@ export function Issues() {
         </div>
         <div className="row wrap" style={{ marginBottom: 14 }}>
           <select className="select" value={site} onChange={(e) => setSite(e.target.value)}>
-            <option value="">All sites</option>
+            <option value="">{tr('All sites', 'كل المواقع')}</option>
             {sites.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
           <select className="select" value={cat} onChange={(e) => setCat(e.target.value)}>
-            <option value="">All areas</option>
+            <option value="">{tr('All areas', 'كل المجالات')}</option>
             {cats.map((c) => (
               <option key={c} value={c}>
                 {CATEGORY_LABEL[c] ?? c}
@@ -75,7 +76,7 @@ export function Issues() {
               <button key={`${f.scanId}-${f.id}`} className="item click" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'start' }} onClick={() => setOpen(f)}>
                 <SeverityTag value={f.severity} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="ellipsis" style={{ fontWeight: 500 }}>
+                  <div className="ellipsis" style={{ fontWeight: 500 }} dir="auto">
                     {f.title}
                   </div>
                   <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 2 }}>
@@ -89,17 +90,17 @@ export function Issues() {
               </button>
             ))
           ) : (
-            <Empty icon={openBugs.length ? <Bug size={18} /> : <CheckCircle2 size={18} />} title={openBugs.length ? 'Nothing matches these filters' : 'No open bugs'}>
-              {openBugs.length ? null : 'Scan a site to see its issues here.'}
+            <Empty icon={openBugs.length ? <Bug size={18} /> : <CheckCircle2 size={18} />} title={openBugs.length ? tr('Nothing matches these filters', 'لا توجد نتائج مطابقة لهذه التصفية') : tr('No open bugs', 'لا توجد أخطاء مفتوحة')}>
+              {openBugs.length ? null : tr('Scan a site to see its issues here.', 'افحص موقعًا لتظهر مشكلاته هنا.')}
             </Empty>
           )}
         </div>
         {all.length ? (
           <div className="panel" style={{ marginTop: 16 }}>
             <div className="grid-cells cols-3">
-              <Stat label="Needs review" value={all.filter((f) => f.type === 'needs-review').length} hint="doubtful results for a person to check" />
-              <Stat label="Accepted or won't fix" value={all.filter((f) => f.customerStatus === 'accepted-risk' || f.customerStatus === 'wont-fix').length} hint="no longer affect the verdict" />
-              <Stat label="Marked not a bug" value={all.filter((f) => f.customerStatus === 'disputed').length} hint="Proov learns from these" />
+              <Stat label={tr('Needs review', 'بحاجة إلى مراجعة')} value={all.filter((f) => f.type === 'needs-review').length} hint={tr('doubtful results for a person to check', 'نتائج غير مؤكدة تحتاج إلى مراجعة بشرية')} />
+              <Stat label={tr("Accepted or won't fix", 'مقبولة أو لن تُصلح')} value={all.filter((f) => f.customerStatus === 'accepted-risk' || f.customerStatus === 'wont-fix').length} hint={tr('no longer affect the verdict', 'لم تعد تؤثر في الحكم')} />
+              <Stat label={tr('Marked not a bug', 'وُسمت بأنها ليست خطأ')} value={all.filter((f) => f.customerStatus === 'disputed').length} hint={tr('Proov learns from these', 'يتعلم Proov منها')} />
             </div>
           </div>
         ) : null}

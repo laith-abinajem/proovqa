@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import type { Finding, PageResult } from '../api.js';
+import { tr } from '../i18n.js';
 import { href } from '../router.js';
 import { Drawer, SeverityTag } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
@@ -13,10 +14,10 @@ export function pagesOf(f: Finding): string[] {
 }
 
 const VIEW_LABEL: Record<string, string> = {
-  mobile: 'Phone',
-  tablet: 'Tablet',
-  desktop: 'Desktop',
-  'desktop-full': 'Full page',
+  get mobile() { return tr('Phone', 'هاتف'); },
+  get tablet() { return tr('Tablet', 'جهاز لوحي'); },
+  get desktop() { return tr('Desktop', 'كمبيوتر'); },
+  get 'desktop-full'() { return tr('Full page', 'الصفحة كاملة'); },
   'webkit-mobile': 'Safari · iPhone',
   'firefox-desktop': 'Firefox',
 };
@@ -39,13 +40,13 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
       onClose={onClose}
       actions={
         <a className="btn sm" href={page.url} target="_blank" rel="noreferrer">
-          Open <ExternalLink size={13} />
+          {tr('Open', 'فتح')} <ExternalLink size={13} />
         </a>
       }
     >
       <div className="faint" style={{ fontSize: 12.5, wordBreak: 'break-all', marginBottom: 12 }}>
-        {page.url} · {page.depth === 'full' ? 'full browser test' : 'light check'} · HTTP {page.httpStatus ?? '—'}
-        {page.role ? ` · logged in as "${page.role}"` : ''}
+        {page.url} · {page.depth === 'full' ? tr('full browser test', 'اختبار كامل في المتصفح') : tr('light check', 'فحص سريع')} · HTTP {page.httpStatus ?? '—'}
+        {page.role ? tr(` · logged in as "${page.role}"`, ` · مسجّل الدخول باسم "${page.role}"`) : ''}
         {page.notTestedReason ? ` · ${page.notTestedReason}` : ''}
       </div>
 
@@ -60,19 +61,19 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
           </div>
           {shot ? (
             <div className="shot-frame" style={{ maxWidth: view === 'mobile' ? 320 : view === 'tablet' ? 480 : '100%', maxHeight: 560, overflow: 'auto' }}>
-              <img src={shot.src} alt={`${VIEW_LABEL[shot.viewport] ?? shot.viewport} screenshot`} />
+              <img src={shot.src} alt={tr(`${VIEW_LABEL[shot.viewport] ?? shot.viewport} screenshot`, `لقطة شاشة ${VIEW_LABEL[shot.viewport] ?? shot.viewport}`)} />
             </div>
           ) : null}
         </>
       ) : (
-        <div className="callout">No screenshots for this page.</div>
+        <div className="callout">{tr('No screenshots for this page.', 'لا توجد لقطات شاشة لهذه الصفحة.')}</div>
       )}
 
       {page.visual?.shots.length ? <SinceLastScan page={page} /> : null}
 
       {screens.length ? (
         <>
-          <h2 className="sec">Screen sizes · {screens.filter((x) => x.ok).length} of {screens.length} fit</h2>
+          <h2 className="sec">{tr(`Screen sizes · ${screens.filter((x) => x.ok).length} of ${screens.length} fit`, `أحجام الشاشات · ${screens.filter((x) => x.ok).length} من ${screens.length} مناسبة`)}</h2>
           <div className="panel">
             <table className="table">
               <tbody>
@@ -82,11 +83,11 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
                       <span className={`dot ${x.ok ? 'pass' : 'issues'}`} />
                     </td>
                     <td>{x.label}</td>
-                    <td className="mono faint" style={{ fontSize: 12 }}>
+                    <td className="mono faint" style={{ fontSize: 12 }} dir="ltr">
                       {x.width}×{x.height}
                     </td>
                     <td style={{ textAlign: 'end' }} className={x.ok ? 'faint' : ''}>
-                      {x.ok ? 'fits' : `scrolls sideways (${x.contentWidth}px wide)`}
+                      {x.ok ? tr('fits', 'مناسبة') : tr(`scrolls sideways (${x.contentWidth}px wide)`, `تتطلب تمريرًا أفقيًا (بعرض ${x.contentWidth}px)`)}
                     </td>
                   </tr>
                 ))}
@@ -98,13 +99,13 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
 
       {m && m['lcp'] ? (
         <>
-          <h2 className="sec">Speed (lab)</h2>
+          <h2 className="sec">{tr('Speed (lab)', 'السرعة (قياس مخبري)')}</h2>
           <div className="panel">
             <div className="grid-cells cols-4">
               <Metric label="LCP" value={`${((m['lcp'] ?? 0) / 1000).toFixed(1)}s`} good={(m['lcp'] ?? 0) <= 2500} />
               <Metric label="CLS" value={String(m['cls'] ?? 0)} good={(m['cls'] ?? 0) <= 0.1} />
               <Metric label="TTFB" value={`${m['ttfb'] ?? 0}ms`} good={(m['ttfb'] ?? 0) <= 800} />
-              <Metric label="Weight" value={`${((m['bytes'] ?? 0) / 1e6).toFixed(1)} MB`} good={(m['bytes'] ?? 0) <= 3e6} />
+              <Metric label={tr('Weight', 'الحجم')} value={`${((m['bytes'] ?? 0) / 1e6).toFixed(1)} MB`} good={(m['bytes'] ?? 0) <= 3e6} />
             </div>
           </div>
         </>
@@ -112,31 +113,31 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
 
       {page.id && page.hasEvidence ? (
         <>
-          <h2 className="sec">Console &amp; network</h2>
+          <h2 className="sec">{tr('Console & network', 'وحدة التحكم والشبكة')}</h2>
           <EvidenceDock pageResultId={page.id} />
         </>
       ) : null}
 
       {page.checkErrors?.length ? (
         <div className="callout" style={{ marginTop: 16 }}>
-          Checks that could not run here: {page.checkErrors.join(' · ')}
+          {tr('Checks that could not run here:', 'فحوصات تعذّر تشغيلها هنا:')} {page.checkErrors.join(' · ')}
         </div>
       ) : null}
 
-      <h2 className="sec">Issues on this page · {here.length}</h2>
+      <h2 className="sec">{tr('Issues on this page', 'المشكلات في هذه الصفحة')} · {here.length}</h2>
       <div className="panel list">
         {here.length ? (
           here.map((f) => (
             <button key={f.id} className="item click" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'start' }} onClick={() => onOpenFinding(f)}>
               <SeverityTag value={f.severity} />
-              <span className="ellipsis" style={{ flex: 1 }}>
+              <span className="ellipsis" style={{ flex: 1 }} dir="auto">
                 {f.title}
               </span>
             </button>
           ))
         ) : (
           <div className="empty" style={{ padding: 24 }}>
-            Nothing found on this page.
+            {tr('Nothing found on this page.', 'لم نجد أي مشكلة في هذه الصفحة.')}
           </div>
         )}
       </div>
@@ -155,8 +156,8 @@ function SinceLastScan({ page }: { page: PageResult }) {
   return (
     <>
       <h2 className="sec">
-        Since the last scan ·{' '}
-        <span style={{ color: v.changedPercent >= 10 ? 'var(--verdict-risks)' : 'inherit' }}>{v.changedPercent < 0.5 ? 'looks the same' : `${v.changedPercent}% looks different`}</span>
+        {tr('Since the last scan', 'منذ الفحص السابق')} ·{' '}
+        <span style={{ color: v.changedPercent >= 10 ? 'var(--verdict-risks)' : 'inherit' }}>{v.changedPercent < 0.5 ? tr('looks the same', 'يبدو كما هو') : tr(`${v.changedPercent}% looks different`, `اختلاف بنسبة ${v.changedPercent}%`)}</span>
       </h2>
       <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
         <span className="seg">
@@ -169,17 +170,17 @@ function SinceLastScan({ page }: { page: PageResult }) {
         <span className="seg">
           {(['before', 'now', 'diff'] as const).map((k) => (
             <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)} disabled={k === 'diff' && !v.diff}>
-              {{ before: 'Before', now: 'Now', diff: 'What changed' }[k]}
+              {{ before: tr('Before', 'قبل'), now: tr('Now', 'الآن'), diff: tr('What changed', 'ما الذي تغيّر') }[k]}
             </button>
           ))}
         </span>
         <a className="faint" style={{ fontSize: 12 }} href={href({ name: 'scan', id: page.visual!.previousScanId, tab: 'pages' })}>
-          previous scan →
+          {tr('previous scan →', 'الفحص السابق ←')}
         </a>
       </div>
       {src ? (
         <div className="shot-frame" style={{ maxWidth: v.viewport === 'mobile' ? 320 : '100%', maxHeight: 420, overflow: 'auto' }}>
-          <img src={src} alt={`${show} — ${VIEW_LABEL[v.viewport] ?? v.viewport}`} />
+          <img src={src} alt={tr(`${show} — ${VIEW_LABEL[v.viewport] ?? v.viewport}`, `${{ before: 'قبل', now: 'الآن', diff: 'الفرق' }[show]} — ${VIEW_LABEL[v.viewport] ?? v.viewport}`)} />
         </div>
       ) : null}
     </>

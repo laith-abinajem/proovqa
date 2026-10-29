@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Bug, FolderKanban, Globe, LayoutDashboard, Plus, Radar, Settings, Sparkles } from 'lucide-react';
+import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, Plus, Radar, Settings, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api, type Health } from './api.js';
 import { CommandPalette } from './components/CommandPalette.js';
@@ -12,20 +12,32 @@ import { ScanView } from './pages/ScanView.js';
 import { Scans } from './pages/Scans.js';
 import { SettingsPage } from './pages/Settings.js';
 import { Sites } from './pages/Sites.js';
+import { tr, useLang } from './i18n.js';
 import { useAsync, usePoll } from './ui.js';
 
-const NAV: { route: Route; label: string; icon: ReactNode; group?: string }[] = [
-  { route: { name: 'home' }, label: 'Overview', icon: <LayoutDashboard size={16} /> },
-  { route: { name: 'new' }, label: 'New scan', icon: <Plus size={16} /> },
-  { route: { name: 'scans' }, label: 'Scans', icon: <Activity size={16} />, group: 'Results' },
-  { route: { name: 'issues' }, label: 'Issues', icon: <Bug size={16} /> },
-  { route: { name: 'sites' }, label: 'Sites', icon: <Globe size={16} /> },
-  { route: { name: 'monitors' }, label: 'Monitors', icon: <Radar size={16} />, group: 'Automation' },
-  { route: { name: 'learning' }, label: 'Learning', icon: <Sparkles size={16} /> },
-  { route: { name: 'settings' }, label: 'Integrations', icon: <Settings size={16} />, group: 'Workspace' },
+const NAV: { route: Route; label: () => string; icon: ReactNode; group?: () => string }[] = [
+  { route: { name: 'home' }, label: () => tr('Overview', 'نظرة عامة'), icon: <LayoutDashboard size={16} /> },
+  { route: { name: 'new' }, label: () => tr('New scan', 'فحص جديد'), icon: <Plus size={16} /> },
+  { route: { name: 'scans' }, label: () => tr('Scans', 'الفحوصات'), icon: <Activity size={16} />, group: () => tr('Results', 'النتائج') },
+  { route: { name: 'issues' }, label: () => tr('Issues', 'المشكلات'), icon: <Bug size={16} /> },
+  { route: { name: 'sites' }, label: () => tr('Sites', 'المواقع'), icon: <Globe size={16} /> },
+  { route: { name: 'monitors' }, label: () => tr('Monitors', 'المراقبة'), icon: <Radar size={16} />, group: () => tr('Automation', 'الأتمتة') },
+  { route: { name: 'learning' }, label: () => tr('Learning', 'التعلّم'), icon: <Sparkles size={16} /> },
+  { route: { name: 'settings' }, label: () => tr('Integrations', 'التكاملات'), icon: <Settings size={16} />, group: () => tr('Workspace', 'مساحة العمل') },
 ];
 
 const section = (r: Route): string => (r.name === 'scan' ? 'scans' : r.name);
+
+/** English ⇄ العربية, remembered per browser. */
+function LangSwitch() {
+  const { lang, setLang } = useLang();
+  return (
+    <button type="button" className="nav-item" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={tr('Show the dashboard in Arabic', 'اعرض لوحة التحكم بالإنجليزية')} lang={lang === 'ar' ? 'en' : 'ar'}>
+      <Languages size={16} />
+      {lang === 'ar' ? 'English' : 'العربية'}
+    </button>
+  );
+}
 
 export function App() {
   const route = useRoute();
@@ -34,21 +46,22 @@ export function App() {
 
   return (
     <div className="shell">
-      <nav className="side" aria-label="Main">
+      <nav className="side" aria-label={tr('Main', 'القائمة الرئيسية')}>
         <a className="brand" href="#/">
           <span className="logo">P</span>
           <span>Proov</span>
         </a>
         {NAV.map((n) => (
-          <div key={n.label} style={{ display: 'contents' }}>
-            {n.group ? <div className="eyebrow group">{n.group}</div> : null}
+          <div key={n.route.name} style={{ display: 'contents' }}>
+            {n.group ? <div className="eyebrow group">{n.group()}</div> : null}
             <a className={`nav-item${section(route) === n.route.name ? ' on' : ''}`} href={href(n.route)}>
               {n.icon}
-              {n.label}
+              {n.label()}
             </a>
           </div>
         ))}
         <div className="side-foot">
+          <LangSwitch />
           <a className="nav-item" href="/bot" target="_blank" rel="noreferrer">
             <BookOpen size={16} />
             ProovBot
@@ -71,16 +84,16 @@ function HealthLine({ health }: { health: Health | null }) {
     <div className="stack" style={{ gap: 6, padding: '6px 10px', fontSize: 12 }}>
       <div className="row">
         <span className={`dot ${storageOk ? 'pass' : 'issues'}`} />
-        <span className="muted">{storageOk ? 'All systems normal' : 'Storage is down'}</span>
+        <span className="muted">{storageOk ? tr('All systems normal', 'كل الأنظمة تعمل بشكل طبيعي') : tr('Storage is down', 'التخزين متوقف')}</span>
       </div>
       <div className="row">
         <span className={`dot ${health.ai ? 'pass' : 'not-tested'}`} />
-        <span className="muted">{health.ai ? 'AI agent on' : 'AI agent off (no key)'}</span>
+        <span className="muted">{health.ai ? tr('AI agent on', 'وكيل الذكاء الاصطناعي يعمل') : tr('AI agent off (no key)', 'وكيل الذكاء الاصطناعي متوقف (لا يوجد مفتاح)')}</span>
       </div>
       {health.trust ? (
         <div className="row">
           <span className="dot" style={{ background: 'var(--highlight)' }} />
-          <span className="muted">Local dev trust on</span>
+          <span className="muted">{tr('Local dev trust on', 'وضع الثقة للتطوير المحلي مفعّل')}</span>
         </div>
       ) : null}
     </div>
@@ -110,16 +123,16 @@ function Page({ route }: { route: Route }) {
     default:
       return (
         <>
-          <TopBar crumbs={[{ label: 'Not found' }]} />
+          <TopBar crumbs={[{ label: tr('Not found', 'غير موجودة') }]} />
           <div className="content">
             <div className="panel">
               <div className="empty">
                 <div className="icon-tile">
                   <FolderKanban size={18} />
                 </div>
-                <div style={{ color: 'var(--text)', fontWeight: 600 }}>This page does not exist</div>
+                <div style={{ color: 'var(--text)', fontWeight: 600 }}>{tr('This page does not exist', 'هذه الصفحة غير موجودة')}</div>
                 <a className="btn sm" style={{ marginTop: 12 }} href="#/">
-                  Back to overview
+                  {tr('Back to overview', 'العودة إلى النظرة العامة')}
                 </a>
               </div>
             </div>
@@ -150,14 +163,14 @@ export function TopBar({ crumbs, actions }: { crumbs: { label: string; href?: st
       <button
         className="btn ghost sm"
         onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))}
-        title="Search (Ctrl/⌘+K)"
+        title={tr('Search (Ctrl/⌘+K)', 'بحث (Ctrl/⌘+K)')}
       >
-        Search <span className="kbd">⌘K</span>
+        {tr('Search', 'بحث')} <span className="kbd">⌘K</span>
       </button>
       {actions}
       <a className="btn primary sm" href="#/new">
         <Plus size={14} />
-        New scan
+        {tr('New scan', 'فحص جديد')}
       </a>
     </header>
   );

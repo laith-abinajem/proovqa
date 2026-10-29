@@ -2,10 +2,17 @@ import { inboxAddress } from '@proov/core/inbox';
 import { CheckCircle2, Cookie, Copy, KeyRound, Loader2, Lock, Mail, Pencil, PlayCircle, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type LoginTest, type SiteLogin } from '../api.js';
-import { ago, hostOf } from '../format.js';
+import { ago, dateText, hostOf } from '../format.js';
+import { tr } from '../i18n.js';
 import { Empty, Modal, Skeleton, useAsync, useCopy, useToast } from '../ui.js';
 
-const KEEP_LABEL: Record<string, string> = { '1': '1 day', '7': '7 days', '30': '30 days', '90': '90 days', none: 'Until I delete it' };
+const KEEP_LABEL = (): Record<string, string> => ({
+  '1': tr('1 day', 'يوم واحد'),
+  '7': tr('7 days', '7 أيام'),
+  '30': tr('30 days', '30 يومًا'),
+  '90': tr('90 days', '90 يومًا'),
+  none: tr('Until I delete it', 'حتى أحذفه'),
+});
 
 interface Draft {
   role: string;
@@ -94,7 +101,7 @@ export function LoginsDialog({
       );
       setDraft(null);
       res.reload();
-      toast(`Login "${saved.role}" saved`);
+      toast(tr(`Login "${saved.role}" saved`, `تم حفظ حساب "${saved.role}"`));
       await test(saved);
     } catch (e) {
       toast((e as Error).message, true);
@@ -125,7 +132,7 @@ export function LoginsDialog({
       await api.deleteLogin(projectId, l.id);
       setConfirmDelete(null);
       res.reload();
-      toast(`Login "${l.role}" deleted`);
+      toast(tr(`Login "${l.role}" deleted`, `تم حذف حساب "${l.role}"`));
     } catch (e) {
       toast((e as Error).message, true);
     }
@@ -150,15 +157,22 @@ export function LoginsDialog({
     });
 
   return (
-    <Modal title={`Test logins · ${hostOf(origin)}`} onClose={onClose} wide>
+    <Modal title={tr(`Test logins · ${hostOf(origin)}`, `حسابات الاختبار · ${hostOf(origin)}`)} onClose={onClose} wide>
       <p className="muted" style={{ marginTop: 0 }}>
-        Give Proov a <b>test account</b> for each kind of user (customer, admin, staff) and every scan also tests the pages behind the login.
+        {tr('Give Proov a ', 'امنح Proov ')}
+        <b>{tr('test account', 'حساب اختبار')}</b>
+        {tr(
+          ' for each kind of user (customer, admin, staff) and every scan also tests the pages behind the login.',
+          ' لكل نوع من المستخدمين (عميل، مسؤول، موظف)، وسيختبر كل فحص أيضًا الصفحات التي تتطلب تسجيل الدخول.',
+        )}
       </p>
       <div className="callout info row" style={{ alignItems: 'flex-start', gap: 10, marginBottom: 16 }}>
         <ShieldCheck size={16} style={{ flex: 'none', marginTop: 2 }} />
         <span>
-          Use a test account, never your own. Passwords are encrypted, used only to log in during scans, and never shown again. While logged in, Proov never opens log-out links or links
-          that cancel, delete or remove, never clicks “Log out”, and on a live site sends no changes at all.
+          {tr(
+            'Use a test account, never your own. Passwords are encrypted, used only to log in during scans, and never shown again. While logged in, Proov never opens log-out links or links that cancel, delete or remove, never clicks “Log out”, and on a live site sends no changes at all.',
+            'استخدم حساب اختبار، وليس حسابك الشخصي أبدًا. كلمات المرور مشفّرة، ولا تُستخدم إلا لتسجيل الدخول أثناء الفحص، ولا تُعرض مرة أخرى. بعد تسجيل الدخول، لا يفتح Proov روابط تسجيل الخروج ولا الروابط التي تُلغي أو تحذف أو تُزيل، ولا ينقر على «تسجيل الخروج» أبدًا، ولا يُرسل أي تغييرات إلى الموقع المباشر.',
+          )}
         </span>
       </div>
 
@@ -168,7 +182,7 @@ export function LoginsDialog({
         <div className="callout row" style={{ gap: 10 }}>
           <span style={{ flex: 1 }}>{res.data.blocked}</span>
           <button className="btn sm" onClick={onVerify}>
-            Verify ownership
+            {tr('Verify ownership', 'إثبات الملكية')}
           </button>
         </div>
       ) : (
@@ -188,18 +202,33 @@ export function LoginsDialog({
                           <b>{l.role}</b>
                           <LoginStatus l={l} />
                           {l.kind === 'session' ? (
-                            <span className="badge" title="A pasted signed-in session (for Google / Microsoft sign-in). Proov cannot renew it: paste a new one when it expires.">
-                              <Cookie size={11} /> saved session{l.sessionExpiresAt ? ` · until ${new Date(l.sessionExpiresAt).toLocaleDateString()}` : ''}
+                            <span
+                              className="badge"
+                              title={tr(
+                                'A pasted signed-in session (for Google / Microsoft sign-in). Proov cannot renew it: paste a new one when it expires.',
+                                'جلسة دخول ملصقة (للدخول عبر Google / Microsoft). لا يستطيع Proov تجديدها: الصق جلسة جديدة عند انتهائها.',
+                              )}
+                            >
+                              <Cookie size={11} /> {tr('saved session', 'جلسة محفوظة')}
+                              {l.sessionExpiresAt
+                                ? tr(` · until ${dateText(l.sessionExpiresAt)}`, ` · حتى ${dateText(l.sessionExpiresAt)}`)
+                                : ''}
                             </span>
                           ) : null}
                           {l.emailLogin ? (
-                            <span className="badge" title={`Sign-in codes or links come by email to ${l.inboxAddress ?? 'the Proov inbox'}`}>
-                              <Mail size={11} /> email sign-in
+                            <span
+                              className="badge"
+                              title={tr(
+                                `Sign-in codes or links come by email to ${l.inboxAddress ?? 'the Proov inbox'}`,
+                                `تصل رموز الدخول أو روابطه بالبريد إلى ${l.inboxAddress ?? 'صندوق بريد Proov'}`,
+                              )}
+                            >
+                              <Mail size={11} /> {tr('email sign-in', 'دخول بالبريد')}
                             </span>
                           ) : null}
                           {l.authenticator ? (
-                            <span className="badge" title="Two-step login: Proov types the code from the saved authenticator setup key">
-                              <Smartphone size={11} /> 2-step
+                            <span className="badge" title={tr('Two-step login: Proov types the code from the saved authenticator setup key', 'تحقق بخطوتين: يُدخل Proov الرمز من مفتاح إعداد المصادقة المحفوظ')}>
+                              <Smartphone size={11} /> {tr('2-step', 'تحقق بخطوتين')}
                             </span>
                           ) : null}
                         </div>
@@ -208,27 +237,34 @@ export function LoginsDialog({
                         </div>
                       </div>
                       <button className="btn sm" onClick={() => void test(l)} disabled={testing !== null}>
-                        {testing === l.id ? <Loader2 size={13} className="spin" /> : <PlayCircle size={13} />} Test login
+                        {testing === l.id ? <Loader2 size={13} className="spin" /> : <PlayCircle size={13} />} {tr('Test login', 'اختبار الدخول')}
                       </button>
-                      <button className="btn ghost sm" title="Edit" aria-label={`Edit ${l.role}`} onClick={() => edit(l)}>
+                      <button className="btn ghost sm" title={tr('Edit', 'تعديل')} aria-label={tr(`Edit ${l.role}`, `تعديل ${l.role}`)} onClick={() => edit(l)}>
                         <Pencil size={13} />
                       </button>
-                      <button className="btn ghost sm danger" title="Delete" aria-label={`Delete ${l.role}`} onClick={() => void remove(l)}>
-                        {confirmDelete === l.id ? 'Delete?' : <Trash2 size={13} />}
+                      <button className="btn ghost sm danger" title={tr('Delete', 'حذف')} aria-label={tr(`Delete ${l.role}`, `حذف ${l.role}`)} onClick={() => void remove(l)}>
+                        {confirmDelete === l.id ? tr('Delete?', 'حذف؟') : <Trash2 size={13} />}
                       </button>
                     </div>
-                    {l.passwordReadable === false ? <div className="callout">The password was saved under an older vault key. Edit this login and enter it again.</div> : null}
+                    {l.passwordReadable === false ? (
+                      <div className="callout">
+                        {tr('The password was saved under an older vault key. Edit this login and enter it again.', 'حُفظت كلمة المرور بمفتاح خزنة قديم. عدّل هذا الحساب وأدخلها من جديد.')}
+                      </div>
+                    ) : null}
                     {l.lastOk === false && l.lastMessage && !r ? <div className="callout">{l.lastMessage}</div> : null}
                     {r ? <TestResult r={r} /> : null}
                     <div className="faint" style={{ fontSize: 12 }}>
-                      {l.lastUsedAt ? `Last used ${ago(l.lastUsedAt)}` : 'Not used yet'} · {l.deleteAfter ? `deleted automatically ${new Date(l.deleteAfter).toLocaleDateString()}` : 'kept until you delete it'}
+                      {l.lastUsedAt ? tr(`Last used ${ago(l.lastUsedAt)}`, `آخر استخدام ${ago(l.lastUsedAt)}`) : tr('Not used yet', 'لم يُستخدم بعد')} ·{' '}
+                      {l.deleteAfter
+                        ? tr(`deleted automatically ${dateText(l.deleteAfter)}`, `يُحذف تلقائيًا في ${dateText(l.deleteAfter)}`)
+                        : tr('kept until you delete it', 'يبقى حتى تحذفه')}
                     </div>
                   </div>
                 );
               })
             ) : (
-              <Empty icon={<KeyRound size={18} />} title="No test logins yet">
-                Scans test what a visitor sees. Add a test login to test the account area too.
+              <Empty icon={<KeyRound size={18} />} title={tr('No test logins yet', 'لا توجد حسابات اختبار بعد')}>
+                {tr('Scans test what a visitor sees. Add a test login to test the account area too.', 'تختبر الفحوصات ما يراه الزائر. أضف حساب اختبار لاختبار منطقة الحساب أيضًا.')}
               </Empty>
             )}
           </div>
@@ -246,7 +282,7 @@ export function LoginsDialog({
             <div className="row" style={{ marginTop: 14 }}>
               <span className="sp" />
               <button className="btn primary" onClick={() => setDraft(blank(origin, list.map((l) => l.role)))}>
-                <KeyRound size={14} /> Add a test login
+                <KeyRound size={14} /> {tr('Add a test login', 'إضافة حساب اختبار')}
               </button>
             </div>
           )}
@@ -260,18 +296,18 @@ function LoginStatus({ l }: { l: SiteLogin }) {
   if (l.lastOk === true) {
     return (
       <span className="badge v-ready">
-        <CheckCircle2 size={11} /> works
+        <CheckCircle2 size={11} /> {tr('works', 'يعمل')}
       </span>
     );
   }
   if (l.lastOk === false) {
     return (
       <span className="badge v-not-ready">
-        <XCircle size={11} /> failed
+        <XCircle size={11} /> {tr('failed', 'فشل')}
       </span>
     );
   }
-  return <span className="badge">not tried yet</span>;
+  return <span className="badge">{tr('not tried yet', 'لم يُجرَّب بعد')}</span>;
 }
 
 function TestResult({ r }: { r: LoginTest }) {
@@ -280,15 +316,17 @@ function TestResult({ r }: { r: LoginTest }) {
       <div className="row" style={{ gap: 8 }}>
         {r.ok ? <CheckCircle2 size={14} color="var(--verdict-ready)" /> : <XCircle size={14} color="var(--verdict-not-ready)" />}
         <span style={{ flex: 1 }}>{r.message}</span>
-        <span className="faint num">{(r.ms / 1000).toFixed(1)} s</span>
+        <span className="faint num">
+          {(r.ms / 1000).toFixed(1)} {tr('s', 'ث')}
+        </span>
       </div>
       {r.shotSrc ? (
         <>
           <div className="eyebrow" style={{ margin: '10px 0 6px' }}>
-            What Proov sees after logging in
+            {tr('What Proov sees after logging in', 'ما يراه Proov بعد تسجيل الدخول')}
           </div>
           <div className="shot-frame" style={{ maxHeight: 260, overflow: 'auto' }}>
-            <img src={r.shotSrc} alt="The first page after logging in" />
+            <img src={r.shotSrc} alt={tr('The first page after logging in', 'أول صفحة بعد تسجيل الدخول')} />
           </div>
         </>
       ) : null}
@@ -336,14 +374,14 @@ function LoginForm({
       }}
     >
       <div className="row wrap" style={{ gap: 10 }}>
-        <div className="eyebrow">{draft.editing ? `Edit "${draft.role}"` : 'New test login'}</div>
+        <div className="eyebrow">{draft.editing ? tr(`Edit "${draft.role}"`, `تعديل "${draft.role}"`) : tr('New test login', 'حساب اختبار جديد')}</div>
         <span className="sp" />
-        <span className="seg" role="radiogroup" aria-label="How this account signs in">
+        <span className="seg" role="radiogroup" aria-label={tr('How this account signs in', 'طريقة دخول هذا الحساب')}>
           <button type="button" className={draft.kind === 'password' ? 'on' : ''} aria-pressed={draft.kind === 'password'} onClick={() => setDraft({ ...draft, kind: 'password' })}>
-            Password
+            {tr('Password', 'كلمة المرور')}
           </button>
           <button type="button" className={draft.kind === 'session' ? 'on' : ''} aria-pressed={draft.kind === 'session'} onClick={() => setDraft({ ...draft, kind: 'session', ...(!draft.editing ? { loginUrl: draft.loginUrl.replace(/\/login\/?$/, '/') } : {}) })}>
-            Google / Microsoft sign-in
+            {tr('Google / Microsoft sign-in', 'الدخول عبر Google / Microsoft')}
           </button>
         </span>
       </div>
@@ -353,7 +391,7 @@ function LoginForm({
         <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
         <label className="field">
-          Kind of account
+          {tr('Kind of account', 'نوع الحساب')}
           <input
             className="input"
             value={draft.role}
@@ -363,52 +401,62 @@ function LoginForm({
               const auto = draft.emailLogin && inboxFor && (!draft.username.trim() || draft.username === inboxFor(draft.role.trim()));
               setDraft({ ...draft, role, ...(auto && role.trim() ? { username: inboxFor(role.trim()) } : {}) });
             }}
-            placeholder="customer, admin, staff…"
+            placeholder={tr('customer, admin, staff…', 'عميل، مسؤول، موظف…')}
             disabled={draft.editing}
             maxLength={30}
           />
         </label>
         <label className="field">
-          Login page
+          {tr('Login page', 'صفحة الدخول')}
           <input className="input mono" value={draft.loginUrl} onChange={set('loginUrl')} placeholder="https://yoursite.com/login" dir="ltr" spellCheck={false} />
         </label>
         <label className="field">
-          Username or email
+          {tr('Username or email', 'اسم المستخدم أو البريد الإلكتروني')}
           <input className="input" value={draft.username} onChange={set('username')} autoComplete="off" dir="ltr" spellCheck={false} />
         </label>
         <label className="field">
-          Password
+          {tr('Password', 'كلمة المرور')}
           <input
             className="input"
             type="password"
             value={draft.password}
             onChange={set('password')}
             autoComplete="new-password"
-            placeholder={draft.editing ? 'Leave empty to keep the saved password' : draft.emailLogin ? 'Leave empty if the site signs in by email only' : ''}
+            placeholder={
+              draft.editing
+                ? tr('Leave empty to keep the saved password', 'اتركه فارغًا للإبقاء على كلمة المرور المحفوظة')
+                : draft.emailLogin
+                  ? tr('Leave empty if the site signs in by email only', 'اتركه فارغًا إذا كان الموقع يسجّل الدخول بالبريد فقط')
+                  : ''
+            }
             dir="ltr"
           />
         </label>
         <label className="field">
-          Authenticator key (optional)
+          {tr('Authenticator key (optional)', 'مفتاح المصادقة (اختياري)')}
           <input
             className="input"
             type="password"
             value={draft.totp}
             onChange={set('totp')}
             autoComplete="off"
-            placeholder={draft.hasTotp && !draft.removeTotp ? 'Saved — leave empty to keep it' : 'e.g. JBSW Y3DP EHPK 3PXP …'}
+            placeholder={draft.hasTotp && !draft.removeTotp ? tr('Saved — leave empty to keep it', 'محفوظ — اتركه فارغًا للإبقاء عليه') : tr('e.g. JBSW Y3DP EHPK 3PXP …', 'مثل JBSW Y3DP EHPK 3PXP …')}
             disabled={draft.removeTotp}
             dir="ltr"
             spellCheck={false}
           />
         </label>
         <label className="field">
-          Keep this login
+          {tr('Keep this login', 'الاحتفاظ بهذا الحساب')}
           <select className="select" value={draft.keep} onChange={set('keep')}>
             {draft.editing ? (
-              <option value="current">{draft.deleteAfter ? `Until ${new Date(draft.deleteAfter).toLocaleDateString()} (as now)` : 'Until I delete it (as now)'}</option>
+              <option value="current">
+                {draft.deleteAfter
+                  ? tr(`Until ${dateText(draft.deleteAfter)} (as now)`, `حتى ${dateText(draft.deleteAfter)} (كما هو الآن)`)
+                  : tr('Until I delete it (as now)', 'حتى أحذفه (كما هو الآن)')}
+              </option>
             ) : null}
-            {Object.entries(KEEP_LABEL).map(([v, label]) => (
+            {Object.entries(KEEP_LABEL()).map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
               </option>
@@ -417,12 +465,19 @@ function LoginForm({
         </label>
       </div>
       <div className="faint" style={{ fontSize: 12.5 }}>
-        <Smartphone size={12} style={{ verticalAlign: '-2px' }} /> If this account asks for a code from an authenticator app (Google Authenticator, Authy, 1Password…), open its two-step
-        settings on the site, choose <i>“Can't scan the QR code?”</i> and paste the setup key — or the otpauth:// link — here. Proov then makes the same code the phone app would. Codes sent
-        by text message are not supported yet.
+        <Smartphone size={12} style={{ verticalAlign: '-2px' }} />{' '}
+        {tr(
+          'If this account asks for a code from an authenticator app (Google Authenticator, Authy, 1Password…), open its two-step settings on the site, choose ',
+          'إذا طلب هذا الحساب رمزًا من تطبيق مصادقة (Google Authenticator أو Authy أو 1Password…)، فافتح إعدادات التحقق بخطوتين في الموقع، واختر ',
+        )}
+        <i>{tr("“Can't scan the QR code?”", '«لا يمكنك مسح رمز QR؟»')}</i>
+        {tr(
+          ' and paste the setup key — or the otpauth:// link — here. Proov then makes the same code the phone app would. Codes sent by text message are not supported yet.',
+          ' ثم الصق مفتاح الإعداد — أو رابط otpauth:// — هنا. بعدها يُنشئ Proov الرمز نفسه الذي يُنشئه تطبيق الهاتف. الرموز المرسلة برسالة نصية غير مدعومة بعد.',
+        )}
         {draft.hasTotp ? (
           <label className="row" style={{ gap: 6, marginTop: 8 }}>
-            <input type="checkbox" checked={draft.removeTotp} onChange={(e) => setDraft({ ...draft, removeTotp: e.target.checked, totp: '' })} /> Remove the saved setup key
+            <input type="checkbox" checked={draft.removeTotp} onChange={(e) => setDraft({ ...draft, removeTotp: e.target.checked, totp: '' })} /> {tr('Remove the saved setup key', 'إزالة مفتاح الإعداد المحفوظ')}
           </label>
         ) : null}
       </div>
@@ -434,33 +489,38 @@ function LoginForm({
             disabled={!inboxFor}
             onChange={(e) => setDraft({ ...draft, emailLogin: e.target.checked, ...(e.target.checked && !draft.username.trim() && address ? { username: address } : {}) })}
           />
-          <Mail size={14} /> Sign-in codes or links come by email
+          <Mail size={14} /> {tr('Sign-in codes or links come by email', 'تصل رموز الدخول أو روابطه بالبريد الإلكتروني')}
         </label>
         {!inboxFor ? (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            Email sign-in needs the Proov test inbox, which is not set up on this server yet.
+            {tr('Email sign-in needs the Proov test inbox, which is not set up on this server yet.', 'يتطلب الدخول بالبريد صندوق بريد الاختبار في Proov، وهو غير مُعدّ على هذا الخادم بعد.')}
           </div>
         ) : draft.emailLogin ? (
           <div className="faint" style={{ fontSize: 12.5 }}>
             {address ? (
               <>
-                Register this test account with the email{' '}
+                {tr('Register this test account with the email', 'سجّل حساب الاختبار هذا بالبريد')}{' '}
                 <span className="mono" style={{ color: 'var(--text)' }} dir="ltr">
                   {address}
                 </span>{' '}
-                <button type="button" className="btn ghost sm" title="Copy the address" onClick={() => void copy('Address', address)}>
+                <button type="button" className="btn ghost sm" title={tr('Copy the address', 'نسخ العنوان')} onClick={() => void copy(tr('Address', 'العنوان'), address)}>
                   <Copy size={12} />
                 </button>{' '}
-                (or forward the site's sign-in emails to it). Proov reads the code or sign-in link the site sends there, uses it once and deletes the email. For sites without
-                passwords, leave the password empty.
+                {tr(
+                  "(or forward the site's sign-in emails to it). Proov reads the code or sign-in link the site sends there, uses it once and deletes the email. For sites without passwords, leave the password empty.",
+                  '(أو أعِد توجيه رسائل الدخول من الموقع إليه). يقرأ Proov الرمز أو رابط الدخول الذي يرسله الموقع إلى هذا العنوان، ويستخدمه مرة واحدة ثم يحذف الرسالة. للمواقع التي لا تستخدم كلمات مرور، اترك كلمة المرور فارغة.',
+                )}
               </>
             ) : (
-              'Name the kind of account first: each one gets its own Proov inbox address.'
+              tr('Name the kind of account first: each one gets its own Proov inbox address.', 'حدّد نوع الحساب أولًا: لكل نوع عنوان بريد خاص به في Proov.')
             )}
           </div>
         ) : (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            Turn this on when the site emails a one-time code after the password, or signs in with an emailed link instead of a password.
+            {tr(
+              'Turn this on when the site emails a one-time code after the password, or signs in with an emailed link instead of a password.',
+              'فعّل هذا الخيار إذا كان الموقع يرسل رمزًا لمرة واحدة بالبريد بعد كلمة المرور، أو يسجّل الدخول برابط يُرسل بالبريد بدلًا من كلمة المرور.',
+            )}
           </div>
         )}
       </div>
@@ -469,14 +529,14 @@ function LoginForm({
       {view}
       <div className="row">
         <span className="faint" style={{ fontSize: 12.5 }}>
-          Saving tests the login right away.
+          {tr('Saving tests the login right away.', 'يُختبر الدخول فور الحفظ.')}
         </span>
         <span className="sp" />
         <button type="button" className="btn" onClick={onCancel}>
-          Cancel
+          {tr('Cancel', 'إلغاء')}
         </button>
         <button className="btn primary" disabled={!ready || saving}>
-          {saving ? <Loader2 size={14} className="spin" /> : null} Save and test
+          {saving ? <Loader2 size={14} className="spin" /> : null} {tr('Save and test', 'حفظ واختبار')}
         </button>
       </div>
     </form>
@@ -485,8 +545,14 @@ function LoginForm({
 
 const KEEP_SELECT = (draft: Draft, onChange: (v: string) => void) => (
   <select className="select" value={draft.keep} onChange={(e) => onChange(e.target.value)}>
-    {draft.editing ? <option value="current">{draft.deleteAfter ? `Until ${new Date(draft.deleteAfter).toLocaleDateString()} (as now)` : 'Until I delete it (as now)'}</option> : null}
-    {Object.entries(KEEP_LABEL).map(([v, label]) => (
+    {draft.editing ? (
+      <option value="current">
+        {draft.deleteAfter
+          ? tr(`Until ${dateText(draft.deleteAfter)} (as now)`, `حتى ${dateText(draft.deleteAfter)} (كما هو الآن)`)
+          : tr('Until I delete it (as now)', 'حتى أحذفه (كما هو الآن)')}
+      </option>
+    ) : null}
+    {Object.entries(KEEP_LABEL()).map(([v, label]) => (
       <option key={v} value={v}>
         {label}
       </option>
@@ -502,40 +568,51 @@ function SessionFields({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft)
     <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
         <label className="field">
-          Kind of account
-          <input className="input" value={draft.role} onChange={set('role')} placeholder="customer, admin, staff…" disabled={draft.editing} maxLength={30} />
+          {tr('Kind of account', 'نوع الحساب')}
+          <input className="input" value={draft.role} onChange={set('role')} placeholder={tr('customer, admin, staff…', 'عميل، مسؤول، موظف…')} disabled={draft.editing} maxLength={30} />
         </label>
         <label className="field">
-          A page only this account can open
+          {tr('A page only this account can open', 'صفحة لا يفتحها إلا هذا الحساب')}
           <input className="input mono" value={draft.loginUrl} onChange={set('loginUrl')} placeholder="https://yoursite.com/dashboard" dir="ltr" spellCheck={false} />
         </label>
         <label className="field">
-          Account (optional label)
-          <input className="input" value={draft.username} onChange={set('username')} placeholder="e.g. qa@company.com (Google)" dir="ltr" />
+          {tr('Account (optional label)', 'الحساب (وصف اختياري)')}
+          <input className="input" value={draft.username} onChange={set('username')} placeholder={tr('e.g. qa@company.com (Google)', 'مثل qa@company.com (Google)')} dir="ltr" />
         </label>
         <label className="field">
-          Keep this login
+          {tr('Keep this login', 'الاحتفاظ بهذا الحساب')}
           {KEEP_SELECT(draft, (v) => setDraft({ ...draft, keep: v }))}
         </label>
       </div>
       <label className="field">
-        Signed-in session
+        {tr('Signed-in session', 'جلسة الدخول')}
         <textarea
           className="input mono"
           rows={4}
           value={draft.session}
           onChange={set('session')}
-          placeholder={draft.savedKind === 'session' ? 'Saved — paste a new one only when it has expired' : 'Paste the cookie export (JSON) or the Cookie header here'}
+          placeholder={
+            draft.savedKind === 'session'
+              ? tr('Saved — paste a new one only when it has expired', 'محفوظة — الصق جلسة جديدة فقط عند انتهائها')
+              : tr('Paste the cookie export (JSON) or the Cookie header here', 'الصق ملفات تعريف الارتباط المُصدَّرة (JSON) أو ترويسة Cookie هنا')
+          }
           spellCheck={false}
           dir="ltr"
           style={{ resize: 'vertical' }}
         />
       </label>
       <div className="faint" style={{ fontSize: 12.5 }}>
-        <Cookie size={12} style={{ verticalAlign: '-2px' }} /> For sites whose only sign-in is <b>Google, Microsoft</b> or another provider — Proov never automates their login pages. In
-        your browser, sign in to the site with the <b>test account</b>, then copy its session: with the Cookie-Editor extension (Export → JSON), or in the developer tools (Network → any
-        request to the site → Request headers → Cookie). Proov keeps only this site's cookies, encrypts them, and cannot renew them: when the session ends, the scan says so and you paste a
-        new one. A session is as powerful as the account — never paste your own.
+        <Cookie size={12} style={{ verticalAlign: '-2px' }} /> {tr('For sites whose only sign-in is ', 'للمواقع التي لا يُسجَّل الدخول إليها إلا عبر ')}
+        <b>{tr('Google, Microsoft', 'Google أو Microsoft')}</b>
+        {tr(
+          ' or another provider — Proov never automates their login pages. In your browser, sign in to the site with the ',
+          ' أو مزوّد آخر — لا يتعامل Proov آليًا مع صفحات الدخول الخاصة بها أبدًا. في متصفحك، سجّل الدخول إلى الموقع باستخدام ',
+        )}
+        <b>{tr('test account', 'حساب الاختبار')}</b>
+        {tr(
+          ", then copy its session: with the Cookie-Editor extension (Export → JSON), or in the developer tools (Network → any request to the site → Request headers → Cookie). Proov keeps only this site's cookies, encrypts them, and cannot renew them: when the session ends, the scan says so and you paste a new one. A session is as powerful as the account — never paste your own.",
+          '، ثم انسخ جلسته: بإضافة Cookie-Editor (Export ثم JSON)، أو من أدوات المطوّر (Network، ثم أي طلب إلى الموقع، ثم Request headers، ثم Cookie). يحتفظ Proov بملفات تعريف الارتباط الخاصة بهذا الموقع فقط ويشفّرها، ولا يستطيع تجديدها: عند انتهاء الجلسة يُبلغك الفحص بذلك فتلصق جلسة جديدة. للجلسة صلاحيات الحساب نفسها — لا تلصق جلستك الشخصية أبدًا.',
+        )}
       </div>
     </>
   );

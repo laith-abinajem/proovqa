@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
 import { ApiTab } from '../components/ApiTab.js';
 import { LoadTab } from '../components/LoadTab.js';
+import { SiteMap } from '../components/SiteMap.js';
 import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
@@ -12,19 +13,20 @@ import { IssueDrawer } from '../components/IssueDrawer.js';
 import { TodoCards } from '../components/Todos.js';
 import { Menu } from '../components/Menu.js';
 import { PageDrawer } from '../components/PageDrawer.js';
-import { CATEGORY_LABEL, duration, hostOf, plural, SEVERITY_LABEL, shortUrl, verdictHeadline } from '../format.js';
+import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, hostOf, plural, SEVERITY_LABEL, shortUrl, verdictHeadline } from '../format.js';
 import { href, navigate } from '../router.js';
 import { Bar, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
+import { tr } from '../i18n.js';
 
 const TABS = [
-  { key: 'overview', label: 'Summary', icon: <Layers size={14} /> },
-  { key: 'findings', label: 'Findings', icon: <Bug size={14} /> },
-  { key: 'pages', label: 'Pages', icon: <FileText size={14} /> },
-  { key: 'forms', label: 'Forms', icon: <SquarePen size={14} /> },
-  { key: 'api', label: 'API', icon: <Braces size={14} /> },
-  { key: 'load', label: 'Many users', icon: <Users size={14} /> },
-  { key: 'checklist', label: 'Go-live checklist', icon: <ListChecks size={14} /> },
-  { key: 'coverage', label: 'Coverage', icon: <Search size={14} /> },
+  { key: 'overview', label: () => tr('Summary', 'الملخص'), icon: <Layers size={14} /> },
+  { key: 'findings', label: () => tr('Findings', 'النتائج'), icon: <Bug size={14} /> },
+  { key: 'pages', label: () => tr('Pages', 'الصفحات'), icon: <FileText size={14} /> },
+  { key: 'forms', label: () => tr('Forms', 'النماذج'), icon: <SquarePen size={14} /> },
+  { key: 'api', label: () => 'API', icon: <Braces size={14} /> },
+  { key: 'load', label: () => tr('Many users', 'عدة مستخدمين'), icon: <Users size={14} /> },
+  { key: 'checklist', label: () => tr('Go-live checklist', 'قائمة الإطلاق'), icon: <ListChecks size={14} /> },
+  { key: 'coverage', label: () => tr('Coverage', 'التغطية'), icon: <Search size={14} /> },
 ];
 
 export function ScanView({ id, tab }: { id: string; tab: string }) {
@@ -33,14 +35,14 @@ export function ScanView({ id, tab }: { id: string; tab: string }) {
   const live = s?.status === 'queued' || s?.status === 'running';
   usePoll(res.reload, 1500, !!live);
 
-  const crumbs = [{ label: 'Scans', href: '#/scans' }, { label: s ? shortUrl(s.target) : '…' }];
+  const crumbs = [{ label: tr('Scans', 'الفحوصات'), href: '#/scans' }, { label: s ? shortUrl(s.target) : '…' }];
   if (res.error && !res.data) {
     return (
       <>
         <TopBar crumbs={crumbs} />
         <div className="content">
           <div className="panel">
-            <Empty icon={<AlertTriangle size={18} />} title="Could not load this scan">
+            <Empty icon={<AlertTriangle size={18} />} title={tr('Could not load this scan', 'تعذّر تحميل هذا الفحص')}>
               {res.error}
             </Empty>
           </div>
@@ -70,17 +72,17 @@ export function ScanView({ id, tab }: { id: string; tab: string }) {
 
 // ------------------------------------------------------------------------------------- live
 const STEPS = [
-  { key: 'gatekeeper', label: 'Safety check', hint: 'safe and reachable' },
-  { key: 'crawl', label: 'Find pages', hint: 'robots, sitemaps, links' },
-  { key: 'site', label: 'Site checks', hint: 'TLS, headers, links' },
-  { key: 'pages', label: 'Test pages', hint: 'real browser, 11 screens' },
-  { key: 'verify', label: 'Verify', hint: 'group, reproduce, verdict' },
-  { key: 'store', label: 'Save report', hint: 'screenshots + results' },
+  { key: 'gatekeeper', label: () => tr('Safety check', 'فحص الأمان'), hint: () => tr('safe and reachable', 'آمن ويمكن الوصول إليه') },
+  { key: 'crawl', label: () => tr('Find pages', 'اكتشاف الصفحات'), hint: () => tr('robots, sitemaps, links', 'robots وخرائط الموقع والروابط') },
+  { key: 'site', label: () => tr('Site checks', 'فحوصات الموقع'), hint: () => tr('TLS, headers, links', 'TLS والترويسات والروابط') },
+  { key: 'pages', label: () => tr('Test pages', 'اختبار الصفحات'), hint: () => tr('real browser, 11 screens', 'متصفح حقيقي، 11 شاشة') },
+  { key: 'verify', label: () => tr('Verify', 'التحقق'), hint: () => tr('group, reproduce, verdict', 'تجميع وإعادة إنتاج وإصدار الحكم') },
+  { key: 'store', label: () => tr('Save report', 'حفظ التقرير'), hint: () => tr('screenshots + results', 'لقطات الشاشة + النتائج') },
 ];
 // "login" (logging in with the site's test accounts) runs between the site checks and the page tests.
 const stepIndex = (stage?: string) =>
   stage === 'browser' || stage === 'light' ? 3 : stage === 'login' ? 2 : stage === 'queued' || !stage ? -1 : STEPS.findIndex((x) => x.key === stage);
-const DEPTH: Record<string, string> = { full: 'full test', light: 'light check', html: 'HTML check' };
+const DEPTH: Record<string, () => string> = { full: () => tr('full test', 'اختبار كامل'), light: () => tr('light check', 'فحص خفيف'), html: () => tr('HTML check', 'فحص HTML') };
 
 /** The same scan again: address, size, environment and the logged-in choice. */
 function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
@@ -110,9 +112,9 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
     <>
       <div className="page-head">
         <div style={{ flex: '1 1 420px', minWidth: 0 }}>
-          <div className="eyebrow lead">Scan in progress</div>
-          <h1>{hostOf(s.target)}</h1>
-          <div className="sub">You can leave this page — the scan keeps running and appears in Scans when it finishes.</div>
+          <div className="eyebrow lead">{tr('Scan in progress', 'الفحص قيد التشغيل')}</div>
+          <h1><span dir="ltr">{hostOf(s.target)}</span></h1>
+          <div className="sub">{tr('You can leave this page — the scan keeps running and appears in Scans when it finishes.', 'يمكنك مغادرة هذه الصفحة — يستمر الفحص ويظهر في الفحوصات عند انتهائه.')}</div>
         </div>
         <div className="num" style={{ fontSize: 34, fontWeight: 700, letterSpacing: '-0.03em' }}>
           {p.percent ?? 0}%
@@ -121,19 +123,19 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
       <div className="panel">
         <div className="panel-pad" style={{ paddingBottom: 14 }}>
           <div className="muted ellipsis" style={{ marginBottom: 10 }}>
-            {s.status === 'queued' ? 'Waiting for a worker…' : p.message ?? 'Starting…'}
+            {s.status === 'queued' ? tr('Waiting for a worker…', 'بانتظار خادم متاح…') : p.message ?? tr('Starting…', 'جارٍ البدء…')}
           </div>
           <Bar value={Math.max(2, p.percent ?? 0)} color="var(--info)" />
         </div>
         <div className="grid-cells" style={{ gridTemplateColumns: 'repeat(6, minmax(0,1fr))', borderTop: '1px solid var(--border)' }}>
           {STEPS.map((st, i) => {
             const state = i < cur ? 'done' : i === cur ? 'active' : 'todo';
-            const hint = st.key === 'pages' && p.pagesTotal ? `${p.pagesDone ?? 0} of ${p.pagesTotal} pages` : st.key === 'crawl' && p.stage === 'crawl' && p.pagesDone ? `${p.pagesDone} found` : st.hint;
+            const hint = st.key === 'pages' && p.pagesTotal ? tr(`${p.pagesDone ?? 0} of ${p.pagesTotal} pages`, `${p.pagesDone ?? 0} من ${p.pagesTotal} صفحة`) : st.key === 'crawl' && p.stage === 'crawl' && p.pagesDone ? tr(`${p.pagesDone} found`, `تم اكتشاف ${p.pagesDone}`) : st.hint();
             return (
               <div key={st.key} className="stat" style={{ padding: '12px 14px', background: state === 'active' ? 'color-mix(in srgb, var(--info) 7%, var(--surface))' : undefined }}>
                 <div className="row" style={{ gap: 7, fontWeight: 600, fontSize: 12.5, color: state === 'todo' ? 'var(--text-faint)' : 'var(--text)' }}>
                   {state === 'done' ? <CheckCircle2 size={14} color="var(--verdict-ready)" /> : state === 'active' ? <RefreshCcw size={13} className="spin" color="var(--info)" /> : <span className="dot not-tested" />}
-                  {st.label}
+                  {st.label()}
                 </div>
                 <div className="faint" style={{ fontSize: 11.5, marginTop: 4 }}>
                   {hint}
@@ -143,10 +145,10 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
           })}
         </div>
         <div className="grid-cells cols-4" style={{ borderTop: '1px solid var(--border)' }}>
-          <Stat label="Pages tested" value={p.pagesTotal ? `${p.pagesDone ?? 0}/${p.pagesTotal}` : '—'} />
-          <Stat label="Testing now" value={p.active?.length ?? 0} hint="pages at the same time" />
-          <Stat label="Raw results" value={p.issuesSoFar ?? '—'} hint="before grouping and verifying" />
-          <Stat label="Elapsed" value={duration(s.startedAt, null)} />
+          <Stat label={tr('Pages tested', 'الصفحات المختبرة')} value={p.pagesTotal ? `${p.pagesDone ?? 0}/${p.pagesTotal}` : '—'} />
+          <Stat label={tr('Testing now', 'قيد الاختبار الآن')} value={p.active?.length ?? 0} hint={tr('pages at the same time', 'صفحات في الوقت نفسه')} />
+          <Stat label={tr('Raw results', 'النتائج الأولية')} value={p.issuesSoFar ?? '—'} hint={tr('before grouping and verifying', 'قبل التجميع والتحقق')} />
+          <Stat label={tr('Elapsed', 'الوقت المنقضي')} value={duration(s.startedAt, null)} />
         </div>
       </div>
 
@@ -154,9 +156,9 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
         <div className="live-grid" style={{ marginTop: 16 }}>
           <div className="panel">
             <div className="panel-head">
-              <span className="title">Pages</span>
+              <span className="title">{tr('Pages', 'الصفحات')}</span>
               <span className="faint" style={{ fontSize: 12 }}>
-                {done} of {pages.length} done · grouped by kind
+                {tr(`${done} of ${pages.length} done · grouped by kind`, `اكتمل ${done} من ${pages.length} · مجمّعة حسب النوع`)}
               </span>
             </div>
             <div style={{ maxHeight: 520, overflow: 'auto' }}>
@@ -180,13 +182,13 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
                         {shortUrl(pg.url)}
                       </span>
                       {pg.role ? (
-                        <span className="badge" style={{ fontSize: 10.5 }} title={`Tested logged in as "${pg.role}"`}>
+                        <span className="badge" style={{ fontSize: 10.5 }} title={tr(`Tested logged in as "${pg.role}"`, `اختُبرت بعد تسجيل الدخول بحساب «${pg.role}»`)}>
                           <Lock size={10} /> {pg.role}
                         </span>
                       ) : null}
-                      {pg.full ? <span className="badge" style={{ fontSize: 10.5 }}>full</span> : null}
+                      {pg.full ? <span className="badge" style={{ fontSize: 10.5 }}>{tr('full', 'كامل')}</span> : null}
                       <span className="faint num" style={{ fontSize: 12, minWidth: 64, textAlign: 'end' }}>
-                        {pg.state === 'testing' ? 'testing…' : pg.state === 'queued' ? 'queued' : pg.state === 'error' ? 'untestable' : pg.issues ? plural(pg.issues, 'result') : 'clean'}
+                        {pg.state === 'testing' ? tr('testing…', 'قيد الاختبار…') : pg.state === 'queued' ? tr('queued', 'في الانتظار') : pg.state === 'error' ? tr('untestable', 'تعذّر الاختبار') : pg.issues ? tr(plural(pg.issues, 'result'), `${pg.issues} نتيجة`) : tr('clean', 'سليمة')}
                       </span>
                     </div>
                   ))}
@@ -196,15 +198,15 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
           </div>
           <div className="panel">
             <div className="panel-head">
-              <span className="live-badge">Live</span>
-              <span className="faint ellipsis" style={{ fontSize: 12 }}>
-                {p.recent?.[0] ? shortUrl(p.recent[0].url) : 'waiting for the first page'}
+              <span className="live-badge">{tr('Live', 'مباشر')}</span>
+              <span className="faint ellipsis" style={{ fontSize: 12 }} dir={p.recent?.[0] ? 'ltr' : undefined}>
+                {p.recent?.[0] ? shortUrl(p.recent[0].url) : tr('waiting for the first page', 'بانتظار الصفحة الأولى')}
               </span>
             </div>
             <div style={{ padding: 14 }}>
               {p.liveShot ? (
                 <div className="shot-frame">
-                  <img src={p.liveShot} alt="The page tested most recently" />
+                  <img src={p.liveShot} alt={tr('The page tested most recently', 'آخر صفحة تم اختبارها')} />
                 </div>
               ) : (
                 <Skeleton h={320} />
@@ -222,7 +224,7 @@ function Failed({ detail }: { detail: ScanDetail }) {
   const s = detail.scan;
   const toast = useToast();
   const m = /^Scan error during (\w+): (.*)$/.exec(s.error ?? '');
-  const step = m ? STEPS[stepIndex(m[1])]?.label ?? m[1] : null;
+  const step = m ? STEPS[stepIndex(m[1])]?.label() ?? m[1] : null;
   const rerun = async () => {
     try {
       const { scanId } = await api.startScan(sameScanAgain(s));
@@ -236,23 +238,23 @@ function Failed({ detail }: { detail: ScanDetail }) {
       <div className="page-head">
         <div>
           <VerdictBadge value="failed" />
-          <h1>{hostOf(s.target)}</h1>
+          <h1><span dir="ltr">{hostOf(s.target)}</span></h1>
         </div>
       </div>
       <div className="panel panel-pad" style={{ borderColor: 'color-mix(in srgb, var(--verdict-not-ready) 40%, var(--border))' }}>
-        <div style={{ fontWeight: 600, color: 'var(--verdict-not-ready)' }}>{step ? `The scan stopped during “${step}”` : 'The scan could not run'}</div>
+        <div style={{ fontWeight: 600, color: 'var(--verdict-not-ready)' }}>{step ? tr(`The scan stopped during “${step}”`, `توقف الفحص أثناء «${step}»`) : tr('The scan could not run', 'تعذّر تشغيل الفحص')}</div>
         <div className="muted" style={{ marginTop: 6 }}>
           {m ? m[2] : s.error}
         </div>
         <div className="faint" style={{ marginTop: 10, fontSize: 12.5 }}>
-          A failed scan is never charged. Network or storage hiccups usually pass — run it again.
+          {tr('A failed scan is never charged. Network or storage hiccups usually pass — run it again.', 'الفحص الفاشل لا يُحتسب أبدًا. أعطال الشبكة أو التخزين غالبًا ما تكون مؤقتة — شغّله مرة أخرى.')}
         </div>
         <div className="row" style={{ marginTop: 14 }}>
           <button className="btn primary sm" onClick={() => void rerun()}>
-            <RefreshCcw size={13} /> Run again
+            <RefreshCcw size={13} /> {tr('Run again', 'إعادة الفحص')}
           </button>
           <a className="btn sm" href="#/scans">
-            All scans
+            {tr('All scans', 'كل الفحوصات')}
           </a>
         </div>
       </div>
@@ -311,8 +313,8 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       if (made) setFindings((await api.scan(s.id)).findings);
       toast(
         r.error
-          ? `${TRACKER_NAME[t.kind]}: ${r.error}${made ? ` (${made} sent before it stopped)` : ''}`
-          : `${made ? `${plural(made, 'issue')} created in ${t.label}` : 'Nothing new to send'}${r.alreadySent ? ` · ${r.alreadySent} already had one` : ''}`,
+          ? `${TRACKER_NAME[t.kind]}: ${r.error}${made ? tr(` (${made} sent before it stopped)`, ` (أُرسل ${made} قبل التوقف)`) : ''}`
+          : `${made ? tr(`${plural(made, 'issue')} created in ${t.label}`, `تم إنشاء ${made} تذكرة في ${t.label}`) : tr('Nothing new to send', 'لا جديد لإرساله')}${r.alreadySent ? tr(` · ${r.alreadySent} already had one`, ` · ${r.alreadySent} لها تذكرة مسبقًا`) : ''}`,
         !!r.error,
       );
     } catch (e) {
@@ -328,8 +330,8 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
     <>
       <div className="page-head">
         <div style={{ flex: '1 1 460px', minWidth: 0 }}>
-          <div className="eyebrow">{[s.profile?.platform, ...(s.profile?.profiles ?? [])].filter(Boolean).join(' · ') || 'Website'} · {new Date(s.finishedAt ?? s.createdAt).toLocaleString()}</div>
-          <h1>{hostOf(s.target)}</h1>
+          <div className="eyebrow">{[s.profile?.platform, ...(s.profile?.profiles ?? [])].filter(Boolean).join(' · ') || tr('Website', 'موقع ويب')} · {dateTimeText(s.finishedAt ?? s.createdAt)}</div>
+          <h1><span dir="ltr">{hostOf(s.target)}</span></h1>
           <div className="row wrap" style={{ gap: 10, marginTop: 10 }}>
             <VerdictBadge value={verdict.verdict} large />
             <span style={{ fontSize: 15, fontWeight: 500 }}>{headline}</span>
@@ -338,7 +340,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <div className="row" style={{ gap: 16 }}>
           <ScoreRing score={score} />
           <div className="stack" style={{ gap: 6 }}>
-            <div className="eyebrow">Score</div>
+            <div className="eyebrow">{tr('Score', 'الدرجة')}</div>
             <Grade score={score} large />
           </div>
         </div>
@@ -346,48 +348,48 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
 
       <div className="row wrap" style={{ gap: 6, marginBottom: 14 }}>
         <button className="btn sm" onClick={() => void rerun()}>
-          <RefreshCcw size={13} /> Run again
+          <RefreshCcw size={13} /> {tr('Run again', 'إعادة الفحص')}
         </button>
         <Menu
-          label="Reports"
+          label={tr('Reports', 'التقارير')}
           icon={<FileText size={14} />}
           items={[
-            { label: 'Developer report', hint: 'English · HTML', href: rep('developer', 'en') },
-            { label: 'تقرير المطوّر', hint: 'Arabic · HTML', href: rep('developer', 'ar') },
-            { label: 'Owner summary', hint: 'English · business language', href: rep('owner', 'en') },
-            { label: 'ملخّص المالك', hint: 'Arabic · business language', href: rep('owner', 'ar') },
-            { label: 'Developer report (PDF)', href: rep('developer', 'en', true) },
+            { label: tr('Developer report', 'تقرير المطوّر'), hint: tr('English · HTML', 'بالإنجليزية · HTML'), href: rep('developer', 'en') },
+            { label: 'تقرير المطوّر', hint: tr('Arabic · HTML', 'بالعربية · HTML'), href: rep('developer', 'ar') },
+            { label: tr('Owner summary', 'ملخّص المالك'), hint: tr('English · business language', 'بالإنجليزية · بلغة غير تقنية'), href: rep('owner', 'en') },
+            { label: 'ملخّص المالك', hint: tr('Arabic · business language', 'بالعربية · بلغة غير تقنية'), href: rep('owner', 'ar') },
+            { label: tr('Developer report (PDF)', 'تقرير المطوّر بالإنجليزية (PDF)'), href: rep('developer', 'en', true) },
             { label: 'ملخّص المالك (PDF)', href: rep('owner', 'ar', true) },
           ]}
         />
         <Menu
-          label="Export"
+          label={tr('Export', 'تصدير')}
           icon={<Download size={14} />}
           items={[
-            { label: 'Copy all fix prompts', hint: 'for Cursor / Claude Code / Copilot', icon: <ClipboardCopy size={13} />, onClick: () => void copy('Fix prompts', api.allFixPrompts(s.id)) },
-            { label: 'Fix prompts (.md)', href: `/api/scans/${s.id}/fix-prompts.md` },
+            { label: tr('Copy all fix prompts', 'نسخ كل أوامر الإصلاح'), hint: tr('for Cursor / Claude Code / Copilot', 'لـ Cursor / Claude Code / Copilot'), icon: <ClipboardCopy size={13} />, onClick: () => void copy(tr('Fix prompts', 'أوامر الإصلاح'), api.allFixPrompts(s.id)) },
+            { label: tr('Fix prompts (.md)', 'أوامر الإصلاح (.md)'), href: `/api/scans/${s.id}/fix-prompts.md` },
             ...(detail.tracker
               ? [
                   {
-                    label: `Send open bugs to ${TRACKER_NAME[detail.tracker.kind]}`,
+                    label: tr(`Send open bugs to ${TRACKER_NAME[detail.tracker.kind]}`, `إرسال الأخطاء المفتوحة إلى ${TRACKER_NAME[detail.tracker.kind]}`),
                     hint: detail.tracker.label,
                     icon: <Send size={13} />,
                     onClick: () => void sendAll(detail.tracker!),
                   },
                 ]
               : []),
-            { label: 'Findings (CSV)', hint: 'Excel, Sheets, CSV import in Jira / Linear', href: `/api/scans/${s.id}/findings.csv` },
-            { label: 'Findings (JSON)', href: `/api/scans/${s.id}/export.json` },
-            { label: 'JUnit XML', hint: 'CI test report', href: `/api/scans/${s.id}/junit.xml` },
-            { label: 'Evidence bundle (.zip)', hint: 'reports + screenshots + SHA-256 manifest', href: `/api/scans/${s.id}/evidence.zip` },
-            { label: 'Playwright tests (.zip)', hint: 'a test per page + a regression test per bug, for your repo', href: `/api/scans/${s.id}/playwright.zip` },
+            { label: tr('Findings (CSV)', 'النتائج (CSV)'), hint: tr('Excel, Sheets, CSV import in Jira / Linear', 'Excel وSheets والاستيراد عبر CSV في Jira / Linear'), href: `/api/scans/${s.id}/findings.csv` },
+            { label: tr('Findings (JSON)', 'النتائج (JSON)'), href: `/api/scans/${s.id}/export.json` },
+            { label: 'JUnit XML', hint: tr('CI test report', 'تقرير اختبار لـ CI'), href: `/api/scans/${s.id}/junit.xml` },
+            { label: tr('Evidence bundle (.zip)', 'حزمة الأدلة (.zip)'), hint: tr('reports + screenshots + SHA-256 manifest', 'التقارير + لقطات الشاشة + بيان SHA-256'), href: `/api/scans/${s.id}/evidence.zip` },
+            { label: tr('Playwright tests (.zip)', 'اختبارات Playwright (.zip)'), hint: tr('a test per page + a regression test per bug, for your repo', 'اختبار لكل صفحة + اختبار تراجع لكل خطأ، لمستودعك'), href: `/api/scans/${s.id}/playwright.zip` },
           ]}
         />
         <button className="btn sm" onClick={() => setDialog('share')}>
-          <Share2 size={14} /> Share
+          <Share2 size={14} /> {tr('Share', 'مشاركة')}
         </button>
         <button className="btn sm" onClick={() => setDialog('monitor')}>
-          <Bell size={14} /> Monitor
+          <Bell size={14} /> {tr('Monitor', 'مراقبة')}
         </button>
       </div>
 
@@ -395,7 +397,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <div className="kpi">
           {/* Four severity counts need two columns of the strip. */}
           <div style={{ gridColumn: 'span 2' }}>
-            <div className="k">Bugs</div>
+            <div className="k">{tr('Bugs', 'الأخطاء')}</div>
             <div className="val row" style={{ gap: 6 }}>
               {(['S1', 'S2', 'S3', 'S4'] as Severity[]).map((k) => (
                 <span key={k} className="row" style={{ gap: 3 }} title={SEVERITY_LABEL[k]}>
@@ -406,40 +408,40 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
             </div>
           </div>
           <div>
-            <div className="k">Needs review</div>
+            <div className="k">{tr('Needs review', 'بحاجة إلى مراجعة')}</div>
             <div className="val num">{review.length}</div>
           </div>
           <div>
-            <div className="k">Pages</div>
+            <div className="k">{tr('Pages', 'الصفحات')}</div>
             <div className="val num">
               {pagesTested}
               <span className="faint"> / {String(cov['pagesDiscovered'] ?? pagesTested)}</span>
             </div>
           </div>
           <div>
-            <div className="k">Since last scan</div>
+            <div className="k">{tr('Since last scan', 'منذ الفحص السابق')}</div>
             <div className="val">
-              {detail.fixed.length} fixed · {findings.filter((f) => f.historyStatus === 'new' && (f.type ?? 'bug') === 'bug').length} new
+              {detail.fixed.length} {tr('fixed', 'أُصلحت')} · {findings.filter((f) => f.historyStatus === 'new' && (f.type ?? 'bug') === 'bug').length} {tr('new', 'جديدة')}
             </div>
           </div>
           <div>
-            <div className="k">Duration</div>
+            <div className="k">{tr('Duration', 'المدة')}</div>
             <div className="val num">{duration(s.startedAt, s.finishedAt)}</div>
           </div>
           <div>
-            <div className="k">{browsers.length > 1 ? 'Browsers' : 'Browser'}</div>
+            <div className="k">{browsers.length > 1 ? tr('Browsers', 'المتصفحات') : tr('Browser', 'المتصفح')}</div>
             <div className="val ellipsis" title={(ctx.engines ?? [ctx.engine ?? '']).join(' · ')}>
               {browsers.join(' · ')}
             </div>
           </div>
           <div>
-            <div className="k">Screens · languages</div>
+            <div className="k">{tr('Screens · languages', 'الشاشات · اللغات')}</div>
             <div className="val">
               {ctx.screens?.length ?? 3} · {(ctx.locales ?? s.profile?.locales ?? []).join(', ') || '—'}
             </div>
           </div>
           <div>
-            <div className="k">Last 5 scans</div>
+            <div className="k">{tr('Last 5 scans', 'آخر 5 فحوصات')}</div>
             <div className="val">
               <HistorySquares items={detail.history ?? []} current={s.id} />
             </div>
@@ -451,7 +453,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         {TABS.map((t) => (
           <a key={t.key} className={activeTab === t.key ? 'on' : ''} href={href({ name: 'scan', id: s.id, tab: t.key })}>
             {t.icon}
-            {t.label}
+            {t.label()}
             {tabCount[t.key] !== undefined ? <span className="n">{tabCount[t.key]}</span> : null}
           </a>
         ))}
@@ -470,7 +472,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       ) : activeTab === 'checklist' ? (
         <ChecklistTab detail={detail} />
       ) : activeTab === 'coverage' ? (
-        <CoverageTab detail={detail} />
+        <CoverageTab detail={detail} onOpenPage={setOpenPage} />
       ) : (
         <SummaryTab detail={detail} findings={findings} verdict={verdict} />
       )}
@@ -510,10 +512,10 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
         <div className="panel">
           <div className="panel-head">
             <VerdictBadge value={verdict.verdict} />
-            <span className="title">Why this verdict</span>
+            <span className="title">{tr('Why this verdict', 'سبب هذا الحكم')}</span>
             <span className="sp" />
             <a className="btn ghost sm" href={href({ name: 'scan', id: s.id, tab: 'checklist' })}>
-              Go-live checklist <ArrowRight size={13} />
+              {tr('Go-live checklist', 'قائمة الإطلاق')} <ArrowRight size={13} className="flip-rtl" />
             </a>
           </div>
           <div className="list">
@@ -521,12 +523,12 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
               verdict.reasons.map((r) => (
                 <div key={r} className="item muted">
                   <AlertTriangle size={14} color={verdict.verdict === 'not-ready' ? 'var(--verdict-not-ready)' : 'var(--verdict-risks)'} style={{ flex: 'none' }} />
-                  {r}
+                  <span dir="auto">{r}</span>
                 </div>
               ))
             ) : (
               <div className="item muted">
-                <CheckCircle2 size={14} color="var(--verdict-ready)" /> Every blocking check passed and no open bug blocks going live.
+                <CheckCircle2 size={14} color="var(--verdict-ready)" /> {tr('Every blocking check passed and no open bug blocks going live.', 'اجتازت كل الفحوصات الحاسمة، ولا يوجد خطأ مفتوح يمنع الإطلاق.')}
               </div>
             )}
           </div>
@@ -534,13 +536,13 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
 
         <div className="panel">
           <div className="panel-head">
-            <span className="title">Fix first</span>
+            <span className="title">{tr('Fix first', 'أصلح أولًا')}</span>
             <span className="faint" style={{ fontSize: 12 }}>
-              blocker and critical bugs
+              {tr('blocker and critical bugs', 'الأخطاء المانعة والحرجة')}
             </span>
             <span className="sp" />
             <a className="btn ghost sm" href={toFindings}>
-              All {open.length} bugs <ArrowRight size={13} />
+              {tr(`All ${open.length} bugs`, `كل الأخطاء (${open.length})`)} <ArrowRight size={13} className="flip-rtl" />
             </a>
           </div>
           <div className="list">
@@ -548,8 +550,8 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
               <IssueRow key={f.id} f={f} onOpen={() => (window.location.hash = `${toFindings}?f=${f.id}`)} />
             ))}
             {!open.length ? (
-              <Empty icon={<CheckCircle2 size={18} />} title="No open bugs">
-                Nothing verified needs fixing right now.
+              <Empty icon={<CheckCircle2 size={18} />} title={tr('No open bugs', 'لا توجد أخطاء مفتوحة')}>
+                {tr('Nothing verified needs fixing right now.', 'لا يوجد ما يحتاج إلى إصلاح مؤكَّد الآن.')}
               </Empty>
             ) : null}
           </div>
@@ -559,10 +561,10 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
           <div className="panel" style={{ borderColor: 'color-mix(in srgb, var(--verdict-risks) 30%, var(--border))' }}>
             <div className="panel-head">
               <span className="title" style={{ color: 'var(--verdict-risks)' }}>
-                Needs review · {review.length}
+                {tr(`Needs review · ${review.length}`, `بحاجة إلى مراجعة · ${review.length}`)}
               </span>
               <span className="faint" style={{ fontSize: 12 }}>
-                not proven — a person should look
+                {tr('not proven — a person should look', 'غير مؤكَّدة — تحتاج إلى نظرة بشرية')}
               </span>
             </div>
             <div className="list">
@@ -581,12 +583,12 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
         <FormsPanel forms={cov['forms'] as FormsCoverage | undefined} scanId={s.id} />
         <div className="panel">
           <div className="panel-head">
-            <span className="title">Score by area</span>
+            <span className="title">{tr('Score by area', 'الدرجة حسب المجال')}</span>
           </div>
           <div className="list">
             {scores.map(([area, v]) => (
               <div key={area} className="item">
-                <span style={{ flex: 1 }}>{area}</span>
+                <span style={{ flex: 1 }}>{AREA_LABEL[area] ?? area}</span>
                 <div style={{ width: 110 }}>
                   <Bar value={v ?? 0} color={scoreColor(v)} />
                 </div>
@@ -601,13 +603,15 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
         {detail.fixed.length ? (
           <div className="panel">
             <div className="panel-head">
-              <span className="title">Fixed since the last scan · {detail.fixed.length}</span>
+              <span className="title">{tr(`Fixed since the last scan · ${detail.fixed.length}`, `أُصلحت منذ الفحص السابق · ${detail.fixed.length}`)}</span>
             </div>
             <div className="list">
               {detail.fixed.slice(0, 6).map((f) => (
                 <div key={f.title} className="item">
                   <CheckCircle2 size={14} color="var(--verdict-ready)" style={{ flex: 'none' }} />
-                  <span className="muted ellipsis">{f.title}</span>
+                  <span className="muted ellipsis" dir="auto">
+                    {f.title}
+                  </span>
                 </div>
               ))}
             </div>
@@ -616,11 +620,11 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
         {notCovered.length ? (
           <div className="panel">
             <div className="panel-head">
-              <span className="title">Not covered</span>
+              <span className="title">{tr('Not covered', 'لم يشمله الفحص')}</span>
             </div>
             <div className="list">
               {notCovered.map((n) => (
-                <div key={n} className="item faint" style={{ alignItems: 'flex-start', fontSize: 13 }}>
+                <div key={n} className="item faint" style={{ alignItems: 'flex-start', fontSize: 13 }} dir="auto">
                   {n}
                 </div>
               ))}
@@ -640,19 +644,20 @@ function FormsPanel({ forms, scanId }: { forms: FormsCoverage | undefined; scanI
     <div className="panel">
       <div className="panel-head">
         <SquarePen size={14} />
-        <span className="title">Forms</span>
+        <span className="title">{tr('Forms', 'النماذج')}</span>
         <span className="sp" />
         <a className="btn ghost sm" href={href({ name: 'scan', id: scanId, tab: 'forms' })}>
-          All cases <ArrowRight size={13} />
+          {tr('All cases', 'كل الحالات')} <ArrowRight size={13} className="flip-rtl" />
         </a>
       </div>
       <div className="list">
         <div className="item muted">
-          {plural(forms.tested, 'form')} tested with {plural(n.cases, 'case')} — {n.bugs ? <b style={{ color: 'var(--verdict-not-ready)' }}>{plural(n.bugs, 'problem')}</b> : 'no problems'}
-          {n.review ? `, ${n.review} to review` : ''}.
+          {tr(`${plural(forms.tested, 'form')} tested with ${plural(n.cases, 'case')} — `, `اختُبر ${forms.tested} نموذج عبر ${n.cases} حالة — `)}
+          {n.bugs ? <b style={{ color: 'var(--verdict-not-ready)' }}>{tr(plural(n.bugs, 'problem'), `${n.bugs} مشكلة`)}</b> : tr('no problems', 'بلا مشكلات')}
+          {n.review ? tr(`, ${n.review} to review`, `، ${n.review} للمراجعة`) : ''}.
         </div>
         <div className="item faint" style={{ fontSize: 12.5 }}>
-          {forms.submitted ? `${plural(forms.created, 'test record')} created on the site.` : 'Sending was off: nothing reached the site.'}
+          {forms.submitted ? tr(`${plural(forms.created, 'test record')} created on the site.`, `أُنشئ ${forms.created} سجل اختبار على الموقع.`) : tr('Sending was off: nothing reached the site.', 'كان الإرسال متوقفًا: لم يصل أي شيء إلى الموقع.')}
         </div>
       </div>
     </div>
@@ -667,17 +672,17 @@ function ChangedPanel({ pages, scanId }: { pages: PageResult[]; scanId: string }
   return (
     <div className="panel">
       <div className="panel-head">
-        <span className="title">Looks different since the last scan</span>
+        <span className="title">{tr('Looks different since the last scan', 'تغيّر مظهرها منذ الفحص السابق')}</span>
         <span className="sp" />
         <a className="btn ghost sm" href={href({ name: 'scan', id: scanId, tab: 'pages' })}>
-          Pages <ArrowRight size={13} />
+          {tr('Pages', 'الصفحات')} <ArrowRight size={13} className="flip-rtl" />
         </a>
       </div>
       <div className="list">
         {changed.length ? (
           changed.slice(0, 6).map((p) => (
             <div key={`${p.role ?? ''}|${p.url}`} className="item">
-              <span className="ellipsis muted" style={{ flex: 1 }}>
+              <span className="ellipsis muted" style={{ flex: 1 }} dir={p.title ? undefined : 'ltr'}>
                 {p.title || shortUrl(p.url)}
               </span>
               <span className="num" style={{ color: (pageChange(p) ?? 0) >= 10 ? 'var(--verdict-risks)' : 'inherit' }}>
@@ -686,7 +691,7 @@ function ChangedPanel({ pages, scanId }: { pages: PageResult[]; scanId: string }
             </div>
           ))
         ) : (
-          <div className="item faint">All {plural(compared.length, 'page')} look the same as last time.</div>
+          <div className="item faint">{tr(`All ${plural(compared.length, 'page')} look the same as last time.`, `كل الصفحات (${compared.length}) تبدو كما كانت في الفحص السابق.`)}</div>
         )}
       </div>
     </div>
@@ -699,10 +704,10 @@ function LoginsPanel({ logins }: { logins: LoginCoverage[] }) {
     <div className="panel">
       <div className="panel-head">
         <Lock size={14} />
-        <span className="title">Logged-in testing</span>
+        <span className="title">{tr('Logged-in testing', 'الاختبار بعد تسجيل الدخول')}</span>
         <span className="sp" />
         <a className="btn ghost sm" href="#/sites">
-          Test logins <ArrowRight size={13} />
+          {tr('Test logins', 'حسابات الاختبار')} <ArrowRight size={13} className="flip-rtl" />
         </a>
       </div>
       <div className="list">
@@ -713,7 +718,7 @@ function LoginsPanel({ logins }: { logins: LoginCoverage[] }) {
               <div>
                 <b>{l.role}</b>{' '}
                 <span className="muted">
-                  {l.ok ? `— ${plural(l.pages, 'page')} only this account sees${l.relogins ? ` · the site ended the session ${l.relogins}×, Proov logged in again` : ''}` : '— could not log in'}
+                  {l.ok ? `${tr(`— ${plural(l.pages, 'page')} only this account sees`, `— ${l.pages} صفحة لا يراها إلا هذا الحساب`)}${l.relogins ? tr(` · the site ended the session ${l.relogins}×, Proov logged in again`, ` · أنهى الموقع الجلسة ${l.relogins} مرة، وأعاد Proov تسجيل الدخول`) : ''}` : tr('— could not log in', '— تعذّر تسجيل الدخول')}
                 </span>
               </div>
               {!l.ok ? (
@@ -722,7 +727,7 @@ function LoginsPanel({ logins }: { logins: LoginCoverage[] }) {
                 </div>
               ) : l.skippedLinks ? (
                 <div className="faint" style={{ fontSize: 12.5 }}>
-                  {plural(l.skippedLinks, 'link')} not opened (log out, cancel, delete…)
+                  {tr(`${plural(l.skippedLinks, 'link')} not opened (log out, cancel, delete…)`, `لم يُفتح ${l.skippedLinks} رابط (تسجيل الخروج، الإلغاء، الحذف…)`)}
                 </div>
               ) : null}
             </div>
@@ -739,15 +744,15 @@ function IssueRow({ f, onOpen, selected = false }: { f: Finding; onOpen: (f: Fin
       <SeverityTag value={f.severity} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="row" style={{ gap: 8 }}>
-          <span className="ellipsis" style={{ fontWeight: 500 }}>
+          <span className="ellipsis" style={{ fontWeight: 500 }} dir="auto">
             {f.title}
           </span>
-          {f.historyStatus === 'new' ? <span className="badge tag-new">new</span> : null}
-          {f.historyStatus === 'regressed' ? <span className="badge tag-regressed">came back</span> : null}
+          {f.historyStatus === 'new' ? <span className="badge tag-new">{tr('new', 'جديد')}</span> : null}
+          {f.historyStatus === 'regressed' ? <span className="badge tag-regressed">{tr('came back', 'عاد مجددًا')}</span> : null}
         </div>
         <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 2 }}>
           {CATEGORY_LABEL[f.category] ?? f.category} · {shortUrl(f.url)}
-          {f.affectedPages && f.affectedPages > 1 ? ` · ${f.affectedPages} pages` : ''}
+          {f.affectedPages && f.affectedPages > 1 ? tr(` · ${f.affectedPages} pages`, ` · ${f.affectedPages} صفحة`) : ''}
           {f.customerStatus && f.customerStatus !== 'open' ? ` · ${f.customerStatus}` : ''}
         </div>
       </div>
@@ -756,10 +761,10 @@ function IssueRow({ f, onOpen, selected = false }: { f: Finding; onOpen: (f: Fin
 }
 
 const TYPES = [
-  { key: 'bug', label: 'Bugs' },
-  { key: 'needs-review', label: 'Needs review' },
-  { key: 'notes', label: 'Notes' },
-  { key: 'closed', label: 'Accepted' },
+  { key: 'bug', label: () => tr('Bugs', 'الأخطاء') },
+  { key: 'needs-review', label: () => tr('Needs review', 'بحاجة إلى مراجعة') },
+  { key: 'notes', label: () => tr('Notes', 'ملاحظات') },
+  { key: 'closed', label: () => tr('Accepted', 'مقبولة') },
 ] as const;
 const typeOf = (f: Finding) =>
   f.customerStatus && f.customerStatus !== 'open' ? 'closed' : (f.type ?? 'bug') === 'bug' ? 'bug' : f.type === 'needs-review' ? 'needs-review' : 'notes';
@@ -794,17 +799,17 @@ function FindingsTab({
           <div className="seg" style={{ alignSelf: 'flex-start' }}>
             {TYPES.map((t) => (
               <button key={t.key} className={type === t.key ? 'on' : ''} onClick={() => setType(t.key)}>
-                {t.label} <span className="faint">{findings.filter((f) => typeOf(f) === t.key).length}</span>
+                {t.label()} <span className="faint">{findings.filter((f) => typeOf(f) === t.key).length}</span>
               </button>
             ))}
           </div>
           <div className="row" style={{ gap: 4 }}>
             {(['', 'S1', 'S2', 'S3', 'S4'] as const).map((k) => (
-              <button key={k || 'all'} className={`chip${sev === k ? ' on' : ''}`} style={{ padding: '2px 9px' }} onClick={() => setSev(k)} title={k ? SEVERITY_LABEL[k] : 'All'}>
-                {k || 'All'}
+              <button key={k || 'all'} className={`chip${sev === k ? ' on' : ''}`} style={{ padding: '2px 9px' }} onClick={() => setSev(k)} title={k ? SEVERITY_LABEL[k] : tr('All', 'الكل')}>
+                {k || tr('All', 'الكل')}
               </button>
             ))}
-            <input className="input" style={{ flex: 1, padding: '4px 9px', fontSize: 12.5 }} placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input" style={{ flex: 1, padding: '4px 9px', fontSize: 12.5 }} placeholder={tr('Search', 'بحث')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         <div className="list">
@@ -819,10 +824,10 @@ function FindingsTab({
               }}
             />
           ))}
-          {!shown.length ? <Empty icon={<CheckCircle2 size={18} />} title="Nothing here" /> : null}
+          {!shown.length ? <Empty icon={<CheckCircle2 size={18} />} title={tr('Nothing here', 'لا يوجد شيء هنا')} /> : null}
         </div>
       </div>
-      <div className="right">{sel && typeOf(sel) === type ? <FindingDetail key={sel.id} finding={sel} pages={pages} onChanged={onChanged} tracker={tracker} /> : <Empty icon={<Bug size={18} />} title="Select a finding" />}</div>
+      <div className="right">{sel && typeOf(sel) === type ? <FindingDetail key={sel.id} finding={sel} pages={pages} onChanged={onChanged} tracker={tracker} /> : <Empty icon={<Bug size={18} />} title={tr('Select a finding', 'اختر نتيجة')} />}</div>
     </div>
   );
 }
@@ -838,12 +843,12 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
       <div className="row wrap" style={{ marginBottom: 14 }}>
         {(['all', 'issues', 'pass', 'not-tested'] as const).map((k) => (
           <button key={k} className={`chip${filter === k ? ' on' : ''}`} onClick={() => setFilter(k)}>
-            {{ all: 'All pages', issues: 'With issues', pass: 'Clean', 'not-tested': 'Not tested' }[k]} <span className="faint">{k === 'all' ? pages.length : pages.filter((p) => p.status === k).length}</span>
+            {{ all: tr('All pages', 'كل الصفحات'), issues: tr('With issues', 'بها مشكلات'), pass: tr('Clean', 'سليمة'), 'not-tested': tr('Not tested', 'لم تُختبر') }[k]} <span className="faint">{k === 'all' ? pages.length : pages.filter((p) => p.status === k).length}</span>
           </button>
         ))}
         {loggedIn ? (
           <button className={`chip${filter === 'logged-in' ? ' on' : ''}`} onClick={() => setFilter('logged-in')}>
-            <Lock size={11} /> Logged in <span className="faint">{loggedIn}</span>
+            <Lock size={11} /> {tr('Logged in', 'بعد تسجيل الدخول')} <span className="faint">{loggedIn}</span>
           </button>
         ) : null}
       </div>
@@ -855,33 +860,33 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
           return (
             <button key={`${p.role ?? ''}|${p.url}`} className="panel" style={{ textAlign: 'start', padding: 0, cursor: 'pointer' }} onClick={() => onOpen(p)}>
               <div style={{ height: 150, overflow: 'hidden', background: 'var(--raised)', borderBottom: '1px solid var(--border)' }}>
-                {shot ? <img src={shot.src} alt="" loading="lazy" style={{ width: '100%', display: 'block' }} /> : <div className="empty faint" style={{ padding: 50 }}>{p.notTestedReason ?? 'No screenshot'}</div>}
+                {shot ? <img src={shot.src} alt="" loading="lazy" style={{ width: '100%', display: 'block' }} /> : <div className="empty faint" style={{ padding: 50 }}>{p.notTestedReason ?? tr('No screenshot', 'لا توجد لقطة شاشة')}</div>}
               </div>
               <div style={{ padding: '10px 12px' }}>
                 <div className="row" style={{ gap: 8 }}>
                   <span className={`dot ${p.status}`} />
-                  <span className="ellipsis" style={{ fontWeight: 500 }}>
+                  <span className="ellipsis" style={{ fontWeight: 500 }} dir={p.title ? undefined : 'ltr'}>
                     {p.title || shortUrl(p.url)}
                   </span>
                 </div>
-                <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 3 }}>
+                <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 3 }} dir="ltr">
                   {shortUrl(p.url)}
                 </div>
                 <div className="row wrap" style={{ marginTop: 8, fontSize: 12, gap: 6 }}>
-                  <span className="badge">{p.depth === 'full' ? 'full test' : 'light'}</span>
+                  <span className="badge">{p.depth === 'full' ? tr('full test', 'اختبار كامل') : tr('light', 'خفيف')}</span>
                   {p.role ? (
-                    <span className="badge" title={`Tested logged in as "${p.role}"`}>
+                    <span className="badge" title={tr(`Tested logged in as "${p.role}"`, `اختُبرت بعد تسجيل الدخول بحساب «${p.role}»`)}>
                       <Lock size={10} /> {p.role}
                     </span>
                   ) : null}
                   {(pageChange(p) ?? 0) >= 1 ? (
-                    <span className={`badge${(pageChange(p) ?? 0) >= 10 ? ' v-ready-with-risks' : ''}`} title="Share of the page that looks different since the last scan">
-                      changed {pageChange(p)}%
+                    <span className={`badge${(pageChange(p) ?? 0) >= 10 ? ' v-ready-with-risks' : ''}`} title={tr('Share of the page that looks different since the last scan', 'نسبة ما تغيّر من الصفحة منذ الفحص السابق')}>
+                      {tr(`changed ${pageChange(p)}%`, `تغيّر ${pageChange(p)}%`)}
                     </span>
                   ) : null}
-                  {screens.length ? <span className={`badge ${fits === screens.length ? 'v-ready' : 'v-not-ready'}`}>{fits}/{screens.length} screens</span> : null}
+                  {screens.length ? <span className={`badge ${fits === screens.length ? 'v-ready' : 'v-not-ready'}`}>{tr(`${fits}/${screens.length} screens`, `${fits}/${screens.length} شاشة`)}</span> : null}
                   <span className="sp" />
-                  <span className={`nowrap${p.findings ? '' : ' faint'}`}>{plural(p.findings, 'issue')}</span>
+                  <span className={`nowrap${p.findings ? '' : ' faint'}`}>{tr(plural(p.findings, 'issue'), `${p.findings} مشكلة`)}</span>
                 </div>
               </div>
             </button>
@@ -892,7 +897,7 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
   );
 }
 
-const STATE_LABEL: Record<string, string> = { passed: 'Passed', failed: 'Failed', 'not-testable': 'Not tested', 'not-applicable': 'N/A' };
+const STATE_LABEL: Record<string, () => string> = { passed: () => tr('Passed', 'ناجح'), failed: () => tr('Failed', 'فاشل'), 'not-testable': () => tr('Not tested', 'لم يُختبر'), 'not-applicable': () => tr('N/A', 'لا ينطبق') };
 const STATE_CLASS: Record<string, string> = { passed: 'v-ready', failed: 'v-not-ready', 'not-testable': 'v-ready-with-risks', 'not-applicable': 'v-failed' };
 
 function ChecklistTab({ detail }: { detail: ScanDetail }) {
@@ -902,9 +907,9 @@ function ChecklistTab({ detail }: { detail: ScanDetail }) {
       <table className="table">
         <thead>
           <tr>
-            <th>Check</th>
-            <th>Blocks go-live</th>
-            <th style={{ textAlign: 'end' }}>Result</th>
+            <th>{tr('Check', 'الفحص')}</th>
+            <th>{tr('Blocks go-live', 'يمنع الإطلاق')}</th>
+            <th style={{ textAlign: 'end' }}>{tr('Result', 'النتيجة')}</th>
           </tr>
         </thead>
         <tbody>
@@ -918,9 +923,9 @@ function ChecklistTab({ detail }: { detail: ScanDetail }) {
                   </div>
                 ) : null}
               </td>
-              <td className="muted">{c.blocking ? 'Yes' : '—'}</td>
+              <td className="muted">{c.blocking ? tr('Yes', 'نعم') : '—'}</td>
               <td style={{ textAlign: 'end' }}>
-                <span className={`badge with-dot ${STATE_CLASS[c.state] ?? ''}`}>{STATE_LABEL[c.state] ?? c.state}</span>
+                <span className={`badge with-dot ${STATE_CLASS[c.state] ?? ''}`}>{STATE_LABEL[c.state]?.() ?? c.state}</span>
               </td>
             </tr>
           ))}
@@ -931,62 +936,87 @@ function ChecklistTab({ detail }: { detail: ScanDetail }) {
 }
 
 const loginLine = (logins: LoginCoverage[]) =>
-  logins.length ? logins.map((l) => `${l.role} ${l.ok ? `✓ (${plural(l.pages, 'page')})` : '✗ could not log in'}`).join(' · ') : 'Visitor only — no test login used';
+  logins.length ? logins.map((l) => `${l.role} ${l.ok ? `✓ (${tr(plural(l.pages, 'page'), `${l.pages} صفحة`)})` : tr('✗ could not log in', '✗ تعذّر تسجيل الدخول')}`).join(' · ') : tr('Visitor only — no test login used', 'زائر فقط — دون أي حساب اختبار');
 
 const accessLine = (a?: { bypassHeader: boolean; stagingPassword: boolean }) =>
-  a && (a.bypassHeader || a.stagingPassword) ? [a.bypassHeader ? 'firewall bypass header' : '', a.stagingPassword ? 'staging password' : ''].filter(Boolean).join(' + ') : 'Open site — nothing extra sent';
+  a && (a.bypassHeader || a.stagingPassword) ? [a.bypassHeader ? tr('firewall bypass header', 'ترويسة تجاوز جدار الحماية') : '', a.stagingPassword ? tr('staging password', 'كلمة مرور بيئة التجربة') : ''].filter(Boolean).join(' + ') : tr('Open site — nothing extra sent', 'موقع مفتوح — لم يُرسَل أي شيء إضافي');
 
-function CoverageTab({ detail }: { detail: ScanDetail }) {
+function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (p: PageResult) => void }) {
   const s = detail.scan;
   const cov = (s.coverage ?? {}) as Record<string, unknown>;
   const facts = (cov['facts'] ?? {}) as Record<string, unknown>;
   const ssl = (facts['ssl'] ?? {}) as Record<string, unknown>;
   const notCovered = (cov['notCovered'] as string[] | undefined) ?? [];
+  const conditions = cov['conditions'] as { pages: number; darkMode: boolean; slowLcp: number | null } | undefined;
+  const privacy = cov['privacy'] as { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | undefined;
+  const api = cov['api'] as ApiCoverage | undefined;
   return (
-    <div className="two-col">
-      <div className="panel panel-pad">
-        <div className="kv">
-          <div>Pages discovered</div>
-          <div>{String(cov['pagesDiscovered'] ?? '—')}</div>
-          <div>Pages tested</div>
-          <div>
-            {String(cov['pagesTested'] ?? '—')} ({String(cov['pagesFull'] ?? 0)} full, {String(cov['pagesLight'] ?? 0)} light)
-          </div>
-          <div>Page kinds</div>
-          <div>{String(cov['templates'] ?? '—')}</div>
-          <div>Controls clicked</div>
-          <div>
-            {String(cov['elementsTested'] ?? 0)} / {String(cov['elementsTotal'] ?? 0)}
-          </div>
-          <div>Owner-verified</div>
-          <div>{cov['verified'] ? 'Yes — active checks on' : 'No — passive checks only'}</div>
-          <div>Logged in as</div>
-          <div>{loginLine((cov['logins'] as LoginCoverage[] | undefined) ?? [])}</div>
-          <div>Site access</div>
-          <div>{accessLine(((cov['context'] ?? {}) as { siteAccess?: { bypassHeader: boolean; stagingPassword: boolean } }).siteAccess)}</div>
-          <div>Site type</div>
-          <div>{[s.profile?.platform, ...(s.profile?.profiles ?? []), ...(s.profile?.frameworks ?? [])].filter(Boolean).join(' · ') || '—'}</div>
-          <div>HTTPS</div>
-          <div>{facts['https'] === undefined ? '—' : facts['https'] ? `Yes${ssl['daysLeft'] !== undefined ? ` · certificate expires in ${String(ssl['daysLeft'])} days` : ''}` : 'No'}</div>
-          <div>robots.txt / sitemap</div>
-          <div>
-            {facts['robotsFound'] ? 'robots ✓' : 'no robots'} · {facts['sitemapFound'] ? 'sitemap ✓' : 'no sitemap'}
-          </div>
-        </div>
-      </div>
-      <div className="panel">
-        <div className="panel-head">
-          <span className="title">Not covered</span>
-        </div>
-        <div className="list">
-          {notCovered.map((n) => (
-            <div key={n} className="item muted" style={{ alignItems: 'flex-start' }}>
-              <AlertTriangle size={14} style={{ marginTop: 3, flex: 'none' }} color="var(--verdict-risks)" />
-              <span>{n}</span>
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="two-col">
+        <div className="panel panel-pad">
+          <div className="kv">
+            <div>{tr('Pages discovered', 'الصفحات المكتشفة')}</div>
+            <div>{String(cov['pagesDiscovered'] ?? '—')}</div>
+            <div>{tr('Pages tested', 'الصفحات المختبرة')}</div>
+            <div>
+              {tr(`${String(cov['pagesTested'] ?? '—')} (${String(cov['pagesFull'] ?? 0)} full, ${String(cov['pagesLight'] ?? 0)} light)`, `${String(cov['pagesTested'] ?? '—')} (${String(cov['pagesFull'] ?? 0)} كامل، ${String(cov['pagesLight'] ?? 0)} خفيف)`)}
             </div>
-          ))}
+            <div>{tr('Page kinds', 'أنواع الصفحات')}</div>
+            <div>{String(cov['templates'] ?? '—')}</div>
+            <div>{tr('Controls clicked', 'العناصر التي نُقر عليها')}</div>
+            <div>
+              {String(cov['elementsTested'] ?? 0)} / {String(cov['elementsTotal'] ?? 0)}
+            </div>
+            <div>{tr('Owner-verified', 'ملكية موثّقة')}</div>
+            <div>{cov['verified'] ? tr('Yes — active checks on', 'نعم — الفحوصات النشطة مفعّلة') : tr('No — passive checks only', 'لا — فحوصات سلبية فقط')}</div>
+            <div>{tr('Logged in as', 'تسجيل الدخول بحساب')}</div>
+            <div>{loginLine((cov['logins'] as LoginCoverage[] | undefined) ?? [])}</div>
+            <div>{tr('Site access', 'الوصول إلى الموقع')}</div>
+            <div>{accessLine(((cov['context'] ?? {}) as { siteAccess?: { bypassHeader: boolean; stagingPassword: boolean } }).siteAccess)}</div>
+            <div>{tr('Site type', 'نوع الموقع')}</div>
+            <div>{[s.profile?.platform, ...(s.profile?.profiles ?? []), ...(s.profile?.frameworks ?? [])].filter(Boolean).join(' · ') || '—'}</div>
+            <div>HTTPS</div>
+            <div>{facts['https'] === undefined ? '—' : facts['https'] ? `${tr('Yes', 'نعم')}${ssl['daysLeft'] !== undefined ? tr(` · certificate expires in ${String(ssl['daysLeft'])} days`, ` · تنتهي الشهادة خلال ${String(ssl['daysLeft'])} يوم`) : ''}` : tr('No', 'لا')}</div>
+            <div>{tr('robots.txt / sitemap', 'robots.txt / خريطة الموقع')}</div>
+            <div>
+              {facts['robotsFound'] ? 'robots ✓' : tr('no robots', 'لا يوجد robots')} · {facts['sitemapFound'] ? tr('sitemap ✓', 'خريطة الموقع ✓') : tr('no sitemap', 'لا توجد خريطة موقع')}
+            </div>
+            <div>{tr('AI search', 'البحث بالذكاء الاصطناعي')}</div>
+            <div>
+              {Array.isArray(facts['aiCrawlersBlocked']) && (facts['aiCrawlersBlocked'] as string[]).length ? tr(`blocks ${(facts['aiCrawlersBlocked'] as string[]).join(', ')}`, `يحجب ${(facts['aiCrawlersBlocked'] as string[]).join(', ')}`) : tr('no AI crawler blocked', 'لا يحجب أي زاحف ذكاء اصطناعي')} ·{' '}
+              {facts['llmsTxt'] ? 'llms.txt ✓' : tr('no llms.txt', 'لا يوجد llms.txt')}
+            </div>
+            <div>{tr('Visitor settings', 'إعدادات الزائر')}</div>
+            <div>
+              {conditions
+                ? `${conditions.darkMode ? tr('has a dark mode', 'يدعم الوضع الداكن') : tr('no dark mode', 'لا يدعم الوضع الداكن')} · ${tr('reduce motion checked', 'تم فحص تقليل الحركة')}${conditions.slowLcp !== null ? tr(` · phone on 4G: main content at ${(conditions.slowLcp / 1000).toFixed(1)} s`, ` · هاتف على شبكة 4G: يظهر المحتوى الرئيسي خلال ${(conditions.slowLcp / 1000).toFixed(1)} ث`) : ''}`
+                : '—'}
+            </div>
+            <div>{tr('Cookies and trackers', 'ملفات تعريف الارتباط وأدوات التتبع')}</div>
+            <div>
+              {privacy
+                ? `${privacy.banner ? tr(`banner: ${privacy.banner}`, `شريط الموافقة: ${privacy.banner}`) : tr('no cookie banner', 'لا يوجد شريط موافقة على ملفات تعريف الارتباط')} · ${privacy.trackers.length ? tr(`before any choice: ${privacy.trackers.join(', ')}`, `قبل أي اختيار: ${privacy.trackers.join(', ')}`) : tr('no tracker before a choice', 'لا تتبع قبل الاختيار')}${privacy.privacyLink ? '' : tr(' · no privacy-policy link', ' · لا يوجد رابط لسياسة الخصوصية')}`
+                : '—'}
+            </div>
+            <div>API</div>
+            <div>{api ? tr(`${api.endpoints.length} endpoint(s), ${api.calls} call(s) seen`, `${api.endpoints.length} نقطة نهاية، ورُصد ${api.calls} استدعاء`) : '—'}</div>
+          </div>
+        </div>
+        <div className="panel">
+          <div className="panel-head">
+            <span className="title">{tr('Not covered', 'لم يشمله الفحص')}</span>
+          </div>
+          <div className="list">
+            {notCovered.map((n) => (
+              <div key={n} className="item muted" style={{ alignItems: 'flex-start' }}>
+                <AlertTriangle size={14} style={{ marginTop: 3, flex: 'none' }} color="var(--verdict-risks)" />
+                <span dir="auto">{n}</span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
+      <SiteMap pages={detail.pages} onOpen={onOpenPage} />
     </div>
   );
 }

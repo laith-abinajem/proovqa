@@ -1,6 +1,7 @@
 import { ArrowRight, BadgeCheck, Bot, Layers, RefreshCcw, ServerCog, KeyRound } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api, PRESETS, type Scan } from '../api.js';
+import { tr } from '../i18n.js';
 import { navigate } from '../router.js';
 import { useToast } from '../ui.js';
 import { LoginsDialog } from './Logins.js';
@@ -24,7 +25,7 @@ const originOf = (url: string) => {
 };
 
 /** "What we need from you": each coverage gap with the action that closes it. */
-export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[]; scan: Scan }) {
+export function TodoCards({ todos, scan }: { todos: { key: string; en: string; ar?: string }[]; scan: Scan }) {
   const toast = useToast();
   const [verify, setVerify] = useState(false);
   const [logins, setLogins] = useState(false);
@@ -46,25 +47,25 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[
       case 'verify-domain':
         return (
           <button className="btn sm" onClick={() => setVerify(true)}>
-            Verify now
+            {tr('Verify now', 'وثّق الآن')}
           </button>
         );
       case 'more-pages':
         return (
           <button className="btn sm" onClick={() => void start({ target: scan.target, preset: 'deep' })}>
-            Run a Deep scan <ArrowRight size={13} />
+            {tr('Run a Deep scan', 'شغّل فحصاً عميقاً')} <ArrowRight size={13} className="flip-rtl" />
           </button>
         );
       case 'rerun':
         return (
           <button className="btn sm" onClick={() => void start({ target: scan.target })}>
-            Run again
+            {tr('Run again', 'أعد الفحص')}
           </button>
         );
       case 'robots-allow':
         return (
           <a className="btn sm" href="/bot" target="_blank" rel="noreferrer">
-            How to allow ProovBot
+            {tr('How to allow ProovBot', 'كيف تسمح لـ ProovBot')}
           </a>
         );
       case 'staging-payments':
@@ -77,22 +78,22 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[
               if (staging.trim()) void start({ target: staging.trim(), envType: 'test' });
             }}
           >
-            <input className="input" style={{ width: 220, padding: '5px 9px', fontSize: 12.5 }} placeholder="https://staging.yoursite.com" value={staging} onChange={(e) => setStaging(e.target.value)} />
+            <input className="input" style={{ width: 220, padding: '5px 9px', fontSize: 12.5 }} placeholder="https://staging.yoursite.com" value={staging} onChange={(e) => setStaging(e.target.value)} dir="ltr" />
             <button className="btn sm" disabled={!staging.trim()}>
-              Scan staging
+              {tr('Scan staging', 'افحص النسخة التجريبية')}
             </button>
           </form>
         );
       case 'test-account':
         return (
           <button className="btn sm" onClick={() => setLogins(true)}>
-            Add a test login
+            {tr('Add a test login', 'أضف حساب دخول تجريبياً')}
           </button>
         );
       default:
         return key.startsWith('fix-login:') ? (
           <button className="btn sm" onClick={() => setLogins(true)}>
-            Fix the test login
+            {tr('Fix the test login', 'أصلح حساب الدخول التجريبي')}
           </button>
         ) : null;
     }
@@ -101,17 +102,17 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[
   return (
     <div className="panel">
       <div className="panel-head">
-        <span className="title">What we need from you</span>
+        <span className="title">{tr('What we need from you', 'ما نحتاجه منك')}</span>
         <span className="badge">{todos.length}</span>
       </div>
       {todos.map((t) => (
         <div key={t.key} className="todo-card">
           <div className="icon-tile" style={{ flex: 'none' }}>
-            {ICON[t.key] ?? (t.key.startsWith('fix-login:') ? <KeyRound size={16} /> : <ArrowRight size={16} />)}
+            {ICON[t.key] ?? (t.key.startsWith('fix-login:') ? <KeyRound size={16} /> : <ArrowRight size={16} className="flip-rtl" />)}
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="muted" style={{ fontSize: 13.5 }}>
-              {t.en}
+              {tr(t.en, t.ar ?? t.en)}
             </div>
             <div style={{ marginTop: 10 }}>{action(t.key)}</div>
           </div>

@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, type Monitor } from '../api.js';
 import { MonitorDialog } from '../components/Dialogs.js';
-import { hostOf } from '../format.js';
+import { dateTimeText, hostOf } from '../format.js';
+import { tr } from '../i18n.js';
 import { navigate } from '../router.js';
 import { Empty, Skeleton, useAsync, useToast, VerdictBadge } from '../ui.js';
 
-const every = (h: number) => (h % 168 === 0 ? (h === 168 ? 'Weekly' : `Every ${h / 168} weeks`) : h % 24 === 0 ? (h === 24 ? 'Daily' : `Every ${h / 24} days`) : `Every ${h} h`);
+const every = (h: number) => (h % 168 === 0 ? (h === 168 ? tr('Weekly', 'أسبوعيًا') : tr(`Every ${h / 168} weeks`, `كل ${h / 168} أسبوع`)) : h % 24 === 0 ? (h === 24 ? tr('Daily', 'يوميًا') : tr(`Every ${h / 24} days`, `كل ${h / 24} يوم`)) : tr(`Every ${h} h`, `كل ${h} ساعة`));
 
 export function Monitors() {
   const res = useAsync<Monitor[]>(() => api.monitors(), []);
@@ -27,18 +28,18 @@ export function Monitors() {
   return (
     <>
       <TopBar
-        crumbs={[{ label: 'Monitors' }]}
+        crumbs={[{ label: tr('Monitors', 'المراقبة') }]}
         actions={
           <button className="btn sm" onClick={() => setCreating(true)}>
-            <Plus size={14} /> New monitor
+            <Plus size={14} /> {tr('New monitor', 'مراقبة جديدة')}
           </button>
         }
       />
       <div className="content">
         <div className="page-head">
           <div>
-            <h1>Monitors</h1>
-            <div className="sub">Scheduled re-scans. You get an email or a Slack message only when something changes: a new bug, a bug that came back, or a different verdict.</div>
+            <h1>{tr('Monitors', 'المراقبة')}</h1>
+            <div className="sub">{tr('Scheduled re-scans. You get an email or a Slack message only when something changes: a new bug, a bug that came back, or a different verdict.', 'إعادة فحص مجدولة. تصلك رسالة بريد إلكتروني أو رسالة على Slack فقط عند حدوث تغيير: خطأ جديد، أو خطأ عاد للظهور، أو حكم مختلف.')}</div>
           </div>
         </div>
         {res.loading ? (
@@ -48,11 +49,11 @@ export function Monitors() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Site</th>
-                  <th>Schedule</th>
-                  <th>Last result</th>
-                  <th>Alerts</th>
-                  <th>Next run</th>
+                  <th>{tr('Site', 'الموقع')}</th>
+                  <th>{tr('Schedule', 'الجدول')}</th>
+                  <th>{tr('Last result', 'آخر نتيجة')}</th>
+                  <th>{tr('Alerts', 'التنبيهات')}</th>
+                  <th>{tr('Next run', 'التشغيل التالي')}</th>
                   <th />
                 </tr>
               </thead>
@@ -60,7 +61,7 @@ export function Monitors() {
                 {res.data.map((m) => (
                   <tr key={m.id}>
                     <td style={{ fontWeight: 500 }}>{hostOf(m.target)}</td>
-                    <td>{m.enabled ? every(m.intervalHours) : <span className="badge">Paused</span>}</td>
+                    <td>{m.enabled ? every(m.intervalHours) : <span className="badge">{tr('Paused', 'متوقفة مؤقتًا')}</span>}</td>
                     <td>
                       {m.lastScan ? (
                         <a href={`#/scan/${m.lastScan.id}`}>
@@ -71,15 +72,15 @@ export function Monitors() {
                       )}
                     </td>
                     <td className="muted" style={{ fontSize: 12.5 }}>
-                      {[m.notifyEmail, m.slackWebhook ? 'Slack' : null].filter(Boolean).join(' + ') || 'none'}
-                      <div className="faint">{m.onlyChanges ? 'only on changes' : 'every scan'}</div>
+                      {[m.notifyEmail, m.slackWebhook ? 'Slack' : null].filter(Boolean).join(' + ') || tr('none', 'لا يوجد')}
+                      <div className="faint">{m.onlyChanges ? tr('only on changes', 'عند التغيير فقط') : tr('every scan', 'مع كل فحص')}</div>
                     </td>
-                    <td className="faint nowrap">{m.enabled ? new Date(m.nextRunAt).toLocaleString() : '—'}</td>
+                    <td className="faint nowrap">{m.enabled ? dateTimeText(m.nextRunAt) : '—'}</td>
                     <td>
                       <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                         <button
                           className="btn ghost sm"
-                          title="Run now"
+                          title={tr('Run now', 'شغّل الآن')}
                           onClick={async () => {
                             const r = await api.runMonitor(m.id);
                             if (r.scanId) navigate({ name: 'scan', id: r.scanId, tab: 'overview' });
@@ -87,17 +88,17 @@ export function Monitors() {
                         >
                           <Play size={13} />
                         </button>
-                        <button className="btn ghost sm" title="Send a test alert" onClick={() => void act(() => api.testAlert(m.id), 'Test alert sent')}>
+                        <button className="btn ghost sm" title={tr('Send a test alert', 'أرسل تنبيهًا تجريبيًا')} onClick={() => void act(() => api.testAlert(m.id), tr('Test alert sent', 'تم إرسال التنبيه التجريبي'))}>
                           <Send size={13} />
                         </button>
-                        <button className="btn ghost sm" title={m.enabled ? 'Pause' : 'Resume'} onClick={() => void act(() => api.updateMonitor(m.id, { enabled: !m.enabled }), m.enabled ? 'Paused' : 'Resumed')}>
+                        <button className="btn ghost sm" title={m.enabled ? tr('Pause', 'إيقاف مؤقت') : tr('Resume', 'استئناف')} onClick={() => void act(() => api.updateMonitor(m.id, { enabled: !m.enabled }), m.enabled ? tr('Paused', 'تم الإيقاف المؤقت') : tr('Resumed', 'تم الاستئناف'))}>
                           {m.enabled ? <Pause size={13} /> : <Bell size={13} />}
                         </button>
                         <button
                           className="btn ghost sm danger"
-                          title="Delete"
+                          title={tr('Delete', 'حذف')}
                           onClick={() => {
-                            if (confirm(`Delete the monitor for ${hostOf(m.target)}? Past scans are kept.`)) void act(() => api.deleteMonitor(m.id), 'Monitor deleted');
+                            if (confirm(tr(`Delete the monitor for ${hostOf(m.target)}? Past scans are kept.`, `حذف مراقبة ${hostOf(m.target)}؟ ستبقى الفحوصات السابقة محفوظة.`))) void act(() => api.deleteMonitor(m.id), tr('Monitor deleted', 'تم حذف المراقبة'));
                           }}
                         >
                           <Trash2 size={13} />
@@ -111,11 +112,11 @@ export function Monitors() {
           </div>
         ) : (
           <div className="panel">
-            <Empty icon={<Radar size={18} />} title="No monitors yet">
-              Keep a site healthy after launch: Proov re-scans it and tells you when something breaks.
+            <Empty icon={<Radar size={18} />} title={tr('No monitors yet', 'لا توجد مراقبة بعد')}>
+              {tr('Keep a site healthy after launch: Proov re-scans it and tells you when something breaks.', 'حافظ على سلامة موقعك بعد الإطلاق: يعيد Proov فحصه ويبلغك عند حدوث أي عطل.')}
               <div style={{ marginTop: 12 }}>
                 <button className="btn primary sm" onClick={() => setCreating(true)}>
-                  <Plus size={14} /> Create a monitor
+                  <Plus size={14} /> {tr('Create a monitor', 'أنشئ مراقبة')}
                 </button>
               </div>
             </Empty>
@@ -123,7 +124,7 @@ export function Monitors() {
         )}
         {res.data?.length ? (
           <div className="faint" style={{ marginTop: 12, fontSize: 12.5 }}>
-            During development, alert emails land in the local mail catcher: http://localhost:8025
+            {tr('During development, alert emails land in the local mail catcher:', 'أثناء التطوير، تصل رسائل التنبيه إلى صندوق البريد المحلي:')} <span dir="ltr">http://localhost:8025</span>
           </div>
         ) : null}
       </div>
