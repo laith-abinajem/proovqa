@@ -43,6 +43,13 @@
       "when": 1793283060391,
       "tag": "0005_hesitant_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793287779798,
+      "tag": "0006_bumpy_blacklash",
+      "breakpoints": true
     }
   ]
 }

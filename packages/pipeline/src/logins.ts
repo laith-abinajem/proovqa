@@ -1,9 +1,10 @@
 // Site logins — the test accounts a customer gives us, one per role ("customer", "admin").
-// Stored sealed (envelope encryption, @proov/auth-kit vault); the password is opened only here,
-// inside the worker, at the moment the login form is filled. Nothing in this module returns,
-// logs or stores it in readable form.
+// Stored sealed (envelope encryption, @proov/auth-kit vault); the password — and the
+// authenticator setup key for accounts with two-step login — are opened only here, inside the
+// worker, at the moment the login form is filled. Nothing in this module returns, logs or stores
+// them in readable form.
 
-import { performLogin, seal, unseal, type LoginInput, type LoginOutcome, type VaultKey } from '@proov/auth-kit';
+import { parseTotp, performLogin, seal, unseal, type LoginInput, type LoginOutcome, type TotpConfig, type VaultKey } from '@proov/auth-kit';
 import { BrowserSession } from '@proov/browser';
 import { schema, type Db } from '@proov/db';
 import type { Storage } from '@proov/storage';
@@ -23,13 +24,17 @@ export interface LoginSummary {
   deleteAfter: Date | null;
   createdAt: Date;
   updatedAt: Date;
-  /** False when the password was saved under a different vault key and must be entered again. */
+  /** The account uses two-step login and its authenticator setup key is saved. */
+  authenticator: boolean;
+  /** False when the password (or setup key) was saved under a different vault key and must be
+   *  entered again. */
   passwordReadable?: boolean;
 }
 
-export const summarizeLogin = ({ secret, projectId: _projectId, ...rest }: LoginRow, vk?: VaultKey): LoginSummary => ({
+export const summarizeLogin = ({ secret, totp, projectId: _projectId, ...rest }: LoginRow, vk?: VaultKey): LoginSummary => ({
   ...rest,
-  ...(vk ? { passwordReadable: secret.kid === vk.id } : {}),
+  authenticator: !!totp,
+  ...(vk ? { passwordReadable: secret.kid === vk.id && (!totp || totp.kid === vk.id) } : {}),
 });
 
 /** Role names are the customer's own words; kept short and plain so they read well in reports. */
@@ -69,8 +74,11 @@ export interface LoginFields {
   username: string;
   /** Required for a new role; leave out to keep the saved password. */
   password?: string;
-  /** Delete automatically after this many days; null keeps it until it is deleted. */
-  keepDays: number | null;
+  /** Authenticator setup key or otpauth:// link; null removes it, leave out to keep it. */
+  totp?: string | null;
+  /** Delete automatically after this many days; null keeps it until it is deleted. Left out:
+   *  an existing login keeps its date, a new one gets 30 days. */
+  keepDays?: number | null;
 }
 
 /** Add a login, or replace the one with the same role. */
@@ -81,13 +89,21 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
     .where(and(eq(schema.siteLogins.projectId, projectId), eq(schema.siteLogins.role, f.role)))
     .limit(1);
   const secret = f.password ? seal(f.password, vk, projectId) : null;
+  let totp: LoginRow['totp'] | undefined;
+  if (f.totp === null) totp = null;
+  else if (f.totp !== undefined) {
+    const cfg = parseTotp(f.totp);
+    if ('error' in cfg) throw new Error(`authenticator setup key: ${cfg.error}`);
+    totp = seal(JSON.stringify(cfg), vk, projectId);
+  }
   const values = {
     loginUrl: f.loginUrl,
     username: f.username,
-    deleteAfter: f.keepDays === null ? null : new Date(now.getTime() + f.keepDays * 86_400_000),
+    ...(f.keepDays !== undefined || !existing ? { deleteAfter: f.keepDays === null ? null : new Date(now.getTime() + (f.keepDays ?? 30) * 86_400_000) } : {}),
     updatedAt: now,
-    // A changed password, account or address has not been tried yet.
-    ...(secret || existing?.loginUrl !== f.loginUrl || existing?.username !== f.username ? { lastOk: null, lastMessage: null } : {}),
+    ...(totp !== undefined ? { totp } : {}),
+    // A changed password, setup key, account or address has not been tried yet.
+    ...(secret || totp !== undefined || existing?.loginUrl !== f.loginUrl || existing?.username !== f.username ? { lastOk: null, lastMessage: null } : {}),
   };
   let row: LoginRow | undefined;
   if (existing) {
@@ -136,7 +152,8 @@ export async function loginsForScan(db: Db, projectId: string, roles?: string[],
 
 /** The login with its password opened — for the login executor only, never for output. */
 export function openLogin(row: LoginRow, vk: VaultKey): LoginInput {
-  return { loginUrl: row.loginUrl, username: row.username, password: unseal(row.secret, vk, row.projectId) };
+  const totp = row.totp ? (JSON.parse(unseal(row.totp, vk, row.projectId)) as TotpConfig) : undefined;
+  return { loginUrl: row.loginUrl, username: row.username, password: unseal(row.secret, vk, row.projectId), ...(totp ? { totp } : {}) };
 }
 
 export async function recordLoginResult(db: Db, id: string, out: Pick<LoginOutcome, 'ok' | 'message'>): Promise<void> {

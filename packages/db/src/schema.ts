@@ -136,6 +136,8 @@ export const siteLogins = pgTable(
     loginUrl: text('login_url').notNull(),
     username: text('username').notNull(),
     secret: jsonb('secret').$type<{ v: 1; kid: string; dek: string; data: string }>().notNull(),
+    /** Sealed authenticator-app setup key (TOTP), for accounts with two-step login. */
+    totp: jsonb('totp').$type<{ v: 1; kid: string; dek: string; data: string }>(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     /** Result of the last login attempt: true worked, false failed, null never tried. */
     lastOk: boolean('last_ok'),

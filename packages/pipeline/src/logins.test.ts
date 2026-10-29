@@ -49,6 +49,34 @@ describe('saved logins', () => {
     expect(await listLogins(db, projectId)).toEqual([]);
   });
 
+  it('seals an authenticator setup key, keeps it when left out, and removes it on null', async () => {
+    const projectId = await newProject();
+    const key = 'JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP';
+    await expect(saveLogin(db, vk, projectId, { role: 'staff', loginUrl: 'https://x.test/login', username: 's@x.test', password: 'pw', totp: 'nope', keepDays: 7 })).rejects.toThrow(
+      /authenticator setup key/,
+    );
+    const saved = await saveLogin(db, vk, projectId, { role: 'staff', loginUrl: 'https://x.test/login', username: 's@x.test', password: 'pw', totp: key, keepDays: 7 });
+    expect(saved.authenticator).toBe(true);
+    const [row] = await loginsForScan(db, projectId);
+    expect(JSON.stringify(row)).not.toContain('JBSWY3DP');
+    expect(openLogin(row!, vk).totp).toEqual({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 });
+
+    expect((await saveLogin(db, vk, projectId, { role: 'staff', loginUrl: 'https://x.test/login', username: 's@x.test', keepDays: 7 })).authenticator).toBe(true);
+    expect((await saveLogin(db, vk, projectId, { role: 'staff', loginUrl: 'https://x.test/login', username: 's@x.test', totp: null, keepDays: 7 })).authenticator).toBe(false);
+    const [after] = await loginsForScan(db, projectId);
+    expect(openLogin(after!, vk).totp).toBeUndefined();
+  });
+
+  it('editing without a keep period keeps the saved deletion date', async () => {
+    const projectId = await newProject();
+    const now = new Date('2026-10-29T00:00:00Z');
+    const first = await saveLogin(db, vk, projectId, { role: 'ops', loginUrl: 'https://x.test/login', username: 'o', password: 'pw', keepDays: 7 }, now);
+    const edited = await saveLogin(db, vk, projectId, { role: 'ops', loginUrl: 'https://x.test/login', username: 'o2' }, new Date('2026-10-30T00:00:00Z'));
+    expect(edited.deleteAfter).toEqual(first.deleteAfter);
+    const fresh = await saveLogin(db, vk, projectId, { role: 'new', loginUrl: 'https://x.test/login', username: 'n', password: 'pw' }, now);
+    expect(fresh.deleteAfter).toEqual(new Date('2026-11-28T00:00:00Z')); // 30 days by default
+  });
+
   it('says when a password was saved under another vault key', async () => {
     const projectId = await newProject();
     await saveLogin(db, vk, projectId, { role: 'customer', loginUrl: 'https://x.test/login', username: 'c@x.test', password: 'pw', keepDays: 7 });

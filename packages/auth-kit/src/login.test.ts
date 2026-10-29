@@ -6,9 +6,13 @@ import type { AddressInfo } from 'node:net';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hasPasswordField, performLogin, samePage, scrub } from './login.js';
+import { parseTotp, totpCode, type TotpConfig } from './totp.js';
 
 const USER = 'qa@shop.test';
 const PASS = 'Corr3ct-H0rse!';
+const TOTP = parseTotp('JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP') as TotpConfig;
+/** The site accepts the current code and the one before it (normal clock tolerance). */
+const codeOk = (code: string | null) => !!code && [Date.now(), Date.now() - 30_000].some((t) => totpCode(TOTP, t) === code);
 
 const page = (body: string) => `<!doctype html><html><head><meta charset="utf-8"><title>t</title></head><body>${body}</body></html>`;
 const form = (action: string, extra = '') =>
@@ -71,11 +75,41 @@ beforeAll(async () => {
       case 'POST /captcha':
         return html(`<form method="post" action="/captcha"><input type="email" name="email"><input type="password" name="password"><div class="g-recaptcha"></div><button>Log in</button></form>`);
       case 'GET /otp':
-        return html(form('/otp'));
+      case 'GET /otp-boxes':
+      case 'GET /otp-generic':
+        return html(form(url.pathname));
       case 'POST /otp':
+        // Password accepted: now the authenticator code, one field.
         return ok(await body(req))
-          ? html('<form method="post" action="/otp/code"><input name="otp" autocomplete="one-time-code"><button>Verify</button></form>', 200, { 'set-cookie': 'pre=1; Path=/' })
+          ? html('<form method="post" action="/otp/code"><label>Authentication code <input name="otp" autocomplete="one-time-code" inputmode="numeric"></label><button>Verify</button></form>', 200, { 'set-cookie': 'pre=1; Path=/' })
           : html(form('/otp'));
+      case 'POST /otp-boxes':
+        // One box per digit; a script joins them.
+        return ok(await body(req))
+          ? html(
+              `<form method="post" action="/otp/code"><p>Enter your code</p>${[0, 1, 2, 3, 4, 5].map((i) => `<input class="d" maxlength="1" inputmode="numeric" aria-label="Digit ${i + 1}">`).join('')}<input type="hidden" name="otp"><button>Verify</button></form><script>document.forms[0].onsubmit = () => { document.forms[0].otp.value = [...document.querySelectorAll('.d')].map((x) => x.value).join(''); };</script>`,
+              200,
+              { 'set-cookie': 'pre=1; Path=/' },
+            )
+          : html(form('/otp-boxes'));
+      case 'POST /otp-generic':
+        // A field named only "code", on a page that says what it is for.
+        return ok(await body(req))
+          ? html('<h1>Two-step verification</h1><p>Enter the 6-digit code from your authenticator app.</p><form method="post" action="/otp/code"><input name="code" type="text"><button>Continue</button></form>', 200, { 'set-cookie': 'pre=1; Path=/' })
+          : html(form('/otp-generic'));
+      case 'POST /otp/code': {
+        const p = await body(req);
+        return codeOk(p.get('otp') ?? p.get('code'))
+          ? res.writeHead(302, { location: '/account', 'set-cookie': 'sid=good; Path=/' }).end()
+          : html('<p class="error">Invalid authentication code.</p><form method="post" action="/otp/code"><input name="otp" autocomplete="one-time-code"><button>Verify</button></form>');
+      }
+      case 'GET /gift':
+        return html(form('/gift'));
+      case 'POST /gift':
+        // Logged in; the account page has a gift-card box named "code" — not a two-step login.
+        return ok(await body(req)) ? res.writeHead(302, { location: '/wallet', 'set-cookie': 'sid=good; Path=/' }).end() : html(form('/gift'));
+      case 'GET /wallet':
+        return html('<h1>Wallet</h1><form><label>Gift card <input name="code"></label><button>Redeem</button></form>');
       case 'GET /newsletter-only':
         return html('<h1>Welcome</h1><footer><form method="post" action="/subscribe"><p>Join our newsletter</p><input type="email" name="email"><button>Subscribe</button></form></footer>');
       default:
@@ -92,10 +126,10 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
-const login = async (path: string, password = PASS) => {
+const login = async (path: string, password = PASS, totp?: TotpConfig) => {
   const ctx = await browser.newContext();
   try {
-    const out = await performLogin(ctx, { loginUrl: base + path, username: USER, password }, { timeoutMs: 40_000 });
+    const out = await performLogin(ctx, { loginUrl: base + path, username: USER, password, ...(totp ? { totp } : {}) }, { timeoutMs: 90_000 });
     return { out, state: await ctx.storageState() };
   } finally {
     await ctx.close();
@@ -141,10 +175,44 @@ describe('performLogin', () => {
     expect(out).toMatchObject({ ok: false, failure: 'captcha' });
   }, 60_000);
 
-  it('names a two-step code request', async () => {
+  it('names a two-step code request when no authenticator key was given', async () => {
     const { out } = await login('/otp');
     expect(out).toMatchObject({ ok: false, failure: 'two-factor' });
+    expect(out.message).toContain('authenticator setup key');
   }, 60_000);
+
+  it('types the authenticator code on a two-step login', async () => {
+    const { out, state } = await login('/otp', PASS, TOTP);
+    expect(out).toMatchObject({ ok: true });
+    expect(samePage(out.landingUrl, `${base}/account`)).toBe(true);
+    expect(state.cookies.some((c) => c.name === 'sid' && c.value === 'good')).toBe(true);
+    expect(JSON.stringify(out)).not.toContain(TOTP.secret);
+  }, 120_000);
+
+  it('fills a code split into one box per digit', async () => {
+    const { out } = await login('/otp-boxes', PASS, TOTP);
+    expect(out).toMatchObject({ ok: true });
+  }, 120_000);
+
+  it('recognises a generic "code" field when the page says it is a verification code', async () => {
+    const { out } = await login('/otp-generic', PASS, TOTP);
+    expect(out).toMatchObject({ ok: true });
+  }, 120_000);
+
+  it('does not mistake a gift-card "code" box for two-step login', async () => {
+    const { out } = await login('/gift');
+    expect(out).toMatchObject({ ok: true });
+    expect(samePage(out.landingUrl, `${base}/wallet`)).toBe(true);
+  }, 60_000);
+
+  it('reports a wrong authenticator key after one retry with the next code', async () => {
+    const wrong = parseTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ') as TotpConfig;
+    const { out } = await login('/otp', PASS, wrong);
+    expect(out).toMatchObject({ ok: false, failure: 'rejected' });
+    expect(out.message).toContain('Invalid authentication code.');
+    expect(out.message).toContain('setup key');
+    expect(JSON.stringify(out)).not.toContain(wrong.secret);
+  }, 120_000);
 
   it('never uses a newsletter box as a login form', async () => {
     const before = posts.filter((p) => p === '/subscribe').length;

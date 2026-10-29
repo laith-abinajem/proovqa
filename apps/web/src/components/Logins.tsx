@@ -1,4 +1,4 @@
-import { CheckCircle2, KeyRound, Loader2, Lock, Pencil, PlayCircle, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, KeyRound, Loader2, Lock, Pencil, PlayCircle, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type LoginTest, type SiteLogin } from '../api.js';
 import { ago, hostOf } from '../format.js';
@@ -11,7 +11,15 @@ interface Draft {
   loginUrl: string;
   username: string;
   password: string;
+  /** Authenticator setup key (two-step login); empty keeps the saved one when editing. */
+  totp: string;
+  /** Editing a login that has a saved setup key. */
+  hasTotp: boolean;
+  removeTotp: boolean;
+  /** Days to keep, 'none' (until deleted) or 'current' (editing: keep the saved date). */
   keep: string;
+  /** Editing: the saved deletion date. */
+  deleteAfter?: string | null;
   /** Editing a saved role: an empty password keeps the saved one. */
   editing: boolean;
 }
@@ -21,6 +29,9 @@ const blank = (origin: string, taken: string[]): Draft => ({
   loginUrl: `${origin.replace(/\/+$/, '')}/login`,
   username: '',
   password: '',
+  totp: '',
+  hasTotp: false,
+  removeTotp: false,
   keep: '30',
   editing: false,
 });
@@ -45,7 +56,8 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
         loginUrl: draft.loginUrl.trim(),
         username: draft.username.trim(),
         ...(draft.password ? { password: draft.password } : {}),
-        keepDays: draft.keep === 'none' ? null : Number(draft.keep),
+        ...(draft.totp.trim() ? { totp: draft.totp.trim() } : draft.removeTotp ? { totp: null } : {}),
+        ...(draft.keep === 'current' ? {} : { keepDays: draft.keep === 'none' ? null : Number(draft.keep) }),
       });
       setDraft(null);
       res.reload();
@@ -87,7 +99,7 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
   };
 
   const edit = (l: SiteLogin) =>
-    setDraft({ role: l.role, loginUrl: l.loginUrl, username: l.username, password: '', keep: l.deleteAfter ? '30' : 'none', editing: true });
+    setDraft({ role: l.role, loginUrl: l.loginUrl, username: l.username, password: '', totp: '', hasTotp: l.authenticator, removeTotp: false, keep: 'current', deleteAfter: l.deleteAfter, editing: true });
 
   return (
     <Modal title={`Test logins · ${hostOf(origin)}`} onClose={onClose} wide>
@@ -127,6 +139,11 @@ export function LoginsDialog({ projectId, origin, onVerify, onClose }: { project
                         <div className="row" style={{ gap: 8 }}>
                           <b>{l.role}</b>
                           <LoginStatus l={l} />
+                          {l.authenticator ? (
+                            <span className="badge" title="Two-step login: Proov types the code from the saved authenticator setup key">
+                              <Smartphone size={11} /> 2-step
+                            </span>
+                          ) : null}
                         </div>
                         <div className="faint ellipsis" style={{ fontSize: 12.5 }} dir="ltr">
                           {l.username} · {l.loginUrl}
@@ -258,8 +275,25 @@ function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft
           />
         </label>
         <label className="field">
+          Authenticator key (optional)
+          <input
+            className="input"
+            type="password"
+            value={draft.totp}
+            onChange={set('totp')}
+            autoComplete="off"
+            placeholder={draft.hasTotp && !draft.removeTotp ? 'Saved — leave empty to keep it' : 'e.g. JBSW Y3DP EHPK 3PXP …'}
+            disabled={draft.removeTotp}
+            dir="ltr"
+            spellCheck={false}
+          />
+        </label>
+        <label className="field">
           Keep this login
           <select className="select" value={draft.keep} onChange={set('keep')}>
+            {draft.editing ? (
+              <option value="current">{draft.deleteAfter ? `Until ${new Date(draft.deleteAfter).toLocaleDateString()} (as now)` : 'Until I delete it (as now)'}</option>
+            ) : null}
             {Object.entries(KEEP_LABEL).map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
@@ -267,6 +301,16 @@ function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft
             ))}
           </select>
         </label>
+      </div>
+      <div className="faint" style={{ fontSize: 12.5 }}>
+        <Smartphone size={12} style={{ verticalAlign: '-2px' }} /> If this account asks for a code from an authenticator app (Google Authenticator, Authy, 1Password…), open its two-step
+        settings on the site, choose <i>“Can't scan the QR code?”</i> and paste the setup key — or the otpauth:// link — here. Proov then makes the same code the phone app would. Codes sent
+        by email or text message are not supported yet.
+        {draft.hasTotp ? (
+          <label className="row" style={{ gap: 6, marginTop: 8 }}>
+            <input type="checkbox" checked={draft.removeTotp} onChange={(e) => setDraft({ ...draft, removeTotp: e.target.checked, totp: '' })} /> Remove the saved setup key
+          </label>
+        ) : null}
       </div>
       <div className="row">
         <span className="faint" style={{ fontSize: 12.5 }}>

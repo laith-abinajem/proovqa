@@ -160,6 +160,8 @@ export interface SiteLogin {
   deleteAfter: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Two-step login: the authenticator setup key is saved. */
+  authenticator: boolean;
   passwordReadable?: boolean;
 }
 
@@ -286,7 +288,7 @@ export const api = {
     request<{ host: string; token: string; verifiedAt: string | null; methods: { meta: string; file: string; dns: string } }>(`/api/projects/${projectId}/verification`),
   verify: (projectId: string, method: 'meta' | 'file' | 'dns') => request<{ ok: boolean; detail: string }>(`/api/projects/${projectId}/verify`, json('POST', { method })),
   logins: (projectId: string) => request<{ logins: SiteLogin[]; blocked: string | null; keepDays: number[] }>(`/api/projects/${projectId}/logins`),
-  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; keepDays: number | null }) =>
+  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; keepDays?: number | null }) =>
     request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
   deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
   testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),

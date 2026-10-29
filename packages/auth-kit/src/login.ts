@@ -4,12 +4,15 @@
 //   - one page with both fields (WordPress, Shopify, Laravel, Rails, Django, most custom sites)
 //   - two steps: email first, then "Next", then the password
 //   - a "Log in" button that opens the form in a dialog
+//   - two-step login with an authenticator app: after the password the site asks for a code;
+//     with the account's setup key Proov types the current code (one box or one box per digit)
 // Success is judged from what changed, never from guesses: the password field is gone or we
 // left the login page, AND the session changed (new cookie or stored token). The password is
 // typed into the field by this code only; it is never logged, stored in results or shown — every
-// message that leaves this module is scrubbed of it.
+// message that leaves this module is scrubbed of it (and of the authenticator setup key).
 
 import type { BrowserContext, Locator, Page } from 'playwright';
+import { msLeftInWindow, totpCode, type TotpConfig } from './totp.js';
 
 export type SessionState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
@@ -17,6 +20,8 @@ export interface LoginInput {
   loginUrl: string;
   username: string;
   password: string;
+  /** Setup key of the account's authenticator app, for sites with two-step login. */
+  totp?: TotpConfig;
 }
 
 export type LoginFailure = 'unreachable' | 'no-form' | 'rejected' | 'captcha' | 'two-factor' | 'error';
@@ -56,8 +61,16 @@ const FORM_SUBMIT = 'button[type="submit"]:visible, input[type="submit"]:visible
 const SUBMIT_NAME = /^\s*(log ?in|sign ?in|continue|next|submit|enter|تسجيل الدخول|دخول|متابعة|التالي)\s*$/i;
 const OPEN_FORM_NAME = /^\s*(log ?in|sign ?in|تسجيل الدخول|دخول)\s*$/i;
 const CAPTCHA = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile';
-const ONE_TIME_CODE =
-  'input[autocomplete="one-time-code"]:visible, input[name*="otp" i]:visible, input[id*="otp" i]:visible, input[name*="totp" i]:visible, input[name*="2fa" i]:visible, input[name*="verification" i]:visible';
+const visible = (list: string[]) => list.map((x) => `${x}:visible`).join(', ');
+// Fields that are one-time-code fields by name.
+const ONE_TIME_CODE = visible(['input[autocomplete="one-time-code"]', 'input[name*="otp" i]', 'input[id*="otp" i]', 'input[name*="2fa" i]', 'input[name*="mfa" i]', 'input[name*="authcode" i]']);
+// Generic names ("code") that are only a code prompt when the page says so — a discount or
+// gift-card box on an account page must not be mistaken for two-step login.
+const MAYBE_CODE = visible(['input[name="code"]', 'input[id="code"]', 'input[name*="verification" i]']);
+const CODE_WORDS = /authenticat|verification code|security code|two.?(factor|step)|2fa|one.?time|6.?digit|رمز التحقق|المصادقة|رمز الأمان/i;
+// A code split into one box per digit.
+const DIGIT_BOXES = 'input[maxlength="1"][inputmode="numeric"]:visible, input[maxlength="1"][type="tel"]:visible, input[maxlength="1"][autocomplete="one-time-code"]:visible, input[maxlength="1"][type="number"]:visible';
+const CODE_SUBMIT_NAME = /^\s*(verify|confirm|continue|submit|next|log ?in|sign ?in|تحقق|تأكيد|متابعة|دخول|التالي)\s*$/i;
 const ERROR_TEXT =
   '[role="alert"]:visible, .error:visible, .errors:visible, .alert-danger:visible, .alert-error:visible, .invalid-feedback:visible, .notice-error:visible, #login_error:visible, .form-error:visible, .field-error:visible';
 
@@ -143,6 +156,63 @@ async function submit(page: Page, f: Fields, lastField: Locator): Promise<void> 
 const sessionFingerprint = (s: SessionState) =>
   JSON.stringify([s.cookies.map((c) => `${c.domain}|${c.name}=${c.value}`).sort(), s.origins.map((o) => [o.origin, o.localStorage.map((e) => `${e.name}=${e.value}`).sort()])]);
 
+/** The code field(s) the site is asking for: one field, or one box per digit; null when none. */
+async function codeFields(page: Page): Promise<Locator[] | null> {
+  const boxes = page.locator(DIGIT_BOXES);
+  const n = await boxes.count();
+  if (n >= 4 && n <= 8) return Array.from({ length: n }, (_, i) => boxes.nth(i));
+  const named = await first(page, ONE_TIME_CODE);
+  if (named) return [named];
+  const generic = await first(page, MAYBE_CODE);
+  if (!generic) return null;
+  const text = await page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
+  return CODE_WORDS.test(text) ? [generic] : null;
+}
+
+/** Type the authenticator code and send it. A code typed in its last seconds can expire before
+ *  the site checks it, so Proov waits for a fresh one then, and tries once more with the next
+ *  code if the first is refused. */
+async function enterCode(ctx: BrowserContext, page: Page, totp: TotpConfig, before: string): Promise<Omit<LoginOutcome, 'ms' | 'formUrl'>> {
+  const codePage = page.url();
+  for (let tryNo = 0; tryNo < 2; tryNo++) {
+    if (tryNo > 0 || msLeftInWindow(totp) < 5000) await page.waitForTimeout(msLeftInWindow(totp) + 500);
+    const fields = await codeFields(page);
+    if (!fields) break;
+    const code = totpCode(totp);
+    if (fields.length === 1) await fields[0]!.fill(code);
+    else for (let i = 0; i < fields.length; i++) await fields[i]!.fill(code[i] ?? '');
+    const last = fields[fields.length - 1]!;
+    const form = await formOf(fields[0]!);
+    const btn = form
+      ? await first(form, FORM_SUBMIT)
+      : await (async () => {
+          const b = page.getByRole('button', { name: CODE_SUBMIT_NAME }).first();
+          return (await b.count()) > 0 && (await b.isVisible()) ? b : null;
+        })();
+    const reloaded = page.waitForEvent('load', { timeout: 15_000 }).catch(() => {});
+    // Some sites send the code by themselves after the last digit: the button may be gone already.
+    if (btn) await btn.click({ timeout: 5000 }).catch(() => {});
+    else await last.press('Enter').catch(() => {});
+    await Promise.race([
+      page.waitForURL((u) => !samePage(u.href, codePage), { timeout: 15_000 }).catch(() => {}),
+      last.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {}),
+      reloaded,
+    ]);
+    await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    if (!(await codeFields(page)) && (sessionFingerprint(await ctx.storageState()) !== before || !samePage(page.url(), codePage))) {
+      return { ok: true, landingUrl: page.url(), message: `Logged in with an authenticator code; the site opened ${page.url()}.` };
+    }
+  }
+  const said = await visibleText(page, ERROR_TEXT);
+  return {
+    ok: false,
+    failure: 'rejected',
+    landingUrl: page.url(),
+    message: `The site did not accept the authenticator code${said ? ` — it said: "${said}"` : ''}. Check the setup key: it must be the one this test account's authenticator app uses.`,
+  };
+}
+
 async function visibleText(page: Page, selector: string): Promise<string> {
   const loc = page.locator(selector);
   const n = Math.min(await loc.count(), 5);
@@ -206,13 +276,15 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
 
   const loginPage = page.url();
   const before = sessionFingerprint(await ctx.storageState());
+  // Listen for the reload before submitting: a fast server can finish it while the click returns.
+  const reloaded = page.waitForEvent('load', { timeout: 15_000 }).catch(() => {});
   await submit(page, f, password);
   // Whichever comes first: we left the login page, the form went away, or the page reloaded
   // (a rejected login usually re-renders the same page with an error).
   await Promise.race([
     page.waitForURL((u) => !samePage(u.href, loginPage), { timeout: 15_000 }).catch(() => {}),
     page.locator(PASSWORD).first().waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {}),
-    page.waitForEvent('load', { timeout: 15_000 }).catch(() => {}),
+    reloaded,
   ]);
   await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => {});
   await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
@@ -220,18 +292,23 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
   const changed = sessionFingerprint(await ctx.storageState()) !== before;
   const left = !samePage(page.url(), loginPage);
   const passwordShowing = (await page.locator(PASSWORD).count()) > 0;
-  // A logged-in page may have its own password field ("change password"), so leaving the login
-  // page with a new session counts even when a password field is visible.
-  if ((left && changed) || (!passwordShowing && (left || changed))) {
-    if ((await page.locator(ONE_TIME_CODE).count()) > 0) {
+  // Two-step login: the password was accepted and the site now asks for a one-time code.
+  if (!passwordShowing && (await codeFields(page))) {
+    if (!input.totp) {
       return {
         ok: false,
         failure: 'two-factor',
         landingUrl: page.url(),
-        message: 'The site asked for a one-time code (two-step login). Turn two-step login off for the test account, or use an account without it.',
+        message:
+          "The site asked for a one-time code (two-step login). Add the test account's authenticator setup key to this login, or use a test account without two-step login. Codes sent by email or text message are not supported yet.",
         formUrl: loginPage,
       };
     }
+    return { ...(await enterCode(ctx, page, input.totp, before)), formUrl: loginPage };
+  }
+  // A logged-in page may have its own password field ("change password"), so leaving the login
+  // page with a new session counts even when a password field is visible.
+  if ((left && changed) || (!passwordShowing && (left || changed))) {
     return { ok: true, landingUrl: page.url(), formUrl: loginPage, message: `Logged in; the site opened ${page.url()}.` };
   }
   if ((await page.locator(CAPTCHA).count()) > 0) {
@@ -257,7 +334,9 @@ async function attempt(ctx: BrowserContext, page: Page, input: LoginInput): Prom
  *  storage) — use it directly, or save it with ctx.storageState() for fresh contexts. */
 export async function performLogin(ctx: BrowserContext, input: LoginInput, opts: { timeoutMs?: number } = {}): Promise<LoginOutcome> {
   const t0 = Date.now();
-  const timeoutMs = opts.timeoutMs ?? 60_000;
+  // A two-step login may wait for a fresh authenticator code (up to one period) and retry once.
+  const timeoutMs = opts.timeoutMs ?? (input.totp ? 60_000 + 2 * input.totp.period * 1000 : 60_000);
+  const secrets = [input.password, input.totp?.secret ?? ''];
   const page = await ctx.newPage();
   page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -268,7 +347,7 @@ export async function performLogin(ctx: BrowserContext, input: LoginInput, opts:
         timer = setTimeout(() => resolve({ ok: false, failure: 'error', landingUrl: input.loginUrl, message: `The login did not finish within ${Math.round(timeoutMs / 1000)} s.` }), timeoutMs);
       }),
     ]);
-    return { ...out, message: scrub(out.message, [input.password]), ms: Date.now() - t0 };
+    return { ...out, message: scrub(out.message, secrets), ms: Date.now() - t0 };
   } catch (e) {
     const first = ((e as Error).message ?? String(e)).split('\n')[0] ?? 'browser error';
     const unreachable = /net::|ERR_|ECONNREFUSED|ENOTFOUND/.test(first);
@@ -276,7 +355,7 @@ export async function performLogin(ctx: BrowserContext, input: LoginInput, opts:
       ok: false,
       failure: unreachable ? 'unreachable' : 'error',
       landingUrl: input.loginUrl,
-      message: scrub(unreachable ? `The login page could not be opened (${first}).` : `The login failed with a browser error: ${first}`, [input.password]),
+      message: scrub(unreachable ? `The login page could not be opened (${first}).` : `The login failed with a browser error: ${first}`, secrets),
       ms: Date.now() - t0,
     };
   } finally {

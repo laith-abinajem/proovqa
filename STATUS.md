@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 24 projects typecheck, 232 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 24 projects typecheck, 246 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -23,7 +23,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 |---|---|---|
 | `packages/core` | Enums, Finding schema + validator, `computeVerdict` | 16 |
 | `packages/safety` | SSRF guard, default-deny production writes, action guard, caps, logged-in guard (log-out / cancel / delete links) | 22 |
-| `packages/auth-kit` | Credentials vault (envelope encryption) + AI-free login executor (one page, two step, dialog, script-only; names CAPTCHA / two-step codes) | 17 |
+| `packages/auth-kit` | Credentials vault (envelope encryption) + AI-free login executor (one page, two step, dialog, script-only, **authenticator-app codes**; names CAPTCHA and email/SMS codes) | 28 |
 | `packages/config` | One env reader (zod); refuses unsafe production settings (dev share secret, dev vault key, dev trust) | 6 |
 | `packages/db` | Schema, 6 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
 | `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure, delete | 10 |
@@ -33,7 +33,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 19 |
 | `packages/browser` | Playwright session (logged-in contexts with the session guard), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines | 10 |
 | `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
-| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) | 37 |
+| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) | 41 |
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
 | `packages/client` | API client for CLI + MCP, presets, CI gate | 4 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
@@ -49,7 +49,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 |---|---|---|
 | Agent flow pass (signup, checkout, forms; feature-test mode) — password login itself is built | Claude key | 04 Phase 2a / 2b |
 | Site brief, prompt-injection stripping, plain-language summaries | Claude key | 04 Phase 1 |
-| Auth kit, part 2: test inboxes (email codes, magic links), TOTP, basic auth, bypass header; payments profiles | Providers, staging sites | 04 Phase 2a / 2b |
+| Auth kit, part 2: test inboxes (email codes, magic links), basic auth, bypass header, session import for Google / Microsoft sign-in; payments profiles | Mail on proovqa.com, staging sites | 04 Phase 2a / 2b |
 | WebKit (Safari engine), Firefox | Playwright browsers in CI | 04 Phase 2a / 4 |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
 | Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |

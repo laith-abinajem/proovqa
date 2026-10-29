@@ -61,6 +61,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Only for **owner-verified** sites; the login page must be on the site or its subdomains, over HTTPS (plain HTTP only for local addresses in development) — the vault can never be used to log into someone else's site.
 - Kept 30 days by default (1 / 7 / 30 / 90 days or until deleted), then deleted with the after-login screenshot by the scheduler and before every scan.
 - Logged-in browsing cannot log the account out or follow cancel / delete links; on production the write guard still blocks every change.
+- Authenticator setup keys (TOTP seeds) are sealed the same way, in their own column; they are returned as a yes/no only, scrubbed from every login message, and removable without touching the password. A seed bypasses the account's two-step login, so the dialog asks for test accounts only.
 - Still to do: step-up 2FA before adding or replacing credentials (needs our own user accounts), canary secrets across every artifact type once videos and traces exist, cloud KMS when hosted.
 
 ### C2. The AI agent cannot be turned against the customer

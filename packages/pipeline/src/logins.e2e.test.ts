@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { vaultKeyFrom } from '@proov/auth-kit';
+import { parseTotp, totpCode, vaultKeyFrom, type TotpConfig } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
@@ -24,6 +24,11 @@ const USER = 'qa+customer@shop.test';
 const PASS = 'Zebra-Lantern-42!';
 /** Page loads a session survives before the site ends it. */
 const SESSION_LOADS = 4;
+// A staff account with two-step login (authenticator app).
+const STAFF = 'qa+staff@shop.test';
+const STAFF_KEY = 'KRSXG5CTMVRXEZLUKN2XAZLSKNSWC4TF';
+const staffTotp = parseTotp(STAFF_KEY) as TotpConfig;
+const pending = new Set<string>();
 
 const db = createDb(TEST_DB_URL);
 const vaultKey = vaultKeyFrom('e2e-vault-key-0123456789abcdef0123');
@@ -72,6 +77,12 @@ beforeAll(async () => {
         return send(200, doc('Log in', `${nav}<h1>Log in</h1><form method="post" action="/login"><label>Email <input type="email" name="email" autocomplete="username"></label><label>Password <input type="password" name="password" autocomplete="current-password"></label><button type="submit">Log in</button></form>`));
       case 'POST /login': {
         const p = await readBody(req);
+        if (p.get('email') === STAFF && p.get('password') === PASS) {
+          // Password right: ask for the authenticator code before logging in.
+          const id = randomBytes(8).toString('hex');
+          pending.add(id);
+          return send(200, doc('Two-step verification', `<form method="post" action="/login/code"><input type="hidden" name="pending" value="${id}"><label>Authentication code <input name="otp" autocomplete="one-time-code" inputmode="numeric"></label><button type="submit">Verify</button></form>`));
+        }
         if (p.get('email') !== USER || p.get('password') !== PASS) {
           return send(200, doc('Log in', `${nav}<p class="error" role="alert">Wrong email or password.</p><form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button type="submit">Log in</button></form>`));
         }
@@ -79,6 +90,19 @@ beforeAll(async () => {
         const id = randomBytes(8).toString('hex');
         sessions.set(id, SESSION_LOADS);
         return redirect('/account', { 'set-cookie': `sid=${id}; Path=/; HttpOnly; SameSite=Lax` });
+      }
+      case 'POST /login/code': {
+        const p = await readBody(req);
+        const id = p.get('pending') ?? '';
+        const code = p.get('otp');
+        if (!pending.has(id) || ![Date.now(), Date.now() - 30_000].some((t) => totpCode(staffTotp, t) === code)) {
+          return send(200, doc('Two-step verification', '<p class="error">Invalid code.</p>'));
+        }
+        pending.delete(id);
+        logins++;
+        const sid = randomBytes(8).toString('hex');
+        sessions.set(sid, SESSION_LOADS);
+        return redirect('/account', { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` });
       }
       case 'GET /account':
         if (!loggedIn()) return redirect('/login');
@@ -118,14 +142,22 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
+/** A queued scan of the local site whose project starts with no saved logins (every test here
+ *  scans the same address, so they share the project). */
+async function freshScan(options: { maxPages: number; maxFullPages: number }) {
+  const scanId = await createScan(db, `${base}/`, { ...options, envType: 'production' });
+  const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+  await db.delete(schema.siteLogins).where(eq(schema.siteLogins.projectId, scan!.projectId));
+  return { scanId, projectId: scan!.projectId };
+}
+
 const run = (scanId: string) =>
   runScan(scanId, { db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 8, maxFullPages: 2 }, vaultKey });
 
 describe('scanning behind a test login (end to end)', () => {
   it('tests the account pages logged in, logs in again when the site ends the session, and never logs out or cancels', async () => {
-    const scanId = await createScan(db, `${base}/`, { maxPages: 8, maxFullPages: 2, envType: 'production' });
-    const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
-    await saveLogin(db, vaultKey, scan!.projectId, { role: 'customer', loginUrl: `${base}/login`, username: USER, password: PASS, keepDays: 30 });
+    const { scanId, projectId } = await freshScan({ maxPages: 8, maxFullPages: 2 });
+    await saveLogin(db, vaultKey, projectId, { role: 'customer', loginUrl: `${base}/login`, username: USER, password: PASS, keepDays: 30 });
 
     const out = await run(scanId);
     expect(out.error).toBeUndefined();
@@ -168,20 +200,32 @@ describe('scanning behind a test login (end to end)', () => {
       await db.select().from(schema.pageResults).where(eq(schema.pageResults.scanId, scanId)),
       findings,
       await db.select().from(schema.auditLog),
-      await db.select().from(schema.siteLogins).where(eq(schema.siteLogins.projectId, scan!.projectId)),
+      await db.select().from(schema.siteLogins).where(eq(schema.siteLogins.projectId, projectId)),
       await buildReportData(db, scanId, { assetSrc: (k) => k, hideSecurity: false }),
     ]);
     expect(everything).not.toContain(PASS);
 
-    const [saved] = await listLogins(db, scan!.projectId, vaultKey);
+    const [saved] = await listLogins(db, projectId, vaultKey);
     expect(saved).toMatchObject({ role: 'customer', lastOk: true, passwordReadable: true });
     expect(JSON.stringify(saved)).not.toContain('secret');
   }, 300_000);
 
+  it('logs in an account with two-step login using its authenticator setup key', async () => {
+    const { scanId, projectId } = await freshScan({ maxPages: 6, maxFullPages: 1 });
+    await saveLogin(db, vaultKey, projectId, { role: 'staff', loginUrl: `${base}/login`, username: STAFF, password: PASS, totp: STAFF_KEY, keepDays: 1 });
+
+    const out = await run(scanId);
+    expect(out.status).toBe('done');
+    const [done] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+    const cov = done!.coverage as { logins: LoginCoverage[] };
+    expect(cov.logins[0]).toMatchObject({ role: 'staff', ok: true, pages: 3 });
+    expect(cov.logins[0]!.message).toContain('authenticator code');
+    expect(JSON.stringify(done)).not.toContain(STAFF_KEY);
+  }, 300_000);
+
   it('a wrong password is reported as a gap with a to-do, and the scan still finishes', async () => {
-    const scanId = await createScan(db, `${base}/`, { maxPages: 4, maxFullPages: 1, envType: 'production' });
-    const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
-    await saveLogin(db, vaultKey, scan!.projectId, { role: 'customer', loginUrl: `${base}/login`, username: USER, password: 'not-the-password', keepDays: 7 });
+    const { scanId, projectId } = await freshScan({ maxPages: 4, maxFullPages: 1 });
+    await saveLogin(db, vaultKey, projectId, { role: 'customer', loginUrl: `${base}/login`, username: USER, password: 'not-the-password', keepDays: 7 });
 
     const out = await run(scanId);
     expect(out.status).toBe('done');

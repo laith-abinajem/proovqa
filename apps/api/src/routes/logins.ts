@@ -1,7 +1,9 @@
 // Test logins of a site (one per role). Passwords go in, never come out: every response is a
 // summary without the secret, and the audit log records who changed which role, not the value.
 //   GET    /api/projects/:id/logins                    saved logins + whether they can be used
-//   POST   /api/projects/:id/logins {role, loginUrl, username, password?, keepDays}   add or replace a role
+//   POST   /api/projects/:id/logins {role, loginUrl, username, password?, totp?, keepDays?}   add or replace a role
+//          (keepDays: 1 | 7 | 30 | 90 days, null = until deleted, left out = keep the current date)
+//          (totp: authenticator setup key or otpauth:// link; null removes it; left out keeps it)
 //   DELETE /api/projects/:id/logins/:loginId
 //   POST   /api/projects/:id/logins/:loginId/test      log in now in a fresh browser
 
@@ -17,6 +19,7 @@ interface LoginBody {
   loginUrl?: string;
   username?: string;
   password?: string;
+  totp?: string | null;
   keepDays?: number | null;
 }
 
@@ -66,11 +69,21 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (urlProblem) return reply.code(400).send({ error: urlProblem });
     if (!username || username.length > 200) return reply.code(400).send({ error: 'enter the username or email of the test account' });
     if (password !== undefined && password.length > 500) return reply.code(400).send({ error: 'password too long' });
-    const keepDays = b.keepDays === null ? null : Number(b.keepDays ?? 30);
-    if (keepDays !== null && !(KEEP_DAYS as readonly number[]).includes(keepDays)) return reply.code(400).send({ error: `keepDays must be one of ${KEEP_DAYS.join(', ')} or null` });
+    const totp = b.totp === null ? null : typeof b.totp === 'string' && b.totp.trim() ? b.totp.trim().slice(0, 1000) : undefined;
+    const keepDays = b.keepDays === undefined ? undefined : b.keepDays === null ? null : Number(b.keepDays);
+    if (typeof keepDays === 'number' && !(KEEP_DAYS as readonly number[]).includes(keepDays)) return reply.code(400).send({ error: `keepDays must be one of ${KEEP_DAYS.join(', ')} or null` });
     try {
-      const saved = await saveLogin(ctx.db, ctx.vaultKey, id, { role, loginUrl, username, keepDays, ...(password ? { password } : {}) });
-      await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.save', target: id, meta: { role, passwordChanged: !!password } });
+      const saved = await saveLogin(ctx.db, ctx.vaultKey, id, {
+        role,
+        loginUrl,
+        username,
+        ...(keepDays !== undefined ? { keepDays } : {}),
+        ...(password ? { password } : {}),
+        ...(totp !== undefined ? { totp } : {}),
+      });
+      await ctx.db
+        .insert(schema.auditLog)
+        .values({ actorType: 'user', actorId: 'local', action: 'login.save', target: id, meta: { role, passwordChanged: !!password, authenticator: totp === undefined ? 'kept' : totp ? 'set' : 'removed' } });
       return saved;
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
