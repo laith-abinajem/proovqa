@@ -85,6 +85,11 @@ describe('API checks (end to end)', () => {
     expect(rule('api-secret-fields')).toEqual([expect.objectContaining({ type: 'bug', severity: 'S2', category: 'security', url: `${base}/account` })]);
     expect(rule('api-error-details')).toEqual([expect.objectContaining({ category: 'security', url: `${base}/account` })]);
     expect(rule('api-contract-changed')).toEqual([]);
+    // A confirmed bug carries a video and a Playwright trace of its page.
+    const ev = await db.select().from(schema.evidence).where(eq(schema.evidence.findingId, rule('api-secret-fields')[0]!.id));
+    expect(ev.map((e) => e.type)).toEqual(expect.arrayContaining(['video', 'trace']));
+    const video = ev.find((e) => e.type === 'video')!;
+    expect((await storage.get(video.objectKey))?.contentType).toBe('video/webm');
 
     version = 2;
     const second = await scan();

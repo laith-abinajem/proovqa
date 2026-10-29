@@ -155,6 +155,27 @@ export function FindingDetail({
         ) : null}
       </div>
 
+      {finding.videoSrc || finding.traceSrc ? (
+        <div>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>
+            Recording of the page
+          </div>
+          {finding.videoSrc ? <video className="shot-frame" src={finding.videoSrc} controls muted preload="metadata" style={{ width: '100%' }} /> : null}
+          {finding.traceSrc ? (
+            <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
+              <a href={finding.traceSrc} download>
+                Download the Playwright trace
+              </a>{' '}
+              — open it at{' '}
+              <a href="https://trace.playwright.dev" target="_blank" rel="noreferrer">
+                trace.playwright.dev
+              </a>{' '}
+              to step through the page load, its network and the DOM.
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {page?.id && page.hasEvidence ? (
         <div>
           <div className="eyebrow" style={{ marginBottom: 8 }}>

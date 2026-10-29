@@ -21,6 +21,9 @@ export interface ReportFinding {
   historyStatus?: string;
   customerStatus?: string;
   shotSrc?: string | null;
+  /** A video of the page loading and scrolling, and its Playwright trace (bugs only). */
+  videoSrc?: string | null;
+  traceSrc?: string | null;
   steps?: string[];
   actual?: string;
   /** Honest counter-argument: why this might not be a bug. */

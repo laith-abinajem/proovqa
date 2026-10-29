@@ -25,7 +25,7 @@ import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
 import { overallScore } from '@proov/core';
 import { createNotifier } from '@proov/notify';
-import { buildReportData, isVerified, listLogins, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, trackerFor, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, cleanupScan, isVerified, listLogins, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, trackerFor, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { generateToken } from '@proov/verify';
@@ -96,7 +96,7 @@ app.get('/api/health', async () => {
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean };
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown } };
   const t = cleanTarget(b.target);
   if ('error' in t) return reply.code(400).send(t);
   const target = t.target;
@@ -110,6 +110,7 @@ app.post('/api/scans', async (req, reply) => {
   if (Array.isArray(b.roles)) options.roles = b.roles.filter((r): r is string => typeof r === 'string').slice(0, 20);
   if (b.forms === false) options.forms = false;
   if (b.submitForms === true) options.submitForms = true;
+  if (typeof b.concurrency?.sessions === 'number' && Number.isFinite(b.concurrency.sessions)) options.concurrency = { sessions: Math.max(2, Math.min(25, Math.round(b.concurrency.sessions))) };
   if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
   const scanId = await queueScan(db, target, options);
   return { scanId };
@@ -231,6 +232,18 @@ app.get('/api/scans/:id/report.pdf', async (req, reply) => {
 });
 
 // ---- review actions ---------------------------------------------------------------------------
+// Delete the test records this scan's forms created (only marked records with their own
+// address; see packages/pipeline/src/cleanup.ts).
+app.post('/api/scans/:id/cleanup', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  try {
+    return await cleanupScan(id, { db, vaultKey, trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS, ...(inbox ? { inbox } : {}) });
+  } catch (e) {
+    return reply.code(400).send({ error: (e as Error).message });
+  }
+});
+
 app.patch('/api/findings/:id', async (req, reply) => {
   const { id } = req.params as { id: string };
   if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
@@ -383,7 +396,8 @@ app.get('/api/patterns', async () => db.select().from(schema.issuePatterns).orde
 app.get('/artifacts/*', async (req, reply) => {
   const key = (req.params as { '*': string })['*'];
   // Only the keys Proov writes: page and finding screenshots, and the after-login screenshot.
-  const allowed = /^scans\/[0-9a-f-]{36}\/(pages|findings|forms)\/[\w.-]+\.jpg$/i.test(key) || /^logins\/[0-9a-f-]{36}\/landing\.jpg$/i.test(key);
+  const allowed =
+    /^scans\/[0-9a-f-]{36}\/(pages|findings|forms)\/[\w.-]+\.jpg$/i.test(key) || /^scans\/[0-9a-f-]{36}\/evidence\/\d+(\.webm|-trace\.zip)$/i.test(key) || /^logins\/[0-9a-f-]{36}\/landing\.jpg$/i.test(key);
   if (!allowed) return reply.code(400).send({ error: 'bad key' });
   let obj;
   try {

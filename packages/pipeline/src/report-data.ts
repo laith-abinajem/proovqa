@@ -28,6 +28,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
   const shotOf = new Map<string, string>();
   for (const e of ev) if (e.type === 'screenshot') shotOf.set(e.findingId, e.objectKey);
   for (const e of ev) if (e.type === 'page-screenshot' && !shotOf.has(e.findingId)) shotOf.set(e.findingId, e.objectKey);
+  const videoOf = new Map(ev.filter((e) => e.type === 'video').map((e) => [e.findingId, e.objectKey]));
+  const traceOf = new Map(ev.filter((e) => e.type === 'trace').map((e) => [e.findingId, e.objectKey]));
 
   // Lifecycle across this site's scans: when each issue was first seen and in how many scans.
   const fps = [...new Set(rows.map((r) => r.fingerprint))];
@@ -74,6 +76,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       historyStatus: r.historyStatus,
       customerStatus: r.customerStatus,
       shotSrc: key ? await opts.assetSrc(key) : null,
+      ...(videoOf.get(r.id) ? { videoSrc: await opts.assetSrc(videoOf.get(r.id)!) } : {}),
+      ...(traceOf.get(r.id) ? { traceSrc: await opts.assetSrc(traceOf.get(r.id)!) } : {}),
       steps: r.steps as string[],
       actual: r.actual,
       whyNotBug: doubtFor(r.ruleId ?? ''),

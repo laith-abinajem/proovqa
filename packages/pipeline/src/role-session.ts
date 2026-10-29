@@ -105,8 +105,33 @@ export class RoleSession {
     return false;
   }
 
+  /** Log in `n` times at once, each in its own browser context, for the many-users test. A
+   *  plain password login really runs `n` times in parallel; an account with two-step login,
+   *  email codes or a pasted session logs in once and that session is shared (a code cannot be
+   *  used several times at once). The open contexts are returned; the caller closes them. */
+  async loginMany(session: BrowserSession, n: number): Promise<{ contexts: BrowserContext[]; logins: { ok: boolean; ms: number }[]; shared: boolean }> {
+    const creds = this.creds;
+    if (creds.kind === 'password' && !creds.input.totp && !creds.input.mail) {
+      const runs = await Promise.all(
+        Array.from({ length: n }, async () => {
+          const ctx = await session.newContext(this.ctxOpts);
+          const t0 = Date.now();
+          const out = await performLogin(ctx, creds.input).catch((): LoginOutcome => ({ ok: false, landingUrl: '', message: 'the login could not run', ms: 0 }));
+          const ms = Date.now() - t0;
+          if (!out.ok) await ctx.close().catch(() => {});
+          return { ctx: out.ok ? ctx : null, ok: out.ok, ms };
+        }),
+      );
+      return { contexts: runs.flatMap((r) => (r.ctx ? [r.ctx] : [])), logins: runs.map(({ ok, ms }) => ({ ok, ms })), shared: false };
+    }
+    if (!this.state) return { contexts: [], logins: [], shared: true };
+    const state = this.state;
+    const contexts = await Promise.all(Array.from({ length: n }, () => session.newContext({ ...this.ctxOpts, storageState: state })));
+    return { contexts, logins: [], shared: true };
+  }
+
   /** Is the session still logged in? (Loads the page the login landed on.) */
-  private async alive(session: BrowserSession, ctx: BrowserContext): Promise<boolean> {
+  async alive(session: BrowserSession, ctx: BrowserContext): Promise<boolean> {
     const landing = this.outcome?.landingUrl ?? this.entryUrl;
     const r = await session.render(ctx, landing);
     return r.status > 0 && !this.isLoggedOut(r.finalUrl, r.body ?? '', undefined, landing);

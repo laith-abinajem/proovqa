@@ -17,3 +17,5 @@ export * from './logins.js';
 export { RoleSession, MAX_RELOGINS, type RoleCredentials } from './role-session.js';
 export * from './site-access.js';
 export * from './issues.js';
+export { cleanupScan, namesOneRecord, type CleanupResult, type CleanupSummary } from './cleanup.js';
+export type { CreatedRecord } from './forms.js';

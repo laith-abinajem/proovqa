@@ -566,6 +566,8 @@ Every record our agent creates is written to a **created-records ledger** (type,
 
 The cleanup result (deleted / could not delete + why) is part of the report.
 
+**Built 2026-10-30 (`packages/pipeline/src/cleanup.ts`):** the ledger lives on each form report (case, request, the record's own address when the answer gave one — Location header or posted collection + returned id — and the values that mark it as Proov's). *Delete test records* on the Forms tab deletes through that address, not the UI, under the rules in [03 § 10](03-rulebook.md#10-safety-and-ethics); deleting through the UI needs the AI flow agent.
+
 ## Data model
 
 Core tables (Postgres):

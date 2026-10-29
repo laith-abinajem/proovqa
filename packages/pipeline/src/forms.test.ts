@@ -2,7 +2,8 @@
 
 import type { CaseOutcome, FormField, FoundForm } from '@proov/browser';
 import { describe, expect, it } from 'vitest';
-import { casesFor, judge, noTestValue } from './forms.js';
+import { namesOneRecord, showsMarker } from './cleanup.js';
+import { casesFor, judge, markerOf, noTestValue, resourceOf } from './forms.js';
 
 const EMAIL = 'qa-forms@inbox.proovqa.com';
 
@@ -119,5 +120,32 @@ describe('judge', () => {
   it('a script error while sending is a bug, even when the server answered', () => {
     const j = judge(caseNamed('Complete, correct entry'), outcome({ attempted: true, status: 200, scriptErrors: ['TypeError: x is undefined'] }), contact, name);
     expect(j.candidate).toMatchObject({ ruleId: 'form-script-error' });
+  });
+});
+
+describe('created records', () => {
+  it('a record’s own address: the Location header, or the posted collection plus the returned id', () => {
+    expect(resourceOf({ method: 'POST', url: 'https://s.test/api/customers', location: '/api/customers/42' })).toBe('https://s.test/api/customers/42');
+    expect(resourceOf({ method: 'POST', url: 'https://s.test/api/customers?x=1', id: '42' })).toBe('https://s.test/api/customers/42');
+    expect(resourceOf({ method: 'POST', url: 'https://s.test/api/customers/42', id: '42' })).toBeUndefined();
+    expect(resourceOf({ method: 'POST', url: 'https://s.test/contact', location: '/contact' })).toBeUndefined();
+    expect(resourceOf({ method: 'PUT', url: 'https://s.test/api/me', id: '7' })).toBeUndefined();
+  });
+
+  it('a record is recognised by what Proov typed, also when the site escapes it', () => {
+    const marker = markerOf({ a: `Proov Test — اختبار 🙂 O'Brien & "Co"`, b: '   ', c: true });
+    expect(marker).toEqual(['Proov Test', `Proov Test — اختبار 🙂 O'Brien & "Co"`]);
+    expect(showsMarker(JSON.stringify({ name: `Proov Test — اختبار 🙂 O'Brien & "Co"` }), marker.slice(1))).toBe(true);
+    expect(showsMarker('<td>Proov Test — اختبار 🙂 O&#39;Brien &amp; &quot;Co&quot;</td>', marker.slice(1))).toBe(true);
+    expect(showsMarker('{"id":3,"status":"open"}', marker)).toBe(false);
+    expect(markerOf({ a: '   ' })).toEqual([]);
+  });
+
+  it('only an address that names one record may be deleted — never a list', () => {
+    expect(namesOneRecord('https://s.test/api/customers/42')).toBe(true);
+    expect(namesOneRecord('https://s.test/a/3f2504e0-4f89-11d3-9a0c-0305e82c3301')).toBe(true);
+    expect(namesOneRecord('https://s.test/api/customers')).toBe(false);
+    expect(namesOneRecord('https://s.test/thanks')).toBe(false);
+    expect(namesOneRecord('https://s.test/')).toBe(false);
   });
 });

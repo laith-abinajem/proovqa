@@ -77,6 +77,9 @@ export interface Finding {
   historyStatus?: 'new' | 'existing' | 'fixed' | 'regressed';
   customerStatus?: CustomerStatus;
   shotSrc?: string | null;
+  /** Video of the page loading and scrolling, and its Playwright trace (bugs only). */
+  videoSrc?: string | null;
+  traceSrc?: string | null;
   steps?: string[];
   actual?: string;
   expected?: string;
@@ -311,6 +314,24 @@ export interface FormReport {
   cases: { name: string; entered: string; expected: 'stopped' | 'accepted'; result: 'ok' | 'bug' | 'review'; detail: string; sent: boolean; status?: number; ms: number }[];
   shotKey?: string;
   created: number;
+  records?: CreatedRecord[];
+}
+/** A test record a form created, and what cleanup did with it. */
+export interface CreatedRecord {
+  case: string;
+  method: string;
+  url: string;
+  status: number;
+  resource?: string;
+  marker: string[];
+  cleanup?: { result: 'deleted' | 'gone' | 'kept' | 'failed'; detail: string; at: string };
+}
+export interface CleanupSummary {
+  at: string;
+  deleted: number;
+  gone: number;
+  kept: number;
+  failed: number;
 }
 export interface FormsCoverage {
   found: number;
@@ -319,6 +340,7 @@ export interface FormsCoverage {
   submitted: boolean;
   created: number;
   reports: FormReport[];
+  cleanup?: CleanupSummary;
 }
 
 /** One API endpoint the pages called (scan coverage.api.endpoints). */
@@ -344,6 +366,25 @@ export interface ApiCoverage {
   endpoints: ApiEndpoint[];
 }
 
+/** Many users at once (scan coverage.concurrency). */
+export interface ConcurrencyReport {
+  sessions: number;
+  rounds: number;
+  requests: number;
+  rps: number;
+  durationMs: number;
+  stopped?: string;
+  logins: { role: string; mode: 'parallel' | 'shared'; attempted: number; ok: number; p50: number | null; p95: number | null; stillLoggedIn: number }[];
+  targets: {
+    kind: 'page' | 'api';
+    url: string;
+    role?: string;
+    label: string;
+    base: { status: number; ms: number };
+    load: { requests: number; ok: number; errors: Record<string, number>; p50: number | null; p95: number | null };
+  }[];
+}
+
 export type Engine = 'webkit' | 'firefox';
 export const ENGINE_LABEL: Record<Engine, string> = { webkit: 'Safari', firefox: 'Firefox' };
 
@@ -359,6 +400,8 @@ export interface ScanRequest {
   engines?: Engine[];
   /** Let correct form entries reach the server (creates test records). */
   submitForms?: boolean;
+  /** Many users at once: sessions per account (and for visitors). */
+  concurrency?: { sessions: number };
 }
 
 export const api = {
@@ -390,6 +433,7 @@ export const api = {
   connectTracker: (projectId: string, b: Record<string, string>) => request<{ tracker: Tracker }>(`/api/projects/${projectId}/tracker`, json('PUT', b)),
   disconnectTracker: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/tracker`, json('DELETE')),
   sendIssue: (findingId: string) => request<SentIssue>(`/api/findings/${findingId}/issue`, json('POST')),
+  cleanupScan: (scanId: string) => request<{ summary: CleanupSummary; reports: FormReport[] }>(`/api/scans/${scanId}/cleanup`, json('POST')),
   sendOpenBugs: (scanId: string) => request<{ sent: SentIssue[]; alreadySent: number; error?: string }>(`/api/scans/${scanId}/issues`, json('POST')),
   access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),
   rotateBypass: (projectId: string) => request<{ header: string; value: string }>(`/api/projects/${projectId}/access/bypass`, json('POST')),

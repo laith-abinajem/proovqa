@@ -8,7 +8,7 @@
 // leaves the browser unless the case is allowed to send (`send`). A stopped request still counts
 // as "the page let it go", which is what a validation check needs to know.
 
-import type { Frame, Page, Request, Route } from 'playwright';
+import type { Frame, Page, Request, Response, Route } from 'playwright';
 import { inPage } from './in-page.js';
 
 export interface FormField {
@@ -241,6 +241,9 @@ export interface CaseOutcome {
   notFilled: string[];
   /** The page after submitting (JPEG). */
   shot?: Uint8Array;
+  /** What a sent, accepted entry created, as far as the answer says: the request, and the new
+   *  record's address (Location header) or id (JSON answer). For the cleanup ledger. */
+  record?: { method: string; url: string; status: number; location?: string; id?: string };
 }
 
 const markInvalid = inPage((keys: string[]): { invalid: string[]; messages: string[] } => {
@@ -299,6 +302,25 @@ const isTelemetry = (r: Request) => {
     return false;
   }
 };
+
+/** The new record's address or id from an accepted answer: a Location header, or an id in a
+ *  JSON answer ({ id }, { data: { id } }, { _id }, { uuid }). */
+async function recordOf(req: Request, res: Response): Promise<NonNullable<CaseOutcome['record']>> {
+  const record: NonNullable<CaseOutcome['record']> = { method: req.method(), url: req.url(), status: res.status() };
+  const headers = await res.allHeaders().catch((): Record<string, string> => ({}));
+  if (headers['location']) record.location = headers['location'];
+  if (/json/i.test(headers['content-type'] ?? '')) {
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    const pick = (o: unknown) => {
+      if (!o || typeof o !== 'object') return undefined;
+      const v = (o as Record<string, unknown>)['id'] ?? (o as Record<string, unknown>)['_id'] ?? (o as Record<string, unknown>)['uuid'];
+      return typeof v === 'string' || typeof v === 'number' ? String(v) : undefined;
+    };
+    const id = pick(body) ?? pick(body?.['data']);
+    if (id) record.id = id;
+  }
+  return record;
+}
 
 /** Fill a form with `values`, press its submit button, and record what happened. Without `send`,
  *  nothing Proov types and no write leaves the browser: every write from the page (to any host,
@@ -399,7 +421,10 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
     const sentRequest = formRequest as Request | null;
     if (sentRequest && !out.stopped) {
       const res = await responded;
-      if (res) out.status = res.status();
+      if (res) {
+        out.status = res.status();
+        if (res.status() < 400) out.record = await recordOf(sentRequest, res);
+      }
       // The answer can arrive before the next page takes over: wait for it, or the old page
       // would be read while it is being replaced.
       if (sentRequest.isNavigationRequest()) await Promise.race([arrived, page.waitForTimeout(8000)]);

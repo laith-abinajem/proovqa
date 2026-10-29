@@ -53,6 +53,50 @@ export interface FormReport {
   shotKey?: string;
   /** Entries that reached the server and were accepted: test records the site now holds. */
   created: number;
+  /** The ledger of those records, for cleanup. */
+  records?: CreatedRecord[];
+}
+
+/** One test record a form created on the site. */
+export interface CreatedRecord {
+  case: string;
+  method: string;
+  /** The request that created it. */
+  url: string;
+  status: number;
+  /** The record's own address, when the answer gave one — the only kind of address cleanup
+   *  ever deletes (see cleanup.ts). */
+  resource?: string;
+  /** What was entered, to recognise the record as Proov's before deleting it. */
+  marker: string[];
+  cleanup?: { result: 'deleted' | 'gone' | 'kept' | 'failed'; detail: string; at: string };
+}
+
+/** The new record's own address from an accepted answer: the Location header, or the posted
+ *  collection plus the returned id. Undefined when the answer does not name one. */
+export function resourceOf(r: { method: string; url: string; location?: string; id?: string }): string | undefined {
+  try {
+    const posted = new URL(r.url);
+    if (r.location) {
+      const u = new URL(r.location, posted);
+      if (u.pathname.replace(/\/$/, '') !== posted.pathname.replace(/\/$/, '')) return u.href;
+    }
+    if (r.id && r.method.toUpperCase() === 'POST') {
+      const path = posted.pathname.replace(/\/$/, '');
+      if (path.split('/').pop() !== r.id) return `${posted.origin}${path}/${encodeURIComponent(r.id)}`;
+    }
+  } catch {
+    // An address that does not parse names no record.
+  }
+  return undefined;
+}
+
+/** The entered values that identify a record as a Proov test: the plain test tokens first
+ *  ("Proov Test", "[QA TEST" — they survive any escaping), then what was typed. */
+export function markerOf(values: FormValues): string[] {
+  const texts = Object.values(values).filter((v): v is string => typeof v === 'string' && v.trim().length >= 4);
+  const tokens = ['Proov Test', '[QA TEST'].filter((t) => texts.some((v) => v.includes(t)));
+  return [...new Set([...tokens, ...texts])].slice(0, 4);
 }
 
 export interface FormTarget {
@@ -621,6 +665,7 @@ export async function testForms(
       tested: false,
       cases: [],
       created: 0,
+      records: [],
     };
     reports.push(report);
     const skip = skipReason(form);
@@ -682,8 +727,13 @@ export async function testForms(
           }
         }
         report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0 });
-        if (sent && o.status !== undefined && o.status < 400 && c.expected === 'accepted') report.created++;
-        if (sent && o.status !== undefined && o.status < 400 && c.expected === 'stopped' && j.result !== 'ok') report.created++;
+        const saved = sent && o.status !== undefined && o.status < 400 && (c.expected === 'accepted' || j.result !== 'ok');
+        if (saved) {
+          report.created++;
+          const r = o.record;
+          const resource = r ? resourceOf(r) : undefined;
+          report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(c.values) });
+        }
         if (isLast && o.shot) {
           const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
           if (key) report.shotKey = key;

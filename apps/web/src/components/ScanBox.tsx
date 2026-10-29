@@ -1,4 +1,4 @@
-import { ArrowRight, Eye, Loader2, Lock } from 'lucide-react';
+import { ArrowRight, Eye, Loader2, Lock, Users } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project } from '../api.js';
 import { shortUrl, siteFor } from '../format.js';
@@ -17,6 +17,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [plan, setPlan] = useState<PlanPreview | null>(null);
   const [loggedIn, setLoggedIn] = useState(true);
   const [submitForms, setSubmitForms] = useState(false);
+  // Many users at once: 0 = off; a live site allows up to 10, staging up to 25.
+  const [users, setUsers] = useState(0);
   const [engines, setEngines] = useState<Engine[]>([...PRESETS.standard.engines]);
   const pickPreset = (p: PresetName) => {
     setPreset(p);
@@ -67,6 +69,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
       engines,
       envType: env,
       ...(submitForms ? { submitForms: true } : {}),
+      ...(users ? { concurrency: { sessions: env === 'test' ? users : Math.min(users, 10) } } : {}),
       ...(roles.length && !loggedIn ? { logins: false } : {}),
     };
   };
@@ -156,6 +159,19 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             title="Off: forms are filled and checked in the page, and nothing they send reaches the site. On: correct entries (and up to two wrong ones the page lets out) are sent, creating test records marked “Proov test”. Login, payment and account forms are never sent."
           >
             <input type="checkbox" checked={submitForms} onChange={(e) => setSubmitForms(e.target.checked)} /> Submit forms with test data
+          </label>
+          <label
+            className="row"
+            style={{ gap: 6 }}
+            title="Verified sites only. This many sessions per test account (and as visitors) log in at the same time, then load the key pages and repeat the site's own API reads together, in short capped bursts — reads only. Finds logins that fail together, sessions that end each other, and pages that fail or slow down only under parallel use."
+          >
+            <Users size={12} /> Many users at once
+            <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={users} onChange={(e) => setUsers(Number(e.target.value))}>
+              <option value={0}>off</option>
+              <option value={5}>5</option>
+              <option value={10}>10</option>
+              {env === 'test' ? <option value={25}>25</option> : null}
+            </select>
           </label>
           <span className="sp" />
           <label className="row" style={{ gap: 6 }}>

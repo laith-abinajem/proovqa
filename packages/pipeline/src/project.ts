@@ -23,6 +23,9 @@ export interface ScanOptions {
   forms?: boolean;
   /** Let correct form entries reach the server (creates records, marked as Proov tests). */
   submitForms?: boolean;
+  /** Many users at once: this many sessions per account (and for visitors), capped by the
+   *  environment's limits. Verified owners only. */
+  concurrency?: { sessions: number };
 }
 
 export function originOf(target: string): { origin: string; name: string; isFile: boolean } {

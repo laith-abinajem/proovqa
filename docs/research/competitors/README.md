@@ -7,6 +7,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 - [Who they are](#who-they-are)
 - [Side by side](#side-by-side)
 - [What Proov adopted (built 2026-10-29)](#what-proov-adopted-built-2026-10-29)
+- [Re-check 2026-10-29](#re-check-2026-10-29)
 - [Where Proov is stronger](#where-proov-is-stronger)
 - [Still theirs — and our plan](#still-theirs--and-our-plan)
 - [Where not to compete](#where-not-to-compete)
@@ -19,6 +20,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | **QA.tech** | Agents test web apps from plain-English goals; a review agent sorts failures (bug / flake / outdated test / setup) and reruns to check itself | Not self-serve for real coverage (POC with IT allowlisting); no performance or security testing; axe-core without colour contrast, capped at 10 issues; Chromium only; pricing hidden since mid-2026 — [qa-tech.md § 6](qa-tech.md#6-weaknesses-complaints-and-limits) |
 | **TestSprite** | MCP server + web portal + CLI: PRD → test plan → Python/Playwright tests in their cloud; fix prompts for coding agents | Functional E2E + API only (no a11y, performance, headers, RTL); LLM judge with reported false positives; opaque credit burn — [testsprite.md § 6](testsprite.md#6-weaknesses-complaints-and-limits) |
 | **Momentic** | AI-native E2E framework (YAML tests in your repo, CLI, CI) + "Mo", an AI QA agent with a separate reproducer agent | Chromium only, simulators only; no a11y, performance, security headers or RTL in the docs — [momentic.md § 6](momentic.md#6-weaknesses-complaints-and-limits) |
+| **QA Wolf** (added 2026-10-29) | Playwright tests written and kept by QA Wolf (managed service + platform): Firefox and WebKit, accessibility and page-speed assertions, network presets, real iPhones, record-a-flow (2026-10-28) | Clearest public price ($1 per web run). Strong on suites the customer keeps; no whole-site audit, Arabic contrast or verified-only reporting — [re-check § 5](recheck-2026-10-29.md#5-qa-wolf-new-to-the-table) |
 | **Fix AI (YC F24)** | "AI agents that navigate websites like real users to find bugs" | **No longer a competitor**: the company pivoted to travel (BookMyFlight → Vaya); tryfix.ai is unreachable — [fix-ai-yc.md § 0](fix-ai-yc.md#0-identification-and-confidence) |
 
 ## Side by side
@@ -47,7 +49,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Bot identity page + robots.txt opt-out honoured | ✅ `/bot` | — | bot page | — | — |
 | Test behind a login with saved test accounts (roles, encrypted, re-login on expiry) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Plain-English flow tests (checkout, sign-up) | 🟡 Phase 2a (needs AI key) | ✅ | ✅ | ✅ | ✅ |
-| Safari's engine (WebKit) and Firefox on the key pages | ✅ | — | — | — | — |
+| Safari's engine (WebKit) and Firefox on the key pages | ✅ | — | — | — | — (QA Wolf has both since 2024) |
 | Native mobile apps | 🟡 Phase 5 | iOS ext. | emulators | — | simulators |
 
 ## What Proov adopted (built 2026-10-29)
@@ -66,6 +68,17 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Bot identity page | QA.tech | States exactly what ProovBot does; `User-agent: ProovBot` + `Disallow: /` makes Proov refuse the scan | `apps/api/public/bot.html`, `packages/crawler/src/robots.ts` |
 | Customer to-dos for blocked coverage | QA.tech (setup problems as a verdict class) | "What we need from you": test account, staging with test payments, domain verification, Deep scan | `packages/pipeline/src/todos.ts` |
 
+## Re-check 2026-10-29
+
+Full note with sources: [recheck-2026-10-29.md](recheck-2026-10-29.md). What changed:
+- **QA.tech** now publishes a price (Starter $89/mo, 50 credits) and runs scheduled automations over MCP and its API — "weekly summary" above undersells it.
+- **QA Wolf** joins the field. Proov is no longer the only one with Firefox / Safari's engine, nor with performance and accessibility checks — but QA Wolf asserts them inside tests the customer pays to keep; Proov audits every page automatically, checks Arabic contrast and reports only reproduced findings.
+- **Momentic**'s pages disagree on whether Mo is live or in private beta.
+- **Fix AI** is still a travel company.
+- **Load / concurrency:** no competitor shows real many-users testing in a paste-a-URL product — open ground; Proov now has a capped, read-only *Many users at once* test ([04 decision log](../../04-roadmap.md#decision-log)).
+
+Gaps closed from this list on 2026-10-30 (no AI key needed): API inventory + passive API checks, many users at once. Next, in order: test-record cleanup, video + trace evidence, emulation (dark mode, forced colours, reduced motion, slow network, Arabic locale / Gulf time zone), consent and trackers before consent, AI-search readiness, page-speed budgets against past scans, MCP tools for monitors. Need the key: plain-English flows, AI failure investigation, spec-steered tests, chat over results.
+
 ## Where Proov is stronger
 
 1. **Verified findings, measured.** Every planted bug in the bug zoo must be caught and every clean trap must stay silent — checked end to end on every CI run (`packages/pipeline/src/bugzoo.e2e.test.ts`). Testers.ai's own showcase shows what happens without this.
@@ -83,6 +96,8 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Personas and peer benchmark (Testers.ai) | After the experience library has enough scans — Phase 3 |
 | Knowledge graph of the app (QA.tech) | Site brief + page inventory already cover the base; graph view later |
 | PR checks on preview deployments | Phase 4 (the CLI already gives the CI contract) |
+| Record a flow by clicking (QA Wolf, 2026-10-28) | Worth building before the AI key: a recorder that saves role/label locators, replays in a clean browser, runs in scans and monitors under the write guard |
+| Tunnel to localhost / private networks (Testers.ai, TestSprite, Momentic) | With hosting: `proov tunnel` opened by the owner with a token; the private-address block stays on for everything else |
 | Self-healing test suites in the repo (Momentic) | Not our product — see below |
 
 ## Where not to compete

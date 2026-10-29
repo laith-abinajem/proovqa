@@ -15,7 +15,7 @@ import { analyzeApi, type ApiEndpoint } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { BrowserSession, ENGINE_NAME, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { BrowserSession, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -34,6 +34,7 @@ import { isVerified, type ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
 import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
+import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
 import { testForms, type FormReport } from './forms.js';
 import { compareShots } from './visual.js';
 
@@ -681,6 +682,40 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       if (p) cands.push(scope(f.candidate, p, 'chromium'));
     }
 
+    // ---- 4e. many users at once (opt-in, verified owners only; see concurrency.ts) ----------
+    let concurrency: ConcurrencyReport | null = null;
+    const loadNotes: string[] = [];
+    const wantSessions = so.concurrency?.sessions;
+    if (wantSessions && !verified) loadNotes.push('The many-users test was asked for, but it only runs on sites whose owner is verified.');
+    if (wantSessions && verified && useBrowser) {
+      const ls = new BrowserSession();
+      try {
+        await ls.open();
+        await progress({ stage: 'browser', percent: 89, message: 'Testing with many users at once…' }, true);
+        const r = await runConcurrency({
+          session: ls,
+          envType,
+          sessions: wantSessions,
+          roles,
+          pages: pages.filter((p) => p.full && p.tested && !p.result?.error).map((p) => ({ url: p.url, ...(p.role ? { role: p.role } : {}) })),
+          endpoints: api.endpoints,
+          visitorContext: () => ls.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt }),
+          siteHeaders: access,
+          onProgress: (m) => void progress({ stage: 'browser', percent: 89, message: m }),
+        });
+        concurrency = r.report;
+        if (r.report.stopped) loadNotes.push(`Many users at once: ${r.report.stopped}`);
+        for (const f of r.findings) {
+          const p = pages.find((x) => x.url === f.url && x.role === f.role) ?? pages.find((x) => x.tested && x.role === f.role) ?? pages.find((x) => x.tested);
+          if (p) cands.push(scope(f.candidate, p, 'chromium'));
+        }
+      } catch (e) {
+        loadNotes.push(`The many-users test could not run: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await ls.close().catch((e: unknown) => console.warn(`[scan] closing the many-users browser failed: ${(e as Error).message}`));
+      }
+    }
+
     // ---- 5. group, 6. history ------------------------------------------------------------
     await progress(
       { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
@@ -835,6 +870,50 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         const pageShot = pageShotKey.get(g.pageKeys[0] ?? '');
         if (pageShot) await db.insert(schema.evidence).values({ findingId, type: 'page-screenshot', objectKey: pageShot });
       }
+
+      // ---- 8b. video + trace of each page with a confirmed bug (worst first, at most 8) ----
+      const bugPages = new Map<string, { worst: number; ids: string[] }>();
+      groups.forEach((g, i) => {
+        const key = g.pageKeys[0];
+        const id = rows[i]?.id;
+        if (g.finding.type !== 'bug' || !key || !id) return;
+        const e = bugPages.get(key) ?? { worst: 9, ids: [] };
+        e.worst = Math.min(e.worst, Number(g.finding.severity.slice(1)));
+        e.ids.push(id);
+        bugPages.set(key, e);
+      });
+      const toRecord = [...bugPages.entries()].sort((a, b) => a[1].worst - b[1].worst).slice(0, 8);
+      if (useBrowser && toRecord.length) {
+        await progress({ stage: 'store', percent: 95, message: 'Recording a video and trace of the pages with bugs…' }, true);
+        const es = new BrowserSession();
+        try {
+          await es.open();
+          for (const [n, [pageKey, { ids }]] of toRecord.entries()) {
+            const p = pages.find((x) => x.key === pageKey);
+            if (!p) continue;
+            const state = p.role ? roles.get(p.role)?.state : undefined;
+            const rec = await recordPage(es, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            const saved: { type: string; key: string }[] = [];
+            for (const [type, body, key, mime] of [
+              ['video', rec.video, `scans/${scanId}/evidence/${n}.webm`, 'video/webm'],
+              ['trace', rec.trace, `scans/${scanId}/evidence/${n}-trace.zip`, 'application/zip'],
+            ] as const) {
+              if (!body) continue;
+              try {
+                await storage.put(key, body, mime);
+                saved.push({ type, key });
+              } catch (e) {
+                shotErrors.push((e as Error).message);
+              }
+            }
+            for (const findingId of ids) for (const s of saved) await db.insert(schema.evidence).values({ findingId, type: s.type, objectKey: s.key });
+          }
+        } catch (e) {
+          console.warn(`[scan] recording evidence failed: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await es.close().catch((e: unknown) => console.warn(`[scan] closing the evidence browser failed: ${(e as Error).message}`));
+        }
+      }
     }
 
     // ---- recurring issues (deterministic experience library) ----
@@ -879,7 +958,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...accessNotes, ...loginNotes, ...formNotes);
+    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...loadNotes);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(
@@ -918,6 +997,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pagesLight: lightOnly,
       pagesLoggedIn: tested.filter((p) => p.role).length,
       api: { calls: apiCalls.length, endpoints: api.endpoints },
+      ...(concurrency ? { concurrency } : {}),
       forms: {
         found: formReports.length,
         tested: formsTested.length,

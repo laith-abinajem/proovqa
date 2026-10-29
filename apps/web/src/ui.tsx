@@ -64,11 +64,13 @@ export function severityCounts(findings: Finding[]): Record<Severity, number> {
   return c;
 }
 
-export function Stat({ label, value, unit, hint }: { label: string; value: ReactNode; unit?: string | undefined; hint?: ReactNode }) {
+const STAT_TONE = { bad: 'var(--verdict-not-ready)', warn: 'var(--verdict-risks)' } as const;
+
+export function Stat({ label, value, unit, hint, tone }: { label: string; value: ReactNode; unit?: string | undefined; hint?: ReactNode; tone?: keyof typeof STAT_TONE | undefined }) {
   return (
     <div className="stat">
       <div className="eyebrow">{label}</div>
-      <div className="v">
+      <div className="v" style={tone ? { color: STAT_TONE[tone] } : undefined}>
         {value}
         {unit ? <small>{unit}</small> : null}
       </div>

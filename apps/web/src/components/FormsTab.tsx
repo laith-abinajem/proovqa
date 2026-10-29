@@ -1,10 +1,17 @@
-import { AlertTriangle, CheckCircle2, CircleHelp, Lock, Send, SquarePen, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, Lock, Send, SquarePen, Trash2, XCircle } from 'lucide-react';
 import { useState } from 'react';
-import type { FormReport, FormsCoverage } from '../api.js';
+import { api, type CreatedRecord, type FormReport, type FormsCoverage } from '../api.js';
 import { plural, shortUrl } from '../format.js';
-import { Empty } from '../ui.js';
+import { Empty, Stat, useToast } from '../ui.js';
 
 const KIND: Record<FormReport['kind'], string> = { search: 'search', login: 'login', account: 'account', payment: 'payment', newsletter: 'newsletter', data: 'form' };
+
+const CLEANUP: Record<NonNullable<CreatedRecord['cleanup']>['result'], { label: string; tone: string }> = {
+  deleted: { label: 'deleted', tone: 'v-ready' },
+  gone: { label: 'already gone', tone: 'v-ready' },
+  kept: { label: 'remove by hand', tone: 'v-ready-with-risks' },
+  failed: { label: 'could not delete', tone: 'v-not-ready' },
+};
 
 const RESULT = {
   ok: { icon: <CheckCircle2 size={14} color="var(--verdict-ready)" />, label: 'as expected' },
@@ -19,8 +26,25 @@ export function formCounts(f: FormsCoverage | undefined) {
 }
 
 /** Every form Proov found, and what each test case did. */
-export function FormsTab({ forms }: { forms: FormsCoverage | undefined }) {
+export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | undefined; scanId: string }) {
+  const [forms, setForms] = useState(initial);
+  const [cleaning, setCleaning] = useState(false);
+  const toast = useToast();
   const reports = forms?.reports ?? [];
+  const records = reports.flatMap((r) => r.records ?? []);
+  const left = records.filter((x) => x.cleanup?.result !== 'deleted' && x.cleanup?.result !== 'gone').length;
+  const clean = async () => {
+    setCleaning(true);
+    try {
+      const r = await api.cleanupScan(scanId);
+      setForms((f) => (f ? { ...f, reports: r.reports, cleanup: r.summary } : f));
+      toast(`${r.summary.deleted} deleted · ${r.summary.kept + r.summary.failed} to remove by hand`);
+    } catch (e) {
+      toast(`Could not delete: ${(e as Error).message}`);
+    } finally {
+      setCleaning(false);
+    }
+  };
   const [open, setOpen] = useState<number | null>(reports.findIndex((r) => r.cases.some((c) => c.result === 'bug')) >= 0 ? reports.findIndex((r) => r.cases.some((c) => c.result === 'bug')) : 0);
   if (!forms || !reports.length) {
     return (
@@ -36,10 +60,10 @@ export function FormsTab({ forms }: { forms: FormsCoverage | undefined }) {
     <div className="stack" style={{ gap: 14 }}>
       <div className="panel">
         <div className="grid-cells cols-4">
-          <Cell label="Forms" value={forms.found} hint={`${forms.tested} tested`} />
-          <Cell label="Test cases" value={n.cases} hint="empty, required, wrong values, Arabic, correct entry" />
-          <Cell label="Problems" value={n.bugs} hint={`${n.review} need review`} tone={n.bugs ? 'bad' : undefined} />
-          <Cell label="Sent to the site" value={forms.submitted ? forms.created : 'off'} hint={forms.submitted ? 'test records created' : 'nothing reached the site'} />
+          <Stat label="Forms" value={forms.found} hint={`${forms.tested} tested`} />
+          <Stat label="Test cases" value={n.cases} hint="empty, required, wrong values, Arabic, correct entry" />
+          <Stat label="Problems" value={n.bugs} hint={`${n.review} need review`} tone={n.bugs ? 'bad' : undefined} />
+          <Stat label="Sent to the site" value={forms.submitted ? forms.created : 'off'} hint={forms.submitted ? 'test records created' : 'nothing reached the site'} />
         </div>
         {!forms.submitted ? (
           <div className="callout info" style={{ margin: 12 }}>
@@ -47,8 +71,18 @@ export function FormsTab({ forms }: { forms: FormsCoverage | undefined }) {
             test what the server accepts — it creates test records marked “Proov test”.
           </div>
         ) : forms.created ? (
-          <div className="callout" style={{ margin: 12 }}>
-            {plural(forms.created, 'test record')} created on the site (names “Proov Test”, messages marked “[QA TEST — please ignore]”). Delete them when you are done.
+          <div className="callout row wrap" style={{ margin: 12, gap: 10 }}>
+            <span style={{ flex: '1 1 340px' }}>
+              {plural(forms.created, 'test record')} created on the site (names “Proov Test”, messages marked “[QA TEST — please ignore]”).{' '}
+              {forms.cleanup
+                ? `Cleanup: ${forms.cleanup.deleted + forms.cleanup.gone} removed, ${forms.cleanup.kept + forms.cleanup.failed} to remove by hand — each form below says which and how to find it.`
+                : 'Proov deletes the ones whose address the site gave, after reading each back and seeing its own test data; the rest are listed for you.'}
+            </span>
+            {records.length && left ? (
+              <button type="button" className="btn sm" onClick={() => void clean()} disabled={cleaning}>
+                {cleaning ? <Loader2 size={13} className="spin" /> : <Trash2 size={13} />} Delete test records
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -136,6 +170,24 @@ export function FormsTab({ forms }: { forms: FormsCoverage | undefined }) {
                     </table>
                   </div>
                 ) : null}
+                {r.records?.length ? (
+                  <div>
+                    <div className="eyebrow" style={{ marginBottom: 6 }}>
+                      Test records this form created
+                    </div>
+                    <div className="stack" style={{ gap: 4, fontSize: 13 }}>
+                      {r.records.map((x, k) => (
+                        <div key={k} className="row" style={{ gap: 8, alignItems: 'flex-start' }}>
+                          <span className={`badge ${x.cleanup ? CLEANUP[x.cleanup.result].tone : ''}`}>{x.cleanup ? CLEANUP[x.cleanup.result].label : 'on the site'}</span>
+                          <span>
+                            <b>{x.case}</b> <span className="faint">· {x.resource ? shortUrl(x.resource) : 'no address given'}</span>
+                            {x.cleanup ? <div className="faint">{x.cleanup.detail}</div> : null}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 {r.shotKey ? (
                   <div>
                     <div className="eyebrow" style={{ marginBottom: 6 }}>
@@ -151,18 +203,6 @@ export function FormsTab({ forms }: { forms: FormsCoverage | undefined }) {
           </div>
         );
       })}
-    </div>
-  );
-}
-
-function Cell({ label, value, hint, tone }: { label: string; value: number | string; hint?: string; tone?: 'bad' | undefined }) {
-  return (
-    <div className="stat">
-      <div className="eyebrow">{label}</div>
-      <div className="v" style={tone === 'bad' ? { color: 'var(--verdict-not-ready)' } : undefined}>
-        {value}
-      </div>
-      {hint ? <div className="hint ellipsis">{hint}</div> : null}
     </div>
   );
 }

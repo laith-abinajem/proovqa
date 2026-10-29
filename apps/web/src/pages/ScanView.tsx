@@ -1,10 +1,11 @@
-import { AlertTriangle, ArrowRight, Bell, Braces, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
 import { ApiTab } from '../components/ApiTab.js';
+import { LoadTab } from '../components/LoadTab.js';
 import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, TRACKER_NAME, type ApiCoverage, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, TRACKER_NAME, type ApiCoverage, type ConcurrencyReport, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -21,6 +22,7 @@ const TABS = [
   { key: 'pages', label: 'Pages', icon: <FileText size={14} /> },
   { key: 'forms', label: 'Forms', icon: <SquarePen size={14} /> },
   { key: 'api', label: 'API', icon: <Braces size={14} /> },
+  { key: 'load', label: 'Many users', icon: <Users size={14} /> },
   { key: 'checklist', label: 'Go-live checklist', icon: <ListChecks size={14} /> },
   { key: 'coverage', label: 'Coverage', icon: <Search size={14} /> },
 ];
@@ -91,6 +93,7 @@ function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
     envType: o['envType'] === 'test' ? 'test' : 'production',
     ...(o['logins'] === false ? { logins: false } : {}),
     ...(o['submitForms'] === true ? { submitForms: true } : {}),
+    ...(typeof (o['concurrency'] as { sessions?: unknown } | undefined)?.sessions === 'number' ? { concurrency: { sessions: (o['concurrency'] as { sessions: number }).sessions } } : {}),
     ...(Array.isArray(o['engines']) ? { engines: (o['engines'] as unknown[]).filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox') } : {}),
   };
 }
@@ -458,9 +461,11 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       ) : activeTab === 'pages' ? (
         <PagesTab pages={detail.pages} onOpen={setOpenPage} />
       ) : activeTab === 'forms' ? (
-        <FormsTab forms={cov['forms'] as FormsCoverage | undefined} />
+        <FormsTab forms={cov['forms'] as FormsCoverage | undefined} scanId={s.id} />
       ) : activeTab === 'api' ? (
         <ApiTab api={cov['api'] as ApiCoverage | undefined} />
+      ) : activeTab === 'load' ? (
+        <LoadTab report={cov['concurrency'] as ConcurrencyReport | undefined} />
       ) : activeTab === 'checklist' ? (
         <ChecklistTab detail={detail} />
       ) : activeTab === 'coverage' ? (

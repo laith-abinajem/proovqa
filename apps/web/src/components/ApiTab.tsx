@@ -2,7 +2,7 @@ import { Braces, Lock } from 'lucide-react';
 import { useState } from 'react';
 import type { ApiCoverage, ApiEndpoint } from '../api.js';
 import { plural, shortUrl } from '../format.js';
-import { Empty } from '../ui.js';
+import { Empty, Stat } from '../ui.js';
 
 /** Same thresholds as the API check (packages/api-testing): reads 1 s, writes 2 s. */
 const slowAfter = (method: string) => (['GET', 'HEAD', 'OPTIONS'].includes(method) ? 1000 : 2000);
@@ -34,10 +34,10 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
     <div className="stack" style={{ gap: 14 }}>
       <div className="panel">
         <div className="grid-cells cols-4">
-          <Cell label="Endpoints" value={n.endpoints} hint={`${plural(api!.calls, 'call')} seen`} />
-          <Cell label="Slow" value={n.slow} hint="over 1 s (reads) or 2 s (writes)" tone={n.slow ? 'warn' : undefined} />
-          <Cell label="With errors" value={n.failing} hint="answered 4xx or 5xx" tone={n.failing ? 'bad' : undefined} />
-          <Cell label="Logged in" value={endpoints.filter((e) => e.roles.length).length} hint="seen with a test account" />
+          <Stat label="Endpoints" value={n.endpoints} hint={`${plural(api!.calls, 'call')} seen`} />
+          <Stat label="Slow" value={n.slow} hint="over 1 s (reads) or 2 s (writes)" tone={n.slow ? 'warn' : undefined} />
+          <Stat label="With errors" value={n.failing} hint="answered 4xx or 5xx" tone={n.failing ? 'bad' : undefined} />
+          <Stat label="Logged in" value={endpoints.filter((e) => e.roles.length).length} hint="seen with a test account" />
         </div>
         <div className="faint" style={{ margin: '0 16px 14px', fontSize: 13 }}>
           Read from what the pages did — Proov sends no extra request. Problems (slow, failing, leaking, changed since the last scan) are in Findings.
@@ -122,19 +122,6 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-function Cell({ label, value, hint, tone }: { label: string; value: number | string; hint?: string; tone?: 'bad' | 'warn' | undefined }) {
-  const color = tone === 'bad' ? 'var(--verdict-not-ready)' : tone === 'warn' ? 'var(--verdict-risks)' : undefined;
-  return (
-    <div className="stat">
-      <div className="eyebrow">{label}</div>
-      <div className="v" style={color ? { color } : undefined}>
-        {value}
-      </div>
-      {hint ? <div className="hint ellipsis">{hint}</div> : null}
     </div>
   );
 }
