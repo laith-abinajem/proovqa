@@ -274,6 +274,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
+export type Engine = 'webkit' | 'firefox';
+export const ENGINE_LABEL: Record<Engine, string> = { webkit: 'Safari', firefox: 'Firefox' };
+
 export interface ScanRequest {
   target: string;
   maxPages: number;
@@ -282,6 +285,8 @@ export interface ScanRequest {
   envType: 'production' | 'test';
   /** false = visitor-only, even when the site has saved test logins. */
   logins?: boolean;
+  /** Also check the key pages in Safari's engine (WebKit) and Firefox. */
+  engines?: Engine[];
 }
 
 export const api = {
@@ -326,8 +331,8 @@ export const api = {
 
 /** Effort presets — the same numbers as PRESETS in packages/client. */
 export const PRESETS = {
-  quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false, label: 'Quick', note: '≈10 pages · ~2 min' },
-  standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true, label: 'Standard', note: '≈40 pages · ~3 min' },
-  deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true, label: 'Deep', note: '≈150 pages · ~10 min' },
+  quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false, engines: [] as Engine[], label: 'Quick', note: '≈10 pages · ~2 min' },
+  standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true, engines: [] as Engine[], label: 'Standard', note: '≈40 pages · ~3 min' },
+  deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true, engines: ['webkit', 'firefox'] as Engine[], label: 'Deep', note: '≈150 pages · ~12 min' },
 } as const;
 export type PresetName = keyof typeof PRESETS;

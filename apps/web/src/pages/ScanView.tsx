@@ -86,6 +86,7 @@ function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
     lightBrowser: o['lightBrowser'] !== false,
     envType: o['envType'] === 'test' ? 'test' : 'production',
     ...(o['logins'] === false ? { logins: false } : {}),
+    ...(Array.isArray(o['engines']) ? { engines: (o['engines'] as unknown[]).filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox') } : {}),
   };
 }
 
@@ -266,7 +267,9 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
   const bugs = findings.filter((f) => (f.type ?? 'bug') === 'bug');
   const review = findings.filter((f) => f.type === 'needs-review');
   const cov = (s.coverage ?? {}) as Record<string, unknown>;
-  const ctx = (cov['context'] ?? {}) as { engine?: string | null; screens?: string[]; locales?: string[]; environment?: string };
+  const ctx = (cov['context'] ?? {}) as { engine?: string | null; engines?: string[]; screens?: string[]; locales?: string[]; environment?: string };
+  // Engine names without build numbers: "Chromium 130 · WebKit 18 · Firefox 131".
+  const browsers = (ctx.engines?.length ? ctx.engines : ctx.engine ? [ctx.engine] : ['Chromium']).map((e) => e.replace(/^(\S+ \d+)[.\d]*$/, '$1'));
   const checklist = s.checklist ?? [];
   const pagesTested = Number(cov['pagesTested'] ?? detail.pages.length);
   const headline = verdictHeadline({
@@ -388,9 +391,9 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
             <div className="val num">{duration(s.startedAt, s.finishedAt)}</div>
           </div>
           <div>
-            <div className="k">Browser</div>
-            <div className="val ellipsis" title={ctx.engine ?? ''}>
-              {ctx.engine ? ctx.engine.replace(/\.\d+\.\d+$/, '') : 'Chromium'}
+            <div className="k">{browsers.length > 1 ? 'Browsers' : 'Browser'}</div>
+            <div className="val ellipsis" title={(ctx.engines ?? [ctx.engine ?? '']).join(' · ')}>
+              {browsers.join(' · ')}
             </div>
           </div>
           <div>

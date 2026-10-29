@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 24 projects typecheck, 278 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 24 projects typecheck, 281 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -12,6 +12,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 4. **Site checks** — TLS + expiry, http→https, soft-404, robots, sitemap, favicon, broken internal/external links, security headers.
 4b. **Logged-in area** (verified sites with saved test logins) — logs in as each role, finds the pages only that account sees in a real browser, never opens log-out or cancel/delete links.
 5. **Page pass** — public and logged-in pages, 3 at a time, each in its own browser (logged-in pages reuse the saved session and log in again if the site ends it); *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive on 11 screen sizes, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
+5b. **Other engines** (Deep, or ticked) — the key pages again in Safari's engine (WebKit, as an iPhone) and Firefox: script errors, failed requests, pages that do not load, overflow, that engine's screenshot.
 6. **Group + verify** — same issue across pages = one finding; weak oracles and under-reproduced results go to *Needs review*.
 7. **History** — new / existing / fixed / came back vs the last scan; recurring-issue library.
 8. **Verdict in code** against the go-live checklist; scores per area; coverage + not-covered; customer to-dos.
@@ -31,11 +32,11 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 10 |
 | `packages/profiler` | P1–P4, platform, payments, locales | 5 |
 | `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 19 |
-| `packages/browser` | Playwright session (logged-in contexts with the session guard), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines | 10 |
+| `packages/browser` | Playwright session for Chromium, WebKit (Safari) and Firefox (logged-in contexts with the session guard, site headers on the site only), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines | 13 |
 | `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
-| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) + **protected-site end-to-end test** (firewall wall, staging password, Google-only dashboard, no secret to third parties) | 49 |
+| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) + **protected-site end-to-end test** (firewall wall, staging password, Google-only dashboard, no secret to third parties) + **engines end-to-end test** (Firefox / Safari-only failures) | 50 |
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
-| `packages/client` | API client for CLI + MCP, presets, CI gate | 4 |
+| `packages/client` | API client for CLI + MCP, presets (Deep adds Safari + Firefox), CI gate | 4 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
 | `apps/web` | The dashboard (React + Vite, black, token-driven): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 11 |
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |
@@ -50,7 +51,6 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | Agent flow pass (signup, checkout, forms; feature-test mode) — password login itself is built | Claude key | 04 Phase 2a / 2b |
 | Site brief, prompt-injection stripping, plain-language summaries | Claude key | 04 Phase 1 |
 | Hosted test inbox (MX for inbox.proovqa.com + inbound-mail service — the code is built); SMS codes (only if Salla needs them); payments profiles | Mail on proovqa.com, Salla answers, staging sites | 04 Phase 2a / 2b |
-| WebKit (Safari engine), Firefox | Playwright browsers in CI | 04 Phase 2a / 4 |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
 | Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |
 | Direct Jira / Linear / GitHub issue push, CSV, Playwright project download | — | 04 Phase 3 |

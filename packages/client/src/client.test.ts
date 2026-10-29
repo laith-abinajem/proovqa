@@ -30,7 +30,9 @@ describe('ProovClient', () => {
     }) as unknown as typeof fetch;
     const c = new ProovClient('http://localhost:3001/', fake);
     expect(await c.startScan('https://shop.sa', { preset: 'quick' })).toBe('abc');
-    expect(JSON.parse(calls[0]!.body!)).toEqual({ target: 'https://shop.sa', maxPages: 10, maxFullPages: 3, lightBrowser: false });
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ target: 'https://shop.sa', maxPages: 10, maxFullPages: 3, lightBrowser: false, engines: [] });
+    await c.startScan('https://shop.sa', { preset: 'deep' });
+    expect(JSON.parse(calls[1]!.body!)).toMatchObject({ maxPages: 150, engines: ['webkit', 'firefox'] });
     await expect(c.getScan('nope')).rejects.toThrow(ProovApiError);
     await expect(c.getScan('nope')).rejects.toThrow('scan not found');
   });

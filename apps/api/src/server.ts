@@ -94,7 +94,7 @@ app.get('/api/health', async () => {
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown };
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown };
   const t = cleanTarget(b.target);
   if ('error' in t) return reply.code(400).send(t);
   const target = t.target;
@@ -106,6 +106,7 @@ app.post('/api/scans', async (req, reply) => {
   if (b.lightBrowser === false) options.lightBrowser = false;
   if (b.logins === false) options.logins = false;
   if (Array.isArray(b.roles)) options.roles = b.roles.filter((r): r is string => typeof r === 'string').slice(0, 20);
+  if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
   const scanId = await queueScan(db, target, options);
   return { scanId };
 });

@@ -35,11 +35,12 @@ export interface ScanDetail {
   pages: { url: string; status: string; depth: string; findings: number }[];
 }
 
-/** Effort presets — the same numbers the dashboard offers. */
+/** Effort presets — the same numbers the dashboard offers. Deep also checks the key pages in
+ *  Safari's engine (WebKit, as an iPhone) and Firefox. */
 export const PRESETS = {
-  quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false },
-  standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true },
-  deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true },
+  quick: { maxPages: 10, maxFullPages: 3, lightBrowser: false, engines: [] },
+  standard: { maxPages: 40, maxFullPages: 10, lightBrowser: true, engines: [] },
+  deep: { maxPages: 150, maxFullPages: 30, lightBrowser: true, engines: ['webkit', 'firefox'] },
 } as const;
 export type Preset = keyof typeof PRESETS;
 
@@ -86,6 +87,7 @@ export class ProovClient {
       maxPages: opts.maxPages ?? p.maxPages,
       maxFullPages: opts.maxFullPages ?? p.maxFullPages,
       lightBrowser: p.lightBrowser,
+      engines: p.engines,
       ...(opts.envType ? { envType: opts.envType } : {}),
     };
     const r = (await (await this.req('/api/scans', { method: 'POST', body: JSON.stringify(body) })).json()) as { scanId: string };

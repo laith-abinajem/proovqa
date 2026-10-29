@@ -39,6 +39,7 @@ const HINTS: Record<string, string> = {
   'link-broken-external': 'Update or remove the dead external link.',
   'page-error-status': 'This page returns an error status — fix the page or remove links to it.',
   'js-uncaught-error': 'Fix the script error shown in the browser console.',
+  'browser-page-fails': 'Open the page in that browser (Safari: an iPhone, or Safari Technology Preview on a Mac; Firefox) and fix what stops it loading — often a script or CSS feature that browser does not support, or a server that answers that browser differently.',
   'net-4xx': 'A resource the page loads is missing — fix the URL or remove the reference.',
   'net-5xx': 'A request the page makes fails on the server — check server logs.',
   'ui-dead-click': 'Wire the control to an action, or remove it / make it look non-interactive.',

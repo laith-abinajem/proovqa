@@ -78,3 +78,48 @@ describe('responsive overflow uses real sideways scrolling', () => {
     }
   }, 60_000);
 });
+
+// Safari's engine (WebKit) needs system libraries that CI installs (`--with-deps`); on a machine
+// without them the WebKit case is skipped locally — but CI must run both.
+describe('other engines: Safari (WebKit) and Firefox', () => {
+  const engines = ['firefox', 'webkit'] as const;
+  const usable = new Map<string, boolean>();
+  beforeAll(async () => {
+    for (const e of engines) {
+      const s = new BrowserSession(e);
+      usable.set(
+        e,
+        await s.open().then(
+          () => s.close().then(() => true),
+          () => false,
+        ),
+      );
+    }
+  }, 60_000);
+
+  it('CI can start every engine', () => {
+    if (process.env['CI']) expect(Object.fromEntries(usable)).toEqual({ firefox: true, webkit: true });
+  });
+
+  for (const engine of engines) {
+    it(`${engine}: a light pass at one screen size, as that browser`, async (t) => {
+      if (!usable.get(engine)) return t.skip();
+      const s = new BrowserSession(engine);
+      await s.open();
+      try {
+        expect(s.version()).toMatch(engine === 'webkit' ? /^WebKit \d/ : /^Firefox \d/);
+        const page = 'data:text/html,<meta name=viewport content="width=device-width"><p>hello</p><div style="width:900px">wide</div><script>document.title = navigator.userAgent</script>';
+        const view = engine === 'webkit' ? { name: 'mobile', width: 390, height: 844 } : { name: 'desktop', width: 1280, height: 800 };
+        const screen = { ...view, group: engine === 'webkit' ? 'phone' : 'desktop', label: 'x' } as const;
+        const r = await scanPageInBrowser(s, page, { allowPrivate: true, light: true, screens: [screen], shotSizes: [view], viewport: view, mobile: engine === 'webkit' });
+        expect(r.error).toBeUndefined();
+        expect(r.screens).toHaveLength(1);
+        expect(r.shots.map((x) => x.viewport)).toEqual([view.name]);
+        expect(r.html).toContain(engine === 'webkit' ? 'iPhone' : 'Firefox');
+        if (engine === 'webkit') expect(r.candidates.some((c) => c.ruleId === 'responsive-overflow')).toBe(true);
+      } finally {
+        await s.close();
+      }
+    }, 120_000);
+  }
+});

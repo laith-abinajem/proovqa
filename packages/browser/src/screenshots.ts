@@ -4,7 +4,7 @@
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
-import { VIEWPORTS } from './session.js';
+import { VIEWPORTS, type Viewport } from './session.js';
 
 export interface PageShot {
   viewport: string;
@@ -25,9 +25,9 @@ const restoreOutline = inPage((el: Element) => {
 
 /** Phone + tablet + desktop (above the fold) and a height-capped full page; the light pass
  *  takes phone + desktop only. */
-export async function capturePageScreenshots(page: Page, opts: { fullPage?: boolean } = {}): Promise<PageShot[]> {
+export async function capturePageScreenshots(page: Page, opts: { fullPage?: boolean; sizes?: Viewport[] } = {}): Promise<PageShot[]> {
   const shots: PageShot[] = [];
-  const sizes = opts.fullPage === false ? [VIEWPORTS[0]!, VIEWPORTS[2]!] : VIEWPORTS;
+  const sizes = opts.sizes ?? (opts.fullPage === false ? [VIEWPORTS[0]!, VIEWPORTS[2]!] : VIEWPORTS);
   for (const v of sizes) {
     await page.setViewportSize({ width: v.width, height: v.height });
     await page.waitForTimeout(250);

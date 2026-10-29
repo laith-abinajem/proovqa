@@ -100,6 +100,13 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
       ar: 'قد تظهر هنا أخطاء من إضافات المتصفح أو أدوات خارجية؛ تحقق إن كان مصدرها كودك.',
     },
   ],
+  [
+    /^browser-page-fails$/,
+    {
+      en: "Proov uses the browser engines Playwright ships, not a real iPhone or Mac; a page can also fail when the server or a firewall treats that engine differently. Check it on a real device before fixing.",
+      ar: 'يستخدم Proov محركات المتصفح المرفقة مع Playwright وليس جهاز iPhone أو Mac حقيقياً؛ وقد تفشل الصفحة أيضاً إن عامل الخادم أو جدار الحماية هذا المحرك بشكل مختلف. تحقق منها على جهاز حقيقي قبل الإصلاح.',
+    },
+  ],
   [/^net-4xx$/, { en: 'A tracker or ad-blocker-sensitive resource may fail only for bots.', ar: 'قد يفشل مورد تتبّع أو إعلانات مع البوتات فقط.' }],
 ];
 

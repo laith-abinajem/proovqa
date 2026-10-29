@@ -17,6 +17,8 @@ export interface ScanOptions {
   logins?: boolean;
   /** Only these saved logins (by role); default all. */
   roles?: string[];
+  /** Also check the key pages in these engines: Safari's (WebKit, as an iPhone) and Firefox. */
+  engines?: ('webkit' | 'firefox')[];
 }
 
 export function originOf(target: string): { origin: string; name: string; isFile: boolean } {

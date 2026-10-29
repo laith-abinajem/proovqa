@@ -16,7 +16,7 @@ import { exerciseElements, type ExerciseOptions } from './exercise.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
 import { attachElementShots, capturePageScreenshots, type PageShot } from './screenshots.js';
-import { BrowserSession, type ConsoleEntry, type ContextOptions, type NetworkEntry } from './session.js';
+import { BrowserSession, type ConsoleEntry, type ContextOptions, type NetworkEntry, type Screen, type Viewport } from './session.js';
 
 export interface PageScanOptions extends ContextOptions {
   screenshots?: boolean;
@@ -30,6 +30,10 @@ export interface PageScanOptions extends ContextOptions {
    *  network errors, responsive overflow, phone + desktop screenshots. No axe, performance,
    *  contrast or clicking. */
   light?: boolean;
+  /** Light pass only: the screen sizes to measure (default all 11) and to screenshot (default
+   *  phone + desktop). Another engine re-checks one size: its own phone or desktop. */
+  screens?: Screen[];
+  shotSizes?: Viewport[];
 }
 
 export interface PageScanResult {
@@ -88,9 +92,10 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
   const work = (async (): Promise<PageScanResult> => {
     const { page, capture } = await session.loadWithCapture(ctx, url);
     if (opts.light) {
-      const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
+      const resp = await check('responsive', () => checkResponsive(page, opts.screens), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
       const candidates = [...captureToCandidates(capture, url), ...resp.candidates];
-      const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false }), [] as PageShot[]);
+      const shots =
+        opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false, ...(opts.shotSizes ? { sizes: opts.shotSizes } : {}) }), [] as PageShot[]);
       const html = await check('read html', () => page.content(), '');
       const none = { tested: 0, total: 0, skipped: [] };
       return {

@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
-import { BrowserSession, SCREENS, scanPageInBrowser, type PageScanResult } from '@proov/browser';
+import { BrowserSession, ENGINE_NAME, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -543,6 +543,70 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     sessions.length = 0;
     const browserRan = pages.some((p) => p.full && p.result && !p.result.error);
 
+    // ---- 4b. other engines: the key pages again in Safari's engine (as an iPhone) and Firefox --
+    // Chromium did every check; here each key page is loaded once more to catch what breaks only
+    // in that engine: script errors, failed requests, a page that does not load, layout overflow.
+    const enginesUsed: string[] = [];
+    const engineNotes: string[] = [];
+    const keyPages = pages.filter((p) => p.full && p.result && !p.result.error);
+    for (const engine of useBrowser ? (so.engines ?? []) : []) {
+      if (!keyPages.length) break;
+      const name = ENGINE_NAME[engine];
+      const s = new BrowserSession(engine);
+      try {
+        await s.open();
+      } catch (e) {
+        engineNotes.push(`${name}: the browser could not start on this server (${(e as Error).message.split('\n')[0]}) — the key pages were not checked in it.`);
+        continue;
+      }
+      enginesUsed.push(s.version()!);
+      const view = engine === 'webkit' ? VIEWPORTS[0]! : VIEWPORTS[2]!;
+      const screen = SCREENS.find((x) => x.width === view.width && x.height === view.height)!;
+      let nextKey = 0;
+      let doneKey = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(3, keyPages.length) }, async () => {
+          while (nextKey < keyPages.length) {
+            const p = keyPages[nextKey++]!;
+            await progress({ stage: 'browser', percent: 86, message: `Checking the key pages in ${name} — ${doneKey} of ${keyPages.length} done` });
+            const r = await browse(s, p, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true, screens: [screen], shotSizes: [view], viewport: view, mobile: engine === 'webkit' });
+            doneKey++;
+            if (r.error) {
+              // Loaded in Chromium, failed here twice (the load is retried once).
+              cands.push(
+                scope(
+                  {
+                    detector: 'engines',
+                    ruleId: 'browser-page-fails',
+                    category: 'functional',
+                    severity: 'S2',
+                    oracle: 'product',
+                    deterministic: false,
+                    reproductions: 2,
+                    title: `Page does not load in ${name}`,
+                    locator: 'page',
+                    detail: `It loads in Chrome, but in ${name} it failed twice: ${r.error}`,
+                  },
+                  p,
+                  engine,
+                  view.name,
+                ),
+              );
+              continue;
+            }
+            for (const c of r.candidates) cands.push(scope(c, p, engine, viewportOf(c)));
+            const idx = pages.indexOf(p);
+            for (const shot of r.shots) {
+              const label = `${engine}-${shot.viewport}`;
+              const key = `scans/${scanId}/pages/${idx}-${label}.jpg`;
+              if (await saveShot(key, shot.body)) (p.savedShots ??= []).push({ viewport: label, key });
+            }
+          }
+        }),
+      );
+      await s.close().catch((e: unknown) => console.warn(`[scan] closing ${name} failed: ${(e as Error).message}`));
+    }
+
     // ---- 5. group, 6. history ------------------------------------------------------------
     await progress(
       { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
@@ -720,13 +784,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       );
     }
     if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');
-    notCovered.push('Real iPhone Safari / Android devices — Chromium only for now.');
+    notCovered.push(...engineNotes);
+    if (enginesUsed.some((e) => e.startsWith('WebKit'))) notCovered.push("Real iPhones and Android phones — the key pages were checked in Safari's engine (WebKit), not on real devices.");
+    else notCovered.push('Safari (WebKit) and Firefox — not used in this scan (tick them, or run a Deep scan); real phones are not covered.');
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
     const coverage = {
       // What this run was, so a report can be reproduced: engine, screens, languages, mode.
       context: {
         engine: engineVersion,
+        engines: [engineVersion, ...enginesUsed].filter((x): x is string => !!x),
         screens: SCREENS.map((x) => `${x.width}×${x.height}`),
         locales: profile.locales,
         environment: envType,

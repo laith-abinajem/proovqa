@@ -11,7 +11,14 @@ export function pagesOf(f: Finding): string[] {
   return [f.url, ...list];
 }
 
-const VIEW_LABEL: Record<string, string> = { mobile: 'Phone', tablet: 'Tablet', desktop: 'Desktop', 'desktop-full': 'Full page' };
+const VIEW_LABEL: Record<string, string> = {
+  mobile: 'Phone',
+  tablet: 'Tablet',
+  desktop: 'Desktop',
+  'desktop-full': 'Full page',
+  'webkit-mobile': 'Safari · iPhone',
+  'firefox-desktop': 'Firefox',
+};
 
 export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: PageResult; findings: Finding[]; onClose: () => void; onOpenFinding: (f: Finding) => void }) {
   const [view, setView] = useState(page.shots.find((s) => s.viewport === 'desktop')?.viewport ?? page.shots[0]?.viewport ?? '');

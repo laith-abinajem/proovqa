@@ -1,6 +1,6 @@
 import { ArrowRight, Eye, Loader2, Lock } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { api, PRESETS, type PlanPreview, type PresetName, type Project } from '../api.js';
+import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project } from '../api.js';
 import { siteFor } from '../format.js';
 import { navigate } from '../router.js';
 import { Modal, useAsync, useToast } from '../ui.js';
@@ -14,11 +14,20 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [busy, setBusy] = useState<'scan' | 'preview' | null>(null);
   const [plan, setPlan] = useState<PlanPreview | null>(null);
   const [loggedIn, setLoggedIn] = useState(true);
+  const [engines, setEngines] = useState<Engine[]>([...PRESETS.standard.engines]);
+  const pickPreset = (p: PresetName) => {
+    setPreset(p);
+    setEngines([...PRESETS[p].engines]);
+  };
+  const toggleEngine = (e: Engine) => setEngines((list) => (list.includes(e) ? list.filter((x) => x !== e) : [...list, e]));
   const sites = useAsync<Project[]>(() => api.projects(), []);
   const site = useMemo(() => siteFor(target, sites.data ?? []), [target, sites.data]);
   const roles = site?.logins.map((l) => l.role) ?? [];
 
-  const body = () => ({ target: target.trim(), ...PRESETS[preset], envType: env, ...(roles.length && !loggedIn ? { logins: false } : {}) });
+  const body = () => {
+    const { maxPages, maxFullPages, lightBrowser } = PRESETS[preset];
+    return { target: target.trim(), maxPages, maxFullPages, lightBrowser, engines, envType: env, ...(roles.length && !loggedIn ? { logins: false } : {}) };
+  };
 
   const start = async () => {
     if (!target.trim()) return;
@@ -79,12 +88,20 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
         <div className="opts">
           <span className="seg" role="radiogroup" aria-label="Scan size">
             {(Object.keys(PRESETS) as PresetName[]).map((p) => (
-              <button key={p} type="button" className={preset === p ? 'on' : ''} onClick={() => setPreset(p)} aria-pressed={preset === p}>
+              <button key={p} type="button" className={preset === p ? 'on' : ''} onClick={() => pickPreset(p)} aria-pressed={preset === p}>
                 {PRESETS[p].label}
               </button>
             ))}
           </span>
           <span className="faint">{PRESETS[preset].note}</span>
+          <span className="row" style={{ gap: 4 }} title="Also check the key pages in Safari's engine (as an iPhone) and Firefox">
+            <span className="faint">Also in</span>
+            {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
+              <button key={e} type="button" className={`chip${engines.includes(e) ? ' on' : ''}`} aria-pressed={engines.includes(e)} onClick={() => toggleEngine(e)}>
+                {ENGINE_LABEL[e]}
+              </button>
+            ))}
+          </span>
           {roles.length ? (
             <label className="row" style={{ gap: 6 }} title="Uses the test logins saved for this site (Sites → Logins)">
               <input type="checkbox" checked={loggedIn} onChange={(e) => setLoggedIn(e.target.checked)} />

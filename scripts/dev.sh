@@ -32,8 +32,8 @@ done
 echo "• applying database migrations…"
 pnpm --filter @proov/db db:migrate
 
-if [ ! -d "${HOME}/.cache/ms-playwright" ] || ! ls "${HOME}/.cache/ms-playwright" | grep -q chromium; then
-  echo "• installing Chromium for the browser checks…"
+if [ ! -d "${HOME}/.cache/ms-playwright" ] || ! ls "${HOME}/.cache/ms-playwright" | grep -q chromium || ! ls "${HOME}/.cache/ms-playwright" | grep -q firefox || ! ls "${HOME}/.cache/ms-playwright" | grep -q webkit; then
+  echo "• installing the browsers for the checks (Chromium; WebKit = Safari's engine; Firefox)…"
   pnpm --filter @proov/browser install-browser
 fi
 

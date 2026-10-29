@@ -14,7 +14,7 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs Chromium the first time, builds the dashboard (`apps/web`) and starts the API with the dashboard, the scan worker and the monitor scheduler.
+`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs the browsers the first time (Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1`), builds the dashboard (`apps/web`) and starts the API with the dashboard, the scan worker and the monitor scheduler.
 
 Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with hot reload on http://localhost:5173 (API calls go to the running API on 3001).
 

@@ -47,6 +47,17 @@ function typeFor(c: DetectorCandidate): FindingType {
   return ORACLE_STRENGTH[c.oracle] === 'weak' && c.category === 'content' ? 'observation' : 'suggestion';
 }
 
+const BROWSER_LABEL: Record<string, string> = { chromium: 'Chrome', webkit: 'Safari (WebKit)', firefox: 'Firefox' };
+
+/** "Seen only in Safari (WebKit)" / "Seen in Chrome and Firefox" — when another engine than
+ *  Chrome took part (HTML-only checks are engine-free and not counted). */
+function browsersStep(browsers: string[]): string[] {
+  const seen = [...new Set(browsers.filter((b) => BROWSER_LABEL[b]))];
+  if (!seen.some((b) => b !== 'chromium')) return [];
+  const names = seen.map((b) => BROWSER_LABEL[b]!);
+  return [seen.includes('chromium') ? `Seen in ${names.join(' and ')}` : `Seen only in ${names.join(' and ')}, not in Chrome`];
+}
+
 export function groupCandidates(cands: ScopedCandidate[], now = new Date()): GroupedFinding[] {
   const groups = new Map<string, ScopedCandidate[]>();
   for (const c of cands) {
@@ -76,6 +87,7 @@ export function groupCandidates(cands: ScopedCandidate[], now = new Date()): Gro
       ...(locators.length > 1 ? [`${locators.length} places: ${locators.slice(0, 8).join(' · ')}${locators.length > 8 ? ' …' : ''}`] : []),
       ...(affected > 1 ? [`Same issue on ${affected} pages, e.g. ${pageUrls.slice(1, 4).join(', ')}`] : []),
       ...(list.some((c) => c.role !== rep.role) ? [`Seen ${[...new Set(list.map((c) => (c.role ? `logged in as "${c.role}"` : 'as a visitor')))].join(' and ')}`] : []),
+      ...browsersStep(list.map((c) => c.browser)),
     ];
 
     const build = (t: FindingType): Finding => ({

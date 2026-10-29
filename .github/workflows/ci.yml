@@ -34,8 +34,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install Chromium (browser detectors run a real browser)
-        run: pnpm --filter @proov/browser exec playwright install --with-deps chromium
+      - name: Install browsers (Chromium runs every check; WebKit = Safari's engine, and Firefox re-check key pages)
+        run: pnpm --filter @proov/browser exec playwright install --with-deps chromium webkit firefox
       - name: Typecheck
         run: pnpm -r typecheck
       - name: Test

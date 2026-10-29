@@ -3,7 +3,7 @@
 // context per page. Dialogs are dismissed, popups closed, and requests to private/reserved
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
-import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
 
 /** A logged-in session (cookies + local storage) to start a context with. */
@@ -86,6 +86,18 @@ export const SCREENS: Screen[] = [
   { name: 'desktop-1920', width: 1920, height: 1080, group: 'desktop', label: 'Full HD' },
 ];
 
+/** Browser engines Proov can test with. Chromium does every check; Safari's engine (WebKit) and
+ *  Firefox re-check the key pages for engine-only failures. */
+export type Engine = 'chromium' | 'webkit' | 'firefox';
+export const ENGINE_NAME: Record<Engine, string> = { chromium: 'Chrome (Chromium)', webkit: 'Safari (WebKit)', firefox: 'Firefox' };
+const LAUNCHER = { chromium, webkit, firefox };
+// Each engine identifies as its real browser (sites serve engine-specific code), plus ProovBot.
+const USER_AGENT: Record<Engine, string> = {
+  chromium: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ProovBot/0.1',
+  webkit: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 ProovBot/0.1',
+  firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0 ProovBot/0.1',
+};
+
 export interface ContextOptions {
   locale?: string;
   viewport?: Viewport;
@@ -99,13 +111,17 @@ export interface ContextOptions {
   /** Headers for the site's own requests only (its host and subdomains): the firewall bypass
    *  header and the staging password. Third-party requests never carry them. */
   siteHeaders?: { site: string; headers: Record<string, string> };
+  /** A phone: touch, mobile viewport rules (Chromium and WebKit only). */
+  mobile?: boolean;
 }
 
 export class BrowserSession {
   private browser: Browser | null = null;
 
+  constructor(readonly engine: Engine = 'chromium') {}
+
   async open(): Promise<void> {
-    this.browser = await chromium.launch({ headless: true });
+    this.browser = await LAUNCHER[this.engine].launch({ headless: true });
   }
 
   get isOpen(): boolean {
@@ -114,7 +130,7 @@ export class BrowserSession {
 
   /** Browser engine and version, for the report's run context (e.g. "Chromium 130.0.6723.31"). */
   version(): string | null {
-    return this.browser ? `Chromium ${this.browser.version()}` : null;
+    return this.browser ? `${{ chromium: 'Chromium', webkit: 'WebKit', firefox: 'Firefox' }[this.engine]} ${this.browser.version()}` : null;
   }
 
   /** Fresh, isolated context (no shared cookies/storage between pages, scans or customers). */
@@ -124,8 +140,9 @@ export class BrowserSession {
     const ctx = await this.browser.newContext({
       locale: opts.locale ?? 'en',
       viewport: { width: v.width, height: v.height },
-      userAgent: opts.userAgent ?? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ProovBot/0.1',
+      userAgent: opts.userAgent ?? USER_AGENT[this.engine],
       acceptDownloads: false,
+      ...(opts.mobile && this.engine !== 'firefox' ? { isMobile: true, hasTouch: true } : {}),
       serviceWorkers: 'block',
       ...(opts.storageState ? { storageState: opts.storageState } : {}),
     });

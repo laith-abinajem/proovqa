@@ -47,7 +47,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Bot identity page + robots.txt opt-out honoured | ✅ `/bot` | — | bot page | — | — |
 | Test behind a login with saved test accounts (roles, encrypted, re-login on expiry) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Plain-English flow tests (checkout, sign-up) | 🟡 Phase 2a (needs AI key) | ✅ | ✅ | ✅ | ✅ |
-| Real Safari engine (WebKit) | 🟡 Phase 2a | — | — | — | — |
+| Safari's engine (WebKit) and Firefox on the key pages | ✅ | — | — | — | — |
 | Native mobile apps | 🟡 Phase 5 | iOS ext. | emulators | — | simulators |
 
 ## What Proov adopted (built 2026-10-29)

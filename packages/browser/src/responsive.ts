@@ -49,9 +49,9 @@ const GROUP_VIEWPORT: Record<Screen['group'], string> = { phone: 'mobile', table
 
 /** Measure every screen size; one finding per device group that fails (phones / tablets /
  *  desktops), with the exact sizes in the detail — not one finding per width. */
-export async function checkResponsive(page: Page): Promise<{ candidates: DetectorCandidate[]; screens: ScreenResult[] }> {
+export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Promise<{ candidates: DetectorCandidate[]; screens: ScreenResult[] }> {
   const screens: ScreenResult[] = [];
-  for (const v of SCREENS) {
+  for (const v of sizes) {
     await page.setViewportSize({ width: v.width, height: v.height });
     const overflow = await page.evaluate(findOverflow, v.width);
     screens.push({
