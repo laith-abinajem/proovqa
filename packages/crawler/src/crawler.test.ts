@@ -151,3 +151,66 @@ describe('crawlSite under a page cap', () => {
     expect(r.startProblem).toBe('the start page answered HTTP 403');
   });
 });
+
+describe('logged-in discovery options', () => {
+  // The account area exists only behind the login; pages come from a "browser" (fetchPage).
+  const AREA: Record<string, string> = {
+    'https://shop.test/account': '<html><body><a href="/account/orders">Orders</a><a href="/orders/7/cancel">Cancel order</a><a href="/logout">Log out</a><a href="/about">About</a></body></html>',
+    'https://shop.test/account/orders': '<html><body><a href="/account/orders/7">Order 7</a></body></html>',
+    'https://shop.test/account/orders/7': '<html><body><h1>Order 7</h1></body></html>',
+    'https://shop.test/about': '<html><body>About</body></html>',
+  };
+  const opened: string[] = [];
+  const fetchPage = async (url: string) => {
+    opened.push(url);
+    const body = AREA[url];
+    return body
+      ? { status: 200, finalUrl: url, contentType: 'text/html', body, headers: { 'content-type': 'text/html' } }
+      : { status: 404, finalUrl: url, contentType: 'text/html', body: '<html>nf</html>', headers: {} };
+  };
+
+  it('loads pages through fetchPage, never opens refused links, and takes preferred pages first', async () => {
+    const r = await crawlSite('https://shop.test/account', {
+      fetchImpl: fakeFetch,
+      fetchPage,
+      sitemaps: false,
+      maxExternalChecks: 0,
+      maxPages: 3,
+      concurrency: 1, // one page at a time, so the order is exact
+      skipUrl: (u) => (/logout|cancel/.test(u) ? 'unsafe while logged in' : null),
+      prefer: (u) => u.includes('/account'),
+    });
+    expect(opened).not.toContain('https://shop.test/logout');
+    expect(opened).not.toContain('https://shop.test/orders/7/cancel');
+    expect(r.skipped.map((s) => s.url).sort()).toEqual(['https://shop.test/logout', 'https://shop.test/orders/7/cancel']);
+    // With 3 pages allowed, the account pages win over the public /about page found first.
+    expect(r.pages.map((p) => p.url)).toEqual(['https://shop.test/account', 'https://shop.test/account/orders', 'https://shop.test/account/orders/7']);
+    expect(r.sitemapUrls).toBe(0);
+  });
+});
+
+describe('page cap', () => {
+  it('two links to the same page (a redirect) are not a reached cap', async () => {
+    const site: Record<string, { status: number; body?: string; location?: string }> = {
+      'https://cap.test/': { status: 200, body: '<html><body><a href="/login">Log in</a><a href="/account">Account</a></body></html>' },
+      'https://cap.test/login': { status: 200, body: '<html><body><form><input type="password"></form></body></html>' },
+      'https://cap.test/account': { status: 200, body: '<html><body><form><input type="password"></form></body></html>' },
+    };
+    // /account answers with the login page (as after a redirect): same final URL as /login.
+    const f = (async (input: string | URL) => {
+      const url = String(input);
+      const hit = site[url] ?? { status: 404, body: 'nf' };
+      const finalUrl = url.endsWith('/account') ? 'https://cap.test/login' : url;
+      const headers = new Map([['content-type', 'text/html']]);
+      return { status: hit.status, url: finalUrl, headers: { forEach: (cb: (v: string, k: string) => void) => headers.forEach((v, k) => cb(v, k)) }, text: async () => hit.body ?? '' };
+    }) as unknown as typeof fetch;
+    const r = await crawlSite('https://cap.test/', { fetchImpl: f, maxPages: 20, sitemaps: false, maxExternalChecks: 0 });
+    expect(r.pages).toHaveLength(2);
+    expect(r.capped).toBe(false);
+    expect(r.notOpened).toBe(0);
+
+    const small = await crawlSite('https://cap.test/', { fetchImpl: f, maxPages: 1, sitemaps: false, maxExternalChecks: 0 });
+    expect(small.capped).toBe(true);
+    expect(small.notOpened).toBe(2);
+  });
+});

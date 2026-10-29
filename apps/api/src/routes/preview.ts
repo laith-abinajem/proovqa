@@ -1,21 +1,34 @@
 // Plan preview: discover pages and show what a scan would test, before running it.
-//   POST /api/preview {target, maxPages?, maxFullPages?, lightBrowser?}
+//   POST /api/preview {target, maxPages?, maxFullPages?, lightBrowser?, logins?}
+// When the site has usable test logins (and logins is not false), the preview says which
+// accounts the scan will also log in as and adds their time to the estimate.
 
-import { previewPlan } from '@proov/pipeline';
+import { schema } from '@proov/db';
+import { isVerified, listLogins, loginExtraSeconds, originOf, previewPlan } from '@proov/pipeline';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { cleanTarget, type ApiContext } from '../context.js';
 
 export function registerPreviewRoutes(app: FastifyInstance, ctx: ApiContext): void {
   app.post('/api/preview', async (req, reply) => {
-    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; lightBrowser?: boolean };
+    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; lightBrowser?: boolean; logins?: boolean };
     const t = cleanTarget(b.target);
     if ('error' in t) return reply.code(400).send(t);
-    return previewPlan(t.target, {
+    const preview = await previewPlan(t.target, {
       maxPages: Math.min(Math.max(1, Number(b.maxPages ?? ctx.cfg.SCAN_MAX_PAGES)), 500),
       maxFullPages: Math.min(Math.max(0, Number(b.maxFullPages ?? ctx.cfg.SCAN_MAX_FULL_PAGES)), 50),
       trustTargets: ctx.cfg.LOCAL_DEV_TRUST_TARGETS,
       userAgent: ctx.cfg.SCANNER_USER_AGENT,
       lightBrowser: b.lightBrowser !== false,
     });
+    if (!preview.ok || b.logins === false) return preview;
+    const { origin, isFile } = originOf(t.target);
+    if (isFile) return preview;
+    const [project] = await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.origin, origin)).limit(1);
+    if (!project || !(ctx.cfg.LOCAL_DEV_TRUST_TARGETS || (await isVerified(ctx.db, project.id)))) return preview;
+    const roles = (await listLogins(ctx.db, project.id)).map((l) => l.role);
+    if (!roles.length) return preview;
+    const extraSeconds = roles.length * loginExtraSeconds(preview.estimateSeconds);
+    return { ...preview, estimateSeconds: preview.estimateSeconds + extraSeconds, logins: { roles, extraSeconds } };
   });
 }

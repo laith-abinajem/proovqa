@@ -4,7 +4,9 @@
 // workers never queue the same run twice.
 
 import { schema, type Db } from '@proov/db';
+import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { purgeExpiredLogins } from './logins.js';
 import type { ScanOptions } from './project.js';
 import { queueScan } from './worker.js';
 
@@ -16,6 +18,8 @@ export interface AlertSender {
 
 export interface MonitorDeps {
   db: Db;
+  /** For housekeeping: screenshots of expired test logins are deleted with them. */
+  storage?: Storage;
   alerts?: AlertSender;
   publicBaseUrl: string;
   log?: (m: string) => void;
@@ -167,6 +171,8 @@ export function startMonitorScheduler(deps: MonitorDeps & { everyMs?: number }):
     try {
       await runDueMonitors(deps);
       await notifyFinishedMonitorScans(deps);
+      const purged = await purgeExpiredLogins(deps.db, deps.storage ? { storage: deps.storage } : {});
+      if (purged) deps.log?.(`  [logins] deleted ${purged} test login(s) whose keep period ended`);
     } catch (e) {
       deps.log?.(`  [monitor] scheduler error: ${(e as Error).message}`);
     }

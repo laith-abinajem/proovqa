@@ -37,6 +37,7 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
     >
       <div className="faint" style={{ fontSize: 12.5, wordBreak: 'break-all', marginBottom: 12 }}>
         {page.url} · {page.depth === 'full' ? 'full browser test' : 'light check'} · HTTP {page.httpStatus ?? '—'}
+        {page.role ? ` · logged in as "${page.role}"` : ''}
         {page.notTestedReason ? ` · ${page.notTestedReason}` : ''}
       </div>
 

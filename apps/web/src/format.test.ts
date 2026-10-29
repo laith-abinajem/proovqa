@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, duration, hostOf, plural, shortUrl, verdictHeadline } from './format.js';
+import { ago, duration, hostOf, plural, shortUrl, siteFor, verdictHeadline } from './format.js';
 
 describe('format', () => {
   const now = new Date('2026-10-29T12:00:00Z').getTime();
@@ -33,5 +33,12 @@ describe('verdictHeadline', () => {
     expect(verdictHeadline({ ...base, verdict: 'not-ready', openBySeverity: { S1: 1 }, failedBlocking: 1 })).toBe('2 problems block going live · 38 of 40 pages tested');
     expect(verdictHeadline({ ...base, verdict: 'ready-with-risks', openBySeverity: { S2: 1 }, notTestableBlocking: 2 })).toBe('1 critical bug to fix · 2 key checks not tested yet · 38 of 40 pages tested');
     expect(verdictHeadline({ ...base, verdict: 'ready', pagesTotal: 38 })).toBe('Ready to go live · 38 pages tested');
+  });
+  it('finds the saved site of a typed address', () => {
+    const sites = [{ origin: 'https://www.shop.test' }, { origin: 'file:///tmp/x.html' }, { origin: null }];
+    expect(siteFor('https://shop.test/products', sites)).toBe(sites[0]);
+    expect(siteFor('http://www.shop.test', sites)).toBe(sites[0]);
+    expect(siteFor('https://other.test', sites)).toBeNull();
+    expect(siteFor('shop.test', sites)).toBeNull();
   });
 });

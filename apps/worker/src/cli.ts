@@ -4,6 +4,7 @@
 // Results go to Postgres + object storage; `scan` also writes reports to ./out/.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { vaultKeyFrom } from '@proov/auth-kit';
 import { loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
@@ -25,6 +26,7 @@ const runOpts = {
   userAgent: cfg.SCANNER_USER_AGENT,
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
+  vaultKey: vaultKeyFrom(cfg.VAULT_KEY),
 };
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -38,7 +40,7 @@ if (cmd === 'start') {
   console.log(`\n  Proov worker started (storage: ${cfg.STORAGE_DRIVER}) — waiting for scans…\n`);
   const w = startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY });
   const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
-  const monitors = startMonitorScheduler({ db, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) });
+  const monitors = startMonitorScheduler({ db, storage, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) });
   const stop = async () => {
     monitors.stop();
     await w.stop();

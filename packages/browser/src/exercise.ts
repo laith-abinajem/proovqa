@@ -105,24 +105,26 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
   })();
 
   // Network guard for the exercise phase: default-deny first-party writes on production.
+  // Allowed requests go on with fallback(), not continue(), so the context's own guards still
+  // see them (private addresses, and logout / data-changing links when logged in).
   const net = { count: 0 };
   const handler = (route: Route) => {
     const req = route.request();
     net.count++;
     const u = req.url();
-    if (!/^https?:/i.test(u)) return route.continue();
+    if (!/^https?:/i.test(u)) return route.fallback();
     const permitted = opts.permittedForms ?? [];
     if (opts.allowPrivate) {
       // Local dev: only the write rule applies (private hosts are the point of the test).
       const isWrite = !SAFE_METHODS.has(req.method().toUpperCase());
       const ok = !isWrite || opts.envType === 'test' || permitted.some((p) => new URL(u).pathname.includes(p));
-      return ok ? route.continue() : route.abort('blockedbyclient');
+      return ok ? route.fallback() : route.abort('blockedbyclient');
     }
     const d = guardRequest(
       { method: req.method(), url: u },
       { envType: opts.envType, allowedHosts: [host, new URL(u).hostname], permittedWritePatterns: permitted, safeWritePatterns: [] },
     );
-    return d.allow ? route.continue() : route.abort('blockedbyclient');
+    return d.allow ? route.fallback() : route.abort('blockedbyclient');
   };
   await page.route('**/*', handler);
 

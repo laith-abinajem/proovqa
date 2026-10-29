@@ -4,7 +4,20 @@
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
 import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
-import { isPrivateOrReservedHost } from '@proov/safety';
+import { isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
+
+/** A logged-in session (cookies + local storage) to start a context with. */
+export type SessionState = Exclude<NonNullable<Parameters<Browser['newContext']>[0]>['storageState'], string | undefined>;
+
+/** A page as the crawler sees it, rendered by the browser (for logged-in discovery). */
+export interface RenderedPage {
+  status: number;
+  finalUrl: string;
+  contentType: string;
+  body: string | null;
+  headers: Record<string, string>;
+  error?: string;
+}
 
 export interface NetworkEntry {
   /** Milliseconds since the page started loading. */
@@ -79,6 +92,10 @@ export interface ContextOptions {
   /** Allow localhost/private targets (local development of your own site only). */
   allowPrivate?: boolean;
   userAgent?: string;
+  /** Start logged in: the context gets these cookies and local storage. Requests that would
+   *  end the session (logout URLs) are then blocked, and so are page loads of plain links that
+   *  change data (…/cancel, …/delete), so a logged-in test can never press them. */
+  storageState?: SessionState;
 }
 
 export class BrowserSession {
@@ -107,6 +124,7 @@ export class BrowserSession {
       userAgent: opts.userAgent ?? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ProovBot/0.1',
       acceptDownloads: false,
       serviceWorkers: 'block',
+      ...(opts.storageState ? { storageState: opts.storageState } : {}),
     });
     // Popups/new tabs opened by the page are closed immediately.
     ctx.on('page', (p) => {
@@ -115,18 +133,44 @@ export class BrowserSession {
         .then((o) => (o ? p.close() : undefined))
         .catch(() => {});
     });
-    if (!opts.allowPrivate) {
+    const loggedIn = !!opts.storageState;
+    if (!opts.allowPrivate || loggedIn) {
       await ctx.route('**/*', (route) => {
-        const u = route.request().url();
+        const req = route.request();
+        const u = req.url();
+        if (!/^https?:/i.test(u)) return route.continue();
         try {
-          if (/^https?:/i.test(u) && isPrivateOrReservedHost(new URL(u).hostname)) return route.abort('blockedbyclient');
+          if (!opts.allowPrivate && isPrivateOrReservedHost(new URL(u).hostname)) return route.abort('blockedbyclient');
         } catch {
           /* not a URL — let it through */
+        }
+        if (loggedIn) {
+          const risk = loggedInUrlRisk(u);
+          if (risk === 'ends-session' || (risk === 'changes-data' && req.isNavigationRequest())) return route.abort('blockedbyclient');
         }
         return route.continue();
       });
     }
     return ctx;
+  }
+
+  /** Load one page in `ctx` and return its rendered HTML (links added by scripts included). */
+  async render(ctx: BrowserContext, url: string): Promise<RenderedPage> {
+    const page = await ctx.newPage();
+    page.on('dialog', (d) => void d.dismiss().catch(() => {}));
+    try {
+      const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => {});
+      await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+      const headers: Record<string, string> = (await res?.allHeaders().catch(() => ({}))) ?? {};
+      const contentType = headers['content-type'] ?? '';
+      const body = /html/i.test(contentType || 'text/html') ? await page.content() : null;
+      return { status: res?.status() ?? 0, finalUrl: page.url(), contentType, body, headers };
+    } catch (e) {
+      return { status: 0, finalUrl: url, contentType: '', body: null, headers: {}, error: ((e as Error).message ?? String(e)).split('\n')[0] ?? 'browser error' };
+    } finally {
+      await page.close().catch(() => {});
+    }
   }
 
   /** Load a page with capture attached. Returns the page + a live capture object. */

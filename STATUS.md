@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 23 projects typecheck, 193 tests pass, boundaries OK. What is missing is the **AI flow agent** (logins, checkout, plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 24 projects typecheck, 232 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -10,7 +10,8 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 2. **Discover every page** — robots.txt (ProovBot group, opt-out honoured), sitemaps, links; route templates; representatives.
 3. **Profile** — site type P1–P4, platform, frameworks, payments seen, languages / RTL.
 4. **Site checks** — TLS + expiry, http→https, soft-404, robots, sitemap, favicon, broken internal/external links, security headers.
-5. **Page pass** — *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive at 3 widths, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
+4b. **Logged-in area** (verified sites with saved test logins) — logs in as each role, finds the pages only that account sees in a real browser, never opens log-out or cancel/delete links.
+5. **Page pass** — public and logged-in pages, 3 at a time, each in its own browser (logged-in pages reuse the saved session and log in again if the site ends it); *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive on 11 screen sizes, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
 6. **Group + verify** — same issue across pages = one finding; weak oracles and under-reproduced results go to *Needs review*.
 7. **History** — new / existing / fixed / came back vs the last scan; recurring-issue library.
 8. **Verdict in code** against the go-live checklist; scores per area; coverage + not-covered; customer to-dos.
@@ -21,21 +22,22 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | | What it does | Tests |
 |---|---|---|
 | `packages/core` | Enums, Finding schema + validator, `computeVerdict` | 16 |
-| `packages/safety` | SSRF guard, default-deny production writes, action guard, caps | 17 |
-| `packages/config` | One env reader (zod); refuses unsafe production settings | 5 |
-| `packages/db` | Schema, 3 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
-| `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure | 8 |
+| `packages/safety` | SSRF guard, default-deny production writes, action guard, caps, logged-in guard (log-out / cancel / delete links) | 22 |
+| `packages/auth-kit` | Credentials vault (envelope encryption) + AI-free login executor (one page, two step, dialog, script-only; names CAPTCHA / two-step codes) | 17 |
+| `packages/config` | One env reader (zod); refuses unsafe production settings (dev share secret, dev vault key, dev trust) | 6 |
+| `packages/db` | Schema, 6 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
+| `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure, delete | 10 |
 | `packages/gatekeeper` | First-contact checks | 7 |
-| `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out), sitemaps, BFS, templates | 6 |
+| `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 10 |
 | `packages/profiler` | P1–P4, platform, payments, locales | 5 |
 | `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 19 |
-| `packages/browser` | Playwright session, axe, Arabic contrast, perf, responsive, screenshots, dead clicks, deadlines | 9 |
+| `packages/browser` | Playwright session (logged-in contexts with the session guard), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines | 10 |
 | `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
-| `packages/pipeline` | The scan, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) | 22 |
+| `packages/pipeline` | The scan, saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) | 37 |
 | `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
 | `packages/client` | API client for CLI + MCP, presets, CI gate | 4 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
-| `apps/web` | The dashboard (React + Vite, black, token-driven): live run canvas, verdict-first report, findings split view with evidence dock, Ctrl/⌘+K | 10 |
+| `apps/web` | The dashboard (React + Vite, black, token-driven): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 11 |
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
 | `apps/cli` | `proov ci` (exit codes, JUnit, JSON) and `proov preview` | 5 |
@@ -45,9 +47,9 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 
 | Area | Needs | Plan ref |
 |---|---|---|
-| Agent flow pass (login, signup, checkout, forms; feature-test mode) | Claude key | 04 Phase 2a / 2b |
+| Agent flow pass (signup, checkout, forms; feature-test mode) — password login itself is built | Claude key | 04 Phase 2a / 2b |
 | Site brief, prompt-injection stripping, plain-language summaries | Claude key | 04 Phase 1 |
-| Auth kit (test inboxes, TOTP, roles), payments profiles | Providers, staging sites | 04 Phase 2a / 2b |
+| Auth kit, part 2: test inboxes (email codes, magic links), TOTP, basic auth, bypass header; payments profiles | Providers, staging sites | 04 Phase 2a / 2b |
 | WebKit (Safari engine), Firefox | Playwright browsers in CI | 04 Phase 2a / 4 |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
 | Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |

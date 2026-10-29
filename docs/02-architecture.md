@@ -402,11 +402,12 @@ Targets (hypotheses, to measure in Phase 1–2): P1 AI cost per scan ≈ cents; 
 
 | Capability | Phase | Design |
 |---|---|---|
-| Username/password | Phase 2 | Vault entry per role; executor fills from placeholder |
-| **Multiple roles** | Phase 2 | One vault entry per role; per-role inventory and page views. (Cross-role *authorization* attacks: Phase 4, authorized only) |
+| Username/password | ✅ built | Vault entry per role (`site_logins`, sealed secret); the login executor (`packages/auth-kit/src/login.ts`) finds the visible password field, its username/email field and the form's own submit button — one page, two steps (email → Next → password), a form behind a "Log in" button, or a script-only form. Success = left the login page or the form disappeared, **and** the session changed (cookie or stored token). CAPTCHA and two-step codes are named, never attempted. A newsletter box is never used as a login form |
+| **Multiple roles** | ✅ built (inventory) | One vault entry per role; per-role logged-in crawl in a real browser (`packages/pipeline/src/role-session.ts`) adds the pages a visitor cannot reach, tagged with the role in pages, results, findings ("Log in as … " is step 1) and reports. (Cross-role *authorization* attacks: Phase 4, authorized only) |
 | Email OTP / magic links / verification emails | Phase 2 | Inbox on our **scanner domain**. At intake we **generate the addresses** the customer must use for their test users (`qa-<project>-<role>@…`); we ask whether staging delivers email — if not, email checks are "not testable" |
 | TOTP (authenticator apps) | Phase 2 | Customer gives the TOTP seed for the test account; executor generates codes |
-| Session reuse | Phase 2 | Log in once per role, save storage state, reuse across sessions; re-login on expiry |
+| Session reuse | ✅ built | Log in once per role, save storage state (cookies + local storage), start every page's fresh browser context from it; a page that lands on the login form = session ended → one shared re-login (max 3 per role per scan) and retry |
+| Logged-in safety | ✅ built | Logged-in contexts block requests to log-out URLs and page loads of plain links that cancel / delete / remove / unsubscribe / revoke (`packages/safety/src/session-guard.ts`); the crawler never queues them; the action guard never clicks "Log out"; the production write guard still blocks every change |
 | Staging basic auth / preview protection | Phase 2 | Per-environment headers or bypass tokens |
 | Bot protection | Phase 2 | Prefer a **per-project secret bypass header** the customer adds to their WAF skip rule (e.g. Cloudflare) over IP allowlists — an IP allowlist would let every user of our platform past that site's protection. Published egress IPs (workers + Gatekeeper) as fallback |
 | Phone OTP (shopper / user login) | **Verify before Phase 2** | *Hypothesis: some Gulf store platforms (e.g. Salla) require shopper login by phone OTP before checkout.* If confirmed, leased Gulf numbers (or a merchant-side test customer bypass) move into Phase 2; otherwise Phase 4 |
@@ -689,7 +690,7 @@ Dependency rules (enforced):
 | `report` | `core`, `tokens`, `ai-gateway` (summaries only) | `browser`, `safety` |
 | `browser`, `auth-kit` | `core`, `safety` | `ai-gateway` |
 | `apps/gatekeeper` | `core`, `browser`, `safety` | `db`, `auth-kit`, `ai-gateway` (it holds no data and no secrets) |
-| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage` | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
+| `pipeline` | `core`, `db`, `detectors`, `browser`, `report`, `crawler`, `gatekeeper`, `profiler`, `safety`, `storage`, `auth-kit` (the worker is where credentials are opened) | `ai-gateway` (until the agent pass), mail libraries (alerts go through an interface the app supplies) |
 | `notify`, `client`, `storage`, `config` | nothing from `@proov/*` | — |
 | `ui` | `tokens` | raw colors/sizes (lint rule) |
 | `apps/*` | any package | each other |
@@ -708,7 +709,7 @@ Conventions: strict TypeScript; every package has its own tests; prompts live in
 
 Full threat model and controls: [06 Security](06-security.md). Summary:
 
-- Credentials and TOTP seeds encrypted at rest (envelope encryption), decrypted only inside the worker executor, **never** placed in model context, logs or reports.
+- Credentials and TOTP seeds encrypted at rest (envelope encryption), decrypted only inside the worker executor, **never** placed in model context, logs or reports. Built for passwords: AES-256-GCM per-secret data key wrapped by a master key derived (HKDF) from `VAULT_KEY`, both layers bound to the project; the API only seals and lists summaries; a changed `VAULT_KEY` makes old secrets unreadable and the dashboard asks for them again. Cloud KMS wrapping replaces `VAULT_KEY` when hosted.
 - Redaction before any model call: password fields, inputs marked sensitive, emails/phones/IBANs/card numbers in text and screenshots (masked regions).
 - Each scan runs in an isolated container + fresh browser context; no shared cookies or storage between customers.
 - Artifacts retention: configurable, default 30 days for videos/traces, findings kept.

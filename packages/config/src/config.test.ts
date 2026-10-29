@@ -25,6 +25,11 @@ describe('loadConfig', () => {
   it('refuses dev trust in production', () => {
     expect(() => loadConfig({ NODE_ENV: 'production', LOCAL_DEV_TRUST_TARGETS: 'true' })).toThrow(/production/);
   });
+  it('refuses the dev vault key in production and accepts a real one', () => {
+    const share = 'x'.repeat(40);
+    expect(() => loadConfig({ NODE_ENV: 'production', SHARE_SECRET: share })).toThrow(/VAULT_KEY/);
+    expect(loadConfig({ NODE_ENV: 'production', SHARE_SECRET: share, VAULT_KEY: 'k'.repeat(40) }).VAULT_KEY).toHaveLength(40);
+  });
 });
 
 describe('hasAiKey', () => {

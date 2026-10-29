@@ -2,7 +2,7 @@
 // (see test-db.ts; created and migrated by test-db.setup.ts). They fail, never skip, without Postgres.
 
 import { createDb, schema } from '@proov/db';
-import { eq } from 'drizzle-orm';
+import { eq, ne } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { notifyFinishedMonitorScans, runDueMonitors, summarizeChange, type AlertSender } from './monitor.js';
 import { getOrCreateProject } from './project.js';
@@ -48,12 +48,14 @@ describe('monitors', () => {
       .insert(schema.monitors)
       .values({ projectId: p.projectId, target, intervalHours: 24, notifyEmail: 'owner@shop.example.com', slackWebhook: 'https://hooks.slack.com/services/T/B/X' })
       .returning();
+    // The test database outlives runs: monitors left by earlier runs fall due a day later, and
+    // claiming them all made this test slow (and could push this monitor out of the batch).
+    await db.update(schema.monitors).set({ enabled: false }).where(ne(schema.monitors.id, m!.id));
 
     const first = await runDueMonitors({ db, publicBaseUrl: 'http://localhost:3001' });
-    expect(first.length).toBeGreaterThanOrEqual(1);
     const [mon] = await db.select().from(schema.monitors).where(eq(schema.monitors.id, m!.id));
     const scanId = mon!.lastScanId!;
-    expect(first).toContain(scanId);
+    expect(first).toEqual([scanId]);
     expect(mon!.nextRunAt.getTime()).toBeGreaterThan(Date.now() + 23 * 3600_000);
     // not due any more → not queued again
     expect(await runDueMonitors({ db, publicBaseUrl: 'http://localhost:3001' })).not.toContain(scanId);

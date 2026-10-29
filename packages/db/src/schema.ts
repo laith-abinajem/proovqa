@@ -123,6 +123,31 @@ export const environments = pgTable('environments', {
   createdAt: createdAt(),
 });
 
+// ---- site logins (test accounts the customer gives us, one per role) ----
+// The password is stored only as a sealed secret (envelope encryption, @proov/auth-kit vault);
+// it is opened inside the scan worker and never returned by the API, logged or reported.
+export const siteLogins = pgTable(
+  'site_logins',
+  {
+    id: pk(),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    /** What the account is, in the customer's words: "customer", "admin", "staff". */
+    role: text('role').notNull(),
+    loginUrl: text('login_url').notNull(),
+    username: text('username').notNull(),
+    secret: jsonb('secret').$type<{ v: 1; kid: string; dek: string; data: string }>().notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    /** Result of the last login attempt: true worked, false failed, null never tried. */
+    lastOk: boolean('last_ok'),
+    lastMessage: text('last_message'),
+    /** Deleted automatically after this time (null = kept until the customer deletes it). */
+    deleteAfter: timestamp('delete_after', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ byProjectRole: uniqueIndex('site_logins_project_role').on(t.projectId, t.role) }),
+);
+
 // ---- gatekeeper & consent ----
 export const gatekeeperChecks = pgTable('gatekeeper_checks', {
   id: pk(),
@@ -213,6 +238,8 @@ export const pageResults = pgTable('page_results', {
   pageId: uuid('page_id').notNull().references(() => pages.id, { onDelete: 'cascade' }),
   depth: pageDepth('depth').notNull(),
   status: pageStatus('status').notNull(),
+  /** Tested logged in as this role (site_logins.role); null = tested as a visitor. */
+  role: text('role'),
   httpStatus: integer('http_status'),
   elementsTested: integer('elements_tested').notNull().default(0),
   elementsTotal: integer('elements_total').notNull().default(0),

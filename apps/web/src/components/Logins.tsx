@@ -1,0 +1,285 @@
+import { CheckCircle2, KeyRound, Loader2, Lock, Pencil, PlayCircle, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { api, type LoginTest, type SiteLogin } from '../api.js';
+import { ago, hostOf } from '../format.js';
+import { Empty, Modal, Skeleton, useAsync, useToast } from '../ui.js';
+
+const KEEP_LABEL: Record<string, string> = { '1': '1 day', '7': '7 days', '30': '30 days', '90': '90 days', none: 'Until I delete it' };
+
+interface Draft {
+  role: string;
+  loginUrl: string;
+  username: string;
+  password: string;
+  keep: string;
+  /** Editing a saved role: an empty password keeps the saved one. */
+  editing: boolean;
+}
+
+const blank = (origin: string, taken: string[]): Draft => ({
+  role: taken.includes('customer') ? (taken.includes('admin') ? '' : 'admin') : 'customer',
+  loginUrl: `${origin.replace(/\/+$/, '')}/login`,
+  username: '',
+  password: '',
+  keep: '30',
+  editing: false,
+});
+
+/** A site's test logins: add one per role, test it, see what Proov sees once logged in. */
+export function LoginsDialog({ projectId, origin, onVerify, onClose }: { projectId: string; origin: string; onVerify: () => void; onClose: () => void }) {
+  const toast = useToast();
+  const res = useAsync(() => api.logins(projectId), [projectId]);
+  const list = res.data?.logins ?? [];
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [results, setResults] = useState<Record<string, LoginTest>>({});
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const saved = await api.saveLogin(projectId, {
+        role: draft.role.trim(),
+        loginUrl: draft.loginUrl.trim(),
+        username: draft.username.trim(),
+        ...(draft.password ? { password: draft.password } : {}),
+        keepDays: draft.keep === 'none' ? null : Number(draft.keep),
+      });
+      setDraft(null);
+      res.reload();
+      toast(`Login "${saved.role}" saved`);
+      await test(saved);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async (l: SiteLogin) => {
+    setTesting(l.id);
+    try {
+      const r = await api.testLogin(projectId, l.id);
+      setResults((x) => ({ ...x, [l.id]: r }));
+      res.reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setTesting(null);
+    }
+  };
+
+  const remove = async (l: SiteLogin) => {
+    if (confirmDelete !== l.id) {
+      setConfirmDelete(l.id);
+      return;
+    }
+    try {
+      await api.deleteLogin(projectId, l.id);
+      setConfirmDelete(null);
+      res.reload();
+      toast(`Login "${l.role}" deleted`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
+  const edit = (l: SiteLogin) =>
+    setDraft({ role: l.role, loginUrl: l.loginUrl, username: l.username, password: '', keep: l.deleteAfter ? '30' : 'none', editing: true });
+
+  return (
+    <Modal title={`Test logins · ${hostOf(origin)}`} onClose={onClose} wide>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Give Proov a <b>test account</b> for each kind of user (customer, admin, staff) and every scan also tests the pages behind the login.
+      </p>
+      <div className="callout info row" style={{ alignItems: 'flex-start', gap: 10, marginBottom: 16 }}>
+        <ShieldCheck size={16} style={{ flex: 'none', marginTop: 2 }} />
+        <span>
+          Use a test account, never your own. Passwords are encrypted, used only to log in during scans, and never shown again. While logged in, Proov never opens log-out links or links
+          that cancel, delete or remove, never clicks “Log out”, and on a live site sends no changes at all.
+        </span>
+      </div>
+
+      {res.loading && !res.data ? (
+        <Skeleton h={120} />
+      ) : res.data?.blocked ? (
+        <div className="callout row" style={{ gap: 10 }}>
+          <span style={{ flex: 1 }}>{res.data.blocked}</span>
+          <button className="btn sm" onClick={onVerify}>
+            Verify ownership
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="panel list">
+            {list.length ? (
+              list.map((l) => {
+                const r = results[l.id];
+                return (
+                  <div key={l.id} className="item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '12px 14px' }}>
+                    <div className="row" style={{ gap: 10 }}>
+                      <div className="icon-tile">
+                        <Lock size={15} />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="row" style={{ gap: 8 }}>
+                          <b>{l.role}</b>
+                          <LoginStatus l={l} />
+                        </div>
+                        <div className="faint ellipsis" style={{ fontSize: 12.5 }} dir="ltr">
+                          {l.username} · {l.loginUrl}
+                        </div>
+                      </div>
+                      <button className="btn sm" onClick={() => void test(l)} disabled={testing !== null}>
+                        {testing === l.id ? <Loader2 size={13} className="spin" /> : <PlayCircle size={13} />} Test login
+                      </button>
+                      <button className="btn ghost sm" title="Edit" aria-label={`Edit ${l.role}`} onClick={() => edit(l)}>
+                        <Pencil size={13} />
+                      </button>
+                      <button className="btn ghost sm danger" title="Delete" aria-label={`Delete ${l.role}`} onClick={() => void remove(l)}>
+                        {confirmDelete === l.id ? 'Delete?' : <Trash2 size={13} />}
+                      </button>
+                    </div>
+                    {l.passwordReadable === false ? <div className="callout">The password was saved under an older vault key. Edit this login and enter it again.</div> : null}
+                    {l.lastOk === false && l.lastMessage && !r ? <div className="callout">{l.lastMessage}</div> : null}
+                    {r ? <TestResult r={r} /> : null}
+                    <div className="faint" style={{ fontSize: 12 }}>
+                      {l.lastUsedAt ? `Last used ${ago(l.lastUsedAt)}` : 'Not used yet'} · {l.deleteAfter ? `deleted automatically ${new Date(l.deleteAfter).toLocaleDateString()}` : 'kept until you delete it'}
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <Empty icon={<KeyRound size={18} />} title="No test logins yet">
+                Scans test what a visitor sees. Add a test login to test the account area too.
+              </Empty>
+            )}
+          </div>
+
+          {draft ? (
+            <LoginForm draft={draft} setDraft={setDraft} saving={saving} onSave={() => void save()} onCancel={() => setDraft(null)} />
+          ) : (
+            <div className="row" style={{ marginTop: 14 }}>
+              <span className="sp" />
+              <button className="btn primary" onClick={() => setDraft(blank(origin, list.map((l) => l.role)))}>
+                <KeyRound size={14} /> Add a test login
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function LoginStatus({ l }: { l: SiteLogin }) {
+  if (l.lastOk === true) {
+    return (
+      <span className="badge v-ready">
+        <CheckCircle2 size={11} /> works
+      </span>
+    );
+  }
+  if (l.lastOk === false) {
+    return (
+      <span className="badge v-not-ready">
+        <XCircle size={11} /> failed
+      </span>
+    );
+  }
+  return <span className="badge">not tried yet</span>;
+}
+
+function TestResult({ r }: { r: LoginTest }) {
+  return (
+    <div className={r.ok ? 'callout info' : 'callout'}>
+      <div className="row" style={{ gap: 8 }}>
+        {r.ok ? <CheckCircle2 size={14} color="var(--verdict-ready)" /> : <XCircle size={14} color="var(--verdict-not-ready)" />}
+        <span style={{ flex: 1 }}>{r.message}</span>
+        <span className="faint num">{(r.ms / 1000).toFixed(1)} s</span>
+      </div>
+      {r.shotSrc ? (
+        <>
+          <div className="eyebrow" style={{ margin: '10px 0 6px' }}>
+            What Proov sees after logging in
+          </div>
+          <div className="shot-frame" style={{ maxHeight: 260, overflow: 'auto' }}>
+            <img src={r.shotSrc} alt="The first page after logging in" />
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function LoginForm({ draft, setDraft, saving, onSave, onCancel }: { draft: Draft; setDraft: (d: Draft) => void; saving: boolean; onSave: () => void; onCancel: () => void }) {
+  const ref = useRef<HTMLFormElement>(null);
+  // The form opens under the list: bring it into view inside the scrolling dialog.
+  useEffect(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
+  const set = (k: keyof Draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
+  const ready = draft.role.trim() && draft.loginUrl.trim() && draft.username.trim() && (draft.editing || draft.password);
+  return (
+    <form
+      ref={ref}
+      className="panel panel-pad stack"
+      style={{ gap: 12, marginTop: 14 }}
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) onSave();
+      }}
+    >
+      <div className="eyebrow">{draft.editing ? `Edit "${draft.role}"` : 'New test login'}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+        <label className="field">
+          Kind of account
+          <input className="input" value={draft.role} onChange={set('role')} placeholder="customer, admin, staff…" disabled={draft.editing} maxLength={30} />
+        </label>
+        <label className="field">
+          Login page
+          <input className="input mono" value={draft.loginUrl} onChange={set('loginUrl')} placeholder="https://yoursite.com/login" dir="ltr" spellCheck={false} />
+        </label>
+        <label className="field">
+          Username or email
+          <input className="input" value={draft.username} onChange={set('username')} autoComplete="off" dir="ltr" spellCheck={false} />
+        </label>
+        <label className="field">
+          Password
+          <input
+            className="input"
+            type="password"
+            value={draft.password}
+            onChange={set('password')}
+            autoComplete="new-password"
+            placeholder={draft.editing ? 'Leave empty to keep the saved password' : ''}
+            dir="ltr"
+          />
+        </label>
+        <label className="field">
+          Keep this login
+          <select className="select" value={draft.keep} onChange={set('keep')}>
+            {Object.entries(KEEP_LABEL).map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="row">
+        <span className="faint" style={{ fontSize: 12.5 }}>
+          Saving tests the login right away.
+        </span>
+        <span className="sp" />
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={!ready || saving}>
+          {saving ? <Loader2 size={14} className="spin" /> : null} Save and test
+        </button>
+      </div>
+    </form>
+  );
+}

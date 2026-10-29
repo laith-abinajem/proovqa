@@ -1,8 +1,9 @@
-import { ArrowRight, Eye, Loader2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { api, PRESETS, type PlanPreview, type PresetName } from '../api.js';
+import { ArrowRight, Eye, Loader2, Lock } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { api, PRESETS, type PlanPreview, type PresetName, type Project } from '../api.js';
+import { siteFor } from '../format.js';
 import { navigate } from '../router.js';
-import { Modal, useToast } from '../ui.js';
+import { Modal, useAsync, useToast } from '../ui.js';
 
 /** The command box: paste a URL, pick a size, preview the plan or scan. */
 export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boolean; initial?: string }) {
@@ -12,8 +13,12 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [env, setEnv] = useState<'production' | 'test'>('production');
   const [busy, setBusy] = useState<'scan' | 'preview' | null>(null);
   const [plan, setPlan] = useState<PlanPreview | null>(null);
+  const [loggedIn, setLoggedIn] = useState(true);
+  const sites = useAsync<Project[]>(() => api.projects(), []);
+  const site = useMemo(() => siteFor(target, sites.data ?? []), [target, sites.data]);
+  const roles = site?.logins.map((l) => l.role) ?? [];
 
-  const body = () => ({ target: target.trim(), ...PRESETS[preset], envType: env });
+  const body = () => ({ target: target.trim(), ...PRESETS[preset], envType: env, ...(roles.length && !loggedIn ? { logins: false } : {}) });
 
   const start = async () => {
     if (!target.trim()) return;
@@ -80,6 +85,12 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             ))}
           </span>
           <span className="faint">{PRESETS[preset].note}</span>
+          {roles.length ? (
+            <label className="row" style={{ gap: 6 }} title="Uses the test logins saved for this site (Sites → Logins)">
+              <input type="checkbox" checked={loggedIn} onChange={(e) => setLoggedIn(e.target.checked)} />
+              <Lock size={12} /> Also logged in as {roles.join(', ')}
+            </label>
+          ) : null}
           <span className="sp" />
           <label className="row" style={{ gap: 6 }}>
             Environment
@@ -112,9 +123,18 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
           <Cell label="Pages planned" value={plan.pages.length} hint={`${plan.discoveredTotal} discovered${plan.capped ? ' (capped)' : ''}`} />
           <Cell label="Full browser tests" value={n('full')} hint={`${n('light')} light checks`} />
           <Cell label="Page kinds" value={plan.templates} hint={plan.profile ? [plan.profile.platform, ...(plan.profile.profiles ?? [])].filter(Boolean).join(' · ') : ''} />
-          <Cell label="Estimated time" value={`~${minutes}`} hint="minutes" />
+          <Cell label="Estimated time" value={`~${minutes}`} hint={plan.logins ? `minutes, incl. logged-in pages` : 'minutes'} />
         </div>
       </div>
+      {plan.logins ? (
+        <div className="callout info row" style={{ gap: 8, marginBottom: 16 }}>
+          <Lock size={14} style={{ flex: 'none' }} />
+          <span>
+            Also logs in as <b>{plan.logins.roles.join(', ')}</b> and tests the pages only {plan.logins.roles.length > 1 ? 'those accounts' : 'that account'} can see (about{' '}
+            {Math.max(1, Math.round(plan.logins.extraSeconds / 60))} min more). They are not listed here: they are found after logging in.
+          </span>
+        </div>
+      ) : null}
       <div className="panel" style={{ maxHeight: '46vh', overflow: 'auto' }}>
         <table className="table">
           <thead>

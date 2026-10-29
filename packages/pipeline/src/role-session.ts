@@ -1,0 +1,151 @@
+// One test account's logged-in session during a scan: log in, find the pages only that account
+// can see, and log in again when the site ends the session (at most MAX_RELOGINS times).
+// The password stays inside this object for the length of the scan and is only ever typed into
+// the login form by the auth kit.
+
+import { hasPasswordField, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
+import type { BrowserSession, RenderedPage, SessionState } from '@proov/browser';
+import { crawlSite, sameSite, type CrawlResult } from '@proov/crawler';
+import { loggedInUrlRisk } from '@proov/safety';
+
+type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
+
+export const MAX_RELOGINS = 3;
+
+const RISK_REASON = {
+  'ends-session': 'would log the test account out',
+  'changes-data': 'looks like it changes data (cancel, delete, remove…)',
+} as const;
+
+export class RoleSession {
+  state: SessionState | null = null;
+  outcome: LoginOutcome | null = null;
+  relogins = 0;
+  private generation = 0;
+  private pending: Promise<boolean> | null = null;
+
+  constructor(
+    readonly loginId: string,
+    readonly role: string,
+    private readonly input: LoginInput,
+    private readonly allowPrivate: boolean,
+  ) {}
+
+  /** Changes every time a new login replaces the session. */
+  get gen(): number {
+    return this.generation;
+  }
+
+  private get formUrl(): string {
+    return this.outcome?.formUrl ?? this.input.loginUrl;
+  }
+
+  private async attempt(session: BrowserSession): Promise<LoginOutcome> {
+    const ctx = await session.newContext({ allowPrivate: this.allowPrivate });
+    try {
+      const out = await performLogin(ctx, this.input);
+      if (out.ok) {
+        this.state = await ctx.storageState();
+        this.generation++;
+      }
+      return out;
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  }
+
+  async login(session: BrowserSession): Promise<LoginOutcome> {
+    this.outcome = await this.attempt(session);
+    return this.outcome;
+  }
+
+  /** Log in again after the site ended the session. Callers pass the generation they used, so
+   *  several pages that notice the same logout share one new login. */
+  async relogin(session: BrowserSession, seenGen: number): Promise<boolean> {
+    if (this.generation !== seenGen) return !!this.state;
+    if (this.pending) return this.pending;
+    if (this.relogins >= MAX_RELOGINS) return false;
+    this.relogins++;
+    this.pending = this.attempt(session)
+      .then((out) => out.ok)
+      .finally(() => {
+        this.pending = null;
+      });
+    return this.pending;
+  }
+
+  /** True when a page that should be logged in ended on the login form instead. `before` is
+   *  the same page's HTML when it was known to be logged in (a page that has its own password
+   *  field, like "change password", is then not mistaken for a logout). */
+  isLoggedOut(finalUrl: string, html?: string, before?: string): boolean {
+    const atForm = samePage(finalUrl, this.formUrl) || samePage(finalUrl, this.input.loginUrl);
+    if (atForm) {
+      // The login form and the logged-in start page can share an address ("/"): there, only a
+      // showing password field means logged out.
+      const formIsStart = !!this.outcome && samePage(this.outcome.landingUrl, this.formUrl);
+      return formIsStart ? hasPasswordField(html ?? '') : true;
+    }
+    return before !== undefined && !!html && hasPasswordField(html) && !hasPasswordField(before);
+  }
+
+  /** Is the session still logged in? (Loads the page the login landed on.) */
+  private async alive(session: BrowserSession, ctx: BrowserContext): Promise<boolean> {
+    const landing = this.outcome?.landingUrl ?? this.input.loginUrl;
+    const r = await session.render(ctx, landing);
+    return r.status > 0 && !this.isLoggedOut(r.finalUrl, r.body ?? '');
+  }
+
+  /** Crawl the site as this account. Pages for which `isPublic` is true were already tested as
+   *  a visitor; they are visited last (and left out of the result by the caller). */
+  async discover(
+    session: BrowserSession,
+    o: { startUrl: string; maxPages: number; userAgent: string; isPublic: (url: string) => boolean; onProgress?: (done: number, total: number) => void },
+  ): Promise<{ crawl: CrawlResult; start: string; offSite: boolean }> {
+    if (!this.state || !this.outcome) throw new Error('discover() before a successful login');
+    const landing = this.outcome.landingUrl;
+    const offSite = !sameSite(landing, o.startUrl);
+    const start = offSite ? o.startUrl : landing;
+    const contexts: BrowserContext[] = [];
+    const fresh = async () => {
+      const c = await session.newContext({ allowPrivate: this.allowPrivate, storageState: this.state! });
+      contexts.push(c);
+      return c;
+    };
+    let ctx = await fresh();
+    let ctxGen = this.generation;
+    const fetchPage = async (url: string): Promise<RenderedPage> => {
+      let r = await session.render(ctx, url);
+      if (!r.body || !this.isLoggedOut(r.finalUrl, r.body)) return r;
+      // Ended on the login form: this account may not open the page, or the session ended.
+      const seen = ctxGen;
+      if (await this.alive(session, ctx)) return r;
+      if (!(await this.relogin(session, seen))) return r;
+      if (ctxGen !== this.generation) {
+        ctx = await fresh();
+        ctxGen = this.generation;
+      }
+      r = await session.render(ctx, url);
+      return r;
+    };
+    try {
+      const crawl = await crawlSite(start, {
+        maxPages: o.maxPages,
+        userAgent: o.userAgent,
+        fetchPage,
+        sitemaps: false,
+        maxExternalChecks: 0,
+        extraStarts: offSite ? [] : [o.startUrl],
+        skipUrl: (u) => {
+          const risk = loggedInUrlRisk(u);
+          if (risk) return RISK_REASON[risk];
+          return samePage(u, this.formUrl) || samePage(u, this.input.loginUrl) ? 'is the login page' : null;
+        },
+        prefer: (u) => !o.isPublic(u),
+        ...(o.onProgress ? { onProgress: (d: number, t: number) => o.onProgress!(d, t) } : {}),
+      });
+      return { crawl, start, offSite };
+    } finally {
+      await Promise.all(contexts.map((c) => c.close().catch(() => {})));
+    }
+  }
+}

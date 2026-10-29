@@ -37,6 +37,14 @@ export function hostOf(url: string): string {
   }
 }
 
+/** The saved site a typed scan address belongs to (same host, "www." ignored), if any. */
+export function siteFor<T extends { origin: string | null }>(target: string, sites: T[]): T | null {
+  const t = target.trim();
+  if (!/^https?:\/\//i.test(t)) return null;
+  const host = hostOf(t);
+  return sites.find((s) => !!s.origin && /^https?:/.test(s.origin) && hostOf(s.origin) === host) ?? null;
+}
+
 export const VERDICT_LABEL: Record<string, string> = {
   ready: 'Ready',
   'ready-with-risks': 'Ready with risks',

@@ -2,6 +2,7 @@
 // Complements the network guard: this works at the agent-action level (click/fill/delete/submit).
 
 import type { EnvironmentType } from '@proov/core';
+import { endsSession } from './session-guard.js';
 
 export type ActionVerb =
   | 'navigate' | 'click' | 'fill' | 'select' | 'check' | 'press' | 'hover' | 'drag'
@@ -48,6 +49,9 @@ export function guardAction(action: AgentAction, ctx: ActionContext): ActionDeci
 
   // Read-only verbs are always fine.
   if (READ_ONLY_VERBS.has(action.verb)) return { allow: true };
+
+  // Logging out would silently turn the rest of a logged-in test into a visitor test.
+  if (endsSession(action.targetLabel)) return { allow: false, reason: 'ends-session' };
 
   // Destructive actions.
   if (action.verb === 'delete' || isDestructive(action.targetLabel)) {

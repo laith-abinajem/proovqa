@@ -18,6 +18,8 @@ export interface ScopedCandidate extends DetectorCandidate {
   viewport: string; // where it was seen
   browser: string; // 'chromium' | 'html'
   locale: string;
+  /** Seen while logged in as this saved test account (undefined = as a visitor). */
+  role?: string;
 }
 
 export interface GroupedFinding {
@@ -68,10 +70,12 @@ export function groupCandidates(cands: ScopedCandidate[], now = new Date()): Gro
     const reproductions = Math.max(...list.map((c) => c.reproductions ?? 1), rep.deterministic ? 1 : 0);
     const locators = [...new Set(list.map((c) => c.locator).filter((l) => l && l !== 'page'))];
     const steps = [
+      ...(rep.role ? [`Log in as the "${rep.role}" test account`] : []),
       `Open ${rep.pageUrl}${rep.viewport && rep.viewport !== 'desktop' ? ` at ${rep.viewport} width` : ''}`,
       rep.locator && rep.locator !== 'page' ? `Look at: ${rep.locator}` : 'Inspect the page',
       ...(locators.length > 1 ? [`${locators.length} places: ${locators.slice(0, 8).join(' · ')}${locators.length > 8 ? ' …' : ''}`] : []),
       ...(affected > 1 ? [`Same issue on ${affected} pages, e.g. ${pageUrls.slice(1, 4).join(', ')}`] : []),
+      ...(list.some((c) => c.role !== rep.role) ? [`Seen ${[...new Set(list.map((c) => (c.role ? `logged in as "${c.role}"` : 'as a visitor')))].join(' and ')}`] : []),
     ];
 
     const build = (t: FindingType): Finding => ({

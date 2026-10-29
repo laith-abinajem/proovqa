@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { api, PRESETS, type Scan } from '../api.js';
 import { navigate } from '../router.js';
 import { useToast } from '../ui.js';
+import { LoginsDialog } from './Logins.js';
 import { VerifyDialog } from './VerifyDialog.js';
 
 const ICON: Record<string, ReactNode> = {
@@ -14,10 +15,19 @@ const ICON: Record<string, ReactNode> = {
   rerun: <RefreshCcw size={16} />,
 };
 
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+};
+
 /** "What we need from you": each coverage gap with the action that closes it. */
 export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[]; scan: Scan }) {
   const toast = useToast();
   const [verify, setVerify] = useState(false);
+  const [logins, setLogins] = useState(false);
   const [staging, setStaging] = useState('');
   const o = (scan.options ?? {}) as Record<string, unknown>;
 
@@ -74,9 +84,17 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[
           </form>
         );
       case 'test-account':
-        return <span className="badge" title="Logging in needs the AI flow agent (Claude key)">Arrives with the AI agent</span>;
+        return (
+          <button className="btn sm" onClick={() => setLogins(true)}>
+            Add a test login
+          </button>
+        );
       default:
-        return null;
+        return key.startsWith('fix-login:') ? (
+          <button className="btn sm" onClick={() => setLogins(true)}>
+            Fix the test login
+          </button>
+        ) : null;
     }
   };
 
@@ -89,7 +107,7 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[
       {todos.map((t) => (
         <div key={t.key} className="todo-card">
           <div className="icon-tile" style={{ flex: 'none' }}>
-            {ICON[t.key] ?? <ArrowRight size={16} />}
+            {ICON[t.key] ?? (t.key.startsWith('fix-login:') ? <KeyRound size={16} /> : <ArrowRight size={16} />)}
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="muted" style={{ fontSize: 13.5 }}>
@@ -100,6 +118,17 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string }[
         </div>
       ))}
       {verify ? <VerifyDialog projectId={scan.projectId} host={scan.target} onClose={() => setVerify(false)} /> : null}
+      {logins ? (
+        <LoginsDialog
+          projectId={scan.projectId}
+          origin={originOf(scan.target)}
+          onVerify={() => {
+            setLogins(false);
+            setVerify(true);
+          }}
+          onClose={() => setLogins(false)}
+        />
+      ) : null}
     </div>
   );
 }

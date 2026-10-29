@@ -3,7 +3,7 @@
 //   fs — a local folder (tests, or when you don't want the storage container running)
 // Keys are always tenant/scan-scoped by the caller, e.g. "scans/<scanId>/pages/<n>-mobile.png".
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, normalize } from 'node:path';
 import { Client } from 'minio';
 
@@ -18,6 +18,8 @@ export interface Storage {
   get(key: string): Promise<StoredObject | null>;
   /** Throws when the store is not usable (health check). */
   check(): Promise<void>;
+  /** Remove an object; removing one that does not exist is not an error. */
+  delete(key: string): Promise<void>;
 }
 
 /** Reject keys that try to escape the bucket/folder. */
@@ -50,6 +52,11 @@ export class FsStorage implements Storage {
       return null;
     }
   }
+
+  async delete(key: string): Promise<void> {
+    const p = join(this.root, safeKey(key));
+    await Promise.all([rm(p, { force: true }), rm(p + '.type', { force: true })]);
+  }
 }
 
 export interface S3Options {
@@ -66,6 +73,7 @@ export interface S3ClientLike {
   putObject(bucket: string, key: string, body: Buffer, size: number, meta: Record<string, string>): Promise<unknown>;
   statObject(bucket: string, key: string): Promise<{ metaData: Record<string, string> }>;
   getObject(bucket: string, key: string): Promise<AsyncIterable<unknown>>;
+  removeObject(bucket: string, key: string): Promise<void>;
 }
 
 const MISSING = new Set(['NoSuchKey', 'NotFound', 'NoSuchObject']);
@@ -152,6 +160,12 @@ export class S3Storage implements Storage {
       if (MISSING.has((e as { code?: string }).code ?? '')) return null;
       throw e;
     }
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.ensureBucket();
+    const k = safeKey(key);
+    await withRetry(() => this.client.removeObject(this.opts.bucket, k), this.retryDelaysMs);
   }
 }
 

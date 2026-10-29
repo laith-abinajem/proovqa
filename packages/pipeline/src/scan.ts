@@ -5,13 +5,16 @@
 //     pages (screenshots, axe, responsive, performance, console/network, dead clicks)
 //   5 group findings across pages -> 6 history (new/existing/regressed/fixed)
 //   7 checklist -> verdict (code) -> scores -> 8 store pages, screenshots, findings, evidence
-// The AI flow agent (login/checkout journeys) plugs in after step 4 when a key exists.
+// With saved test logins (verified sites only), step 3b logs in as each account and adds the
+// pages only that account can see; step 4 tests them logged in, logging in again if the site
+// ends the session. The AI flow agent (checkout, sign-up journeys) plugs in after step 4.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { LoginInput, VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { BrowserSession, SCREENS, scanPageInBrowser, type PageScanResult } from '@proov/browser';
-import { crawlSite, isCriticalPath, routePattern, type CrawlResult } from '@proov/crawler';
+import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
 import { gatekeeperCheck } from '@proov/gatekeeper';
@@ -22,9 +25,11 @@ import { and, eq, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
+import { loginsForScan, openLogin, recordLoginResult } from './logins.js';
 import { pickFullPages } from './plan.js';
 import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
+import { RoleSession } from './role-session.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 
 export interface RunOptions {
@@ -36,6 +41,22 @@ export interface RunOptions {
   defaults: { maxPages: number; maxFullPages: number };
   /** Pages tested at the same time, each in its own browser (default 3). */
   pageConcurrency?: number;
+  /** Opens saved site logins. Without it, logged-in testing is skipped (and the report says so). */
+  vaultKey?: VaultKey;
+}
+
+/** How logging in as one saved test account went, for the report. */
+export interface LoginCoverage {
+  role: string;
+  ok: boolean;
+  message: string;
+  landingUrl?: string;
+  /** Pages only this account can see that were added to the scan. */
+  pages: number;
+  /** Links not opened while logged in (they would log out or change data). */
+  skippedLinks: number;
+  /** Times the site ended the session and Proov logged in again. */
+  relogins: number;
 }
 
 export interface ScanSummary {
@@ -60,7 +81,7 @@ export interface Progress {
   /** Pages being tested right now (parallel workers). */
   active?: string[];
   /** Every page of the run and where it is (the live page list). */
-  pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean }[];
+  pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean; role?: string }[];
   /** Screenshot of the page tested most recently (the live preview). */
   liveShot?: string;
 }
@@ -87,6 +108,8 @@ interface PageWork {
   savedShots?: { viewport: string; key: string }[];
   /** Raw results this page produced (live feed). */
   issues?: number;
+  /** Tested logged in as this saved test account; undefined = as a visitor. */
+  role?: string;
 }
 
 const langOf = (html: string | null, fallback: string) =>
@@ -95,7 +118,8 @@ const langOf = (html: string | null, fallback: string) =>
 // A page that failed to load once (timeout, connection reset) gets one more try in a fresh
 // context before it is reported as not tested — the same "reproduce before you report" rule.
 const LOAD_FAILURE = /page\.goto|net::|timed out after \d+s during load/;
-async function scanWithRetry(session: BrowserSession, url: string, o: Parameters<typeof scanPageInBrowser>[2]): Promise<PageScanResult> {
+type PageScanOpts = NonNullable<Parameters<typeof scanPageInBrowser>[2]>;
+async function scanWithRetry(session: BrowserSession, url: string, o: PageScanOpts): Promise<PageScanResult> {
   const first = await scanPageInBrowser(session, url, o);
   if (!first.error || !LOAD_FAILURE.test(first.error)) return first;
   const second = await scanPageInBrowser(session, url, o);
@@ -226,7 +250,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
     const cands: ScopedCandidate[] = [];
-    const scope = (c: DetectorCandidate, p: { url: string; key: string; critical: boolean; locale: string }, browser: string, viewport = 'desktop'): ScopedCandidate => ({
+    const scope = (c: DetectorCandidate, p: { url: string; key: string; critical: boolean; locale: string; role?: string }, browser: string, viewport = 'desktop'): ScopedCandidate => ({
       ...c,
       pageUrl: p.url,
       pageKey: p.key,
@@ -234,6 +258,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       viewport,
       browser,
       locale: p.locale,
+      ...(p.role ? { role: p.role } : {}),
     });
 
     // ---- 3. site-level checks ------------------------------------------------------------
@@ -251,6 +276,97 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
       for (const c of runSiteDetectors(homeHtml, { url: startUrl, locale: home.locale, headers: home.headers })) {
         cands.push(scope(c, home, 'http'));
+      }
+    }
+
+    // ---- 3b. logged-in area: log in with each saved test account, find its own pages -------
+    const roles = new Map<string, RoleSession>();
+    const logins: LoginCoverage[] = [];
+    const loginNotes: string[] = [];
+    if (!isFile && crawl && so.logins !== false) {
+      const saved = await loginsForScan(db, scan.projectId, so.roles, storage);
+      const what = `Pages behind your ${saved.length === 1 ? `"${saved[0]?.role}" test login` : `${saved.length} test logins`}`;
+      if (!saved.length) {
+        /* no logins saved: visitor-only scan */
+      } else if (!verified) {
+        loginNotes.push(`${what} — test logins are only used on sites whose owner is verified.`);
+      } else if (!useBrowser) {
+        loginNotes.push(`${what} — logging in needs the browser pass.`);
+      } else if (!opts.vaultKey) {
+        loginNotes.push(`${what} — this worker has no vault key, so it cannot open saved logins.`);
+      } else {
+        const vaultKey = opts.vaultKey;
+        const publicPages = new Set(crawl.pages.filter((p) => p.status === 200 && p.html).map((p) => normalizeUrl(p.finalUrl) ?? p.finalUrl));
+        const isPublic = (u: string) => publicPages.has(normalizeUrl(u) ?? u);
+        const loginBrowser = new BrowserSession();
+        try {
+          await loginBrowser.open();
+          for (const [ri, row] of saved.entries()) {
+            const role = row.role;
+            let input: LoginInput;
+            try {
+              input = openLogin(row, vaultKey);
+            } catch (e) {
+              const message = (e as Error).message;
+              await recordLoginResult(db, row.id, { ok: false, message });
+              logins.push({ role, ok: false, message, pages: 0, skippedLinks: 0, relogins: 0 });
+              loginNotes.push(`Pages behind the "${role}" test login — ${message}.`);
+              continue;
+            }
+            await progress({ stage: 'login', percent: 33, message: `Logging in as "${role}"…` }, true);
+            const run = new RoleSession(row.id, role, input, allowPrivate);
+            const out = await run.login(loginBrowser);
+            await recordLoginResult(db, row.id, out);
+            if (!out.ok) {
+              logins.push({ role, ok: false, message: out.message, pages: 0, skippedLinks: 0, relogins: 0 });
+              loginNotes.push(`Pages behind the "${role}" test login — ${out.message}`);
+              continue;
+            }
+            await progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the pages this account can see…` }, true);
+            const found = await run.discover(loginBrowser, {
+              startUrl,
+              maxPages,
+              userAgent: opts.userAgent,
+              isPublic,
+              onProgress: (d, t) => void progress({ stage: 'login', percent: 34, message: `Pages as "${role}"… ${d} found`, pagesDone: d, pagesTotal: t }),
+            });
+            const mine = found.crawl.pages.filter((p) => p.status === 200 && p.html && !run.isLoggedOut(p.finalUrl, p.html ?? undefined) && !isPublic(p.finalUrl));
+            const work: PageWork[] = mine.map((p, i) => ({
+              key: `r${ri}-${i}`,
+              url: p.url,
+              status: p.status,
+              html: p.html,
+              headers: p.headers,
+              title: p.title,
+              pattern: p.pattern,
+              skeleton: p.skeleton,
+              critical: p.critical,
+              representative: p.representative,
+              depth: p.depth,
+              foundBy: `login:${role}`,
+              locale: langOf(p.html, profile.primaryLocale),
+              full: false,
+              tested: false,
+              role,
+            }));
+            const fullRole = new Set(work[0] ? pickFullPages(work, work[0], maxFull).map((p) => p.key) : []);
+            for (const p of work) p.full = fullRole.has(p.key);
+            pages.push(...work);
+            roles.set(role, run);
+            logins.push({ role, ok: true, message: out.message, landingUrl: out.landingUrl, pages: work.length, skippedLinks: found.crawl.skipped.length, relogins: 0 });
+            if (found.offSite) {
+              loginNotes.push(`After logging in as "${role}" the site opened ${new URL(out.landingUrl).host}, a different address than ${host} — scan that address as its own site to test it.`);
+            }
+            if (found.crawl.skipped.length) {
+              const eg = found.crawl.skipped.find((x) => x.reason !== 'is the login page') ?? found.crawl.skipped[0]!;
+              loginNotes.push(`${found.crawl.skipped.length} link(s) were not opened while logged in as "${role}" because they would log out or change data (e.g. ${eg.url}).`);
+            }
+          }
+        } catch (e) {
+          loginNotes.push(`Pages behind your test logins — the login browser failed: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await loginBrowser.close().catch(() => undefined);
+        }
       }
     }
 
@@ -273,7 +389,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const testable = pages.filter((p) => p.status === 200 && p.html);
     for (const p of pages) if (!(p.status === 200 && p.html)) p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
     const workerCount = Math.max(1, Math.min(opts.pageConcurrency ?? 3, testable.length));
-    if (fullKeys.size > 0 || lightBrowser) {
+    if (pages.some((p) => p.full) || lightBrowser) {
       for (let w = 0; w < workerCount; w++) {
         const s = new BrowserSession();
         try {
@@ -297,6 +413,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         state: active.has(p.url) ? 'testing' : !p.tested ? 'queued' : p.result?.error ? 'error' : 'done',
         issues: p.issues ?? 0,
         full: p.full,
+        ...(p.role ? { role: p.role } : {}),
       }));
     let next = 0;
     let done = 0;
@@ -317,10 +434,24 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         true,
       );
 
+    // A page of a logged-in account is tested with that account's session. If it lands on the
+    // login form, the site ended the session: log in again (shared by every worker) and retry.
+    const browse = async (session: BrowserSession, p: PageWork, o: PageScanOpts): Promise<PageScanResult> => {
+      const run = p.role ? roles.get(p.role) : undefined;
+      if (!run?.state) return scanWithRetry(session, p.url, o);
+      const gen = run.gen;
+      const before = p.html ?? undefined;
+      let r = await scanWithRetry(session, p.url, { ...o, storageState: run.state });
+      if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before)) return r;
+      if (await run.relogin(session, gen)) r = await scanWithRetry(session, p.url, { ...o, storageState: run.state });
+      if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before)) return r;
+      return { ...r, candidates: [], shots: [], error: `the site logged the "${run.role}" test account out (the page showed the login form)` };
+    };
+
     const testPage = async (p: PageWork, session: BrowserSession | null): Promise<ScopedCandidate[]> => {
       const found: ScopedCandidate[] = [];
       if (p.full && session) {
-        const r = await scanWithRetry(session, p.url, {
+        const r = await browse(session, p, {
           locale: p.locale,
           allowPrivate: allowPrivate || isFile,
           screenshots: true,
@@ -336,7 +467,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
         }
       } else if (lightBrowser && session) {
-        const r = await scanWithRetry(session, p.url, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true });
+        const r = await browse(session, p, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true });
         p.result = r;
         if (r.error) {
           p.notTestedReason = `browser: ${r.error}`;
@@ -433,6 +564,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             routePattern: isFile ? '/' : p.pattern || routePattern(p.url),
             locale: p.locale,
             foundBy: p.foundBy,
+            role: p.role ?? null,
             representative: p.representative,
             templateFingerprint: p.skeleton,
           })
@@ -451,6 +583,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         pageId,
         depth: p.full ? 'full' : 'light',
         status,
+        role: p.role ?? null,
         httpStatus: p.result?.httpStatus ?? p.status,
         elementsTested: p.result?.elements.tested ?? 0,
         elementsTotal: p.result?.elements.total ?? 0,
@@ -532,7 +665,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // ---- coverage + finish ----
     const tested = pages.filter((p) => p.tested);
     const notCovered: string[] = [];
-    if (crawl?.capped) notCovered.push(`${crawl.discoveredTotal - pages.length} more page(s) were discovered but not tested (page cap ${maxPages}).`);
+    if (crawl?.capped) notCovered.push(`${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;
     if (lightOnly) {
@@ -549,8 +682,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (timedOut) notCovered.push(`${timedOut} page(s) hit the per-page time limit and got light checks only.`);
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
+    for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
+    notCovered.push(...loginNotes);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
-    if (needsFlows) notCovered.push('Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).');
+    if (needsFlows) {
+      notCovered.push(
+        roles.size
+          ? 'Critical journeys beyond logging in (sign-up, checkout, forms) — needs the AI flow agent (Claude key).'
+          : 'Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).',
+      );
+    }
     if (!verified) notCovered.push('Clicking through controls (dead-click checks) — verify domain ownership to enable active checks.');
     notCovered.push('Real iPhone Safari / Android devices — Chromium only for now.');
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
@@ -565,11 +706,15 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         userAgent: opts.userAgent,
         pagesAtOnce: workerCount,
         timezone: 'UTC',
+        loggedInAs: [...roles.keys()],
       },
-      pagesDiscovered: crawl?.discoveredTotal ?? 1,
+      // Public pages found, plus the pages only a logged-in account reaches.
+      pagesDiscovered: (crawl?.discoveredTotal ?? 1) + logins.reduce((n, l) => n + l.pages, 0),
       pagesTested: tested.length,
       pagesFull: pages.filter((p) => p.full).length,
       pagesLight: lightOnly,
+      pagesLoggedIn: tested.filter((p) => p.role).length,
+      logins,
       templates: new Set(pages.map((p) => p.pattern)).size,
       elementsTested,
       elementsTotal,

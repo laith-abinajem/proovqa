@@ -45,7 +45,8 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Expiring, revocable share links | ✅ | public report URLs | — | — | — |
 | Plan preview with time estimate before running | ✅ | plan draft | — | — | — |
 | Bot identity page + robots.txt opt-out honoured | ✅ `/bot` | — | bot page | — | — |
-| Plain-English flow tests (login, checkout) | 🟡 Phase 2a (needs AI key) | ✅ | ✅ | ✅ | ✅ |
+| Test behind a login with saved test accounts (roles, encrypted, re-login on expiry) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Plain-English flow tests (checkout, sign-up) | 🟡 Phase 2a (needs AI key) | ✅ | ✅ | ✅ | ✅ |
 | Real Safari engine (WebKit) | 🟡 Phase 2a | — | — | — | — |
 | Native mobile apps | 🟡 Phase 5 | iOS ext. | emulators | — | simulators |
 
@@ -78,7 +79,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Their strength | Our plan |
 |---|---|
 | Plain-English flow tests (login, checkout, onboarding) | Agent flow pass — Phase 2a, needs the Claude key ([04 Roadmap](../../04-roadmap.md#phase-2a--audit-core-weeks-714)) |
-| Test inboxes, OTP, TOTP, SSO sessions (QA.tech, TestSprite) | Auth kit — Phase 2a |
+| Test inboxes, OTP, TOTP, SSO sessions (QA.tech, TestSprite) | Password logins per role are built (`packages/auth-kit`); inboxes, TOTP and SSO tokens — rest of the auth kit, Phase 2a |
 | Personas and peer benchmark (Testers.ai) | After the experience library has enough scans — Phase 3 |
 | Knowledge graph of the app (QA.tech) | Site brief + page inventory already cover the base; graph view later |
 | PR checks on preview deployments | Phase 4 (the CLI already gives the CI contract) |

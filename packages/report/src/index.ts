@@ -51,6 +51,8 @@ export interface ReportPage {
   checkErrors?: string[] | null;
   /** Responsive result per screen size. */
   screens?: { name: string; width: number; height: number; group: string; label: string; ok: boolean; contentWidth?: number }[] | null;
+  /** Tested logged in as this saved test account (absent = as a visitor). */
+  role?: string;
 }
 
 export interface ReportChecklistRow {
@@ -130,6 +132,7 @@ const T = {
     review: 'Needs review',
     notes: 'Observations & suggestions',
     pages: 'Pages tested',
+    loggedInAs: 'logged in as',
     coverage: 'Coverage',
     pagesTested: 'Pages tested',
     fullTested: 'fully tested in a real browser',
@@ -168,6 +171,7 @@ const T = {
     review: 'بحاجة مراجعة',
     notes: 'ملاحظات واقتراحات',
     pages: 'الصفحات المفحوصة',
+    loggedInAs: 'بحساب',
     coverage: 'التغطية',
     pagesTested: 'الصفحات المفحوصة',
     fullTested: 'فُحصت كاملاً في متصفح حقيقي',
@@ -377,7 +381,7 @@ ${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCo
           const m = p.metrics;
           const perf = m && m['lcp'] ? ` · LCP ${(m['lcp'] / 1000).toFixed(1)}s · CLS ${m['cls']}` : '';
           return `<div class="pg">${src ? `<img src="${src}" alt="">` : '<div></div>'}<div>
-<div><span class="dot ${escapeHtml(p.status)}"></span><b>${escapeHtml(p.title || p.url)}</b><span class="tag">${escapeHtml(p.depth)}</span></div>
+<div><span class="dot ${escapeHtml(p.status)}"></span><b>${escapeHtml(p.title || p.url)}</b><span class="tag">${escapeHtml(p.depth)}</span>${p.role ? `<span class="tag">${t.loggedInAs} ${escapeHtml(p.role)}</span>` : ''}</div>
 <div class="fm">${escapeHtml(p.url)} · HTTP ${p.httpStatus ?? '—'} · ${p.findings} finding(s)${perf}</div>
 ${p.notTestedReason ? `<div class="fm">${escapeHtml(p.notTestedReason)}</div>` : ''}${
             p.checkErrors?.length ? `<div class="fm">${t.checksFailed}: ${escapeHtml(p.checkErrors.join(' · '))}</div>` : ''

@@ -26,6 +26,9 @@ importers:
       '@fastify/static':
         specifier: 7.0.4
         version: 7.0.4
+      '@proov/auth-kit':
+        specifier: workspace:*
+        version: link:../../packages/auth-kit
       '@proov/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -44,6 +47,9 @@ importers:
       '@proov/report':
         specifier: workspace:*
         version: link:../../packages/report
+      '@proov/safety':
+        specifier: workspace:*
+        version: link:../../packages/safety
       '@proov/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -105,6 +111,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@proov/auth-kit':
+        specifier: workspace:*
+        version: link:../../packages/auth-kit
       '@proov/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -129,6 +138,12 @@ importers:
       '@proov/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/auth-kit:
+    dependencies:
+      playwright:
+        specifier: 1.48.0
+        version: 1.48.0
 
   packages/browser:
     dependencies:
@@ -223,6 +238,9 @@ importers:
 
   packages/pipeline:
     dependencies:
+      '@proov/auth-kit':
+        specifier: workspace:*
+        version: link:../auth-kit
       '@proov/browser':
         specifier: workspace:*
         version: link:../browser

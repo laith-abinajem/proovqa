@@ -1,9 +1,10 @@
-import { BadgeCheck, Globe, RefreshCcw, ShieldQuestion } from 'lucide-react';
+import { BadgeCheck, Globe, Lock, RefreshCcw, ShieldQuestion } from 'lucide-react';
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
 import { ago, hostOf } from '../format.js';
 import { navigate } from '../router.js';
+import { LoginsDialog } from '../components/Logins.js';
 import { VerifyDialog } from '../components/VerifyDialog.js';
 import { Empty, Grade, Skeleton, useAsync, useToast, VerdictBadge } from '../ui.js';
 
@@ -11,6 +12,7 @@ export function Sites() {
   const projects = useAsync<Project[]>(() => api.projects(), []);
   const scans = useAsync<ScanListItem[]>(() => api.scans(), []);
   const [verifying, setVerifying] = useState<Project | null>(null);
+  const [loginsOf, setLoginsOf] = useState<Project | null>(null);
   const toast = useToast();
   const latest = (p: Project) => (scans.data ?? []).find((s) => s.projectId === p.id && s.status === 'done');
 
@@ -32,7 +34,7 @@ export function Sites() {
         <div className="page-head">
           <div>
             <h1>Sites</h1>
-            <div className="sub">Every website you have scanned. Verify you own a site to unlock click-through checks and full security details.</div>
+            <div className="sub">Every website you have scanned. Verify you own a site to unlock click-through checks, full security details and testing behind a login.</div>
           </div>
         </div>
         {projects.loading ? (
@@ -70,6 +72,11 @@ export function Sites() {
                         </span>
                       )}
                       {s ? <span className="badge">{s.bugs} open bugs</span> : null}
+                      {p.logins.length ? (
+                        <span className={`badge${p.logins.some((l) => l.lastOk === false) ? ' v-not-ready' : ''}`}>
+                          <Lock size={11} /> {p.logins.map((l) => l.role).join(', ')}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                   <div className="row" style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', gap: 6 }}>
@@ -82,6 +89,9 @@ export function Sites() {
                       <RefreshCcw size={13} /> Scan again
                     </button>
                     <span className="sp" />
+                    <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
+                      <Lock size={13} /> Logins
+                    </button>
                     {p.verified ? null : (
                       <button className="btn ghost sm" onClick={() => setVerifying(p)}>
                         Verify
@@ -100,6 +110,20 @@ export function Sites() {
           </div>
         )}
       </div>
+      {loginsOf ? (
+        <LoginsDialog
+          projectId={loginsOf.id}
+          origin={loginsOf.origin ?? ''}
+          onVerify={() => {
+            setVerifying(loginsOf);
+            setLoginsOf(null);
+          }}
+          onClose={() => {
+            setLoginsOf(null);
+            projects.reload();
+          }}
+        />
+      ) : null}
       {verifying ? (
         <VerifyDialog
           projectId={verifying.id}

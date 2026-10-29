@@ -38,7 +38,13 @@ export interface PlanPreview {
   profile?: { primary: string; profiles: string[]; platform: string | null; locales: string[] };
   pages: { url: string; title: string | null; status: number; pattern: string; critical: boolean; pass: 'full' | 'light' | 'not-testable' }[];
   estimateSeconds: number;
+  /** Saved test logins the scan will also use, and the time they add (included in the estimate). */
+  logins?: { roles: string[]; extraSeconds: number };
 }
+
+/** Rough extra time for one logged-in account: log in, find its pages, test them. Its area is
+ *  usually smaller than the public site, and it is only known after logging in. */
+export const loginExtraSeconds = (publicEstimateSeconds: number) => 15 + Math.round(publicEstimateSeconds * 0.6);
 
 export async function previewPlan(
   target: string,

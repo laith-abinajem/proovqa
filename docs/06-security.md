@@ -54,6 +54,15 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Option: **auto-delete credentials** after an Audit finishes.
 - Rotation: customers can rotate/replace credentials any time; we show when each was last used.
 
+**Built (2026-10-29, site passwords):**
+- Envelope encryption: each password gets a random AES-256-GCM data key; the data key is wrapped by a master key derived with HKDF from `VAULT_KEY` (production refuses a missing, short or dev key); both layers carry the project id as authenticated data, so a secret copied to another project, a wrong key or any tampering fails to open. Locally `VAULT_KEY` stands in for the key-management service; hosted, the wrap moves to the cloud KMS.
+- The API seals on save and returns summaries only (role, login page, username, last result) — never the password, not even masked. Saving without a password keeps the stored one. The audit log records add / replace / delete / test per role, never values.
+- Opened only inside the worker at the moment the form is filled. Every message the login executor returns is scrubbed of the password, and the end-to-end test asserts the password is absent from the scan row, page results, findings, the report data and the audit log.
+- Only for **owner-verified** sites; the login page must be on the site or its subdomains, over HTTPS (plain HTTP only for local addresses in development) — the vault can never be used to log into someone else's site.
+- Kept 30 days by default (1 / 7 / 30 / 90 days or until deleted), then deleted with the after-login screenshot by the scheduler and before every scan.
+- Logged-in browsing cannot log the account out or follow cancel / delete links; on production the write guard still blocks every change.
+- Still to do: step-up 2FA before adding or replacing credentials (needs our own user accounts), canary secrets across every artifact type once videos and traces exist, cloud KMS when hosted.
+
 ### C2. The AI agent cannot be turned against the customer
 
 - Page content is **untrusted data**, never instructions. Prompts frame it as data, and the system prompt says so — but the real protection is structural:

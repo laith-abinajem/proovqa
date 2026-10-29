@@ -27,11 +27,22 @@ export function customerTodos({ checklist, coverage, profile, isFile }: TodoInpu
       ar: 'أثبت ملكيتك للنطاق (وسم meta أو ملف أو سجل DNS — دقيقتان) لتفعيل اختبار النقر على العناصر وتفاصيل الأمان الكاملة.',
     });
   }
-  if (flowsUntested && (s.hasLoginForm || s.hasSignup)) {
+  const logins = (coverage['logins'] as { role: string; ok: boolean; message: string }[] | undefined) ?? [];
+  for (const l of logins.filter((x) => !x.ok)) {
+    out.push({
+      key: `fix-login:${l.role}`,
+      en: `Proov could not log in as "${l.role}": ${l.message} Fix the test login in Sites → Logins, then scan again.`,
+      ar: `لم يتمكن Proov من تسجيل الدخول بحساب "${l.role}". راجع بيانات الدخول التجريبية في المواقع ← تسجيلات الدخول ثم أعد الفحص.`,
+    });
+  }
+  // Saved logins that could not be used (site not verified, no vault key) are explained in
+  // "not covered" and by the verify-domain to-do; asking to add one again would be wrong.
+  const savedButUnused = ((coverage['notCovered'] as string[] | undefined) ?? []).some((n) => /test logins? —/.test(n));
+  if (!logins.length && !savedButUnused && (s.hasLoginForm || (flowsUntested && s.hasSignup))) {
     out.push({
       key: 'test-account',
-      en: 'Create a test account for Proov so sign-in, sign-up and account pages can be tested end to end.',
-      ar: 'أنشئ حساباً تجريبياً لـ Proov حتى نختبر تسجيل الدخول والتسجيل وصفحات الحساب من البداية للنهاية.',
+      en: 'Add a test login for Proov (Sites → Logins) so the pages behind sign-in are tested too.',
+      ar: 'أضف حساب دخول تجريبياً لـ Proov (المواقع ← تسجيلات الدخول) حتى نختبر الصفحات التي تتطلب تسجيل الدخول أيضاً.',
     });
   }
   if (paymentsUntested || (flowsUntested && (s.hasCart || (s.paymentProviders?.length ?? 0) > 0))) {

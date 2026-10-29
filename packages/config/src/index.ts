@@ -62,6 +62,10 @@ const Schema = z
     PUBLIC_BASE_URL: z.string().url().default('http://localhost:3001'),
     /** Secret for hashing share-link tokens. Required (>= 32 chars) in production. */
     SHARE_SECRET: z.string().default('dev-only-share-secret-change-me-0000000000'),
+    /** Master key for the credentials vault (site logins are encrypted with it). Required
+     *  (>= 32 chars) in production. Changing it makes saved passwords unreadable: they must
+     *  be entered again. */
+    VAULT_KEY: z.string().min(16).default('dev-only-vault-key-change-me-00000000000000'),
     ANTHROPIC_API_KEY: z.string().optional(),
     SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
     API_PORT: z.coerce.number().default(3001),
@@ -86,6 +90,9 @@ const Schema = z
     }
     if (c.NODE_ENV === 'production' && (c.SHARE_SECRET.startsWith('dev-only') || c.SHARE_SECRET.length < 32)) {
       ctx.addIssue({ code: 'custom', path: ['SHARE_SECRET'], message: 'set a random secret of at least 32 characters in production' });
+    }
+    if (c.NODE_ENV === 'production' && (c.VAULT_KEY.startsWith('dev-only') || c.VAULT_KEY.length < 32)) {
+      ctx.addIssue({ code: 'custom', path: ['VAULT_KEY'], message: 'set a random key of at least 32 characters in production' });
     }
   });
 

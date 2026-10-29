@@ -13,6 +13,10 @@ export interface ScanOptions {
   lightBrowser?: boolean;
   exercise?: boolean;
   envType?: 'production' | 'test';
+  /** Also test the pages behind the site's saved test logins (default true when any exist). */
+  logins?: boolean;
+  /** Only these saved logins (by role); default all. */
+  roles?: string[];
 }
 
 export function originOf(target: string): { origin: string; name: string; isFile: boolean } {

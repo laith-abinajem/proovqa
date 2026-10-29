@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, RefreshCcw, Search, Share2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Bug, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Share2, XCircle } from 'lucide-react';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, PRESETS, type Finding, type PageResult, type ScanDetail, type Severity, type Verdict } from '../api.js';
+import { api, PRESETS, type Finding, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -71,8 +71,23 @@ const STEPS = [
   { key: 'verify', label: 'Verify', hint: 'group, reproduce, verdict' },
   { key: 'store', label: 'Save report', hint: 'screenshots + results' },
 ];
-const stepIndex = (stage?: string) => (stage === 'browser' || stage === 'light' ? 3 : stage === 'queued' || !stage ? -1 : STEPS.findIndex((x) => x.key === stage));
+// "login" (logging in with the site's test accounts) runs between the site checks and the page tests.
+const stepIndex = (stage?: string) =>
+  stage === 'browser' || stage === 'light' ? 3 : stage === 'login' ? 2 : stage === 'queued' || !stage ? -1 : STEPS.findIndex((x) => x.key === stage);
 const DEPTH: Record<string, string> = { full: 'full test', light: 'light check', html: 'HTML check' };
+
+/** The same scan again: address, size, environment and the logged-in choice. */
+function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
+  const o = (s.options ?? {}) as Record<string, unknown>;
+  return {
+    target: s.target,
+    maxPages: Number(o['maxPages'] ?? PRESETS.standard.maxPages),
+    maxFullPages: Number(o['maxFullPages'] ?? PRESETS.standard.maxFullPages),
+    lightBrowser: o['lightBrowser'] !== false,
+    envType: o['envType'] === 'test' ? 'test' : 'production',
+    ...(o['logins'] === false ? { logins: false } : {}),
+  };
+}
 
 function LiveRun({ detail }: { detail: ScanDetail }) {
   const s = detail.scan;
@@ -142,7 +157,7 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
                     {kind} · {list.length}
                   </div>
                   {list.map((pg) => (
-                    <div key={pg.url} className="item" style={{ padding: '7px 18px' }}>
+                    <div key={`${pg.role ?? ''}|${pg.url}`} className="item" style={{ padding: '7px 18px' }}>
                       {pg.state === 'testing' ? (
                         <RefreshCcw size={13} className="spin" color="var(--info)" />
                       ) : pg.state === 'done' ? (
@@ -155,6 +170,11 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
                       <span className={`ellipsis ${pg.state === 'queued' ? 'faint' : 'muted'}`} style={{ flex: 1, fontSize: 13 }} dir="ltr">
                         {shortUrl(pg.url)}
                       </span>
+                      {pg.role ? (
+                        <span className="badge" style={{ fontSize: 10.5 }} title={`Tested logged in as "${pg.role}"`}>
+                          <Lock size={10} /> {pg.role}
+                        </span>
+                      ) : null}
                       {pg.full ? <span className="badge" style={{ fontSize: 10.5 }}>full</span> : null}
                       <span className="faint num" style={{ fontSize: 12, minWidth: 64, textAlign: 'end' }}>
                         {pg.state === 'testing' ? 'testing…' : pg.state === 'queued' ? 'queued' : pg.state === 'error' ? 'untestable' : pg.issues ? plural(pg.issues, 'result') : 'clean'}
@@ -196,14 +216,7 @@ function Failed({ detail }: { detail: ScanDetail }) {
   const step = m ? STEPS[stepIndex(m[1])]?.label ?? m[1] : null;
   const rerun = async () => {
     try {
-      const o = (s.options ?? {}) as Record<string, unknown>;
-      const { scanId } = await api.startScan({
-        target: s.target,
-        maxPages: Number(o['maxPages'] ?? PRESETS.standard.maxPages),
-        maxFullPages: Number(o['maxFullPages'] ?? PRESETS.standard.maxFullPages),
-        lightBrowser: o['lightBrowser'] !== false,
-        envType: o['envType'] === 'test' ? 'test' : 'production',
-      });
+      const { scanId } = await api.startScan(sameScanAgain(s));
       navigate({ name: 'scan', id: scanId, tab: 'overview' });
     } catch (e) {
       toast((e as Error).message, true);
@@ -273,14 +286,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
 
   const rerun = async () => {
     try {
-      const o = (s.options ?? {}) as Record<string, unknown>;
-      const { scanId } = await api.startScan({
-        target: s.target,
-        maxPages: Number(o['maxPages'] ?? PRESETS.standard.maxPages),
-        maxFullPages: Number(o['maxFullPages'] ?? PRESETS.standard.maxFullPages),
-        lightBrowser: o['lightBrowser'] !== false,
-        envType: o['envType'] === 'test' ? 'test' : 'production',
-      });
+      const { scanId } = await api.startScan(sameScanAgain(s));
       navigate({ name: 'scan', id: scanId, tab: 'overview' });
     } catch (e) {
       toast((e as Error).message, true);
@@ -348,7 +354,8 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
 
       <div className="panel">
         <div className="kpi">
-          <div style={{ minWidth: 230 }}>
+          {/* Four severity counts need two columns of the strip. */}
+          <div style={{ gridColumn: 'span 2' }}>
             <div className="k">Bugs</div>
             <div className="val row" style={{ gap: 6 }}>
               {(['S1', 'S2', 'S3', 'S4'] as Severity[]).map((k) => (
@@ -450,6 +457,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
   const scores = Object.entries(s.scores ?? {});
   const cov = (s.coverage ?? {}) as Record<string, unknown>;
   const notCovered = (cov['notCovered'] as string[] | undefined) ?? [];
+  const logins = (cov['logins'] as LoginCoverage[] | undefined) ?? [];
   const toFindings = href({ name: 'scan', id: s.id, tab: 'findings' });
   return (
     <div className="two-col">
@@ -523,6 +531,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
 
       <div className="stack" style={{ gap: 16 }}>
         {detail.todos.length ? <TodoCards todos={detail.todos} scan={s} /> : null}
+        {logins.length ? <LoginsPanel logins={logins} /> : null}
         <div className="panel">
           <div className="panel-head">
             <span className="title">Score by area</span>
@@ -571,6 +580,46 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
             </div>
           </div>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** How logging in with each saved test account went. */
+function LoginsPanel({ logins }: { logins: LoginCoverage[] }) {
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <Lock size={14} />
+        <span className="title">Logged-in testing</span>
+        <span className="sp" />
+        <a className="btn ghost sm" href="#/sites">
+          Test logins <ArrowRight size={13} />
+        </a>
+      </div>
+      <div className="list">
+        {logins.map((l) => (
+          <div key={l.role} className="item" style={{ alignItems: 'flex-start' }}>
+            {l.ok ? <CheckCircle2 size={14} color="var(--verdict-ready)" style={{ flex: 'none', marginTop: 3 }} /> : <XCircle size={14} color="var(--verdict-not-ready)" style={{ flex: 'none', marginTop: 3 }} />}
+            <div style={{ minWidth: 0 }}>
+              <div>
+                <b>{l.role}</b>{' '}
+                <span className="muted">
+                  {l.ok ? `— ${plural(l.pages, 'page')} only this account sees${l.relogins ? ` · the site ended the session ${l.relogins}×, Proov logged in again` : ''}` : '— could not log in'}
+                </span>
+              </div>
+              {!l.ok ? (
+                <div className="faint" style={{ fontSize: 12.5 }}>
+                  {l.message}
+                </div>
+              ) : l.skippedLinks ? (
+                <div className="faint" style={{ fontSize: 12.5 }}>
+                  {plural(l.skippedLinks, 'link')} not opened (log out, cancel, delete…)
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -659,8 +708,11 @@ function FindingsTab({ findings, pages, onChanged, onOpenDrawer }: { findings: F
 }
 
 function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResult) => void }) {
-  const [filter, setFilter] = useState<'all' | 'issues' | 'pass' | 'not-tested'>('all');
-  const sorted = [...pages].filter((p) => filter === 'all' || p.status === filter).sort((a, b) => b.findings - a.findings);
+  const [filter, setFilter] = useState<'all' | 'issues' | 'pass' | 'not-tested' | 'logged-in'>('all');
+  const sorted = [...pages]
+    .filter((p) => filter === 'all' || (filter === 'logged-in' ? !!p.role : p.status === filter))
+    .sort((a, b) => b.findings - a.findings);
+  const loggedIn = pages.filter((p) => p.role).length;
   return (
     <>
       <div className="row wrap" style={{ marginBottom: 14 }}>
@@ -669,6 +721,11 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
             {{ all: 'All pages', issues: 'With issues', pass: 'Clean', 'not-tested': 'Not tested' }[k]} <span className="faint">{k === 'all' ? pages.length : pages.filter((p) => p.status === k).length}</span>
           </button>
         ))}
+        {loggedIn ? (
+          <button className={`chip${filter === 'logged-in' ? ' on' : ''}`} onClick={() => setFilter('logged-in')}>
+            <Lock size={11} /> Logged in <span className="faint">{loggedIn}</span>
+          </button>
+        ) : null}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 12 }}>
         {sorted.map((p) => {
@@ -676,7 +733,7 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
           const screens = p.screens ?? [];
           const fits = screens.filter((x) => x.ok).length;
           return (
-            <button key={p.url} className="panel" style={{ textAlign: 'start', padding: 0, cursor: 'pointer' }} onClick={() => onOpen(p)}>
+            <button key={`${p.role ?? ''}|${p.url}`} className="panel" style={{ textAlign: 'start', padding: 0, cursor: 'pointer' }} onClick={() => onOpen(p)}>
               <div style={{ height: 150, overflow: 'hidden', background: 'var(--raised)', borderBottom: '1px solid var(--border)' }}>
                 {shot ? <img src={shot.src} alt="" loading="lazy" style={{ width: '100%', display: 'block' }} /> : <div className="empty faint" style={{ padding: 50 }}>{p.notTestedReason ?? 'No screenshot'}</div>}
               </div>
@@ -690,11 +747,16 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
                 <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 3 }}>
                   {shortUrl(p.url)}
                 </div>
-                <div className="row" style={{ marginTop: 8, fontSize: 12 }}>
+                <div className="row wrap" style={{ marginTop: 8, fontSize: 12, gap: 6 }}>
                   <span className="badge">{p.depth === 'full' ? 'full test' : 'light'}</span>
+                  {p.role ? (
+                    <span className="badge" title={`Tested logged in as "${p.role}"`}>
+                      <Lock size={10} /> {p.role}
+                    </span>
+                  ) : null}
                   {screens.length ? <span className={`badge ${fits === screens.length ? 'v-ready' : 'v-not-ready'}`}>{fits}/{screens.length} screens</span> : null}
                   <span className="sp" />
-                  <span className={p.findings ? '' : 'faint'}>{plural(p.findings, 'issue')}</span>
+                  <span className={`nowrap${p.findings ? '' : ' faint'}`}>{plural(p.findings, 'issue')}</span>
                 </div>
               </div>
             </button>
@@ -743,6 +805,9 @@ function ChecklistTab({ detail }: { detail: ScanDetail }) {
   );
 }
 
+const loginLine = (logins: LoginCoverage[]) =>
+  logins.length ? logins.map((l) => `${l.role} ${l.ok ? `✓ (${plural(l.pages, 'page')})` : '✗ could not log in'}`).join(' · ') : 'Visitor only — no test login used';
+
 function CoverageTab({ detail }: { detail: ScanDetail }) {
   const s = detail.scan;
   const cov = (s.coverage ?? {}) as Record<string, unknown>;
@@ -767,6 +832,8 @@ function CoverageTab({ detail }: { detail: ScanDetail }) {
           </div>
           <div>Owner-verified</div>
           <div>{cov['verified'] ? 'Yes — active checks on' : 'No — passive checks only'}</div>
+          <div>Logged in as</div>
+          <div>{loginLine((cov['logins'] as LoginCoverage[] | undefined) ?? [])}</div>
           <div>Site type</div>
           <div>{[s.profile?.platform, ...(s.profile?.profiles ?? []), ...(s.profile?.frameworks ?? [])].filter(Boolean).join(' · ') || '—'}</div>
           <div>HTTPS</div>

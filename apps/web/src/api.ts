@@ -15,7 +15,7 @@ export interface Progress {
   issuesSoFar?: number;
   recent?: { url: string; depth: 'full' | 'light' | 'html'; issues: number; error?: string }[];
   active?: string[];
-  pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean }[];
+  pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean; role?: string }[];
   liveShot?: string;
 }
 
@@ -111,6 +111,8 @@ export interface PageResult {
   notTestedReason?: string | null;
   checkErrors?: string[] | null;
   screens?: ScreenResult[] | null;
+  /** Tested logged in as this saved test account (absent = as a visitor). */
+  role?: string;
 }
 
 export interface ScanDetail {
@@ -143,6 +145,40 @@ export interface Project {
   origin: string | null;
   verified: boolean;
   lastScan: { id: string; verdict: Verdict | null; status: ScanStatus; createdAt: string } | null;
+  logins: { role: string; lastOk: boolean | null }[];
+}
+
+/** A saved test login of a site. The password never comes back from the API. */
+export interface SiteLogin {
+  id: string;
+  role: string;
+  loginUrl: string;
+  username: string;
+  lastUsedAt: string | null;
+  lastOk: boolean | null;
+  lastMessage: string | null;
+  deleteAfter: string | null;
+  createdAt: string;
+  updatedAt: string;
+  passwordReadable?: boolean;
+}
+
+export interface LoginCoverage {
+  role: string;
+  ok: boolean;
+  message: string;
+  landingUrl?: string;
+  pages: number;
+  skippedLinks: number;
+  relogins: number;
+}
+
+export interface LoginTest {
+  ok: boolean;
+  message: string;
+  landingUrl: string;
+  ms: number;
+  shotSrc: string | null;
 }
 
 export interface Monitor {
@@ -180,6 +216,8 @@ export interface PlanPreview {
   profile?: { primary: string; profiles: string[]; platform: string | null; locales: string[] };
   pages: { url: string; title: string | null; status: number; pattern: string; critical: boolean; pass: 'full' | 'light' | 'not-testable' }[];
   estimateSeconds: number;
+  /** Saved test logins the scan will also use (with the time they add, in seconds). */
+  logins?: { roles: string[]; extraSeconds: number };
 }
 
 export interface ShareLink {
@@ -224,6 +262,8 @@ export interface ScanRequest {
   maxFullPages: number;
   lightBrowser: boolean;
   envType: 'production' | 'test';
+  /** false = visitor-only, even when the site has saved test logins. */
+  logins?: boolean;
 }
 
 export const api = {
@@ -245,6 +285,11 @@ export const api = {
   verification: (projectId: string) =>
     request<{ host: string; token: string; verifiedAt: string | null; methods: { meta: string; file: string; dns: string } }>(`/api/projects/${projectId}/verification`),
   verify: (projectId: string, method: 'meta' | 'file' | 'dns') => request<{ ok: boolean; detail: string }>(`/api/projects/${projectId}/verify`, json('POST', { method })),
+  logins: (projectId: string) => request<{ logins: SiteLogin[]; blocked: string | null; keepDays: number[] }>(`/api/projects/${projectId}/logins`),
+  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; keepDays: number | null }) =>
+    request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
+  deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
+  testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),
   monitors: () => request<Monitor[]>('/api/monitors'),
   createMonitor: (b: Record<string, unknown>) => request<Monitor>('/api/monitors', json('POST', b)),
   updateMonitor: (id: string, b: Record<string, unknown>) => request<Monitor>(`/api/monitors/${id}`, json('PATCH', b)),

@@ -1,0 +1,107 @@
+// Test logins of a site (one per role). Passwords go in, never come out: every response is a
+// summary without the secret, and the audit log records who changed which role, not the value.
+//   GET    /api/projects/:id/logins                    saved logins + whether they can be used
+//   POST   /api/projects/:id/logins {role, loginUrl, username, password?, keepDays}   add or replace a role
+//   DELETE /api/projects/:id/logins/:loginId
+//   POST   /api/projects/:id/logins/:loginId/test      log in now in a fresh browser
+
+import { schema } from '@proov/db';
+import { deleteLogin, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, testSavedLogin } from '@proov/pipeline';
+import { isPrivateOrReservedHost } from '@proov/safety';
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { artifactPath, isUuid, type ApiContext } from '../context.js';
+
+interface LoginBody {
+  role?: string;
+  loginUrl?: string;
+  username?: string;
+  password?: string;
+  keepDays?: number | null;
+}
+
+export const KEEP_DAYS = [1, 7, 30, 90] as const;
+
+const isLocalHost = (url: string) => {
+  try {
+    const h = new URL(url).hostname;
+    return h === 'localhost' || isPrivateOrReservedHost(h);
+  } catch {
+    return false;
+  }
+};
+
+export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void {
+  const testing = new Set<string>();
+
+  /** The project, and why its logins cannot be used (null when they can). */
+  const projectFor = async (id: string) => {
+    const [p] = await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, id));
+    if (!p?.origin || !/^https?:/.test(p.origin)) return null;
+    const usable = ctx.cfg.LOCAL_DEV_TRUST_TARGETS || (await isVerified(ctx.db, p.id));
+    return { project: p, blocked: usable ? null : 'Verify you own this site first — test logins are only used on verified sites.' };
+  };
+
+  app.get('/api/projects/:id/logins', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    const r = await projectFor(id);
+    if (!r) return reply.code(404).send({ error: 'site not found' });
+    return { logins: await listLogins(ctx.db, id, ctx.vaultKey), blocked: r.blocked, keepDays: KEEP_DAYS };
+  });
+
+  app.post('/api/projects/:id/logins', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    const r = await projectFor(id);
+    if (!r) return reply.code(404).send({ error: 'site not found' });
+    if (r.blocked) return reply.code(403).send({ error: r.blocked });
+    const b = (req.body ?? {}) as LoginBody;
+    const role = String(b.role ?? '').trim();
+    const loginUrl = String(b.loginUrl ?? '').trim();
+    const username = String(b.username ?? '').trim();
+    const password = typeof b.password === 'string' && b.password.length ? b.password : undefined;
+    if (!ROLE_NAME.test(role)) return reply.code(400).send({ error: 'name the account in 1–30 letters or numbers, like "customer" or "admin"' });
+    const urlProblem = loginUrlProblem(loginUrl, r.project.origin!, { allowHttp: ctx.cfg.LOCAL_DEV_TRUST_TARGETS && isLocalHost(loginUrl) });
+    if (urlProblem) return reply.code(400).send({ error: urlProblem });
+    if (!username || username.length > 200) return reply.code(400).send({ error: 'enter the username or email of the test account' });
+    if (password !== undefined && password.length > 500) return reply.code(400).send({ error: 'password too long' });
+    const keepDays = b.keepDays === null ? null : Number(b.keepDays ?? 30);
+    if (keepDays !== null && !(KEEP_DAYS as readonly number[]).includes(keepDays)) return reply.code(400).send({ error: `keepDays must be one of ${KEEP_DAYS.join(', ')} or null` });
+    try {
+      const saved = await saveLogin(ctx.db, ctx.vaultKey, id, { role, loginUrl, username, keepDays, ...(password ? { password } : {}) });
+      await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.save', target: id, meta: { role, passwordChanged: !!password } });
+      return saved;
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
+  app.delete('/api/projects/:id/logins/:loginId', async (req, reply) => {
+    const { id, loginId } = req.params as { id: string; loginId: string };
+    if (!isUuid(id) || !isUuid(loginId)) return reply.code(400).send({ error: 'bad id' });
+    if (!(await deleteLogin(ctx.db, id, loginId))) return reply.code(404).send({ error: 'not found' });
+    await ctx.storage.delete(loginShotKey(loginId)).catch((e: unknown) => console.warn(`  [logins] could not delete the landing screenshot: ${(e as Error).message}`));
+    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.delete', target: id, meta: { loginId } });
+    return { ok: true };
+  });
+
+  app.post('/api/projects/:id/logins/:loginId/test', async (req, reply) => {
+    const { id, loginId } = req.params as { id: string; loginId: string };
+    if (!isUuid(id) || !isUuid(loginId)) return reply.code(400).send({ error: 'bad id' });
+    const r = await projectFor(id);
+    if (!r) return reply.code(404).send({ error: 'site not found' });
+    if (r.blocked) return reply.code(403).send({ error: r.blocked });
+    if (testing.has(loginId)) return reply.code(409).send({ error: 'this login is being tested already' });
+    testing.add(loginId);
+    try {
+      const out = await testSavedLogin(ctx.db, ctx.vaultKey, id, loginId, { allowPrivate: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, storage: ctx.storage });
+      if (!out) return reply.code(404).send({ error: 'not found' });
+      await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.test', target: id, meta: { loginId, ok: out.ok } });
+      const { shotKey, ...rest } = out;
+      return { ...rest, shotSrc: shotKey ? `${artifactPath(shotKey)}?t=${Date.now()}` : null };
+    } finally {
+      testing.delete(loginId);
+    }
+  });
+}

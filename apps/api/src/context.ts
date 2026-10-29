@@ -1,5 +1,6 @@
 // Shared state and helpers for the API route modules.
 
+import type { VaultKey } from '@proov/auth-kit';
 import type { Config } from '@proov/config';
 import { schema, type Db } from '@proov/db';
 import { buildReportData, isVerified } from '@proov/pipeline';
@@ -11,6 +12,8 @@ export interface ApiContext {
   cfg: Config;
   db: Db;
   storage: Storage;
+  /** Opens and seals site-login passwords (from VAULT_KEY). */
+  vaultKey: VaultKey;
 }
 
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);

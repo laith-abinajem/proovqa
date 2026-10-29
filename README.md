@@ -2,7 +2,7 @@
 
 Give us your website. AI agents walk it like a senior QA engineer and report **only bugs proven to be real** — a full-site **audit**, or a **feature test** that runs on every release to be your QA layer. Global core with regional packs: English/US and Arabic/RTL + Middle East (payments, platforms, Gulf hosting) at launch.
 
-Status: **running locally** · 2026-10-29 — full-site scans, reports, monitoring, CI command and MCP server work end to end; the AI flow agent waits for the Claude key. See [STATUS.md](STATUS.md) and [RUNNING.md](RUNNING.md).
+Status: **running locally** · 2026-10-29 — full-site scans (including the pages behind a saved test login), reports, monitoring, CI command and MCP server work end to end; the AI flow agent waits for the Claude key. See [STATUS.md](STATUS.md) and [RUNNING.md](RUNNING.md).
 
 | Doc | What it answers |
 |---|---|

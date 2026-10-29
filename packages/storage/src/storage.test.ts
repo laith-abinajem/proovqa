@@ -17,6 +17,14 @@ describe('FsStorage', () => {
     const s = new FsStorage(mkdtempSync(join(tmpdir(), 'proov-')));
     expect(await s.get('nope')).toBeNull();
   });
+
+  it('deletes an object, and deleting a missing one is fine', async () => {
+    const s = new FsStorage(mkdtempSync(join(tmpdir(), 'proov-')));
+    await s.put('logins/1/landing.jpg', Buffer.from('jpg'), 'image/jpeg');
+    await s.delete('logins/1/landing.jpg');
+    expect(await s.get('logins/1/landing.jpg')).toBeNull();
+    await s.delete('logins/1/landing.jpg');
+  });
 });
 
 describe('safeKey', () => {
@@ -59,6 +67,9 @@ describe('S3Storage resilience', () => {
           yield store.get(key)!;
         })();
       },
+      async removeObject(_b, key) {
+        store.delete(key);
+      },
     };
     return client;
   }
@@ -81,6 +92,13 @@ describe('S3Storage resilience', () => {
   it('returns null only for a missing object, and throws when storage is down', async () => {
     expect(await new S3Storage(opts, fakeClient({ missing: true }), [1]).get('nope.jpg')).toBeNull();
     await expect(new S3Storage(opts, fakeClient({ bucketFailures: 99 }), [1]).get('x.jpg')).rejects.toThrow('socket hang up');
+  });
+
+  it('deletes an object', async () => {
+    const s = new S3Storage(opts, fakeClient({}), [1]);
+    await s.put('c.jpg', Buffer.from('z'), 'image/jpeg');
+    await s.delete('c.jpg');
+    expect(await s.get('c.jpg')).toBeNull();
   });
 
   it('classifies transient errors', () => {

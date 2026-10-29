@@ -9,6 +9,7 @@
     "start": "tsx src/server.ts"
   },
   "dependencies": {
+    "@proov/auth-kit": "workspace:*",
     "@fastify/static": "7.0.4",
     "@proov/config": "workspace:*",
     "@proov/core": "workspace:*",
@@ -16,6 +17,7 @@
     "@proov/notify": "workspace:*",
     "@proov/pipeline": "workspace:*",
     "@proov/report": "workspace:*",
+    "@proov/safety": "workspace:*",
     "@proov/storage": "workspace:*",
     "@proov/verify": "workspace:*",
     "drizzle-orm": "0.36.0",

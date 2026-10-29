@@ -44,12 +44,18 @@ export interface CrawlResult {
   robots: Robots;
   sitemapUrls: number;
   skippedByRobots: string[];
-  capped: boolean; // true if more pages exist than the cap
+  /** True when the page cap stopped the crawl with pages still waiting to be opened. */
+  capped: boolean;
+  /** Pages found but never opened because the cap was reached (robots-disallowed ones excluded). */
+  notOpened: number;
+  /** Every same-site address seen, including ones that redirect to a page already counted. */
   discoveredTotal: number;
   /** Same-site links that answered with something other than a web page (feeds, files, JSON). */
   nonHtml: number;
   /** Why the start page gave nothing to test, when it didn't (for a clear error). */
   startProblem?: string;
+  /** Links not opened because `skipUrl` refused them (e.g. logout links while logged in). */
+  skipped: { url: string; reason: string }[];
 }
 
 export interface CrawlOptions {
@@ -60,10 +66,22 @@ export interface CrawlOptions {
   representativesPerTemplate?: number;
   userAgent?: string;
   fetchImpl?: typeof fetch;
+  /** Load pages through this instead of plain HTTP (robots.txt and sitemaps still use HTTP).
+   *  Used for logged-in discovery: a browser with the session renders each page, so links
+   *  that scripts add are found and the session's cookies are sent. */
+  fetchPage?: (url: string) => Promise<FetchedPage>;
+  /** Return a reason to never open a URL (it is listed in `skipped`), or null to allow it. */
+  skipUrl?: (url: string) => string | null;
+  /** Pages for which this returns true are taken first (e.g. pages a visitor cannot see). */
+  prefer?: (url: string) => boolean;
+  /** More pages to start from, besides the start page. */
+  extraStarts?: string[];
+  /** Read sitemaps for pages (default true). */
+  sitemaps?: boolean;
   onProgress?: (done: number, total: number, url: string) => void;
 }
 
-interface Fetched {
+export interface FetchedPage {
   status: number;
   finalUrl: string;
   contentType: string;
@@ -88,6 +106,8 @@ async function get(url: string, f: typeof fetch, ua: string, wantBody = true): P
     return { status: 0, finalUrl: url, contentType: '', body: null, headers: {}, error: (e as Error).message };
   }
 }
+
+type Fetched = FetchedPage;
 
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Promise<void> {
   let i = 0;
@@ -117,10 +137,17 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
       : { found: false, disallowAll: false, disallow: [], allow: [], ownGroup: false, sitemaps: [], blocksProov: false };
   if (robots.blocksProov) {
     // The owner opted out of ProovBot: discover nothing.
-    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, discoveredTotal: 0, nonHtml: 0 };
+    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, notOpened: 0, discoveredTotal: 0, nonHtml: 0, skipped: [] };
   }
 
-  const sitemapQueue = [...new Set([...robots.sitemaps, origin + '/sitemap.xml'])];
+  const skipped: CrawlResult['skipped'] = [];
+  const allowed = (u: string) => {
+    const reason = opts.skipUrl?.(u) ?? null;
+    if (reason && !skipped.some((x) => x.url === u)) skipped.push({ url: u, reason });
+    return !reason;
+  };
+
+  const sitemapQueue = opts.sitemaps === false ? [] : [...new Set([...robots.sitemaps, origin + '/sitemap.xml'])];
   const sitemapUrls = new Set<string>();
   const seenSitemaps = new Set<string>();
   while (sitemapQueue.length && seenSitemaps.size < 8 && sitemapUrls.size < maxPages * 5) {
@@ -133,7 +160,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     parsed.sitemaps.forEach((s) => sitemapQueue.push(s));
     for (const u of parsed.urls) {
       const n = normalizeUrl(u);
-      if (n && sameSite(n, start) && !isAsset(n)) sitemapUrls.add(n);
+      if (n && sameSite(n, start) && !isAsset(n) && allowed(n)) sitemapUrls.add(n);
     }
   }
 
@@ -141,7 +168,9 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   type Item = { url: string; depth: number; foundBy: CrawledPage['foundBy'] };
   const queue: Item[] = [{ url: start, depth: 0, foundBy: 'start' }];
   for (const u of sitemapUrls) queue.push({ url: u, depth: 1, foundBy: 'sitemap' });
-  const seen = new Set<string>([start, ...sitemapUrls]);
+  const extra = (opts.extraStarts ?? []).map((u) => normalizeUrl(u)).filter((u): u is string => !!u && u !== start && sameSite(u, start) && !sitemapUrls.has(u) && allowed(u));
+  for (const u of new Set(extra)) queue.push({ url: u, depth: 1, foundBy: 'link' });
+  const seen = new Set<string>([start, ...sitemapUrls, ...extra]);
   const linkSources = new Map<string, Set<string>>(); // target -> pages linking to it
   const external = new Map<string, Set<string>>();
   const pages: CrawledPage[] = [];
@@ -161,7 +190,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   };
   const sections = new Map<string, number>();
   for (const u of seen) noteSection(sections, u);
-  const rank = (it: Item) => [kindsTaken.get(pageKind(it.url, sections)) ?? 0, isCriticalPath(it.url) ? 0 : 1, it.depth, order.get(it) ?? 0];
+  const rank = (it: Item) => [opts.prefer && !opts.prefer(it.url) ? 1 : 0, kindsTaken.get(pageKind(it.url, sections)) ?? 0, isCriticalPath(it.url) ? 0 : 1, it.depth, order.get(it) ?? 0];
   const better = (a: number[], b: number[]) => {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
     return false;
@@ -196,7 +225,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
           skippedByRobots.push(item.url);
           return;
         }
-        const r = await get(item.url, f, ua);
+        const r = opts.fetchPage ? await opts.fetchPage(item.url) : await get(item.url, f, ua);
         const html = r.body && /html/i.test(r.contentType || 'text/html') ? r.body : null;
         // A working link to a file, feed or text document is not a page to test.
         if (!html && r.status >= 200 && r.status < 400) {
@@ -219,7 +248,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
               links.push(n);
               if (!linkSources.has(n)) linkSources.set(n, new Set());
               linkSources.get(n)!.add(item.url);
-              if (!seen.has(n)) {
+              if (!seen.has(n) && allowed(n)) {
                 seen.add(n);
                 noteSection(sections, n);
                 discoveredTotal++;
@@ -253,6 +282,10 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
       }),
     );
   }
+
+  // What the cap left unopened. (Counting discovered minus kept pages would also count links that
+  // redirect to a page already kept, and report a cap that was never reached.)
+  const notOpened = queue.filter((it) => !isDisallowed(it.url, robots)).length;
 
   // De-duplicate pages that redirected to the same final URL.
   const byFinal = new Map<string, CrawledPage>();
@@ -300,9 +333,11 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     robots,
     sitemapUrls: sitemapUrls.size,
     skippedByRobots,
-    capped: discoveredTotal > unique.length + nonHtml,
+    capped: notOpened > 0,
+    notOpened,
     discoveredTotal,
     nonHtml,
     ...(startProblem ? { startProblem } : {}),
+    skipped,
   };
 }

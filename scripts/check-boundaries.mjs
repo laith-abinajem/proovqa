@@ -35,7 +35,7 @@ const POLICY = {
   replay: ['core', 'browser', 'safety', 'inputs'],
   experience: ['core', 'ai-gateway'],
   report: ['core', 'tokens', 'ai-gateway'],
-  pipeline: ['core', 'db', 'detectors', 'browser', 'report', 'crawler', 'gatekeeper', 'profiler', 'safety', 'storage'],
+  pipeline: ['core', 'db', 'detectors', 'browser', 'report', 'crawler', 'gatekeeper', 'profiler', 'safety', 'storage', 'auth-kit'],
   ui: ['tokens'],
 };
 const APP_POLICY = {

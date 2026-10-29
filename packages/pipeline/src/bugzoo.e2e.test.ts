@@ -85,6 +85,9 @@ describe('bug zoo P1 over HTTP (end to end)', () => {
       check: async () => {
         throw new Error('socket hang up');
       },
+      delete: async () => {
+        throw new Error('socket hang up');
+      },
     };
     const scanId = await createScan(db, `${base}/`, { maxPages: 2, maxFullPages: 1, envType: 'test' });
     const out = await runScan(scanId, { db, storage: down, trustTargets: true, userAgent: 'ProovBot/0.1', defaults: { maxPages: 2, maxFullPages: 1 } });

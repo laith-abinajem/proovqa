@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@proov/auth-kit": "workspace:*",
     "@proov/browser": "workspace:*",
     "@proov/core": "workspace:*",
     "@proov/crawler": "workspace:*",

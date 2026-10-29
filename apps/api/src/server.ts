@@ -15,14 +15,16 @@
 //   GET  /artifacts/*                        screenshots from object storage
 //   GET  /bot                                ProovBot identity page (user agent, robots.txt, allowlisting)
 // More routes: routes/exports.ts (JSON, JUnit, fix prompts, evidence zip), routes/share.ts
-// (expiring share links), routes/monitors.ts (scheduled monitoring), routes/preview.ts (plan preview).
+// (expiring share links), routes/monitors.ts (scheduled monitoring), routes/preview.ts (plan preview),
+// routes/logins.ts (test logins of a site).
 
 import { resolveTxt } from 'node:dns/promises';
+import { vaultKeyFrom } from '@proov/auth-kit';
 import { loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
 import { overallScore } from '@proov/core';
 import { createNotifier } from '@proov/notify';
-import { buildReportData, isVerified, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, isVerified, listLogins, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { generateToken } from '@proov/verify';
@@ -33,6 +35,7 @@ import { artifactPath as art, cleanTarget, hideSecurityFor, isUuid, type ApiCont
 import fastifyStatic from '@fastify/static';
 import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
 import { registerExportRoutes } from './routes/exports.js';
+import { registerLoginRoutes } from './routes/logins.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
 import { registerShareRoutes } from './routes/share.js';
@@ -46,7 +49,8 @@ const storage = createStorage({
 });
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
 const port = cfg.API_PORT;
-const ctx: ApiContext = { cfg, db, storage };
+const vaultKey = vaultKeyFrom(cfg.VAULT_KEY);
+const ctx: ApiContext = { cfg, db, storage, vaultKey };
 const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
 
 const runOpts = {
@@ -56,6 +60,7 @@ const runOpts = {
   userAgent: cfg.SCANNER_USER_AGENT,
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
+  vaultKey,
 };
 
 
@@ -85,7 +90,7 @@ app.get('/api/health', async () => {
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean };
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown };
   const t = cleanTarget(b.target);
   if ('error' in t) return reply.code(400).send(t);
   const target = t.target;
@@ -95,6 +100,8 @@ app.post('/api/scans', async (req, reply) => {
   if (b.envType === 'test') options.envType = 'test';
   if (b.browser === false) options.browser = false;
   if (b.lightBrowser === false) options.lightBrowser = false;
+  if (b.logins === false) options.logins = false;
+  if (Array.isArray(b.roles)) options.roles = b.roles.filter((r): r is string => typeof r === 'string').slice(0, 20);
   const scanId = await queueScan(db, target, options);
   return { scanId };
 });
@@ -246,7 +253,8 @@ app.get('/api/projects', async () => {
       .where(eq(schema.scans.projectId, p.id))
       .orderBy(desc(schema.scans.createdAt))
       .limit(1);
-    out.push({ id: p.id, name: p.name, origin: p.origin, verified: await isVerified(db, p.id), lastScan: last ?? null });
+    const logins = (await listLogins(db, p.id)).map((l) => ({ role: l.role, lastOk: l.lastOk }));
+    out.push({ id: p.id, name: p.name, origin: p.origin, verified: await isVerified(db, p.id), lastScan: last ?? null, logins });
   }
   return out;
 });
@@ -354,7 +362,9 @@ app.get('/api/patterns', async () => db.select().from(schema.issuePatterns).orde
 // ---- artifacts --------------------------------------------------------------------------------
 app.get('/artifacts/*', async (req, reply) => {
   const key = (req.params as { '*': string })['*'];
-  if (!/^scans\/[0-9a-f-]{36}\/(pages|findings)\/[\w.-]+\.jpg$/i.test(key)) return reply.code(400).send({ error: 'bad key' });
+  // Only the keys Proov writes: page and finding screenshots, and the after-login screenshot.
+  const allowed = /^scans\/[0-9a-f-]{36}\/(pages|findings)\/[\w.-]+\.jpg$/i.test(key) || /^logins\/[0-9a-f-]{36}\/landing\.jpg$/i.test(key);
+  if (!allowed) return reply.code(400).send({ error: 'bad key' });
   let obj;
   try {
     obj = await storage.get(key);
@@ -370,10 +380,11 @@ registerExportRoutes(app, ctx);
 registerShareRoutes(app, ctx);
 registerMonitorRoutes(app, ctx, alerts);
 registerPreviewRoutes(app, ctx);
+registerLoginRoutes(app, ctx);
 
 // ---- start ------------------------------------------------------------------------------------
 const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;
-const monitors = cfg.EMBEDDED_WORKER ? startMonitorScheduler({ db, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) }) : null;
+const monitors = cfg.EMBEDDED_WORKER ? startMonitorScheduler({ db, storage, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) }) : null;
 
 app.listen({ port, host: '0.0.0.0' }).then(() => {
   console.log(`\n  Proov dashboard → http://localhost:${port}`);
