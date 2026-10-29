@@ -7,7 +7,10 @@ on:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # The Ubuntu release Playwright 1.48 supports: its WebKit and Firefox need system packages
+    # (libicu74, libvpx9, libx264-164) that newer "ubuntu-latest" images no longer carry. Move
+    # this together with a Playwright upgrade that supports the newer release.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
