@@ -53,7 +53,7 @@ li b{color:var(--text);font-weight:600}
   <h2>robots.txt</h2>
   <ul>
     <li>Rules in a <code>User-agent: ProovBot</code> group apply to us; otherwise the <code>User-agent: *</code> rules do.</li>
-    <li>Every <code>Disallow</code> path is obeyed — those pages are listed as "not covered" in the report.</li>
+    <li>Rules are read the way search engines read them (RFC 9309): <code>Allow</code> and <code>Disallow</code>, <code>*</code> wildcards and <code>$</code> line ends, the most specific rule wins. Every page they disallow is skipped and listed as "not covered" in the report.</li>
     <li>A blanket <code>Disallow: /</code> for <em>all</em> bots is usually a staging leftover, so we report it as a go-live problem instead of stopping.</li>
   </ul>
 

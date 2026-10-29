@@ -298,7 +298,7 @@ This section is the **single source** for verdict rules; other docs link here.
 | APIs | No first-party 5xx on critical flows; no excess personal data in responses | **B** |
 | Security (passive) | HTTPS everywhere, valid cert, no mixed content, no exposed secrets, cookies Secure/HttpOnly on session | **B** |
 | Staging leftovers | No `noindex` on the **home page** and no robots.txt block of the whole site on production, no test payment keys, no debug banners, no basic auth. (Sign-in, sign-up, checkout, account, thank-you and search pages are *expected* to be `noindex` — not reported. `noindex` on any other page is a non-blocking S3 "confirm this is intended".) | **B** |
-| Responsive | No horizontal scroll or broken layout at 320–1920 on critical pages | **B** on critical pages |
+| Responsive | No horizontal scroll or broken layout at 320–1920 on critical pages ("horizontal scroll" = the visitor can scroll the page sideways; wide content the site clips with `overflow-x: hidden`, such as off-canvas menus, is not a scroll) | **B** on critical pages |
 | Locale pack | Arabic sites: `dir`/`lang` correct, phones/prices/order numbers render correctly, no broken mirroring. US sites: address/phone/date/currency formats correct, sales tax line correct. All sites: no missing translations on critical pages | **B** on critical pages |
 | Accessibility | No axe critical violations on critical flows | Non-blocking (reported with risk) |
 | Performance | LCP and CLS not "poor" on key pages (mobile lab) | Non-blocking |

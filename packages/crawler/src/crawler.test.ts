@@ -69,6 +69,25 @@ describe('url helpers', () => {
     const ours = parseRobots('User-agent: *\nDisallow: /private\n\nUser-agent: ProovBot\nDisallow: /beta');
     expect(ours.disallow).toEqual(['/beta']);
     expect(parseRobots('User-agent: ProovBot\nDisallow: /').blocksProov).toBe(true);
+    // RFC 9309: wildcards, $ anchors, longest match wins, Allow wins ties
+    const shopify = parseRobots('User-agent: *\nAllow: /\nDisallow: /*/cart/\nDisallow: /checkout\nDisallow: /*/checkout\nDisallow: /search\nDisallow: /cdn/wpm/*.js\nDisallow: /*?*oseid=*');
+    expect(isDisallowed('https://shop.com/', shopify)).toBe(false);
+    expect(isDisallowed('https://shop.com/products/drill', shopify)).toBe(false);
+    expect(isDisallowed('https://shop.com/collections/all', shopify)).toBe(false);
+    expect(isDisallowed('https://shop.com/en/cart/x', shopify)).toBe(true);
+    expect(isDisallowed('https://shop.com/checkout', shopify)).toBe(true);
+    expect(isDisallowed('https://shop.com/cdn/wpm/abc.js', shopify)).toBe(true);
+    expect(isDisallowed('https://shop.com/products/x?oseid=1', shopify)).toBe(true);
+    const g = parseRobots('User-agent: *\nAllow: /folder\nDisallow: /folder\nAllow: /page\nDisallow: /*.htm\nDisallow: /*.php$');
+    expect(isDisallowed('https://x.com/folder/page', g)).toBe(false); // tie → allow
+    expect(isDisallowed('https://x.com/page.htm', g)).toBe(true); // /*.htm (6) beats /page (5)
+    expect(isDisallowed('https://x.com/index.php', g)).toBe(true);
+    expect(isDisallowed('https://x.com/index.php?x=1', g)).toBe(false); // $ anchors the end
+    // a ProovBot group is obeyed in full, including a blanket rule with exceptions
+    const own = parseRobots('User-agent: ProovBot\nDisallow: /\nAllow: /public');
+    expect(own.blocksProov).toBe(false);
+    expect(isDisallowed('https://x.com/public/a', own)).toBe(false);
+    expect(isDisallowed('https://x.com/private', own)).toBe(true);
     // narrower rules are obeyed even when * blocks everything
     const both = parseRobots('User-agent: *\nDisallow: /\nDisallow: /tmp');
     expect(isDisallowed('https://x.com/tmp/a', both)).toBe(true);
@@ -92,5 +111,43 @@ describe('crawlSite', () => {
     expect(products.filter((p) => p.representative).length).toBe(2);
     // home is critical and representative
     expect(r.pages.find((p) => p.url === 'https://shop.test/')?.representative).toBe(true);
+  });
+});
+
+describe('crawlSite under a page cap', () => {
+  // A Shopify-like store: the sitemap lists 60 products first; the nav links the other page kinds.
+  const products = Array.from({ length: 60 }, (_, i) => `https://store.test/products/item-${i}-tool`);
+  const html = (body: string) => `<html><head><title>t</title></head><body>${body}</body></html>`;
+  const routes: Record<string, { status: number; type: string; body: string }> = {
+    'https://store.test/robots.txt': { status: 200, type: 'text/plain', body: 'User-agent: *\nAllow: /\nDisallow: /*/cart/\nSitemap: https://store.test/sitemap.xml' },
+    'https://store.test/sitemap.xml': { status: 200, type: 'application/xml', body: `<urlset>${products.map((u) => `<url><loc>${u}</loc></url>`).join('')}</urlset>` },
+    'https://store.test/': {
+      status: 200,
+      type: 'text/html',
+      body: html('<a href="/collections/all">Shop</a><a href="/pages/contact">Contact</a><a href="/cart">Cart</a><a href="/blogs/news">Blog</a><a href="/agents.md">Agents</a>'),
+    },
+    'https://store.test/agents.md': { status: 200, type: 'text/markdown', body: '# agents' },
+  };
+  const fetchImpl = (async (url: string) => {
+    const r = routes[url] ?? { status: 200, type: 'text/html', body: html('<p>page</p>') };
+    return new Response(r.body, { status: r.status, headers: { 'content-type': r.type } });
+  }) as unknown as typeof fetch;
+
+  it('tests every kind of page before a second page of the same kind, and skips non-pages', async () => {
+    const r = await crawlSite('https://store.test/', { fetchImpl, maxPages: 8, maxExternalChecks: 0 });
+    const urls = r.pages.map((p) => p.url);
+    for (const u of ['https://store.test/', 'https://store.test/collections/all', 'https://store.test/pages/contact', 'https://store.test/cart', 'https://store.test/blogs/news']) {
+      expect(urls).toContain(u);
+    }
+    expect(urls.filter((u) => u.includes('/products/')).length).toBeLessThanOrEqual(3);
+    expect(urls).not.toContain('https://store.test/agents.md');
+    expect(r.nonHtml).toBe(1);
+    expect(r.capped).toBe(true);
+  });
+
+  it('explains why the start page gave nothing to test', async () => {
+    const blocked = (async () => new Response('denied', { status: 403, headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch;
+    const r = await crawlSite('https://store.test/', { fetchImpl: blocked, maxPages: 3, maxExternalChecks: 0 });
+    expect(r.startProblem).toBe('the start page answered HTTP 403');
   });
 });

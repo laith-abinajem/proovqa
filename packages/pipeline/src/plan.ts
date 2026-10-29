@@ -54,7 +54,10 @@ export async function previewPlan(
   const crawl = await crawlSite(startUrl, { maxPages: opts.maxPages, userAgent: opts.userAgent });
   if (crawl.robots.blocksProov) return { ok: false, reason: "robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /).", startUrl, ...empty };
   const home = crawl.pages[0];
-  if (!home) return { ok: false, reason: 'No pages could be loaded.', startUrl, ...empty };
+  if (!home) {
+    const reason = crawl.skippedByRobots.length ? `robots.txt does not allow any of the ${crawl.skippedByRobots.length} page(s) we found.` : `No pages could be loaded${crawl.startProblem ? `: ${crawl.startProblem}` : ''}.`;
+    return { ok: false, reason, startUrl, ...empty };
+  }
   const profile = profileSite(home.html ?? '', crawl.pages.map((p) => p.url));
   const full = new Set(pickFullPages(crawl.pages, home, opts.maxFullPages));
   const pages = crawl.pages.map((p) => ({

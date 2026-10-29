@@ -15,6 +15,8 @@ export interface DetectorCandidate {
   reproductions?: number;
   /** Doubtful result: published under "Needs review", never as a bug. */
   needsReview?: boolean;
+  /** True but minor/best-practice: published as an observation, never as a bug. */
+  observation?: boolean;
   /** Highlighted element screenshot (JPEG) — stored as evidence by the pipeline. */
   shot?: Uint8Array;
 }

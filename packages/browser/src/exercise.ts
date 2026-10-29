@@ -33,6 +33,8 @@ export interface ExerciseResult {
 interface Tagged {
   idx: number;
   label: string;
+  /** False when the control has no text, aria-label or title — we can't tell what it is for. */
+  labelled: boolean;
   selector: string;
 }
 
@@ -52,7 +54,7 @@ const tagInPage = inPage((): Tagged[] => {
     if (inForm && type === 'submit') continue; // submits are never exercised
     const label = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     el.setAttribute('data-proov-idx', String(i));
-    out.push({ idx: i, label: label || `(${el.tagName.toLowerCase()} without label)`, selector: `[data-proov-idx="${i}"]` });
+    out.push({ idx: i, label: label || `(${el.tagName.toLowerCase()} without label)`, labelled: !!label, selector: `[data-proov-idx="${i}"]` });
     i++;
   }
   return out;
@@ -164,7 +166,10 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
               reproductions: 2,
               title: `Control does nothing when clicked: "${t.label}"`,
               locator: t.selector,
-              detail: 'No DOM change, navigation, network request or focus change after 2 clicks.',
+              detail: t.labelled
+                ? 'No DOM change, navigation, network request or focus change after 2 clicks.'
+                : 'No DOM change, navigation, network request or focus change after 2 clicks. The control has no label, so its purpose is unknown — a person should check it.',
+              ...(t.labelled ? {} : { needsReview: true }),
               ...(shot ? { shot } : {}),
             });
           }

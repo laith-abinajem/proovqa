@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BrowserSession, checkNonLatinContrast, runBrowserDetectors, scanPageInBrowser } from './index.js';
+import { BrowserSession, checkNonLatinContrast, checkResponsive, runBrowserDetectors, scanPageInBrowser } from './index.js';
 
 const fileUrl = 'file://' + fileURLToPath(new URL('../../../bugzoo/p1-small/index.html', import.meta.url));
 
@@ -50,5 +50,23 @@ describe('page scan: screenshots, perf, dead clicks', () => {
     await ctx.close();
     expect(c).toHaveLength(1);
     expect(c[0]!.detail).toContain('نص باهت');
+  }, 60_000);
+});
+
+describe('responsive overflow uses real sideways scrolling', () => {
+  it('ignores wide content the site clips (overflow-x: hidden, off-canvas menus)', async () => {
+    const s = new BrowserSession();
+    await s.open();
+    try {
+      const ctx = await s.newContext({ allowPrivate: true });
+      const page = await ctx.newPage();
+      await page.setContent('<html><body style="margin:0;overflow-x:hidden"><div style="position:absolute;left:100%;width:400px">drawer</div><p>ok</p></body></html>');
+      expect(await checkResponsive(page)).toEqual([]);
+      await page.setContent('<html><body style="margin:0"><div style="width:900px">too wide</div></body></html>');
+      expect((await checkResponsive(page)).map((c) => c.ruleId)).toContain('responsive-overflow');
+      await ctx.close();
+    } finally {
+      await s.close();
+    }
   }, 60_000);
 });

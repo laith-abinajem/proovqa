@@ -60,6 +60,37 @@ export function routePattern(url: string): string {
   return '/' + segs.join('/');
 }
 
+/** Sections with at least this many sibling URLs (`/products/a`, `/products/b`, …) are one
+ *  kind of page, even when the slugs look like plain words (`/products/st6104`). */
+export const SECTION_MIN_SIBLINGS = 5;
+
+const sectionKey = (segs: string[]) => `${segs[0]!.toLowerCase()}|${segs.length}`;
+
+/** Count one discovered URL in its section (first path segment + depth). */
+export function noteSection(sections: Map<string, number>, url: string): void {
+  try {
+    const segs = new URL(url).pathname.split('/').filter(Boolean);
+    if (segs.length >= 2) sections.set(sectionKey(segs), (sections.get(sectionKey(segs)) ?? 0) + 1);
+  } catch {
+    /* not a URL */
+  }
+}
+
+/** Page kind: the route pattern, generalised to `/section/*` when the section has many siblings. */
+export function pageKind(url: string, sections: Map<string, number>): string {
+  const p = routePattern(url);
+  let segs: string[];
+  try {
+    segs = new URL(url).pathname.split('/').filter(Boolean);
+  } catch {
+    return p;
+  }
+  if (segs.length >= 2 && (sections.get(sectionKey(segs)) ?? 0) >= SECTION_MIN_SIBLINGS) {
+    return '/' + segs[0]!.toLowerCase() + '/*'.repeat(segs.length - 1);
+  }
+  return p;
+}
+
 const CRITICAL = /\/(login|signin|sign-in|signup|sign-up|register|cart|basket|checkout|contact|pricing|plans|account|book|booking|order|pay|payment|support)(\/|$)/i;
 
 export function isCriticalPath(url: string): boolean {

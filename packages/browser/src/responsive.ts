@@ -1,5 +1,5 @@
 // Responsive detector — loads the page at each viewport and checks for horizontal overflow
-// (the most common responsive bug) and elements wider than the viewport. Purpose oracle.
+// (the most common responsive bug): the page scrolls sideways. Purpose oracle.
 
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
@@ -7,9 +7,15 @@ import { inPage } from './in-page.js';
 import { VIEWPORTS } from './session.js';
 
 const findOverflow = inPage((w: number) => {
-  const doc = document.documentElement;
-  const scrollW = Math.max(doc.scrollWidth, document.body.scrollWidth);
+  // The viewport's own scroll width (body.scrollWidth also counts content the site clips).
+  const se = document.scrollingElement ?? document.documentElement;
+  const scrollW = se.scrollWidth;
   if (scrollW <= w + 1) return null;
+  // overflow-x: hidden/clip on <html> (or on <body>, which passes it to the viewport when <html>
+  // is visible) means visitors cannot scroll sideways: wide off-canvas menus are clipped, not a bug.
+  const htmlX = getComputedStyle(document.documentElement).overflowX;
+  const viewportX = htmlX === 'visible' ? getComputedStyle(document.body).overflowX : htmlX;
+  if (viewportX === 'hidden' || viewportX === 'clip') return null;
   // find a culprit: the first element wider than the viewport
   let culprit = 'body';
   for (const el of Array.from(document.querySelectorAll('*'))) {

@@ -50,9 +50,23 @@ describe('formsDetector extras', () => {
     const c = formsDetector('<form action="http://x.com/s"><input name="q" aria-label="q"><button>Go</button></form>', ctx);
     expect(c.map((x) => x.ruleId)).toContain('sec-insecure-form-action');
   });
-  it('flags a form without a submit control', () => {
-    const c = formsDetector('<form><input name="q" aria-label="q"><button type="button">Go</button></form>', ctx);
-    expect(c.map((x) => x.ruleId)).toContain('form-no-submit');
+  it('a one-field search form without a submit button is fine (Enter submits it)', () => {
+    const c = formsDetector('<form action="/search"><input name="q" type="text" aria-label="Search"></form>', ctx);
+    expect(c.map((x) => x.ruleId)).not.toContain('form-no-submit');
+  });
+  it('a form with two text fields and no submit button goes to needs review', () => {
+    const c = formsDetector('<form id="f"><input name="a" aria-label="a"><input name="b" aria-label="b"><button type="button">Go</button></form>', ctx);
+    expect(c.find((x) => x.ruleId === 'form-no-submit')).toMatchObject({ needsReview: true, locator: 'form#f' });
+  });
+  it('accepts every real way of labelling a field', () => {
+    const html =
+      '<label for="s">Search</label><input id="s" name="q"><input name="a" aria-labelledby="x"><input name="b" title="Phone"><label>Name <input name="n"></label><input name="c" aria-label="City">';
+    expect(formsDetector(html, ctx).filter((x) => x.ruleId.startsWith('input-') && /label/.test(x.ruleId))).toEqual([]);
+  });
+  it('a placeholder-only field is a note, an unlabelled field is a bug', () => {
+    const c = formsDetector('<input name="q" type="text" placeholder="Search"><input name="zip2" type="text">', ctx);
+    expect(c.find((x) => x.ruleId === 'input-placeholder-only-label')).toMatchObject({ observation: true, severity: 'S4' });
+    expect(c.find((x) => x.ruleId === 'input-no-label')?.title).toContain('zip2');
   });
   it('flags an email field typed as text', () => {
     const c = formsDetector('<form><label>E <input name="email" type="text"></label><button>Send</button></form>', ctx);

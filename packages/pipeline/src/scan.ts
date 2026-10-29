@@ -23,6 +23,7 @@ import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
 import { pickFullPages } from './plan.js';
+import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 
@@ -193,7 +194,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }));
     }
     if (crawl?.robots.blocksProov) return await fail("The site's robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /). Remove that rule to scan it.");
-    if (pages.length === 0) return await fail('No pages could be loaded.');
+    if (pages.length === 0) {
+      if (crawl?.skippedByRobots.length) return await fail(`robots.txt does not allow any of the ${crawl.skippedByRobots.length} page(s) we found, so nothing was tested.`);
+      return await fail(`No pages could be loaded${crawl?.startProblem ? `: ${crawl.startProblem}` : ''}.`);
+    }
     const home = pages[0]!;
     const homeHtml = home.html ?? '';
     const homeOk = home.status === 200 && !!home.html;
@@ -315,6 +319,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
       true,
     );
+    await recheckFailedResources(cands, { userAgent: opts.userAgent });
     const groups = groupCandidates(cands);
     const hist = await loadHistory(db, scan.projectId, scanId);
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);

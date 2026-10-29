@@ -62,20 +62,24 @@ export async function measurePerformance(page: Page): Promise<PerfMetrics> {
   return page.evaluate(collectMetrics);
 }
 
+// Titles state the problem; the measured numbers go in the detail, so the same problem on
+// several pages groups into one finding.
 export function perfCandidates(m: PerfMetrics): DetectorCandidate[] {
   const out: DetectorCandidate[] = [];
-  const add = (ruleId: string, severity: 'S3' | 'S4', title: string) =>
-    out.push({ detector: 'performance', ruleId, category: 'performance', severity, oracle: 'standards', deterministic: true, title, locator: 'page' });
+  const add = (ruleId: string, severity: 'S3' | 'S4', title: string, detail: string) =>
+    out.push({ detector: 'performance', ruleId, category: 'performance', severity, oracle: 'standards', deterministic: true, title, locator: 'page', detail });
+  const lcp = `LCP ${(m.lcp / 1000).toFixed(1)} s (lab; good ≤ 2.5 s)`;
+  const cls = `CLS ${m.cls} (lab; good ≤ 0.1)`;
 
-  if (m.lcp > 4000) add('perf-lcp-poor', 'S3', `Main content is slow to appear (LCP ${(m.lcp / 1000).toFixed(1)}s, lab; good ≤ 2.5s)`);
-  else if (m.lcp > 2500) add('perf-lcp-needs-improvement', 'S4', `Main content could appear faster (LCP ${(m.lcp / 1000).toFixed(1)}s, lab; good ≤ 2.5s)`);
+  if (m.lcp > 4000) add('perf-lcp-poor', 'S3', 'Main content is slow to appear (LCP over 4 s, lab)', lcp);
+  else if (m.lcp > 2500) add('perf-lcp-needs-improvement', 'S4', 'Main content could appear faster (LCP over 2.5 s, lab)', lcp);
 
-  if (m.cls > 0.25) add('perf-cls-poor', 'S3', `Layout jumps while loading (CLS ${m.cls}, lab; good ≤ 0.1)`);
-  else if (m.cls > 0.1) add('perf-cls-needs-improvement', 'S4', `Some layout shift while loading (CLS ${m.cls}, lab; good ≤ 0.1)`);
+  if (m.cls > 0.25) add('perf-cls-poor', 'S3', 'Layout jumps while loading (CLS over 0.25, lab)', cls);
+  else if (m.cls > 0.1) add('perf-cls-needs-improvement', 'S4', 'Some layout shift while loading (CLS over 0.1, lab)', cls);
 
-  if (m.ttfb > 1800) add('perf-ttfb-slow', 'S4', `Server responds slowly (TTFB ${(m.ttfb / 1000).toFixed(1)}s, lab)`);
-  if (m.bytes > 5_000_000) add('perf-page-heavy', 'S3', `Very heavy page (${(m.bytes / 1_000_000).toFixed(1)} MB transferred)`);
-  else if (m.bytes > 3_000_000) add('perf-page-heavy', 'S4', `Heavy page (${(m.bytes / 1_000_000).toFixed(1)} MB transferred)`);
-  if (m.requests > 150) add('perf-many-requests', 'S4', `Many network requests (${m.requests})`);
+  if (m.ttfb > 1800) add('perf-ttfb-slow', 'S4', 'Server responds slowly (over 1.8 s to first byte, lab)', `TTFB ${(m.ttfb / 1000).toFixed(1)} s`);
+  if (m.bytes > 5_000_000) add('perf-page-heavy', 'S3', 'Very heavy page (over 5 MB transferred)', `${(m.bytes / 1_000_000).toFixed(1)} MB transferred`);
+  else if (m.bytes > 3_000_000) add('perf-page-heavy', 'S4', 'Heavy page (over 3 MB transferred)', `${(m.bytes / 1_000_000).toFixed(1)} MB transferred`);
+  if (m.requests > 150) add('perf-many-requests', 'S4', 'Too many network requests (over 150 per page)', `${m.requests} requests`);
   return out;
 }

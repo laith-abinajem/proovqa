@@ -5,7 +5,7 @@
 // representatives + critical pages are picked for deep (browser) testing.
 
 import { parse } from 'node-html-parser';
-import { isAsset, isCriticalPath, normalizeUrl, routePattern, sameSite, skeletonHash } from './urls.js';
+import { isAsset, isCriticalPath, normalizeUrl, noteSection, pageKind, routePattern, sameSite, skeletonHash } from './urls.js';
 import { isDisallowed, parseRobots, parseSitemap, type Robots } from './robots.js';
 
 export * from './urls.js';
@@ -46,6 +46,10 @@ export interface CrawlResult {
   skippedByRobots: string[];
   capped: boolean; // true if more pages exist than the cap
   discoveredTotal: number;
+  /** Same-site links that answered with something other than a web page (feeds, files, JSON). */
+  nonHtml: number;
+  /** Why the start page gave nothing to test, when it didn't (for a clear error). */
+  startProblem?: string;
 }
 
 export interface CrawlOptions {
@@ -110,10 +114,10 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const robots: Robots =
     robotsRes.status === 200 && robotsRes.body && !/<html/i.test(robotsRes.body)
       ? parseRobots(robotsRes.body)
-      : { found: false, disallowAll: false, disallow: [], sitemaps: [], blocksProov: false };
+      : { found: false, disallowAll: false, disallow: [], allow: [], ownGroup: false, sitemaps: [], blocksProov: false };
   if (robots.blocksProov) {
     // The owner opted out of ProovBot: discover nothing.
-    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, discoveredTotal: 0 };
+    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, discoveredTotal: 0, nonHtml: 0 };
   }
 
   const sitemapQueue = [...new Set([...robots.sitemaps, origin + '/sitemap.xml'])];
@@ -143,9 +147,49 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const pages: CrawledPage[] = [];
   const skippedByRobots: string[] = [];
   let discoveredTotal = seen.size;
+  let nonHtml = 0;
+  let startProblem: string | undefined;
+
+  // Under a page cap, cover every kind of page before a second page of the same kind:
+  // a store with 300 products must not spend the whole budget on product pages.
+  const kindsTaken = new Map<string, number>();
+  let queueOrder = 0;
+  const order = new Map<Item, number>(queue.map((it) => [it, queueOrder++]));
+  const enqueue = (it: Item) => {
+    order.set(it, queueOrder++);
+    queue.push(it);
+  };
+  const sections = new Map<string, number>();
+  for (const u of seen) noteSection(sections, u);
+  const rank = (it: Item) => [kindsTaken.get(pageKind(it.url, sections)) ?? 0, isCriticalPath(it.url) ? 0 : 1, it.depth, order.get(it) ?? 0];
+  const better = (a: number[], b: number[]) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
+    return false;
+  };
+  const takeBatch = (n: number): Item[] => {
+    // The start page goes alone: its navigation reveals the other page kinds before we choose.
+    if (pages.length === 0 && queue[0]?.foundBy === 'start') return queue.splice(0, 1);
+    const out: Item[] = [];
+    while (out.length < n && queue.length) {
+      let best = 0;
+      let bestRank = rank(queue[0]!);
+      for (let i = 1; i < queue.length; i++) {
+        const r = rank(queue[i]!);
+        if (better(r, bestRank)) {
+          best = i;
+          bestRank = r;
+        }
+      }
+      const [it] = queue.splice(best, 1);
+      const kind = pageKind(it!.url, sections);
+      kindsTaken.set(kind, (kindsTaken.get(kind) ?? 0) + 1);
+      out.push(it!);
+    }
+    return out;
+  };
 
   while (queue.length && pages.length < maxPages) {
-    const batch = queue.splice(0, Math.min(conc, maxPages - pages.length));
+    const batch = takeBatch(Math.min(conc, maxPages - pages.length));
     await Promise.all(
       batch.map(async (item) => {
         if (isDisallowed(item.url, robots)) {
@@ -154,6 +198,15 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
         }
         const r = await get(item.url, f, ua);
         const html = r.body && /html/i.test(r.contentType || 'text/html') ? r.body : null;
+        // A working link to a file, feed or text document is not a page to test.
+        if (!html && r.status >= 200 && r.status < 400) {
+          nonHtml++;
+          if (item.foundBy === 'start') startProblem = `the start address is not a web page (${r.contentType || 'unknown content type'})`;
+          return;
+        }
+        if (item.foundBy === 'start' && (r.status === 0 || r.status >= 400)) {
+          startProblem = r.status === 0 ? `the start page could not be reached (${r.error ?? 'network error'})` : `the start page answered HTTP ${r.status}`;
+        }
         const links: string[] = [];
         let title: string | null = null;
         if (html) {
@@ -168,8 +221,9 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
               linkSources.get(n)!.add(item.url);
               if (!seen.has(n)) {
                 seen.add(n);
+                noteSection(sections, n);
                 discoveredTotal++;
-                if (item.depth + 1 <= maxDepth) queue.push({ url: n, depth: item.depth + 1, foundBy: 'link' });
+                if (item.depth + 1 <= maxDepth) enqueue({ url: n, depth: item.depth + 1, foundBy: 'link' });
               }
             } else {
               if (!external.has(n)) external.set(n, new Set());
@@ -204,6 +258,8 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const byFinal = new Map<string, CrawledPage>();
   for (const p of pages) if (!byFinal.has(p.finalUrl)) byFinal.set(p.finalUrl, p);
   const unique = [...byFinal.values()];
+  // Final page kinds, now that every discovered sibling is known.
+  for (const p of unique) p.pattern = pageKind(p.finalUrl || p.url, sections);
 
   // Representatives: up to N per template cluster (pattern + skeleton), plus all critical pages.
   const perCluster = opts.representativesPerTemplate ?? 2;
@@ -244,7 +300,9 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     robots,
     sitemapUrls: sitemapUrls.size,
     skippedByRobots,
-    capped: discoveredTotal > unique.length,
+    capped: discoveredTotal > unique.length + nonHtml,
     discoveredTotal,
+    nonHtml,
+    ...(startProblem ? { startProblem } : {}),
   };
 }

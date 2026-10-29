@@ -31,14 +31,16 @@ export interface GroupedFinding {
 const SEV_ORDER: Severity[] = ['S1', 'S2', 'S3', 'S4'];
 const worst = (a: Severity, b: Severity): Severity => (SEV_ORDER.indexOf(a) <= SEV_ORDER.indexOf(b) ? a : b);
 
-/** Group key: same rule on the same element/target = the same issue (shared component). */
+/** Group key: same rule + same problem statement = one issue, wherever it occurs. Titles carry
+ *  what makes an issue distinct (the broken URL, the field name, the measured width), so
+ *  "missing alt text" on five images is one finding listing five places, not five findings. */
 export function groupKey(c: DetectorCandidate): string {
-  const loc = c.ruleId === 'ui-dead-click' ? c.title : c.locator.replace(/\s+/g, ' ').trim();
-  return `${c.ruleId}|${loc}`;
+  return `${c.ruleId}|${c.title.replace(/\s+/g, ' ').trim()}`;
 }
 
 function typeFor(c: DetectorCandidate): FindingType {
   if (c.needsReview) return 'needs-review';
+  if (c.observation) return 'observation';
   if (isPublishableAsBug(c.oracle)) return 'bug';
   return ORACLE_STRENGTH[c.oracle] === 'weak' && c.category === 'content' ? 'observation' : 'suggestion';
 }
@@ -64,9 +66,11 @@ export function groupCandidates(cands: ScopedCandidate[], now = new Date()): Gro
 
     let type = typeFor(rep);
     const reproductions = Math.max(...list.map((c) => c.reproductions ?? 1), rep.deterministic ? 1 : 0);
+    const locators = [...new Set(list.map((c) => c.locator).filter((l) => l && l !== 'page'))];
     const steps = [
       `Open ${rep.pageUrl}${rep.viewport && rep.viewport !== 'desktop' ? ` at ${rep.viewport} width` : ''}`,
       rep.locator && rep.locator !== 'page' ? `Look at: ${rep.locator}` : 'Inspect the page',
+      ...(locators.length > 1 ? [`${locators.length} places: ${locators.slice(0, 8).join(' · ')}${locators.length > 8 ? ' …' : ''}`] : []),
       ...(affected > 1 ? [`Same issue on ${affected} pages, e.g. ${pageUrls.slice(1, 4).join(', ')}`] : []),
     ];
 

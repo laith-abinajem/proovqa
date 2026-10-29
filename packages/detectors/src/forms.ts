@@ -2,6 +2,10 @@ import { parse } from 'node-html-parser';
 import type { Detector } from './types.js';
 
 // Form/input hygiene detectable from HTML. Purpose oracle.
+
+// Input types that "block implicit submission" in the HTML spec (text-like fields).
+const IMPLICIT_SUBMIT_BLOCKERS = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']);
+
 export const formsDetector: Detector = (html, ctx) => {
   const root = parse(html);
   const out = [];
@@ -20,10 +24,15 @@ export const formsDetector: Detector = (html, ctx) => {
         locator: `form[action="${action}"]`,
       });
     }
-    const hasFields = form.querySelectorAll('input:not([type="hidden"]),textarea,select').length > 0;
+    // HTML implicit submission: without a submit button, Enter still submits a form that has
+    // at most one text-like field (a typical search box). With two or more, Enter does nothing —
+    // unless the site's JavaScript handles it, which HTML can't show, so it is "needs review".
+    const textLike = form
+      .querySelectorAll('input')
+      .filter((i) => IMPLICIT_SUBMIT_BLOCKERS.has((i.getAttribute('type') ?? 'text').toLowerCase())).length;
     const hasSubmit =
       form.querySelectorAll('button:not([type="button"]):not([type="reset"]),input[type="submit"],input[type="image"]').length > 0;
-    if (hasFields && !hasSubmit) {
+    if (textLike >= 2 && !hasSubmit) {
       out.push({
         detector: 'forms',
         ruleId: 'form-no-submit',
@@ -31,8 +40,9 @@ export const formsDetector: Detector = (html, ctx) => {
         severity: 'S4' as const,
         oracle: 'purpose' as const,
         deterministic: true,
-        title: 'Form has fields but no submit button (keyboard users cannot submit it with Enter)',
-        locator: 'form',
+        needsReview: true,
+        title: `Form with ${textLike} text fields has no submit button — pressing Enter may not submit it`,
+        locator: form.getAttribute('id') ? `form#${form.getAttribute('id')}` : 'form',
       });
     }
   }
@@ -71,23 +81,44 @@ export const formsDetector: Detector = (html, ctx) => {
       });
     }
 
-    // Input with no associated label (a11y + usability).
+    // Input with no accessible label. Any of these label a field: <label for>, a wrapping
+    // <label>, aria-label, aria-labelledby, title. A placeholder alone is a weaker label (it
+    // disappears while typing) — a note, not a bug.
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue;
     const id = input.getAttribute('id');
-    const wrappedByLabel = input.closest('label');
-    const hasFor = id ? root.querySelector(`label[for="${id}"]`) : null;
-    const ariaLabel = input.getAttribute('aria-label');
-    if (type !== 'hidden' && type !== 'submit' && type !== 'button' && !wrappedByLabel && !hasFor && !ariaLabel) {
-      out.push({
-        detector: 'forms',
-        ruleId: 'input-no-label',
-        category: 'accessibility' as const,
-        severity: 'S3' as const,
-        oracle: 'standards' as const,
-        deterministic: true,
-        title: `Input "${name || type}" has no label`,
-        locator: `input[name="${name}"]`,
-      });
-    }
+    const labelled =
+      !!input.closest('label') ||
+      (!!id && root.querySelectorAll('label').some((l) => l.getAttribute('for') === id)) ||
+      !!input.getAttribute('aria-label')?.trim() ||
+      !!input.getAttribute('aria-labelledby')?.trim() ||
+      !!input.getAttribute('title')?.trim();
+    if (labelled) continue;
+    const placeholder = input.getAttribute('placeholder')?.trim();
+    const locator = id && /^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `input[name="${name}"]`;
+    out.push(
+      placeholder
+        ? {
+            detector: 'forms',
+            ruleId: 'input-placeholder-only-label',
+            category: 'accessibility' as const,
+            severity: 'S4' as const,
+            oracle: 'standards' as const,
+            deterministic: true,
+            observation: true,
+            title: `Field "${name || type}" is labelled only by its placeholder ("${placeholder.slice(0, 40)}") — the hint disappears while typing`,
+            locator,
+          }
+        : {
+            detector: 'forms',
+            ruleId: 'input-no-label',
+            category: 'accessibility' as const,
+            severity: 'S3' as const,
+            oracle: 'standards' as const,
+            deterministic: true,
+            title: `Input "${name || type}" has no label`,
+            locator,
+          },
+    );
   }
 
   return out;

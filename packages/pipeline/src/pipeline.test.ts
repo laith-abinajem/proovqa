@@ -36,6 +36,21 @@ describe('groupCandidates', () => {
     expect(g[0]!.finding.type).toBe('bug');
   });
 
+  it('merges the same problem on different elements into one finding that lists the places', () => {
+    const t = 'Images must have alternate text';
+    const g = groupCandidates([
+      base({ ruleId: 'a11y-image-alt', category: 'accessibility', title: t, locator: 'img.hero' }),
+      base({ ruleId: 'a11y-image-alt', category: 'accessibility', title: t, locator: 'img.logo', pageUrl: 'https://x.com/a', pageKey: 'p1' }),
+    ]);
+    expect(g).toHaveLength(1);
+    expect(g[0]!.finding.steps.join(' ')).toContain('2 places: img.hero · img.logo');
+  });
+
+  it('turns observation candidates into notes', () => {
+    const g = groupCandidates([base({ ruleId: 'input-placeholder-only-label', category: 'accessibility', observation: true, title: 'placeholder only' })]);
+    expect(g[0]!.finding.type).toBe('observation');
+  });
+
   it('turns weak-oracle candidates into notes, not bugs', () => {
     const g = groupCandidates([base({ ruleId: 'content-placeholder', category: 'content', oracle: 'image', severity: 'S4', title: 'lorem', locator: 'body' })]);
     expect(g[0]!.finding.type).toBe('observation');
