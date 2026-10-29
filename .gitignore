@@ -16,3 +16,8 @@ out/
 apps/*/out/
 !.env.example
 data/
+
+# screen recordings and local media
+*.mp4
+*.mov
+*.webm
