@@ -12,13 +12,12 @@ import { templatePath } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { BrowserSession } from '@proov/browser';
 import { schema, type Db } from '@proov/db';
-import { isOnSite, isPrivateOrReservedHost } from '@proov/safety';
+import { isOnSite } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 import type { CreatedRecord, FormReport } from './forms.js';
-import { loginsForScan, openCredentials, type TestInbox } from './logins.js';
+import { siteContext, signedInState } from './flows.js';
+import type { TestInbox } from './logins.js';
 import { isVerified } from './project.js';
-import { RoleSession } from './role-session.js';
-import { siteHeaders } from './site-access.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
 
@@ -85,30 +84,19 @@ async function cleanWith(scanId: string, o: CleanupOptions, browser: BrowserSess
   const verified = o.trustTargets || (await isVerified(o.db, scan.projectId));
   if (!verified) throw new Error('test records are only deleted on sites whose owner is verified');
 
-  let host = '';
-  try {
-    host = new URL(target).hostname;
-  } catch {
-    // a file target has no host and no records
-  }
-  const allowPrivate = !!o.trustTargets && (host === 'localhost' || isPrivateOrReservedHost(host));
-  const headers = o.vaultKey ? await siteHeaders(o.db, o.vaultKey, scan.projectId) : {};
-  const siteOpt = Object.keys(headers).length ? { siteHeaders: { site: target, headers } } : {};
+  const site = await siteContext(o.db, scan.projectId, target, o);
+  const headers = site.headers;
   const contexts: BrowserContext[] = [];
   const byRole = new Map<string, BrowserContext | null>();
   const contextFor = async (role: string | undefined): Promise<BrowserContext | null> => {
     const key = role ?? '';
     if (byRole.has(key)) return byRole.get(key)!;
     let ctx: BrowserContext | null = null;
-    if (!role) {
-      ctx = await browser.newContext({ allowPrivate, ...siteOpt });
-    } else if (o.vaultKey) {
+    if (!role) ctx = await browser.newContext(site.ctxOpts);
+    else {
       // The record was made logged in: delete it with the same account.
-      const [row] = await loginsForScan(o.db, scan.projectId, [role]);
-      if (row) {
-        const run = new RoleSession(row.id, role, openCredentials(row, o.vaultKey, o.inbox), { allowPrivate, ...siteOpt });
-        if ((await run.login(browser)).ok && run.state) ctx = await browser.newContext({ allowPrivate, ...siteOpt, storageState: run.state });
-      }
+      const state = await signedInState(o.db, scan.projectId, role, browser, { vaultKey: o.vaultKey, inbox: o.inbox, ctxOpts: site.ctxOpts });
+      if (state) ctx = await browser.newContext({ ...site.ctxOpts, storageState: state });
     }
     if (ctx) contexts.push(ctx);
     byRole.set(key, ctx);

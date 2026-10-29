@@ -199,4 +199,5 @@ export { recordPage, type PageRecording } from './evidence.js';
 export { checkConditions, SLOW_4G, type ConditionsResult } from './conditions.js';
 export { checkPrivacy, type PrivacyResult } from './privacy.js';
 export { checkResilience, type ResilienceResult } from './resilience.js';
+export { inPage } from './in-page.js';
 export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome } from './forms.js';

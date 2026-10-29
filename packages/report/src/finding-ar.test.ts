@@ -116,6 +116,7 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['conc-slow', 'Slows down sharply when several users use it at once: GET /api/products', ['GET /api/products']],
   ['conc-rate-limited', 'The site refuses requests (HTTP 429) when several users are active at once', ['HTTP 429']],
   ['conc-sessions-ended', 'Sessions ended while several users were using the site', []],
+  ['flow-failed', 'Recorded flow "Buy a mug" fails at step 2: Click button "Add to cart"', ['"Buy a mug"', '2', 'Click button "Add to cart"']],
   // api-testing/src/index.ts
   ['api-slow', 'Slow API endpoint: GET /api/products', ['API', 'GET /api/products']],
   ['api-error-details', 'API error answer shows internal details: POST /api/orders', ['API', 'POST /api/orders']],
@@ -253,7 +254,7 @@ const RULE_IDS = [
   'form-script-error', 'form-server-error', 'form-error-not-shown', 'form-validation-missing', 'form-invalid-accepted', 'form-optional-required',
   'form-valid-refused', 'form-submit-does-nothing', 'form-no-confirmation',
   'perf-slower-than-usual', 'perf-heavier-than-usual',
-  'conc-login-fails', 'conc-single-session', 'conc-errors', 'conc-slow', 'conc-rate-limited', 'conc-sessions-ended',
+  'conc-login-fails', 'conc-single-session', 'conc-errors', 'conc-slow', 'conc-rate-limited', 'conc-sessions-ended', 'flow-failed',
   // api-testing
   'api-slow', 'api-error-details', 'api-secret-fields', 'api-credential-in-url', 'api-contract-changed',
   // axe (browser/src/axe.ts): violations and "needs review"

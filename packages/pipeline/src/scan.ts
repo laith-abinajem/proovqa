@@ -16,6 +16,7 @@ import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
 import { BrowserSession, checkConditions, checkPrivacy, checkResilience, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { describeStep, replayFlow } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -37,6 +38,7 @@ import { runSiteChecks, type SiteFacts } from './site-checks.js';
 import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
 import { testForms, type FormReport } from './forms.js';
 import { speedChanges } from './speed-history.js';
+import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { compareShots } from './visual.js';
 
 export interface RunOptions {
@@ -734,6 +736,75 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       formNotes.push(`${formsTested.length} form(s) were checked without sending: what the server accepts or rejects was not tested. Tick "Submit forms with test data" to test it (it creates test records).`);
     }
 
+    // ---- 4c2. recorded flows: each replayed in a fresh browser (packages/replay) ------------
+    const flowRuns: (FlowRunSummary & { id: string; name: string; role?: string })[] = [];
+    const flowNotes: string[] = [];
+    const savedFlows = isFile ? [] : await listFlows(db, scan.projectId);
+    if (savedFlows.length && (!useBrowser || !verified)) {
+      flowNotes.push(`${savedFlows.length} recorded flow(s) were not replayed: ${!verified ? 'flows run only on sites whose owner is verified' : 'they need the browser pass'}.`);
+    } else if (savedFlows.length) {
+      // Writes as for forms: with the owner's permission, or on a test site.
+      const allowWrites = sendForms || envType === 'test';
+      const fl = new BrowserSession();
+      try {
+        await fl.open();
+        await progress({ stage: 'browser', percent: 89, message: `Replaying ${savedFlows.length} recorded flow(s)…` }, true);
+        for (const f of savedFlows.slice(0, 10)) {
+          const state = f.role ? roles.get(f.role)?.state : undefined;
+          if (f.role && !state) {
+            flowNotes.push(`Flow "${f.name}" was not replayed: it starts logged in as "${f.role}", and that test login did not work in this scan.`);
+            continue;
+          }
+          const replay = async () => {
+            const ctx = await fl.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            try {
+              return await replayFlow(ctx, f, { allowWrites });
+            } finally {
+              await ctx.close().catch(() => {});
+            }
+          };
+          let r = await replay();
+          // A failure is replayed once more before it is reported as a bug.
+          const again = r.outcome === 'failed' ? await replay() : null;
+          const confirmed = again?.outcome === 'failed' && again.at === r.at;
+          if (again && again.outcome !== 'failed') r = { ...r, message: `${r.message ?? ''} (It worked on a second try.)` };
+          const summary = await recordFlowRun(db, f.id, again && confirmed ? again : r);
+          flowRuns.push({ id: f.id, name: f.name, ...(f.role ? { role: f.role } : {}), ...summary });
+          if (r.outcome !== 'failed') continue;
+          const at = r.at !== undefined && r.at >= 0 ? r.at : -1;
+          const stepText = at >= 0 && f.steps[at] ? describeStep(f.steps[at]!) : 'Open the start page';
+          const p = pages.find((x) => x.url === f.startUrl && x.role === f.role) ?? pages.find((x) => x.tested && x.role === f.role) ?? pages.find((x) => x.tested);
+          if (!p) continue;
+          const shot = (again && confirmed ? again : r).shot;
+          cands.push(
+            scope(
+              {
+                detector: 'flows',
+                ruleId: 'flow-failed',
+                category: 'functional',
+                severity: 'S2',
+                oracle: 'purpose',
+                deterministic: false,
+                reproductions: confirmed ? 2 : 1,
+                ...(confirmed ? {} : { needsReview: true }),
+                title: `Recorded flow "${f.name}" fails at step ${at + 1}: ${stepText}`,
+                locator: `flow:${f.id}`,
+                detail: `${r.message ?? ''}\nSteps: ${f.steps.map((s, i) => `${i + 1}. ${describeStep(s)}`).join(' · ')}`,
+                ...(shot ? { shot } : {}),
+              },
+              p,
+              'chromium',
+            ),
+          );
+        }
+      } catch (e) {
+        flowNotes.push(`Recorded flows could not be replayed: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await fl.close().catch((e: unknown) => console.warn(`[scan] closing the flows browser failed: ${(e as Error).message}`));
+      }
+    }
+    for (const run of flowRuns) if (run.outcome === 'stopped') flowNotes.push(`Flow "${run.name}" stopped at step ${(run.at ?? 0) + 1}: ${run.message ?? ''}`);
+
     // ---- 4d. the site's own API calls: inventory + passive checks (see api-testing) --------
     const hist = await loadHistory(db, scan.projectId, scanId);
     let apiBefore: ApiEndpoint[] = [];
@@ -1047,7 +1118,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...loadNotes, ...conditionNotes.slice(0, 5));
+    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...flowNotes, ...loadNotes, ...conditionNotes.slice(0, 5));
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(
@@ -1090,6 +1161,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...(conditions ? { conditions } : {}),
       ...(privacy ? { privacy } : {}),
       ...(resilience ? { resilience } : {}),
+      ...(flowRuns.length ? { flows: flowRuns } : {}),
       forms: {
         found: formReports.length,
         tested: formsTested.length,

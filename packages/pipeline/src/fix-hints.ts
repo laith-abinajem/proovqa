@@ -1,6 +1,7 @@
 // One-line generic fix hint per rule (core report). Detailed platform guides are the add-on.
 
 const HINTS: Record<string, string> = {
+  'flow-failed': 'Open the start page and walk the steps: the element or text the flow expects is gone or changed. Fix the page — or, if the change was intended, record the flow again.',
   'seo-title-missing': 'Add a unique, descriptive <title> to the page <head>.',
   'seo-meta-description-missing': 'Add a <meta name="description"> summarising the page (~150 characters).',
   'seo-h1-missing': 'Give the page exactly one <h1> describing its main topic.',
@@ -63,6 +64,7 @@ export function fixHintFor(ruleId: string): string {
 
 // The same hints in Arabic, one per English hint above.
 const HINTS_AR: Record<string, string> = {
+  'flow-failed': 'افتح صفحة البداية وامشِ على الخطوات: العنصر أو النص الذي يتوقّعه المسار اختفى أو تغيّر. أصلح الصفحة — أو سجّل المسار من جديد إن كان التغيير مقصوداً.',
   'seo-title-missing': 'أضف وسم <title> فريداً يصف الصفحة داخل <head>.',
   'seo-meta-description-missing': 'أضف <meta name="description"> يلخّص الصفحة (نحو 150 حرفاً).',
   'seo-h1-missing': 'ضع في الصفحة عنوان <h1> واحداً يصف موضوعها الرئيسي.',

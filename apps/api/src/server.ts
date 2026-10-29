@@ -37,6 +37,7 @@ import fastifyStatic from '@fastify/static';
 import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
 import { registerAccessRoutes } from './routes/access.js';
 import { registerExportRoutes } from './routes/exports.js';
+import { registerFlowRoutes } from './routes/flows.js';
 import { registerLoginRoutes } from './routes/logins.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
@@ -440,6 +441,7 @@ registerPreviewRoutes(app, ctx);
 registerLoginRoutes(app, ctx);
 registerAccessRoutes(app, ctx);
 registerTrackerRoutes(app, ctx);
+registerFlowRoutes(app, ctx);
 
 // ---- start ------------------------------------------------------------------------------------
 const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;

@@ -168,6 +168,49 @@ export interface Project {
   tracker: string | null;
 }
 
+/** A recorded flow (packages/replay) and its last replay. */
+export interface FlowStep {
+  kind: 'goto' | 'click' | 'fill' | 'select' | 'press' | 'expect-text' | 'expect-url';
+  [k: string]: unknown;
+}
+export interface FlowRun {
+  outcome: 'passed' | 'failed' | 'stopped';
+  at?: number;
+  message?: string;
+  steps: { step: string; ok: boolean; note?: string }[];
+  ranAt: string;
+  /** Data URL of the page when the replay ended (only right after "Run now"). */
+  shot?: string;
+}
+export interface SavedFlow {
+  id: string;
+  projectId: string;
+  name: string;
+  role?: string;
+  startUrl: string;
+  steps: FlowStep[];
+  lastResult: FlowRun | null;
+  createdAt: string;
+}
+export interface RecorderState {
+  id?: string;
+  url: string;
+  width: number;
+  height: number;
+  steps: FlowStep[];
+  summary: string[];
+  message?: string;
+  options?: { value: string; label: string }[];
+}
+export type RecorderAction =
+  | { kind: 'click'; x: number; y: number }
+  | { kind: 'type'; text: string }
+  | { kind: 'press'; key: 'Enter' | 'Tab' | 'Escape' }
+  | { kind: 'choose'; value: string }
+  | { kind: 'goto'; url: string }
+  | { kind: 'expect'; text: string }
+  | { kind: 'undo'; index?: number };
+
 export interface Tracker {
   kind: 'github' | 'jira' | 'linear';
   label: string;
@@ -439,6 +482,13 @@ export const api = {
   connectTracker: (projectId: string, b: Record<string, string>) => request<{ tracker: Tracker }>(`/api/projects/${projectId}/tracker`, json('PUT', b)),
   disconnectTracker: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/tracker`, json('DELETE')),
   sendIssue: (findingId: string) => request<SentIssue>(`/api/findings/${findingId}/issue`, json('POST')),
+  flows: (projectId: string) => request<SavedFlow[]>(`/api/projects/${projectId}/flows`),
+  startRecorder: (projectId: string, role?: string) => request<RecorderState & { id: string }>(`/api/projects/${projectId}/recorder`, json('POST', role ? { role } : {})),
+  recorderAction: (sid: string, action: RecorderAction) => request<RecorderState>(`/api/recorder/${sid}/action`, json('POST', action)),
+  saveRecorder: (sid: string, name: string) => request<SavedFlow>(`/api/recorder/${sid}/save`, json('POST', { name })),
+  stopRecorder: (sid: string) => request<{ ok: boolean }>(`/api/recorder/${sid}`, { method: 'DELETE' }),
+  runFlow: (id: string) => request<FlowRun>(`/api/flows/${id}/run`, json('POST')),
+  deleteFlow: (id: string) => request<{ ok: boolean }>(`/api/flows/${id}`, { method: 'DELETE' }),
   cleanupScan: (scanId: string) => request<{ summary: CleanupSummary; reports: FormReport[] }>(`/api/scans/${scanId}/cleanup`, json('POST')),
   sendOpenBugs: (scanId: string) => request<{ sent: SentIssue[]; alreadySent: number; error?: string }>(`/api/scans/${scanId}/issues`, json('POST')),
   access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),

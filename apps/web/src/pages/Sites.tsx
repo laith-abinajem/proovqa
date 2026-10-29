@@ -1,4 +1,4 @@
-import { Award, BadgeCheck, Globe, Lock, RefreshCcw, Send, ShieldCheck, ShieldQuestion } from 'lucide-react';
+import { Award, BadgeCheck, Globe, Lock, RefreshCcw, Send, ShieldCheck, ShieldQuestion, Workflow } from 'lucide-react';
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
@@ -6,6 +6,7 @@ import { ago, hostOf } from '../format.js';
 import { tr } from '../i18n.js';
 import { navigate } from '../router.js';
 import { AccessDialog } from '../components/Access.js';
+import { FlowsDialog } from '../components/Flows.js';
 import { LoginsDialog } from '../components/Logins.js';
 import { TrackerDialog } from '../components/Tracker.js';
 import { VerifyDialog } from '../components/VerifyDialog.js';
@@ -18,6 +19,7 @@ export function Sites() {
   const [loginsOf, setLoginsOf] = useState<Project | null>(null);
   const [accessOf, setAccessOf] = useState<Project | null>(null);
   const [trackerOf, setTrackerOf] = useState<Project | null>(null);
+  const [flowsOf, setFlowsOf] = useState<Project | null>(null);
   const { copy, view } = useCopy();
   const toast = useToast();
   const latest = (p: Project) => (scans.data ?? []).find((s) => s.projectId === p.id && s.status === 'done');
@@ -108,6 +110,9 @@ export function Sites() {
                     <button className="btn ghost sm" onClick={() => setAccessOf(p)} title={tr('Firewall bypass header, staging password', 'ترويسة تجاوز جدار الحماية، كلمة مرور بيئة الاختبار')}>
                       <ShieldCheck size={13} /> {tr('Access', 'الوصول')}
                     </button>
+                    <button className="btn ghost sm" onClick={() => setFlowsOf(p)} title={tr('Journeys recorded by clicking, replayed in every scan', 'رحلات تُسجَّل بالنقر وتُعاد في كل فحص')}>
+                      <Workflow size={13} /> {tr('Flows', 'المسارات')}
+                    </button>
                     <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
                       <Lock size={13} /> {tr('Logins', 'حسابات الاختبار')}
                     </button>
@@ -173,6 +178,7 @@ export function Sites() {
         />
       ) : null}
       {view}
+      {flowsOf ? <FlowsDialog project={flowsOf} onClose={() => setFlowsOf(null)} /> : null}
       {verifying ? (
         <VerifyDialog
           projectId={verifying.id}

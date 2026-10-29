@@ -29,6 +29,9 @@ importers:
       '@proov/auth-kit':
         specifier: workspace:*
         version: link:../../packages/auth-kit
+      '@proov/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
       '@proov/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -44,6 +47,9 @@ importers:
       '@proov/pipeline':
         specifier: workspace:*
         version: link:../../packages/pipeline
+      '@proov/replay':
+        specifier: workspace:*
+        version: link:../../packages/replay
       '@proov/report':
         specifier: workspace:*
         version: link:../../packages/report
@@ -280,6 +286,9 @@ importers:
       '@proov/profiler':
         specifier: workspace:*
         version: link:../profiler
+      '@proov/replay':
+        specifier: workspace:*
+        version: link:../replay
       '@proov/report':
         specifier: workspace:*
         version: link:../report
@@ -320,6 +329,18 @@ importers:
       node-html-parser:
         specifier: 6.1.13
         version: 6.1.13
+
+  packages/replay:
+    dependencies:
+      '@proov/browser':
+        specifier: workspace:*
+        version: link:../browser
+      '@proov/safety':
+        specifier: workspace:*
+        version: link:../safety
+      playwright:
+        specifier: 1.48.0
+        version: 1.48.0
 
   packages/report:
     dependencies:

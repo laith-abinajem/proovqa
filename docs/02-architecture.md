@@ -302,6 +302,7 @@ Compromise alerts take the fast path: verified by reproduction, then sent to the
 - Every successful explored path is compiled from the action log into a **Playwright flow file** that stores, per step: intent ("open cart"), locator chain (role+name first, then test-id, then text, then CSS), and assertions (post-conditions).
 - Replay runs the file with no AI. On a step failure: (1) try the locator chain; (2) if still failing, the small model proposes a locator heal **for that step only**; (3) the heal is a **reviewable diff**, never silent; (4) assertions and money/auth steps are **never** healed — a failure there is a finding candidate.
 - Customers can download flows as a Playwright project (Phase 3; push to their repo in Phase 4).
+- **Built 2026-10-30 without AI (`packages/replay`):** the owner records a flow by clicking through the site in a server-side browser shown in the dashboard; steps keep the locator chain above; every scan replays every flow in a fresh context (visitor or a saved test account) under the scan's write rules; a step that fails twice is a finding. No heal step yet — a changed page means re-recording; the AI heal proposal comes with the key.
 - When an area is restructured, its flows are **re-recorded** from the fresh test, and the old flow versions are archived.
 
 ## Page-by-page testing

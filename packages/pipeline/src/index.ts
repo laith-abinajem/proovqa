@@ -18,5 +18,6 @@ export { RoleSession, MAX_RELOGINS, type RoleCredentials } from './role-session.
 export * from './site-access.js';
 export * from './issues.js';
 export { playwrightProject, playwrightProjectZip } from './playwright-export.js';
+export { deleteFlow, getFlow, listFlows, recordFlowRun, runSummary, saveFlow, signedInState, siteContext, type FlowRow, type FlowRunSummary, type SiteContext } from './flows.js';
 export { cleanupScan, namesOneRecord, type CleanupResult, type CleanupSummary } from './cleanup.js';
 export type { CreatedRecord } from './forms.js';

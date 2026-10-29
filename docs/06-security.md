@@ -92,6 +92,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Agencies confirm in the terms that each client authorised the testing.
 - Quick Scan: quotas per account, per IP and per target domain; polite crawl rate; clear user agent with a contact page; opt-out list for site owners who don't want to be scanned.
 - Terms of service forbid testing sites you don't own or control.
+- **Recorded flows:** the recording browser runs on Proov's server for verified owners only, cannot leave the site, and never stores a typed password; replays follow the scan's write rules and never press delete / cancel / log out.
 - **Test-record cleanup** deletes nothing it has not confirmed: the scan's own ledger only, an on-site address that names one record (never a list), read back first and deleted only when it shows Proov's test data, with the account that created it (`packages/pipeline/src/cleanup.ts`).
 - **Video and trace evidence** (pages with confirmed bugs, logged-in pages included) can show what the test account sees; they are stored and served like screenshots (private artifact keys, the same retention).
 - **Many users at once** is capped in code (`CONCURRENCY_LIMITS`, `packages/pipeline/src/concurrency.ts`): verified owners only, reads only, a rate limiter shared by every session, a total request cap and a time budget, and an early stop on refusals or failures — so Proov can never be used to flood a site ([03 § 10](03-rulebook.md#10-safety-and-ethics)).

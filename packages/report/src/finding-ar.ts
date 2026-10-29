@@ -293,6 +293,11 @@ const ENTRIES: Entry[] = [
   { rule: 'conc-errors', re: /^Fails when several users use it at once: (.+)$/s, ar: (w) => `يفشل عند استخدام عدة مستخدمين له في آن واحد: ${whereAr(w)}` },
   { rule: 'conc-slow', re: /^Slows down sharply when several users use it at once: (.+)$/s, ar: (w) => `يتباطأ بشدة عند استخدام عدة مستخدمين له في آن واحد: ${whereAr(w)}` },
   {
+    rule: 'flow-failed',
+    re: /^Recorded flow "(.*)" fails at step (\d+): (.+)$/s,
+    ar: (name, step, what) => `المسار المسجَّل "${name}" يفشل عند الخطوة ${step}: ${what}`,
+  },
+  {
     rule: 'conc-sessions-ended',
     re: /^Sessions ended while several users were using the site$/,
     ar: () => 'انتهت جلسات الدخول بينما كان عدة مستخدمين يستخدمون الموقع',

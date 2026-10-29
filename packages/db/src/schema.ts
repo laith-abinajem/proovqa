@@ -412,6 +412,22 @@ export const issueTrackers = pgTable('issue_trackers', {
 
 /** Findings already sent to a tracker — by fingerprint, so the same problem found again in a
  *  later scan links to the existing issue instead of opening a duplicate. */
+/** Recorded flows (packages/replay): steps with locator chains, replayed in every scan. */
+export const flows = pgTable('flows', {
+  id: pk(),
+  projectId: uuid('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** Start logged in as this saved test account (null = as a visitor). */
+  role: text('role'),
+  startUrl: text('start_url').notNull(),
+  steps: jsonb('steps').$type<unknown[]>().notNull(),
+  /** The last replay: outcome, failing step, message, when. */
+  lastResult: jsonb('last_result').$type<Record<string, unknown>>(),
+  createdAt: createdAt(),
+});
+
 export const sentIssues = pgTable(
   'sent_issues',
   {

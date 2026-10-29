@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@proov/auth-kit": "workspace:*",
+    "@proov/browser": "workspace:*",
+    "@proov/replay": "workspace:*",
     "@fastify/static": "7.0.4",
     "@proov/config": "workspace:*",
     "@proov/core": "workspace:*",
