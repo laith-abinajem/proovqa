@@ -35,7 +35,7 @@ export interface ConcurrencyTarget {
 export interface TargetResult extends ConcurrencyTarget {
   /** One request by one session, before the bursts. */
   base: { status: number; ms: number };
-  load: { requests: number; ok: number; errors: Record<string, number>; p50: number | null; p95: number | null };
+  load: { requests: number; ok: number; errors: Record<string, number>; p50: number | null; p95: number | null; loggedOut?: number };
 }
 
 export interface LoginsAtOnce {
@@ -221,15 +221,20 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
     }
     const sessionsFor = (t: ConcurrencyTarget) => (t.role ? (byRole.get(t.role) ?? []) : visitors);
 
-    const get = async (ctx: BrowserContext, url: string): Promise<{ status: number; ms: number; error?: string }> => {
+    // An account's request is not followed through redirects: a redirect to the login page (or a
+    // 401 / 403) means its session ended — neither a page that worked nor one that failed.
+    const get = async (ctx: BrowserContext, url: string, role?: string): Promise<{ status: number; ms: number; error?: string; loggedOut?: boolean }> => {
       await limit();
       report.requests++;
       const s = Date.now();
       try {
-        const res = await ctx.request.get(url, { headers: o.siteHeaders, timeout: 20_000, maxRedirects: 3, failOnStatusCode: false });
-        const out = { status: res.status(), ms: Date.now() - s };
+        const res = await ctx.request.get(url, { headers: o.siteHeaders, timeout: 20_000, maxRedirects: role ? 0 : 3, failOnStatusCode: false });
+        const status = res.status();
+        const location = res.headers()['location'];
         await res.dispose();
-        return out;
+        const run = role ? o.roles.get(role) : undefined;
+        const toLogin = !!run && !!location && status >= 300 && status < 400 && run.isLoggedOut(new URL(location, url).href, undefined, undefined, url);
+        return { status, ms: Date.now() - s, ...(run && (toLogin || status === 401 || status === 403) ? { loggedOut: true } : {}) };
       } catch (e) {
         return { status: 0, ms: Date.now() - s, error: (e as Error).message.split('\n')[0] ?? 'failed' };
       }
@@ -239,13 +244,15 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
     const results = new Map<ConcurrencyTarget, TargetResult>();
     const usable = targets.filter((t) => sessionsFor(t).length);
     o.onProgress?.(`Measuring ${usable.length} pages and endpoints with one user…`);
+    const baseLoggedOut = new Set<ConcurrencyTarget>();
     for (const t of usable) {
-      const b = await get(sessionsFor(t)[0]!, t.url);
+      const b = await get(sessionsFor(t)[0]!, t.url, t.role);
+      if (b.loggedOut) baseLoggedOut.add(t);
       results.set(t, { ...t, base: { status: b.status, ms: b.ms }, load: { requests: 0, ok: 0, errors: {}, p50: null, p95: null } });
     }
     const ok = (s: number) => s > 0 && s < 400;
-    // Only what worked alone is worth testing together.
-    const together = usable.filter((t) => ok(results.get(t)!.base.status));
+    // Only what worked alone (and still logged in) is worth testing together.
+    const together = usable.filter((t) => ok(results.get(t)!.base.status) && !baseLoggedOut.has(t));
 
     // ---- 3. bursts: every session asks for the same thing at the same time ----
     const perRound = together.reduce((sum, t) => sum + sessionsFor(t).length, 0);
@@ -261,12 +268,14 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
           report.stopped = `The time for this test (${Math.round(budgetMs / 60_000)} min) ran out.`;
           break;
         }
-        const res = await Promise.all(sessionsFor(t).map((ctx) => get(ctx, t.url)));
+        const res = await Promise.all(sessionsFor(t).map((ctx) => get(ctx, t.url, t.role)));
         const tr = results.get(t)!;
         for (const x of res) {
           sent++;
           tr.load.requests++;
-          if (ok(x.status)) {
+          if (x.loggedOut) {
+            tr.load.loggedOut = (tr.load.loggedOut ?? 0) + 1;
+          } else if (ok(x.status)) {
             tr.load.ok++;
             (times.get(t) ?? times.set(t, []).get(t)!).push(x.ms);
           } else {
@@ -335,6 +344,26 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
           },
         });
       }
+    }
+    const endedOn = [...results.values()].filter((tr) => tr.load.loggedOut);
+    if (endedOn.length) {
+      const total = endedOn.reduce((sum, tr) => sum + (tr.load.loggedOut ?? 0), 0);
+      findings.push({
+        url: endedOn[0]!.url,
+        ...(endedOn[0]!.role ? { role: endedOn[0]!.role } : {}),
+        candidate: {
+          detector: 'concurrency',
+          ruleId: 'conc-sessions-ended',
+          category: 'functional',
+          severity: 'S3',
+          oracle: 'explainability',
+          deterministic: false,
+          needsReview: true,
+          title: 'Sessions ended while several users were using the site',
+          locator: endedOn.map((x) => x.label).join(', '),
+          detail: `${total} request(s) of logged-in sessions got the login page or "not allowed" (401 / 403) instead of the page, on: ${endedOn.map((x) => x.label).join(', ')}. It can be the site's session policy (short sessions, one session per account) — or sessions lost when several users are active. Those requests are not counted as failures.`,
+        },
+      });
     }
     const limited = [...results.values()].filter((tr) => tr.load.errors['429']);
     if (limited.length) {

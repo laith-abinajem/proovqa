@@ -7,19 +7,31 @@ import { useAsync, useCopy } from '../ui.js';
 
 const origin = typeof window === 'undefined' ? 'http://localhost:3001' : window.location.origin;
 
-const CI_YAML = `# .github/workflows/proov.yml — fail the build when the site is not ready
+const CI_YAML = `# .github/workflows/proov.yml — test every preview deployment; fail on the bugs the change
+# introduced (compared with production) and keep one Proov comment on the pull request.
 name: Proov QA
 on: [deployment_status]
+permissions: { contents: read, pull-requests: write }
 jobs:
   proov:
     if: github.event.deployment_status.state == 'success'
     runs-on: ubuntu-latest
     steps:
       - run: npx proov ci "\${{ github.event.deployment_status.target_url }}" \\
-          --api "\${{ secrets.PROOV_API_URL }}" --fail-on S2 --junit proov.xml
+          --api "\${{ secrets.PROOV_API_URL }}" --baseline "\${{ vars.PRODUCTION_URL }}" \\
+          --new-only --fail-on S2 --junit proov.xml --summary proov.md
+      - if: always()
+        env: { GH_TOKEN: "\${{ github.token }}" }
+        run: |
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --search "\${{ github.event.deployment.sha }}" --json number -q '.[0].number')
+          [ -n "$pr" ] && [ -f proov.md ] && { gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file proov.md --edit-last || gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file proov.md; }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: proov-report, path: proov.xml }`;
+        with:
+          name: proov-report
+          path: |
+            proov.xml
+            proov.md`;
 
 export function SettingsPage() {
   const health = useAsync<Health>(() => api.health(), []);

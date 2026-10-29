@@ -63,7 +63,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | Hosted test inbox (MX for inbox.proovqa.com + inbound-mail service — the code is built); SMS codes (only if Salla needs them); payments profiles | Mail on proovqa.com, Salla answers, staging sites | 04 Phase 2a / 2b |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
 | Signup, auth for our app, billing, marketing site, status page | Hosting + payments account | 04 Phase 1 |
-| PR checks on preview deployments (beyond `proov ci`) | Hosted API | 04 Phase 4 |
+| A GitHub App (status checks without a workflow file) — `proov ci --baseline --new-only --summary` and the preview workflow are built | Hosted API | 04 Phase 4 |
 
 ## Moving to the server (later)
 

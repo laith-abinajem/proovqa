@@ -60,3 +60,69 @@ export function fixHintFor(ruleId: string): string {
   if (ruleId.startsWith('a11y-')) return 'Fix per the WCAG rule linked in the finding detail.';
   return 'See the finding detail.';
 }
+
+// The same hints in Arabic, one per English hint above.
+const HINTS_AR: Record<string, string> = {
+  'seo-title-missing': 'أضف وسم <title> فريداً يصف الصفحة داخل <head>.',
+  'seo-meta-description-missing': 'أضف <meta name="description"> يلخّص الصفحة (نحو 150 حرفاً).',
+  'seo-h1-missing': 'ضع في الصفحة عنوان <h1> واحداً يصف موضوعها الرئيسي.',
+  'seo-h1-multiple': 'أبقِ عنوان <h1> واحداً في كل صفحة، وحوّل البقية إلى <h2>.',
+  'seo-og-missing': 'أضف og:title وog:description وog:image لتظهر بطاقة معاينة عند مشاركة الروابط.',
+  'rtl-dir-missing': 'أضف dir="rtl" إلى <html> في الصفحات العربية.',
+  'bidi-unisolated-run': 'ضع النصوص اللاتينية والأرقام داخل النص العربي في <bdi> أو في span مع dir="ltr".',
+  'content-placeholder': 'استبدل النص المؤقت بمحتوى حقيقي قبل الإطلاق.',
+  'input-keyboard': 'اضبط inputmode="numeric" (أو type="tel") على حقول الهاتف والأرقام.',
+  'input-no-label': 'اربط بالحقل تسمية <label> ظاهرة (أو aria-label).',
+  'input-email-not-typed': 'استخدم type="email" في حقول البريد الإلكتروني.',
+  'form-no-submit': 'أضف زر إرسال حقيقياً داخل النموذج.',
+  'sec-insecure-form-action': 'اجعل action النموذج يشير إلى عنوان https://.',
+  'sec-hsts-missing': 'أرسل الترويسة Strict-Transport-Security: max-age=31536000; includeSubDomains.',
+  'sec-csp-missing': 'أضف ترويسة Content-Security-Policy (ابدأ بوضع report-only).',
+  'sec-nosniff-missing': 'أرسل الترويسة X-Content-Type-Options: nosniff.',
+  'sec-clickjacking': "أرسل X-Frame-Options: DENY أو CSP frame-ancestors 'self'.",
+  'sec-cookie-httponly': 'فعّل خاصية HttpOnly على ملفات تعريف ارتباط الجلسة.',
+  'sec-cookie-secure': 'فعّل خاصية Secure على ملفات تعريف ارتباط الجلسة.',
+  'sec-mixed-content': 'حمّل كل الموارد عبر https (حدّث عناوين http:// المكتوبة مباشرة في الكود).',
+  'golive-noindex': 'أزل noindex (meta robots أو X-Robots-Tag) من الموقع المنشور.',
+  'seo-noindex-page': 'إن كانت هذه الصفحة يجب أن تظهر في جوجل فأزل منها noindex (meta robots أو X-Robots-Tag)؛ وإلا فعلّمها كمقصودة.',
+  'golive-robots-disallow-all': 'ملف robots.txt يحجب الموقع كله — أزل "Disallow: /" من الموقع المنشور.',
+  'golive-staging-text': 'أزل عبارات staging وtest وdebug من صفحات الموقع المنشور.',
+  'golive-no-sitemap': 'انشر /sitemap.xml وأشر إليه من robots.txt.',
+  'golive-soft-404': 'أرجع HTTP 404 (لا 200) للعناوين غير الموجودة، واعرض صفحة 404 مفيدة.',
+  'golive-no-https-redirect': 'حوّل كل طلب http:// إلى https:// (301).',
+  'golive-not-https': "قدّم الموقع كله عبر https بشهادة صالحة (مجاناً عبر Let's Encrypt).",
+  'golive-ssl-expiring': 'جدّد شهادة TLS (وفعّل التجديد التلقائي).',
+  'golive-ssl-expired': 'انتهت صلاحية شهادة TLS — جدّدها الآن.',
+  'golive-ssl-invalid': 'أصلح شهادة TLS (فهي غير صالحة لاسم النطاق هذا).',
+  'golive-no-favicon': 'أضف أيقونة للموقع (link rel="icon") ليظهر شعارك في التبويبات والمفضّلة.',
+  'responsive-no-viewport-meta': 'أضف <meta name="viewport" content="width=device-width, initial-scale=1">.',
+  'responsive-overflow': 'ابحث عن العنصر الأعرض من الشاشة (عرض ثابت، جداول أو صور عريضة) واجعله مرناً.',
+  'link-broken-internal': 'أصلح الرابط أو احذفه، أو حوّل العنوان القديم (301).',
+  'link-broken-external': 'حدّث الرابط الخارجي المعطّل أو احذفه.',
+  'page-error-status': 'هذه الصفحة تُرجع حالة خطأ — أصلحها أو احذف الروابط المؤدية إليها.',
+  'js-uncaught-error': 'أصلح خطأ السكربت الظاهر في وحدة تحكم المتصفح (console).',
+  'browser-page-fails':
+    'افتح الصفحة في ذلك المتصفح (Safari: على iPhone، أو Safari Technology Preview على Mac؛ Firefox) وأصلح ما يمنع تحميلها — غالباً ميزة سكربت أو CSS لا يدعمها ذلك المتصفح، أو خادم يستجيب له بشكل مختلف.',
+  'net-4xx': 'مورد تحمّله الصفحة غير موجود — أصلح العنوان أو احذف الإشارة إليه.',
+  'net-5xx': 'طلب ترسله الصفحة يفشل على الخادم — راجع سجلات الخادم.',
+  'ui-dead-click': 'اربط العنصر بإجراء، أو احذفه، أو اجعله يبدو غير قابل للنقر.',
+  'perf-lcp-poor': 'حسّن أكبر صورة أو كتلة نص: اضغط الصور، وحمّلها مسبقاً (preload)، وقلّل CSS وJS اللذين يؤخّران العرض.',
+  'perf-lcp-needs-improvement': 'اضغط الصورة الرئيسية وحمّلها مسبقاً (preload)، وأجّل السكربتات غير الضرورية.',
+  'perf-cls-poor': 'احجز مساحة للصور والإعلانات والعناصر المضمّنة (width/height أو aspect-ratio) لمنع قفز التخطيط.',
+  'perf-cls-needs-improvement': 'اضبط width/height على الصور والعناصر المضمّنة لتقليل إزاحة التخطيط.',
+  'perf-ttfb-slow': 'سرّع استجابة الخادم (التخزين المؤقت، CDN، الاستعلامات البطيئة).',
+  'perf-page-heavy': 'خفّف وزن الصفحة: اضغط الصور (WebP/AVIF) واحذف JS وCSS غير المستخدمة.',
+  'perf-many-requests': 'اجمع الملفات الصغيرة أو ضمّنها في الصفحة، واحذف السكربتات الخارجية غير المستخدمة.',
+  'compromise-cryptominer': 'احذف سكربت التعدين الآن، ثم اكتشف كيف دخل (إضافات نظام إدارة المحتوى، بيانات الدخول).',
+  'compromise-hidden-spam-links': 'احذف الروابط المحقونة الآن، ثم افحص نظام إدارة المحتوى والقالب بحثاً عن الإصابة.',
+};
+
+/** The Arabic fix hint, with the same fallbacks as fixHintFor; null when there is no rule id. */
+export function fixHintArFor(ruleId: string | undefined): string | null {
+  if (!ruleId) return null;
+  const hint = HINTS_AR[ruleId];
+  if (hint) return hint;
+  if (ruleId.startsWith('a11y-review-')) return 'تحقّق من ذلك يدوياً — لم يستطع الفحص الآلي الحسم.';
+  if (ruleId.startsWith('a11y-')) return 'أصلحه وفق قاعدة WCAG المرتبطة في تفاصيل الملاحظة.';
+  return 'راجع تفاصيل الملاحظة.';
+}

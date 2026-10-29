@@ -745,7 +745,7 @@ function IssueRow({ f, onOpen, selected = false }: { f: Finding; onOpen: (f: Fin
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="row" style={{ gap: 8 }}>
           <span className="ellipsis" style={{ fontWeight: 500 }} dir="auto">
-            {f.title}
+            {tr(f.title, f.titleAr ?? f.title)}
           </span>
           {f.historyStatus === 'new' ? <span className="badge tag-new">{tr('new', 'جديد')}</span> : null}
           {f.historyStatus === 'regressed' ? <span className="badge tag-regressed">{tr('came back', 'عاد مجددًا')}</span> : null}
@@ -787,7 +787,7 @@ function FindingsTab({
   const [type, setType] = useState<(typeof TYPES)[number]['key']>(pre ? typeOf(pre) : 'bug');
   const [sev, setSev] = useState<Severity | ''>('');
   const [q, setQ] = useState('');
-  const shown = findings.filter((f) => typeOf(f) === type && (!sev || f.severity === sev) && (!q || `${f.title} ${f.url}`.toLowerCase().includes(q.toLowerCase())));
+  const shown = findings.filter((f) => typeOf(f) === type && (!sev || f.severity === sev) && (!q || `${f.title} ${f.titleAr ?? ''} ${f.url}`.toLowerCase().includes(q.toLowerCase())));
   const [selId, setSelId] = useState<string | null>(pre?.id ?? shown[0]?.id ?? null);
   const sel = findings.find((f) => f.id === selId) ?? shown[0];
   const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 1000px)').matches;

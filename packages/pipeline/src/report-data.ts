@@ -3,9 +3,10 @@
 
 import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from '@proov/core';
 import { schema, type Db } from '@proov/db';
-import type { ReportData, ReportFinding, ReportPage } from '@proov/report';
+import { arabicTitle, type ReportData, type ReportFinding, type ReportPage } from '@proov/report';
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
+import { fixHintArFor } from './fix-hints.js';
 import { customerTodos } from './todos.js';
 
 export interface BuildOptions {
@@ -62,6 +63,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       continue;
     }
     const key = shotOf.get(r.id);
+    const titleAr = arabicTitle(r.ruleId ?? undefined, r.title);
+    const fixHintAr = fixHintArFor(r.ruleId ?? undefined);
     findings.push({
       id: r.id,
       ruleId: r.ruleId ?? undefined,
@@ -76,6 +79,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       historyStatus: r.historyStatus,
       customerStatus: r.customerStatus,
       shotSrc: key ? await opts.assetSrc(key) : null,
+      ...(titleAr ? { titleAr } : {}),
+      ...(fixHintAr ? { fixHintAr } : {}),
       ...(videoOf.get(r.id) ? { videoSrc: await opts.assetSrc(videoOf.get(r.id)!) } : {}),
       ...(traceOf.get(r.id) ? { traceSrc: await opts.assetSrc(traceOf.get(r.id)!) } : {}),
       steps: r.steps as string[],

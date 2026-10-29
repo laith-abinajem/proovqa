@@ -127,6 +127,11 @@ export function LoadTab({ report }: { report: ConcurrencyReport | undefined }) {
                         {k} ×{c}
                       </span>
                     ))}
+                    {t.load.loggedOut ? (
+                      <span className="badge v-ready-with-risks" title={tr('Got the login page or 401 / 403: the session had ended. Not counted as a failure.', 'وصلت صفحة الدخول أو 401 / 403: انتهت الجلسة. لا تُحسب فشلاً.')}>
+                        {tr(`session ended ×${t.load.loggedOut}`, `انتهت الجلسة ×${t.load.loggedOut}`)}
+                      </span>
+                    ) : null}
                   </td>
                 </tr>
               );

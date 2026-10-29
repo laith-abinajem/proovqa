@@ -77,7 +77,7 @@ export function Issues() {
                 <SeverityTag value={f.severity} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="ellipsis" style={{ fontWeight: 500 }} dir="auto">
-                    {f.title}
+                    {tr(f.title, f.titleAr ?? f.title)}
                   </div>
                   <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 2 }}>
                     {hostOf(f.site)} · {CATEGORY_LABEL[f.category] ?? f.category} · {shortUrl(f.url)}

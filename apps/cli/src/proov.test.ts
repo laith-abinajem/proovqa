@@ -55,3 +55,44 @@ describe('proov ci exit codes', () => {
     expect(await main(['ci', 'https://a.b'], {}, c)).toBe(2);
   });
 });
+
+describe('proov ci on a pull-request preview', () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const f = (id: string, severity: string, title: string, ruleId = 'r') => ({ id, ruleId, type: 'bug', severity, category: 'functional', title, url: 'u', fixHint: 'h', customerStatus: 'open' });
+  const baseline = [f('a', 'S2', 'Dead checkout button'), f('b', 'S3', 'First-party resource failed (404): https://shop.com/logo.png', 'net-4xx'), f('c', 'S3', 'No sitemap.xml found')];
+  const api = (preview: unknown[]) =>
+    new ProovClient(
+      'http://x',
+      (async (url: string, init?: RequestInit) => {
+        const key = `${init?.method ?? 'GET'} ${url.replace('http://x', '')}`;
+        if (key === 'POST /api/scans') return new Response(JSON.stringify({ scanId: 'pr' }));
+        if (key === 'GET /api/scans') return new Response(JSON.stringify([{ id: 'pr', target: 'https://pr-12.shop.dev/', status: 'done' }, { id: 'base', target: 'https://shop.com/', status: 'done' }]));
+        if (key === 'GET /api/scans/base') return new Response(JSON.stringify({ scan: { id: 'base', status: 'done', verdict: 'not-ready' }, findings: baseline, pages: [] }));
+        return new Response(JSON.stringify({ scan: { id: 'pr', status: 'done', verdict: 'not-ready' }, findings: preview, pages: [] }));
+      }) as unknown as typeof fetch,
+    );
+
+  it('fails only on bugs the change introduced, matched across hosts, and writes a PR comment', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'proov-cli-'));
+    const preview = [f('a2', 'S2', 'Dead checkout button'), f('b2', 'S3', 'First-party resource failed (404): https://pr-12.shop.dev/logo.png', 'net-4xx'), f('n', 'S2', 'Form "Contact" on /contact: the server fails (HTTP 500)')];
+    const code = await main(['ci', 'https://pr-12.shop.dev', '--baseline', 'https://shop.com', '--new-only', '--fail-on', 'S2', '--summary', join(dir, 'pr.md')], {}, api(preview));
+    expect(code).toBe(1);
+    const md = readFileSync(join(dir, 'pr.md'), 'utf8');
+    expect(md).toContain('❌ failed');
+    expect(md).toContain('**1 new**, 1 fixed, 2 already there');
+    expect(md).toContain('Form "Contact" on /contact');
+    expect(md).toContain('No sitemap.xml found'); // fixed by the change
+  });
+
+  it('passes when the only S2 bug was already there before the change', async () => {
+    const preview = [f('a2', 'S2', 'Dead checkout button'), f('m', 'S3', 'Page has no <title>')];
+    expect(await main(['ci', 'https://pr-12.shop.dev', '--baseline', 'https://shop.com', '--new-only', '--fail-on', 'S2'], {}, api(preview))).toBe(0);
+    // Without --new-only, the old S2 bug fails the build.
+    expect(await main(['ci', 'https://pr-12.shop.dev', '--baseline', 'https://shop.com', '--fail-on', 'S2'], {}, api(preview))).toBe(1);
+  });
+
+  it('--new-only needs a baseline', () => {
+    expect(parseArgs(['ci', 'https://a.b', '--new-only'])).toHaveProperty('error');
+  });
+});

@@ -79,6 +79,9 @@ export interface Finding {
   historyStatus?: 'new' | 'existing' | 'fixed' | 'regressed';
   customerStatus?: CustomerStatus;
   shotSrc?: string | null;
+  /** Arabic title and fix hint, when the rule has them (shown in the Arabic dashboard). */
+  titleAr?: string;
+  fixHintAr?: string;
   /** Video of the page loading and scrolling, and its Playwright trace (bugs only). */
   videoSrc?: string | null;
   traceSrc?: string | null;
@@ -383,7 +386,8 @@ export interface ConcurrencyReport {
     role?: string;
     label: string;
     base: { status: number; ms: number };
-    load: { requests: number; ok: number; errors: Record<string, number>; p50: number | null; p95: number | null };
+    /** loggedOut: requests that got the login page or 401 / 403 — the session had ended. */
+    load: { requests: number; ok: number; errors: Record<string, number>; p50: number | null; p95: number | null; loggedOut?: number };
   }[];
 }
 

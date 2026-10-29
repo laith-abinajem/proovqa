@@ -35,6 +35,7 @@ Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with h
 - **Testing behind a login:** Sites → **Logins** → *Add a test login* (kind of account, login page, username or email, password, how long to keep it — and, for two-step login with an authenticator app, the setup key or otpauth:// link; for sites that email a code or a sign-in link, tick *Sign-in codes or links come by email* and register the test account with the Proov address shown). Locally those emails land in Mailpit (http://localhost:8025), which is Proov's test inbox (`INBOX_URL`); a site under test must send its mail there. Saving tests it right away and shows a screenshot of what Proov sees once logged in. From then on every scan of that site also logs in as each saved account and tests the pages only it can see (the scan box shows *Also logged in as …*; untick it for a visitor-only scan). Only on verified sites (`LOCAL_DEV_TRUST_TARGETS=true` counts locally). Passwords are encrypted with `VAULT_KEY` — set your own in production; changing it means saved passwords must be entered again.
 - **Forms:** every scan fills each form it finds case by case (empty, only required, spaces, wrong values, Arabic + emoji, complete entry) and stops everything the form sends inside the browser. Tick **Submit forms with test data** in the scan box to also send the correct entries and up to two wrong ones per form to the site (verified sites only, any environment): they create test records named "Proov Test", messages marked "[QA TEST — please ignore]" — the Forms tab lists them, and **Delete test records** removes the ones whose address the site gave (after checking each is Proov's); the rest are listed with what to look for. Login, payment, sign-up / password and CAPTCHA forms are never sent.
 - **Many users at once:** pick 5 or 10 in the scan box (25 on staging). Verified sites only; uses the saved test logins plus visitors; reads only, capped, and it stops as soon as the site starts failing or refusing. Results in the *Many users* tab.
+- **Badge:** Sites → *Badge* copies a Markdown badge (`/api/projects/<id>/badge.svg`) showing the latest verdict and grade — for a README or a footer.
 - **Protected sites:** Sites → **Access**. *Firewall bypass header*: create it and paste the shown expression into a Cloudflare WAF custom rule with action *Skip* (other firewalls: allow requests whose `x-proov-bypass` header has the value). *Staging password*: for sites behind a browser username/password prompt. Sites that sign in only with **Google / Microsoft**: Logins → *Google / Microsoft sign-in* → paste the test account's session (Cookie-Editor JSON or the Cookie header) and a page only that account can open.
 - **Reports ▾ / Export ▾ / Share / Monitor / Run again** on every scan. *Export ▾ → Playwright tests (.zip)* gives the developers a test project for their repo: every tested page as a smoke test and a regression test per open bug (fails until fixed); `BASE_URL=… npx playwright test` points it at a local or staging copy. **Ctrl/⌘+K** jumps anywhere. **Issues** lists open bugs across all sites.
 
@@ -47,7 +48,12 @@ pnpm scan https://example.com --pages 40 --full 8
 # CI gate against a running API (exit 0 pass · 1 gate failed · 2 scan failed · 3 timed out)
 pnpm proov ci https://staging.example.com --preset standard --fail-on S2 --junit proov.xml --json proov.json
 pnpm proov preview https://example.com          # plan only, no scan
+
+# A pull-request preview: compare with production's latest scan, fail only on new bugs, write a PR comment
+pnpm proov ci https://pr-12.example.vercel.app --baseline https://example.com --new-only --fail-on S2 --summary proov.md
 ```
+
+Bugs are matched across hosts by rule and problem (the host part of addresses is ignored), so the preview's findings line up with production's. Integrations → *CI* has a ready GitHub workflow that runs on every preview deployment and keeps one Proov comment on the pull request.
 
 `--api` (or `PROOV_API_URL`) points the CLI at another Proov API.
 

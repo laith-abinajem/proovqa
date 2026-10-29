@@ -83,7 +83,7 @@ export function FindingDetail({
         <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
           <SeverityTag value={finding.severity} />
           <div style={{ fontWeight: 600, fontSize: 16, lineHeight: 1.35 }} dir="auto">
-            {finding.title}
+            {tr(finding.title, finding.titleAr ?? finding.title)}
           </div>
         </div>
         <div className="row wrap" style={{ gap: 6, marginTop: 10 }}>
@@ -125,7 +125,7 @@ export function FindingDetail({
             </>
           ) : null}
           <div className="eyebrow">{tr('How to fix', 'طريقة الإصلاح')}</div>
-          <div>{finding.fixHint}</div>
+          <div>{tr(finding.fixHint, finding.fixHintAr ?? finding.fixHint)}</div>
         </div>
       </div>
       {finding.whyNotBug ? (

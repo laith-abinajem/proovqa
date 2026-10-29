@@ -160,16 +160,56 @@ export class ProovClient {
 const SEV_RANK: Record<Severity, number> = { S1: 1, S2: 2, S3: 3, S4: 4 };
 export type FailOn = Severity | 'not-ready' | 'never';
 
-/** CI gate: fail when the verdict is not-ready, or when any open verified bug is at least as severe as `failOn`. */
-export function ciGate(d: ScanDetail, failOn: FailOn): { failed: boolean; reason: string } {
+const openBugs = (d: ScanDetail) => d.findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open');
+
+/** CI gate: fail when the verdict is not-ready, or when any open verified bug is at least as severe as `failOn`.
+ *  With `only` (the bugs a change introduced, see compareScans), only those count. */
+export function ciGate(d: ScanDetail, failOn: FailOn, only?: FindingSummary[]): { failed: boolean; reason: string } {
   if (failOn === 'never') return { failed: false, reason: 'gate disabled (--fail-on never)' };
-  if (failOn === 'not-ready') {
+  if (failOn === 'not-ready' && !only) {
     return d.scan.verdict === 'not-ready'
       ? { failed: true, reason: `verdict is not-ready: ${(d.scan.verdictReasons ?? []).join('; ')}` }
       : { failed: false, reason: `verdict is ${d.scan.verdict}` };
   }
-  const open = d.findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open' && SEV_RANK[f.severity] <= SEV_RANK[failOn]);
+  // "not-ready" over new bugs only: what blocks going live is S1 / S2.
+  const worst: Severity = failOn === 'not-ready' ? 'S2' : failOn;
+  const open = (only ?? openBugs(d)).filter((f) => SEV_RANK[f.severity] <= SEV_RANK[worst]);
+  const what = only ? 'new bug(s)' : 'open bug(s)';
   return open.length
-    ? { failed: true, reason: `${open.length} open bug(s) at ${failOn} or worse: ${open.slice(0, 5).map((f) => `[${f.severity}] ${f.title}`).join('; ')}` }
-    : { failed: false, reason: `no open bugs at ${failOn} or worse` };
+    ? { failed: true, reason: `${open.length} ${what} at ${worst} or worse: ${open.slice(0, 5).map((f) => `[${f.severity}] ${f.title}`).join('; ')}` }
+    : { failed: false, reason: `no ${only ? 'new ' : 'open '}bugs at ${worst} or worse` };
+}
+
+/** The same problem on another host (a preview site vs production): rule + title, addresses'
+ *  hosts removed. Mirrors the server's grouping key (rule + problem statement). */
+export const comparableKey = (f: FindingSummary) => `${f.ruleId ?? ''}|${f.title.replace(/https?:\/\/[^/\s)"']+/g, '').replace(/\s+/g, ' ').trim()}`;
+
+/** Open bugs a change introduced, fixed and kept, against a baseline scan (main / production). */
+export function compareScans(current: ScanDetail, baseline: ScanDetail): { added: FindingSummary[]; fixed: FindingSummary[]; kept: FindingSummary[] } {
+  const before = new Map(openBugs(baseline).map((f) => [comparableKey(f), f]));
+  const now = openBugs(current);
+  const nowKeys = new Set(now.map(comparableKey));
+  return {
+    added: now.filter((f) => !before.has(comparableKey(f))),
+    kept: now.filter((f) => before.has(comparableKey(f))),
+    fixed: [...before.entries()].filter(([k]) => !nowKeys.has(k)).map(([, f]) => f),
+  };
+}
+
+/** A Markdown comment for a pull request: the verdict, what the change introduced and fixed. */
+export function prSummary(d: ScanDetail, o: { reportUrl: string; gate: { failed: boolean; reason: string }; compare?: ReturnType<typeof compareScans> | null; baseline?: string }): string {
+  const line = (f: FindingSummary) => `- **${f.severity}** ${f.title.replace(/\|/g, '\\|')} — ${f.url}`;
+  const bugs = openBugs(d);
+  const head = `### Proov: ${o.gate.failed ? '❌ failed' : '✅ passed'} — verdict \`${d.scan.verdict ?? d.scan.status}\``;
+  const parts = [head, '', `${o.gate.reason}. [Full report](${o.reportUrl})`, ''];
+  if (o.compare) {
+    parts.push(`Compared with the latest scan of ${o.baseline ?? 'the baseline'}: **${o.compare.added.length} new**, ${o.compare.fixed.length} fixed, ${o.compare.kept.length} already there.`, '');
+    if (o.compare.added.length) parts.push('**New in this change**', ...o.compare.added.slice(0, 15).map(line), '');
+    if (o.compare.fixed.length) parts.push('<details><summary>Fixed by this change</summary>', '', ...o.compare.fixed.slice(0, 15).map(line), '', '</details>', '');
+  } else if (bugs.length) {
+    parts.push(`**${bugs.length} open bug(s)**`, ...bugs.slice(0, 15).map(line), '');
+  } else {
+    parts.push('No open bugs.', '');
+  }
+  return parts.join('\n');
 }

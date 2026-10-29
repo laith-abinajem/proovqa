@@ -131,7 +131,7 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
             <button key={f.id} className="item click" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'start' }} onClick={() => onOpenFinding(f)}>
               <SeverityTag value={f.severity} />
               <span className="ellipsis" style={{ flex: 1 }} dir="auto">
-                {f.title}
+                {tr(f.title, f.titleAr ?? f.title)}
               </span>
             </button>
           ))

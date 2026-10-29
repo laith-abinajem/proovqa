@@ -1,4 +1,4 @@
-import { BadgeCheck, Globe, Lock, RefreshCcw, Send, ShieldCheck, ShieldQuestion } from 'lucide-react';
+import { Award, BadgeCheck, Globe, Lock, RefreshCcw, Send, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
@@ -9,7 +9,7 @@ import { AccessDialog } from '../components/Access.js';
 import { LoginsDialog } from '../components/Logins.js';
 import { TrackerDialog } from '../components/Tracker.js';
 import { VerifyDialog } from '../components/VerifyDialog.js';
-import { Empty, Grade, Skeleton, useAsync, useToast, VerdictBadge } from '../ui.js';
+import { Empty, Grade, Skeleton, useAsync, useCopy, useToast, VerdictBadge } from '../ui.js';
 
 export function Sites() {
   const projects = useAsync<Project[]>(() => api.projects(), []);
@@ -18,6 +18,7 @@ export function Sites() {
   const [loginsOf, setLoginsOf] = useState<Project | null>(null);
   const [accessOf, setAccessOf] = useState<Project | null>(null);
   const [trackerOf, setTrackerOf] = useState<Project | null>(null);
+  const { copy, view } = useCopy();
   const toast = useToast();
   const latest = (p: Project) => (scans.data ?? []).find((s) => s.projectId === p.id && s.status === 'done');
 
@@ -111,7 +112,14 @@ export function Sites() {
                       <Lock size={13} /> {tr('Logins', 'حسابات الاختبار')}
                     </button>
                     <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title={tr('GitHub Issues, Jira or Linear', 'GitHub Issues أو Jira أو Linear')}>
-                      <Send size={13} /> {tr('Issues', 'المشكلات')}
+                      <Send size={13} /> {tr('Issues', 'التذاكر')}
+                    </button>
+                    <button
+                      className="btn ghost sm"
+                      onClick={() => void copy(tr('Badge', 'الشارة'), `[![Proov](${window.location.origin}/api/projects/${p.id}/badge.svg)](${window.location.origin}/#/sites)`)}
+                      title={tr('Copy a badge with the latest verdict (Markdown, for a README)', 'انسخ شارة بآخر حكم (Markdown لملف README)')}
+                    >
+                      <Award size={13} /> {tr('Badge', 'الشارة')}
                     </button>
                     {p.verified ? null : (
                       <button className="btn ghost sm" onClick={() => setVerifying(p)}>
@@ -164,6 +172,7 @@ export function Sites() {
           }}
         />
       ) : null}
+      {view}
       {verifying ? (
         <VerifyDialog
           projectId={verifying.id}

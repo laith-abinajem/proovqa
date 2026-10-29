@@ -2,13 +2,16 @@
 //
 //   proov ci <url> [--api URL] [--preset quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
 //                  [--junit FILE] [--json FILE] [--timeout MINUTES] [--env production|test]
+//                  [--baseline URL] [--new-only] [--summary FILE]
+//   (a pull-request preview: --baseline compares with the latest scan of production / main,
+//    --new-only fails only on bugs the change introduced, --summary writes a PR comment)
 //   proov preview <url> [--api URL] [--preset …]
 //
 // Exit codes: 0 passed · 1 gate failed · 2 scan failed or bad input · 3 timed out.
 // The API URL can also come from PROOV_API_URL (default http://localhost:3001).
 
 import { writeFileSync } from 'node:fs';
-import { ciGate, PRESETS, ProovApiError, ProovClient, type FailOn, type Preset } from '@proov/client';
+import { ciGate, compareScans, PRESETS, prSummary, ProovApiError, ProovClient, type FailOn, type Preset, type ScanDetail } from '@proov/client';
 
 export interface CliArgs {
   cmd: string;
@@ -20,6 +23,9 @@ export interface CliArgs {
   json?: string;
   timeoutMin: number;
   env?: 'production' | 'test';
+  baseline?: string;
+  newOnly?: boolean;
+  summary?: string;
 }
 
 const FAIL_ON = new Set(['not-ready', 'S1', 'S2', 'S3', 'S4', 'never']);
@@ -42,6 +48,11 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   if (e !== undefined && e !== 'production' && e !== 'test') return { error: '--env must be production or test' };
   const junit = opt('junit');
   const json = opt('json');
+  const baseline = opt('baseline');
+  if (baseline !== undefined && !/^https?:\/\//i.test(baseline)) return { error: '--baseline must be the address of the site to compare with, e.g. https://shop.com' };
+  const newOnly = rest.includes('--new-only');
+  if (newOnly && !baseline) return { error: '--new-only needs --baseline (the site to compare with)' };
+  const summary = opt('summary');
   return {
     cmd,
     target,
@@ -52,12 +63,23 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     ...(junit ? { junit } : {}),
     ...(json ? { json } : {}),
     ...(e ? { env: e } : {}),
+    ...(baseline ? { baseline } : {}),
+    ...(newOnly ? { newOnly } : {}),
+    ...(summary ? { summary } : {}),
   };
+}
+
+/** The latest finished scan of the site at `url` (same origin), or null. */
+async function latestScanOf(c: ProovClient, url: string): Promise<ScanDetail | null> {
+  const origin = new URL(url).origin;
+  const hit = (await c.listScans()).find((s) => s.status === 'done' && !!s.target && /^https?:/.test(s.target) && new URL(s.target).origin === origin);
+  return hit ? c.getScan(hit.id) : null;
 }
 
 const USAGE = `usage:
   proov ci <url> [--api URL] [--preset quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
                  [--junit FILE] [--json FILE] [--timeout MINUTES] [--env production|test]
+                 [--baseline URL] [--new-only] [--summary FILE]
   proov preview <url> [--api URL] [--preset quick|standard|deep]`;
 
 export async function main(argv: string[], env: Record<string, string | undefined>, client?: ProovClient): Promise<number> {
@@ -90,10 +112,20 @@ export async function main(argv: string[], env: Record<string, string | undefine
     if (a.junit) writeFileSync(a.junit, await c.text(`/api/scans/${scanId}/junit.xml`));
     if (a.json) writeFileSync(a.json, await c.text(`/api/scans/${scanId}/export.json`));
     const bugs = d.findings.filter((f) => (f.type ?? 'bug') === 'bug');
-    const gate = ciGate(d, a.failOn);
-    console.log(`\nproov: verdict ${d.scan.verdict} · ${bugs.length} verified bug(s) · report ${a.api.replace(/\/+$/, '')}/#/scan/${scanId}`);
-    for (const f of bugs.slice(0, 10)) console.log(`  [${f.severity}] ${f.title} — ${f.url}`);
+    const reportUrl = `${a.api.replace(/\/+$/, '')}/#/scan/${scanId}`;
+    // A pull-request preview: what the change introduced, against production / main.
+    let compare: ReturnType<typeof compareScans> | null = null;
+    if (a.baseline) {
+      const base = await latestScanOf(c, a.baseline);
+      if (base) compare = compareScans(d, base);
+      else console.warn(`proov: no finished scan of ${a.baseline} to compare with — run "proov ci ${a.baseline}" on your main branch first; every bug counts.`);
+    }
+    const gate = ciGate(d, a.failOn, a.newOnly && compare ? compare.added : undefined);
+    console.log(`\nproov: verdict ${d.scan.verdict} · ${bugs.length} verified bug(s) · report ${reportUrl}`);
+    if (compare) console.log(`proov: against ${a.baseline}: ${compare.added.length} new, ${compare.fixed.length} fixed, ${compare.kept.length} already there`);
+    for (const f of (compare ? compare.added : bugs).slice(0, 10)) console.log(`  [${f.severity}] ${f.title} — ${f.url}`);
     console.log(`proov: ${gate.failed ? 'FAILED' : 'passed'} — ${gate.reason}`);
+    if (a.summary) writeFileSync(a.summary, prSummary(d, { reportUrl, gate, compare, ...(a.baseline ? { baseline: a.baseline } : {}) }));
     return gate.failed ? 1 : 0;
   } catch (e) {
     if (e instanceof ProovApiError && e.status === 408) {

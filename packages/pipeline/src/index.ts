@@ -5,7 +5,7 @@ export * from './report-data.js';
 export * from './findings.js';
 export * from './checklist.js';
 export * from './history.js';
-export { fixHintFor } from './fix-hints.js';
+export { fixHintArFor, fixHintFor } from './fix-hints.js';
 export type { SiteFacts } from './site-checks.js';
 export * from './exports.js';
 export { doubtFor, type Doubt } from './doubts.js';

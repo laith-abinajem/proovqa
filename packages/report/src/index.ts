@@ -7,6 +7,8 @@
 import type { Severity, Verdict } from '@proov/core';
 import { toStylesheet } from '@proov/tokens';
 
+export { arabicTitle } from './finding-ar.js';
+
 export interface ReportFinding {
   id?: string;
   ruleId?: string;
@@ -21,6 +23,9 @@ export interface ReportFinding {
   historyStatus?: string;
   customerStatus?: string;
   shotSrc?: string | null;
+  /** Arabic title and fix hint (finding-ar.ts / fix-hints.ts), when the rule has them. */
+  titleAr?: string;
+  fixHintAr?: string;
   /** A video of the page loading and scrolling, and its Playwright trace (bugs only). */
   videoSrc?: string | null;
   traceSrc?: string | null;
@@ -303,10 +308,14 @@ function findingCard(f: ReportFinding, lang: ReportLang, withDetail: boolean): s
   const img = src ? `<img class="shot" src="${src}" alt="">` : '';
   const why = withDetail && f.whyNotBug ? `<div class="why"><b>${t.whyNot}:</b> ${escapeHtml(f.whyNotBug[lang])}</div>` : '';
   return `<div class="f"><div class="fh"><span class="sev s${escapeHtml(f.severity[1] ?? '4')}">${escapeHtml(f.severity)}</span><div style="flex:1;min-width:0">
-    <div class="ft">${escapeHtml(f.title)}${hist}${pages}</div>
+    <div class="ft">${escapeHtml(titleIn(f, lang))}${hist}${pages}</div>
     <div class="fm">${escapeHtml(f.url)} · ${escapeHtml(f.category)} · oracle: ${escapeHtml(f.oracle)}</div>
-    <div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div>${why}${steps}${img}</div></div></div>`;
+    <div class="fx"><b>${t.fix}:</b> ${escapeHtml(fixIn(f, lang))}</div>${why}${steps}${img}</div></div></div>`;
 }
+
+/** A finding's title and fix hint in the report's language (English when no Arabic exists). */
+const titleIn = (f: ReportFinding, lang: ReportLang) => (lang === 'ar' ? (f.titleAr ?? f.title) : f.title);
+const fixIn = (f: ReportFinding, lang: ReportLang) => (lang === 'ar' ? (f.fixHintAr ?? f.fixHint) : f.fixHint);
 
 export function renderReportHtml(data: ReportData, lang: ReportLang = 'en', opts: RenderOptions = {}): string {
   const t = T[lang];
@@ -352,9 +361,9 @@ ${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCo
       ? top
           .map(
             (f) => `<div class="f"><div class="fh"><span class="sev s${escapeHtml(f.severity[1] ?? '4')}">${escapeHtml(f.severity)}</span><div>
-<div class="ft">${escapeHtml(f.title)}</div>
+<div class="ft">${escapeHtml(titleIn(f, lang))}</div>
 <div class="fm"><b>${t.why}:</b> ${escapeHtml((IMPACT[f.category] ?? IMPACT['functional']!)[lang])}</div>
-<div class="fx"><b>${t.fix}:</b> ${escapeHtml(f.fixHint)}</div></div></div></div>`,
+<div class="fx"><b>${t.fix}:</b> ${escapeHtml(fixIn(f, lang))}</div></div></div></div>`,
           )
           .join('')
       : `<div class="meta">${t.noBugs}</div>`;

@@ -16,6 +16,9 @@ let base = '';
 const session = new BrowserSession();
 const sessions = new Map<string, string>(); // sid → account
 let singleSession = false;
+/** Loads a session survives (the site ends it after that many logged-in requests). */
+let sessionLimit = Infinity;
+const used = new Map<string, number>();
 let inFlight = 0;
 let loginsInFlight = 0;
 const hits: string[] = [];
@@ -52,7 +55,12 @@ beforeAll(async () => {
     const url = new URL(req.url ?? '/', 'http://x');
     hits.push(`${req.method} ${url.pathname}`);
     const sid = /(?:^|;\s*)sid=(\w+)/.exec(req.headers.cookie ?? '')?.[1];
-    const user = sid ? sessions.get(sid) : undefined;
+    let user = sid ? sessions.get(sid) : undefined;
+    const loggedInRoute = /^\/(account|api\/orders)/.test(url.pathname);
+    if (user && sid && loggedInRoute) {
+      used.set(sid, (used.get(sid) ?? 0) + 1);
+      if (used.get(sid)! > sessionLimit) user = undefined;
+    }
     const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     const html = (body: string) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`);
     inFlight++;
@@ -197,5 +205,34 @@ describe('many users at once (end to end)', () => {
     expect(report.logins[0]).toMatchObject({ attempted: 3 });
     expect(report.logins[0]!.stillLoggedIn).toBeLessThanOrEqual(1);
     expect(findings.map((f) => f.candidate.ruleId)).toEqual(['conc-single-session']);
+  }, 120_000);
+
+  it('sessions that end during the test are reported for review — never as failures under load', async () => {
+    singleSession = false;
+    sessionLimit = 3;
+    used.clear();
+    try {
+      const roles = new Map([['customer', await customer()]]);
+      const { report, findings } = await runConcurrency({
+        session,
+        envType: 'test',
+        sessions: 3,
+        rounds: 2,
+        roles,
+        pages: [{ url: `${base}/account`, role: 'customer' }],
+        endpoints: [endpoint('/api/orders', { roles: ['customer'] })],
+        visitorContext: () => session.newContext({ allowPrivate: true }),
+        siteHeaders: {},
+      });
+      const rules = findings.map((f) => f.candidate.ruleId);
+      expect(rules).toContain('conc-sessions-ended');
+      expect(rules).not.toContain('conc-errors');
+      expect(report.targets.reduce((n, t) => n + (t.load.loggedOut ?? 0), 0)).toBeGreaterThan(0);
+      // A logged-in page that redirects to the login page is not counted as having worked.
+      const account = report.targets.find((t) => t.label === '/account');
+      if (account) expect(account.load.ok + (account.load.loggedOut ?? 0)).toBe(account.load.requests);
+    } finally {
+      sessionLimit = Infinity;
+    }
   }, 120_000);
 });

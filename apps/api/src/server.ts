@@ -23,7 +23,7 @@ import { resolveTxt } from 'node:dns/promises';
 import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb, schema } from '@proov/db';
-import { overallScore } from '@proov/core';
+import { grade, overallScore } from '@proov/core';
 import { createNotifier } from '@proov/notify';
 import { buildReportData, cleanupScan, isVerified, listLogins, queueScan, recomputeVerdict, startMonitorScheduler, startWorker, trackerFor, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
@@ -290,6 +290,29 @@ app.get('/api/projects', async () => {
     });
   }
   return out;
+});
+
+// A badge for the site's README or footer: the latest finished scan's verdict and grade (nothing
+// else — no findings, no security details).
+const BADGE = { ready: ['ready', '#1f9d63'], 'ready-with-risks': ['ready with risks', '#c98a00'], 'not-ready': ['not ready', '#d6455d'] } as const;
+const textWidth = (t: string) => Math.round(t.length * 6.4 + 12);
+app.get('/api/projects/:id/badge.svg', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+  const [last] = await db
+    .select({ verdict: schema.scans.verdict, scores: schema.scans.scores })
+    .from(schema.scans)
+    .where(and(eq(schema.scans.projectId, id), eq(schema.scans.status, 'done')))
+    .orderBy(desc(schema.scans.finishedAt))
+    .limit(1);
+  const v = last?.verdict ? BADGE[last.verdict as keyof typeof BADGE] : null;
+  const g = last ? grade(overallScore(last.scores as Record<string, number | null> | null)) : null;
+  const right = v ? `${v[0]}${g ? ` · ${g}` : ''}` : 'not scanned';
+  const color = v?.[1] ?? '#6b7280';
+  const lw = textWidth('Proov');
+  const rw = textWidth(right);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${lw + rw}" height="20" role="img" aria-label="Proov: ${right}"><title>Proov: ${right}</title><rect width="${lw}" height="20" rx="3" fill="#111"/><rect x="${lw}" width="${rw}" height="20" rx="3" fill="${color}"/><rect x="${lw}" width="4" height="20" fill="${color}"/><g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle"><text x="${lw / 2}" y="14">Proov</text><text x="${lw + rw / 2}" y="14">${right}</text></g></svg>`;
+  return reply.type('image/svg+xml').header('cache-control', 'public, max-age=300').send(svg);
 });
 
 async function verificationRow(projectId: string) {
