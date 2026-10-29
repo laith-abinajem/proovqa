@@ -1,0 +1,1 @@
+ALTER TABLE "page_results" ADD COLUMN "screens" jsonb;

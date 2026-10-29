@@ -74,6 +74,10 @@ const Schema = z
     SCAN_MAX_PAGES: z.coerce.number().default(40),
     /** Default cap of pages that get the full (browser) pass. */
     SCAN_MAX_FULL_PAGES: z.coerce.number().default(10),
+    /** Pages tested at the same time inside one scan (each in its own browser). */
+    SCAN_PAGE_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(3),
+    /** Scans a worker runs at the same time. */
+    WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   })
   .superRefine((c, ctx) => {

@@ -34,6 +34,8 @@ export interface RunOptions {
   trustTargets: boolean;
   userAgent: string;
   defaults: { maxPages: number; maxFullPages: number };
+  /** Pages tested at the same time, each in its own browser (default 3). */
+  pageConcurrency?: number;
 }
 
 export interface ScanSummary {
@@ -55,6 +57,8 @@ export interface Progress {
   issuesSoFar?: number;
   /** Last pages tested, newest first — the live feed on the progress screen. */
   recent?: { url: string; depth: 'full' | 'light' | 'html'; issues: number; error?: string }[];
+  /** Pages being tested right now (parallel workers). */
+  active?: string[];
 }
 
 interface PageWork {
@@ -90,7 +94,7 @@ async function scanWithRetry(session: BrowserSession, url: string, o: Parameters
   return second.error ? { ...second, error: `${second.error} (also failed on retry)` } : second;
 }
 
-const viewportOf = (c: DetectorCandidate) => (/at mobile/.test(c.title) ? 'mobile' : /at tablet/.test(c.title) ? 'tablet' : 'desktop');
+const viewportOf = (c: DetectorCandidate) => c.viewport ?? (/at mobile/.test(c.title) ? 'mobile' : /at tablet/.test(c.title) ? 'tablet' : 'desktop');
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
   const { db, storage } = opts;
@@ -124,7 +128,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
   await db.update(schema.scans).set({ status: 'running', startedAt: new Date(), error: null }).where(eq(schema.scans.id, scanId));
 
-  let session: BrowserSession | null = null;
+  const sessions: BrowserSession[] = [];
+  let browserLaunchError: string | null = null;
   try {
     // ---- 0. gatekeeper -------------------------------------------------------------------
     await progress({ stage: 'gatekeeper', percent: 2, message: 'Checking the site is safe and reachable…' }, true);
@@ -241,38 +246,46 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    // ---- 4. page pass --------------------------------------------------------------------
-    if (fullKeys.size > 0 || lightBrowser) {
-      try {
-        session = new BrowserSession();
-        await session.open();
-      } catch (e) {
-        session = null;
-        for (const p of pages) p.full = false;
-      }
-    }
+    // ---- 4. page pass: several pages at once, each worker with its own browser -------------
+    // A browser per worker (not one shared browser) so a page that wedges its browser can only
+    // restart that worker's browser, never the pages other workers are testing.
     const testable = pages.filter((p) => p.status === 200 && p.html);
-    let done = 0;
-    const recent: NonNullable<Progress['recent']> = [];
-    for (const p of pages) {
-      if (!(p.status === 200 && p.html)) {
-        p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
-        continue;
+    for (const p of pages) if (!(p.status === 200 && p.html)) p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
+    const workerCount = Math.max(1, Math.min(opts.pageConcurrency ?? 3, testable.length));
+    if (fullKeys.size > 0 || lightBrowser) {
+      for (let w = 0; w < workerCount; w++) {
+        const s = new BrowserSession();
+        try {
+          await s.open();
+          sessions.push(s);
+        } catch (e) {
+          browserLaunchError = (e as Error).message.split('\n')[0] ?? 'browser failed to start';
+          break;
+        }
       }
-      done++;
-      const before = cands.length;
-      await progress(
+      if (!sessions.length) for (const p of pages) p.full = false;
+    }
+    const recent: NonNullable<Progress['recent']> = [];
+    const active = new Set<string>();
+    let next = 0;
+    let done = 0;
+    const report = () =>
+      progress(
         {
-          stage: p.full ? 'browser' : 'light',
+          stage: 'browser',
           percent: 35 + Math.round((50 * done) / Math.max(1, testable.length)),
-          message: `${p.full ? 'Full browser test' : 'Light check'} ${done}/${testable.length}: ${p.url}`,
-          pagesDone: done - 1,
+          message: `Testing ${active.size || 1} page${active.size === 1 ? '' : 's'} at a time — ${done} of ${testable.length} done`,
+          pagesDone: done,
           pagesTotal: testable.length,
           issuesSoFar: cands.length,
           recent,
+          active: [...active],
         },
         true,
       );
+
+    const testPage = async (p: PageWork, session: BrowserSession | null): Promise<ScopedCandidate[]> => {
+      const found: ScopedCandidate[] = [];
       if (p.full && session) {
         const r = await scanWithRetry(session, p.url, {
           locale: p.locale,
@@ -284,34 +297,49 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         if (r.error) {
           p.notTestedReason = `browser: ${r.error}`;
           p.full = false;
-          for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
+          for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
         } else {
-          const rendered = r.html || p.html;
-          for (const c of runPageDetectors(rendered, { url: p.url, locale: p.locale, headers: r.headers })) cands.push(scope(c, p, 'chromium'));
-          for (const c of r.candidates) cands.push(scope(c, p, 'chromium', viewportOf(c)));
+          for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers })) found.push(scope(c, p, 'chromium'));
+          for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
         }
       } else if (lightBrowser && session) {
         const r = await scanWithRetry(session, p.url, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true });
         p.result = r;
         if (r.error) {
           p.notTestedReason = `browser: ${r.error}`;
-          for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
+          for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
         } else {
-          for (const c of runPageDetectors(r.html || p.html, { url: p.url, locale: p.locale, headers: r.headers })) cands.push(scope(c, p, 'chromium'));
-          for (const c of r.candidates) cands.push(scope(c, p, 'chromium', viewportOf(c)));
+          for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers })) found.push(scope(c, p, 'chromium'));
+          for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
         }
       } else {
-        for (const c of runPageDetectors(p.html, { url: p.url, locale: p.locale })) cands.push(scope(c, p, 'html'));
+        for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
       }
-      p.tested = true;
-      const depth = p.full ? 'full' : lightBrowser && session && !p.result?.error ? 'light' : 'html';
-      recent.unshift({ url: p.url, depth, issues: cands.length - before, ...(p.result?.error ? { error: p.result.error } : {}) });
-      recent.length = Math.min(recent.length, 8);
-    }
-    if (session) {
-      await session.close().catch(() => {});
-      session = null;
-    }
+      return found;
+    };
+
+    await report();
+    await Promise.all(
+      Array.from({ length: Math.max(1, sessions.length) }, async (_, w) => {
+        const session = sessions[w] ?? null;
+        while (next < testable.length) {
+          const p = testable[next++]!;
+          active.add(p.url);
+          await report();
+          const found = await testPage(p, session);
+          cands.push(...found);
+          p.tested = true;
+          active.delete(p.url);
+          done++;
+          const depth = p.full ? 'full' : lightBrowser && session && !p.result?.error ? 'light' : 'html';
+          recent.unshift({ url: p.url, depth, issues: found.length, ...(p.result?.error ? { error: p.result.error } : {}) });
+          recent.length = Math.min(recent.length, 8);
+          await report();
+        }
+      }),
+    );
+    await Promise.all(sessions.map((s) => s.close().catch((e: unknown) => console.warn(`[scan] closing a browser failed: ${(e as Error).message}`))));
+    sessions.length = 0;
     const browserRan = pages.some((p) => p.full && p.result && !p.result.error);
 
     // ---- 5. group, 6. history ------------------------------------------------------------
@@ -403,6 +431,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         metrics: (p.result?.metrics ?? null) as unknown as Record<string, number> | null,
         notTestedReason: p.notTestedReason ?? (p.result?.elements.skipped.length ? `skipped ${p.result.elements.skipped.length} control(s) by safety rules` : null),
         checkErrors: p.result?.checkErrors.length ? p.result.checkErrors : null,
+        screens: p.result?.screens.length ? p.result.screens : null,
       });
     }
 
@@ -490,6 +519,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     const timedOut = pages.filter((p) => p.result?.error?.startsWith('page timed out')).length;
     if (timedOut) notCovered.push(`${timedOut} page(s) hit the per-page time limit and got light checks only.`);
+    if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) notCovered.push('Critical journeys (login, signup, checkout, forms) — needs the AI flow agent (Claude key).');
@@ -527,7 +557,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     return { scanId, status: 'done', verdict, findingCount: groups.length, pagesTested: tested.length };
   } catch (e) {
-    if (session) await session.close().catch(() => {});
+    await Promise.all(sessions.map((s) => s.close().catch(() => undefined)));
     return await fail(`Scan error during ${stage}: ${(e as Error).message}`);
   }
 }

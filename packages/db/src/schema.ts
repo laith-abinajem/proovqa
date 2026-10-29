@@ -223,6 +223,8 @@ export const pageResults = pgTable('page_results', {
   notTestedReason: text('not_tested_reason'),
   /** Checks that failed on this page ("contrast: …") — the result is partial. */
   checkErrors: jsonb('check_errors').$type<string[]>(),
+  /** Responsive result per screen size: [{ name, width, height, group, label, ok, contentWidth?, culprit? }]. */
+  screens: jsonb('screens').$type<{ name: string; width: number; height: number; group: string; label: string; ok: boolean; contentWidth?: number; culprit?: string }[]>(),
   createdAt: createdAt(),
 });
 

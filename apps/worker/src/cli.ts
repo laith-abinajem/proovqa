@@ -24,6 +24,7 @@ const runOpts = {
   trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS,
   userAgent: cfg.SCANNER_USER_AGENT,
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
+  pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
 };
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -35,7 +36,7 @@ function flag(name: string): number | undefined {
 
 if (cmd === 'start') {
   console.log(`\n  Proov worker started (storage: ${cfg.STORAGE_DRIVER}) — waiting for scans…\n`);
-  const w = startWorker(runOpts);
+  const w = startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY });
   const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
   const monitors = startMonitorScheduler({ db, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) });
   const stop = async () => {

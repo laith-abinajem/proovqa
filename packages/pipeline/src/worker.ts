@@ -15,11 +15,13 @@ export interface WorkerHandle {
   stop: () => Promise<void>;
 }
 
-export function startWorker(opts: RunOptions & { pollMs?: number; log?: (m: string) => void }): WorkerHandle {
+export function startWorker(opts: RunOptions & { pollMs?: number; log?: (m: string) => void; concurrency?: number }): WorkerHandle {
   let running = true;
-  let current: Promise<void> | null = null;
+  const current = new Set<Promise<void>>();
   const log = opts.log ?? ((m: string) => console.log(m));
 
+  // `concurrency` loops each claim and run one scan at a time; jobs are claimed with
+  // FOR UPDATE SKIP LOCKED, so two loops (or two worker processes) never take the same scan.
   const loop = async () => {
     while (running) {
       let job = null;
@@ -32,34 +34,37 @@ export function startWorker(opts: RunOptions & { pollMs?: number; log?: (m: stri
         await new Promise((r) => setTimeout(r, opts.pollMs ?? 1500));
         continue;
       }
-      const scanId = String(job.payload['scanId']);
+      const claimed = job;
+      const scanId = String(claimed.payload['scanId']);
       log(`  [worker] scan ${scanId} started`);
       const t0 = Date.now();
       const beat = setInterval(() => {
-        heartbeat(opts.db, job!.id).catch((e: unknown) => log(`  [worker] heartbeat failed for scan ${scanId}: ${(e as Error).message}`));
+        heartbeat(opts.db, claimed.id).catch((e: unknown) => log(`  [worker] heartbeat failed for scan ${scanId}: ${(e as Error).message}`));
       }, HEARTBEAT_MS);
-      current = (async () => {
+      const run = (async () => {
         try {
           const res = await runScan(scanId, opts);
-          await complete(opts.db, job!.id);
+          await complete(opts.db, claimed.id);
           log(`  [worker] scan ${scanId} ${res.status} in ${Math.round((Date.now() - t0) / 1000)}s — ${res.findingCount} findings, ${res.pagesTested} pages${res.error ? ` (${res.error})` : ''}`);
         } catch (e) {
-          await fail(opts.db, job!, (e as Error).message);
+          await fail(opts.db, claimed, (e as Error).message);
           log(`  [worker] scan ${scanId} crashed: ${(e as Error).message}`);
         } finally {
           clearInterval(beat);
         }
       })();
-      await current;
-      current = null;
+      current.add(run);
+      await run;
+      current.delete(run);
     }
   };
-  void loop();
+  const loops = Array.from({ length: Math.max(1, opts.concurrency ?? 1) }, () => loop());
 
   return {
     stop: async () => {
       running = false;
-      if (current) await current;
+      await Promise.all([...current]);
+      await Promise.all(loops);
     },
   };
 }

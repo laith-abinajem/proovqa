@@ -39,6 +39,8 @@ export interface ReportPage {
   notTestedReason?: string | null;
   /** Checks that could not run on this page. */
   checkErrors?: string[] | null;
+  /** Responsive result per screen size. */
+  screens?: { name: string; width: number; height: number; group: string; label: string; ok: boolean; contentWidth?: number }[] | null;
 }
 
 export interface ReportChecklistRow {

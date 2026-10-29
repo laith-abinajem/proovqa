@@ -26,7 +26,8 @@ describe('page scan: screenshots, perf, dead clicks', () => {
     const r = await scanPageInBrowser(session, fileUrl, { locale: 'ar', allowPrivate: true, exercise: { envType: 'test' } });
     expect(r.error).toBeUndefined();
     expect(r.checkErrors).toEqual([]); // every check actually ran
-    expect(r.shots.map((s) => s.viewport)).toEqual(['mobile', 'desktop', 'desktop-full']);
+    expect(r.shots.map((s) => s.viewport)).toEqual(['mobile', 'tablet', 'desktop', 'desktop-full']);
+    expect(r.screens).toHaveLength(11); // every screen size measured
     expect(r.metrics).not.toBeNull();
     expect(r.elements.tested).toBeGreaterThan(0);
     expect(r.candidates.some((c) => c.ruleId === 'ui-dead-click' && c.reproductions === 2)).toBe(true);
@@ -61,9 +62,16 @@ describe('responsive overflow uses real sideways scrolling', () => {
       const ctx = await s.newContext({ allowPrivate: true });
       const page = await ctx.newPage();
       await page.setContent('<html><body style="margin:0;overflow-x:hidden"><div style="position:absolute;left:100%;width:400px">drawer</div><p>ok</p></body></html>');
-      expect(await checkResponsive(page)).toEqual([]);
+      const clipped = await checkResponsive(page);
+      expect(clipped.candidates).toEqual([]);
+      expect(clipped.screens.every((x) => x.ok)).toBe(true);
+      // 900px content: every phone and portrait tablet scrolls; landscape and desktop are fine
       await page.setContent('<html><body style="margin:0"><div style="width:900px">too wide</div></body></html>');
-      expect((await checkResponsive(page)).map((c) => c.ruleId)).toContain('responsive-overflow');
+      const wide = await checkResponsive(page);
+      expect(wide.screens).toHaveLength(11);
+      expect(wide.candidates.map((c) => c.title)).toEqual(['Page scrolls sideways on phones', 'Page scrolls sideways on tablets']);
+      expect(wide.candidates[0]!.detail).toContain('Small phone 320×640: page is 900px wide');
+      expect(wide.screens.filter((x) => !x.ok).map((x) => x.width)).toEqual([320, 360, 375, 390, 430, 844, 768]);
       await ctx.close();
     } finally {
       await s.close();

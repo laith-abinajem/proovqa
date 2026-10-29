@@ -27,6 +27,28 @@ export const VIEWPORTS: Viewport[] = [
   { name: 'desktop', width: 1280, height: 800 },
 ];
 
+export interface Screen extends Viewport {
+  group: 'phone' | 'tablet' | 'desktop';
+  label: string;
+}
+
+/** Every screen size the responsive check measures (rulebook § responsive), smallest first.
+ *  Widths drive CSS media queries, so layout bugs show at these sizes; real-device rendering
+ *  (Safari, touch) is a separate check. */
+export const SCREENS: Screen[] = [
+  { name: 'phone-320', width: 320, height: 640, group: 'phone', label: 'Small phone' },
+  { name: 'phone-360', width: 360, height: 780, group: 'phone', label: 'Android' },
+  { name: 'phone-375', width: 375, height: 667, group: 'phone', label: 'iPhone SE' },
+  { name: 'phone-390', width: 390, height: 844, group: 'phone', label: 'iPhone 15' },
+  { name: 'phone-430', width: 430, height: 932, group: 'phone', label: 'iPhone Pro Max' },
+  { name: 'phone-landscape', width: 844, height: 390, group: 'phone', label: 'Phone landscape' },
+  { name: 'tablet-768', width: 768, height: 1024, group: 'tablet', label: 'iPad portrait' },
+  { name: 'tablet-1024', width: 1024, height: 768, group: 'tablet', label: 'iPad landscape' },
+  { name: 'desktop-1280', width: 1280, height: 800, group: 'desktop', label: 'Laptop' },
+  { name: 'desktop-1440', width: 1440, height: 900, group: 'desktop', label: 'Desktop' },
+  { name: 'desktop-1920', width: 1920, height: 1080, group: 'desktop', label: 'Full HD' },
+];
+
 export interface ContextOptions {
   locale?: string;
   viewport?: Viewport;

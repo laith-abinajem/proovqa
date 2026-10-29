@@ -84,6 +84,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       metrics: x.r.metrics,
       notTestedReason: x.r.notTestedReason,
       checkErrors: x.r.checkErrors,
+      screens: x.r.screens ?? null,
     });
   }
 

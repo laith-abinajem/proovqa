@@ -51,6 +51,7 @@ const runOpts = {
   trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS,
   userAgent: cfg.SCANNER_USER_AGENT,
   defaults: { maxPages: cfg.SCAN_MAX_PAGES, maxFullPages: cfg.SCAN_MAX_FULL_PAGES },
+  pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
 };
 
 
@@ -323,12 +324,14 @@ registerMonitorRoutes(app, ctx, alerts);
 registerPreviewRoutes(app, ctx);
 
 // ---- start ------------------------------------------------------------------------------------
-const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, log: (m) => console.log(m) }) : null;
+const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;
 const monitors = cfg.EMBEDDED_WORKER ? startMonitorScheduler({ db, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) }) : null;
 
 app.listen({ port, host: '0.0.0.0' }).then(() => {
   console.log(`\n  Proov dashboard → http://localhost:${port}`);
-  console.log(`  worker: ${worker ? 'embedded' : 'external (run pnpm worker)'} · storage: ${cfg.STORAGE_DRIVER} · dev trust: ${cfg.LOCAL_DEV_TRUST_TARGETS}\n`);
+  console.log(
+    `  worker: ${worker ? `embedded (${cfg.WORKER_CONCURRENCY} scans × ${cfg.SCAN_PAGE_CONCURRENCY} pages at a time)` : 'external (run pnpm worker)'} · storage: ${cfg.STORAGE_DRIVER} · dev trust: ${cfg.LOCAL_DEV_TRUST_TARGETS}\n`,
+  );
 });
 
 const shutdown = async () => {

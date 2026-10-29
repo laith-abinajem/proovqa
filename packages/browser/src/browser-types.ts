@@ -17,6 +17,8 @@ export interface DetectorCandidate {
   needsReview?: boolean;
   /** True but minor/best-practice: published as an observation, never as a bug. */
   observation?: boolean;
+  /** Screen the issue shows on (mobile / tablet / desktop), when it is size-specific. */
+  viewport?: string;
   /** Highlighted element screenshot (JPEG) — stored as evidence by the pipeline. */
   shot?: Uint8Array;
 }

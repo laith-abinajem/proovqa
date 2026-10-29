@@ -2,7 +2,7 @@ export * from './browser-types.js';
 export * from './session.js';
 export { runAxe } from './axe.js';
 export { checkNonLatinContrast } from './contrast.js';
-export { checkResponsive } from './responsive.js';
+export { checkResponsive, type ScreenResult } from './responsive.js';
 export { captureToCandidates } from './console-net.js';
 export { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 export { capturePageScreenshots, attachElementShots, type PageShot } from './screenshots.js';
@@ -14,7 +14,7 @@ import { checkNonLatinContrast } from './contrast.js';
 import { captureToCandidates } from './console-net.js';
 import { exerciseElements, type ExerciseOptions } from './exercise.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
-import { checkResponsive } from './responsive.js';
+import { checkResponsive, type ScreenResult } from './responsive.js';
 import { attachElementShots, capturePageScreenshots, type PageShot } from './screenshots.js';
 import { BrowserSession, type ContextOptions } from './session.js';
 
@@ -44,6 +44,8 @@ export interface PageScanResult {
   elements: { tested: number; total: number; skipped: { label: string; reason: string }[] };
   /** Checks that failed on this page — the page result is partial, and the report says so. */
   checkErrors: string[];
+  /** Responsive result per screen size (empty when the check could not run). */
+  screens: ScreenResult[];
   error?: string;
 }
 
@@ -84,18 +86,19 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
   const work = (async (): Promise<PageScanResult> => {
     const { page, capture } = await session.loadWithCapture(ctx, url);
     if (opts.light) {
-      const candidates = [...captureToCandidates(capture, url), ...(await check('responsive', () => checkResponsive(page), [] as DetectorCandidate[]))];
+      const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
+      const candidates = [...captureToCandidates(capture, url), ...resp.candidates];
       const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false }), [] as PageShot[]);
       const html = await check('read html', () => page.content(), '');
       const none = { tested: 0, total: 0, skipped: [] };
-      return { url, finalUrl: page.url(), httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics: null, elements: none, checkErrors };
+      return { url, finalUrl: page.url(), httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics: null, elements: none, checkErrors, screens: resp.screens };
     }
     const metrics = await check('performance', () => measurePerformance(page), null);
     const axe = await check('accessibility', () => runAxe(page), [] as DetectorCandidate[]);
     const contrast = await check('contrast', () => checkNonLatinContrast(page), [] as DetectorCandidate[]);
     const consoleNet = captureToCandidates(capture, url);
-    const responsive = await check('responsive', () => checkResponsive(page), [] as DetectorCandidate[]);
-    const candidates: DetectorCandidate[] = [...axe, ...contrast, ...responsive, ...consoleNet, ...(metrics ? perfCandidates(metrics) : [])];
+    const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
+    const candidates: DetectorCandidate[] = [...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : [])];
     if (opts.elementShots !== false) await check('element screenshots', () => attachElementShots(page, candidates), undefined);
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
     const html = await check('read html', () => page.content(), '');
@@ -109,7 +112,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         candidates.push(...ex.candidates);
       }
     }
-    return { url, finalUrl, httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics, elements, checkErrors };
+    return { url, finalUrl, httpStatus: capture.mainStatus, headers: capture.mainHeaders, html, candidates, shots, metrics, elements, checkErrors, screens: resp.screens };
   })();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -131,6 +134,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       metrics: null,
       elements: { tested: 0, total: 0, skipped: [] },
       checkErrors,
+      screens: [],
       error: firstLine(e),
     };
   } finally {

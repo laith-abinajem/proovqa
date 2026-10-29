@@ -23,9 +23,12 @@ const restoreOutline = inPage((el: Element) => {
   (el as HTMLElement).style.outline = (el as HTMLElement).dataset['proovOutline'] ?? '';
 });
 
+/** Phone + tablet + desktop (above the fold) and a height-capped full page; the light pass
+ *  takes phone + desktop only. */
 export async function capturePageScreenshots(page: Page, opts: { fullPage?: boolean } = {}): Promise<PageShot[]> {
   const shots: PageShot[] = [];
-  for (const v of [VIEWPORTS[0]!, VIEWPORTS[2]!]) {
+  const sizes = opts.fullPage === false ? [VIEWPORTS[0]!, VIEWPORTS[2]!] : VIEWPORTS;
+  for (const v of sizes) {
     await page.setViewportSize({ width: v.width, height: v.height });
     await page.waitForTimeout(250);
     shots.push({ viewport: v.name, body: await page.screenshot({ type: 'jpeg', quality: 70 }) });
