@@ -2,7 +2,7 @@
 
 Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 25 projects typecheck, 296 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 25 projects typecheck, 297 tests pass, boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 

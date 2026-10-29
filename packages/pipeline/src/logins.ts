@@ -6,6 +6,8 @@
 
 import {
   checkSession,
+  hasPasswordField,
+  looksLikeSignIn,
   mailSource,
   parseSession,
   parseTotp,
@@ -22,6 +24,8 @@ import {
 import { BrowserSession, type ContextOptions } from '@proov/browser';
 import { inboxAddress } from '@proov/core/inbox';
 import { schema, type Db } from '@proov/db';
+import { gatekeeperCheck } from '@proov/gatekeeper';
+import { isPrivateOrReservedHost } from '@proov/safety';
 import type { Storage } from '@proov/storage';
 import type { RoleCredentials } from './role-session.js';
 import { and, asc, eq, inArray, isNotNull, lt } from 'drizzle-orm';
@@ -85,6 +89,30 @@ export function loginUrlProblem(loginUrl: string, origin: string, opts: { allowH
   if (host !== site && !host.endsWith(`.${site}`)) return `the login page must be on ${site} (or one of its subdomains)`;
   if (u.protocol === 'http:' && !opts.allowHttp) return 'the login page must use HTTPS — passwords are never sent over plain HTTP';
   return null;
+}
+
+/** Does the site open with a login page — a redirect to a sign-in address, or a password field on
+ *  its first page? Asked before a site's first scan, so the owner can add a test login instead of
+ *  getting a report about the login page alone. Read-only: the safety check's request, plus one
+ *  load of the page it ends on. */
+export async function detectLoginWall(
+  target: string,
+  opts: { trustTargets: boolean; userAgent: string; fetchImpl?: typeof fetch },
+): Promise<{ loginWall: boolean; loginUrl?: string }> {
+  if (!/^https?:\/\//i.test(target)) return { loginWall: false };
+  const host = new URL(target).hostname;
+  const allowPrivate = (host === 'localhost' || isPrivateOrReservedHost(host)) && opts.trustTargets;
+  const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
+  if (gate.verdict !== 'safe' || !gate.finalUrl) return { loginWall: false };
+  if (looksLikeSignIn(gate.finalUrl)) return { loginWall: true, loginUrl: gate.finalUrl };
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(gate.finalUrl, { headers: { 'user-agent': opts.userAgent }, signal: AbortSignal.timeout(15_000) });
+    if (hasPasswordField((await res.text()).slice(0, 500_000))) return { loginWall: true, loginUrl: gate.finalUrl };
+  } catch (e) {
+    // The safety check already reached the site; a failed second read only means "not detected".
+    console.warn(`[logins] login-page check could not read ${gate.finalUrl}: ${(e as Error).message}`);
+  }
+  return { loginWall: false };
 }
 
 export async function listLogins(db: Db, projectId: string, vk?: VaultKey): Promise<LoginSummary[]> {

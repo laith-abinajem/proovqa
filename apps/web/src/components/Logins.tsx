@@ -33,9 +33,9 @@ interface Draft {
   editing: boolean;
 }
 
-const blank = (origin: string, taken: string[]): Draft => ({
+const blank = (origin: string, taken: string[], loginUrl?: string): Draft => ({
   role: taken.includes('customer') ? (taken.includes('admin') ? '' : 'admin') : 'customer',
-  loginUrl: `${origin.replace(/\/+$/, '')}/login`,
+  loginUrl: loginUrl ?? `${origin.replace(/\/+$/, '')}/login`,
   username: '',
   password: '',
   totp: '',
@@ -49,11 +49,24 @@ const blank = (origin: string, taken: string[]): Draft => ({
 });
 
 /** A site's test logins: add one per role, test it, see what Proov sees once logged in. */
-export function LoginsDialog({ projectId, origin, onVerify, onClose }: { projectId: string; origin: string; onVerify: () => void; onClose: () => void }) {
+export function LoginsDialog({
+  projectId,
+  origin,
+  onVerify,
+  onClose,
+  loginUrl,
+}: {
+  projectId: string;
+  origin: string;
+  onVerify: () => void;
+  onClose: () => void;
+  /** A login page Proov already found: the dialog opens with a new login for it. */
+  loginUrl?: string;
+}) {
   const toast = useToast();
   const res = useAsync(() => api.logins(projectId), [projectId]);
   const list = res.data?.logins ?? [];
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(loginUrl ? blank(origin, [], loginUrl) : null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, LoginTest>>({});

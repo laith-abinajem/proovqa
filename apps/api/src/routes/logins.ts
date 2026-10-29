@@ -9,14 +9,16 @@
 //           loginUrl then being a page only that account can open)
 //   DELETE /api/projects/:id/logins/:loginId
 //   POST   /api/projects/:id/logins/:loginId/test      log in now in a fresh browser
+//   POST   /api/sites/login-check {target}             does the site open with a login page? (before a first scan)
+//   POST   /api/sites {target}                         the site for an address, created if new (to add logins first)
 
 import { inboxAddress } from '@proov/core/inbox';
 import { schema } from '@proov/db';
-import { deleteLogin, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, siteHeaders, testSavedLogin } from '@proov/pipeline';
+import { deleteLogin, detectLoginWall, getOrCreateProject, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, siteHeaders, testSavedLogin } from '@proov/pipeline';
 import { isPrivateOrReservedHost } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { artifactPath, isUuid, type ApiContext } from '../context.js';
+import { artifactPath, cleanTarget, isUuid, type ApiContext } from '../context.js';
 
 interface LoginBody {
   role?: string;
@@ -51,6 +53,20 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     const usable = ctx.cfg.LOCAL_DEV_TRUST_TARGETS || (await isVerified(ctx.db, p.id));
     return { project: p, blocked: usable ? null : 'Verify you own this site first — test logins are only used on verified sites.' };
   };
+
+  app.post('/api/sites/login-check', async (req, reply) => {
+    const t = cleanTarget((req.body as { target?: string } | null)?.target);
+    if ('error' in t) return reply.code(400).send(t);
+    return detectLoginWall(t.target, { trustTargets: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, userAgent: ctx.cfg.SCANNER_USER_AGENT });
+  });
+
+  app.post('/api/sites', async (req, reply) => {
+    const t = cleanTarget((req.body as { target?: string } | null)?.target);
+    if ('error' in t) return reply.code(400).send(t);
+    if (!/^https?:\/\//i.test(t.target)) return reply.code(400).send({ error: 'only websites (http/https) can have test logins' });
+    const p = await getOrCreateProject(ctx.db, t.target);
+    return { id: p.projectId, origin: p.origin };
+  });
 
   app.get('/api/projects/:id/logins', async (req, reply) => {
     const { id } = req.params as { id: string };

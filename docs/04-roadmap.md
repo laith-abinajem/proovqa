@@ -50,7 +50,7 @@ Trust first, region second, scale third. Sell from Phase 1 — never build more 
 
 ### Build progress (updated 2026-10-29)
 
-Reviewed against the plan after each milestone; the plan stays the source of truth. Gate today: **25 workspace projects typecheck, 296 tests pass (the WebKit case runs in CI), package boundaries OK** (`pnpm -r typecheck && pnpm -r test && pnpm boundaries`; CI runs the same with Postgres + Chromium).
+Reviewed against the plan after each milestone; the plan stays the source of truth. Gate today: **25 workspace projects typecheck, 297 tests pass (the WebKit case runs in CI), package boundaries OK** (`pnpm -r typecheck && pnpm -r test && pnpm boundaries`; CI runs the same with Postgres + Chromium).
 
 **Phase 0 — done** (exit criterion met: a scan runs end to end on the bug zoo and stores results).
 
@@ -125,6 +125,8 @@ Reviewed against the plan after each milestone; the plan stays the source of tru
 - *2026-10-29 ("build everything"):* before / after. Every page's phone and desktop screenshots are compared with the same page in the site's previous scan (logged-in pages with the same account's); the change is stored per page with a picture that marks it in red. On the demo shop, after restyling one page, that page read 19.8% (desktop) / 33% (phone) changed and every other page 0%. It is shown, not reported as a bug: a person decides whether the change was meant.
 
 - *2026-10-29 (test reliability):* with the new end-to-end files the full local gate started failing at random — a different quick database test timing out each run. Measured, not guessed: load 23 on 6 cores from the pipeline's own test files running side by side (each runs real scans with several browsers), then load 36–80 from other work on the same shared machine, with at most 22 database connections and zero lock waits throughout. Fixed at the cause: the pipeline's test files run one at a time, and its Postgres-backed tests get a 30 s limit (they take 0.2–1.2 s idle). End-to-end scans keep their own limits. CI (a dedicated runner) is the clean reference.
+
+- *2026-10-29 (founder, on a CRM that needs a login: "why doesn't it ask me for login data?"):* logins could only be added in Sites, and a site only appears there after its first scan — so a login-only app got a report about its login page. Now the scan box checks the address as it is typed (the safety check's request plus one page load, read-only): when the site opens with a login page — a redirect to a sign-in address, or a password field on its first page — and no test login is saved, it says so and offers *Add a test login*, which creates the site and opens the Logins dialog with the detected login page filled in. Verified on the founder's site (redirect to `/login`, script-built form) and an open shop (no hint).
 
 ## Phase 1 — Quick Scan (weeks 3–6)
 

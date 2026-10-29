@@ -1,7 +1,9 @@
 import { ArrowRight, Eye, Loader2, Lock } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project } from '../api.js';
-import { siteFor } from '../format.js';
+import { shortUrl, siteFor } from '../format.js';
+import { LoginsDialog } from './Logins.js';
+import { VerifyDialog } from './VerifyDialog.js';
 import { navigate } from '../router.js';
 import { Modal, useAsync, useToast } from '../ui.js';
 
@@ -23,6 +25,36 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const sites = useAsync<Project[]>(() => api.projects(), []);
   const site = useMemo(() => siteFor(target, sites.data ?? []), [target, sites.data]);
   const roles = site?.logins.map((l) => l.role) ?? [];
+  // A site that opens with a login page and has no test login yet: offer to add one first.
+  const [wall, setWall] = useState<{ target: string; loginUrl: string } | null>(null);
+  const [loginsFor, setLoginsFor] = useState<{ projectId: string; origin: string; loginUrl: string } | null>(null);
+  const [verifyFor, setVerifyFor] = useState<{ projectId: string; origin: string } | null>(null);
+  useEffect(() => {
+    const t = target.trim();
+    if (roles.length || !/^https?:\/\/[^\s/]+/i.test(t)) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      // A check that fails only means no hint here; the scan itself reports a login wall.
+      api.loginCheck(t).then(
+        (r) => !cancelled && setWall(r.loginWall && r.loginUrl ? { target: t, loginUrl: r.loginUrl } : null),
+        () => !cancelled && setWall(null),
+      );
+    }, 800);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [target, roles.length]);
+  const showWall = !!wall && wall.target === target.trim() && !roles.length;
+  const addLogin = async () => {
+    if (!wall) return;
+    try {
+      const s = await api.ensureSite(wall.target);
+      setLoginsFor({ projectId: s.id, origin: s.origin, loginUrl: wall.loginUrl });
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
 
   const body = () => {
     const { maxPages, maxFullPages, lightBrowser } = PRESETS[preset];
@@ -117,8 +149,35 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             </select>
           </label>
         </div>
+        {showWall ? (
+          <div className="callout info row wrap" style={{ margin: '0 12px 12px', gap: 10 }}>
+            <Lock size={15} style={{ flex: 'none' }} />
+            <span style={{ flex: '1 1 320px' }}>
+              This site opens with a login page (<span className="mono">{shortUrl(wall!.loginUrl)}</span>). Without a test login Proov can only test what a visitor sees — mostly that login page.
+            </span>
+            <button type="button" className="btn primary sm" onClick={() => void addLogin()}>
+              <Lock size={13} /> Add a test login
+            </button>
+          </div>
+        ) : null}
       </form>
       {plan ? <PlanModal plan={plan} onClose={() => setPlan(null)} onStart={() => void start()} /> : null}
+      {loginsFor ? (
+        <LoginsDialog
+          projectId={loginsFor.projectId}
+          origin={loginsFor.origin}
+          loginUrl={loginsFor.loginUrl}
+          onVerify={() => {
+            setVerifyFor({ projectId: loginsFor.projectId, origin: loginsFor.origin });
+            setLoginsFor(null);
+          }}
+          onClose={() => {
+            setLoginsFor(null);
+            sites.reload();
+          }}
+        />
+      ) : null}
+      {verifyFor ? <VerifyDialog projectId={verifyFor.projectId} host={verifyFor.origin} onClose={() => setVerifyFor(null)} /> : null}
     </>
   );
 }

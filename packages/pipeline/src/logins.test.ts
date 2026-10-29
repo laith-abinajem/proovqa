@@ -2,7 +2,7 @@ import { MemoryInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { deleteLogin, listLogins, loginsForScan, loginUrlProblem, openCredentials, openLogin, purgeExpiredLogins, ROLE_NAME, saveLogin } from './logins.js';
+import { deleteLogin, detectLoginWall, listLogins, loginsForScan, loginUrlProblem, openCredentials, openLogin, purgeExpiredLogins, ROLE_NAME, saveLogin } from './logins.js';
 import { getOrCreateProject } from './project.js';
 import { TEST_DB_URL } from './test-db.js';
 import { customerTodos } from './todos.js';
@@ -116,6 +116,30 @@ describe('saved logins', () => {
     await saveLogin(db, vk, projectId, { role: 'kept', loginUrl: 'https://x.test/login', username: 'k', password: 'pw', keepDays: null }, now);
     expect(await purgeExpiredLogins(db, { now: new Date('2026-01-01T12:00:00Z') })).toBe(0);
     expect((await loginsForScan(db, projectId)).map((l) => l.role)).toEqual(['kept']); // "short" expired long before today
+  });
+});
+
+describe('detectLoginWall', () => {
+  it('spots a site that opens with a login page (redirect or password field), and not an open one', async () => {
+    const { createServer } = await import('node:http');
+    const server = createServer((req, res) => {
+      if (req.url === '/') return res.writeHead(302, { location: '/login?next=%2F' }).end();
+      if (req.url?.startsWith('/login')) return res.writeHead(200, { 'content-type': 'text/html' }).end('<div id="app"></div>');
+      if (req.url === '/portal') return res.writeHead(200, { 'content-type': 'text/html' }).end('<form><input name="u"><input type="password" name="p"></form>');
+      return res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Open shop</h1>');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const o = { trustTargets: true, userAgent: 'ProovBot/0.1' };
+      expect(await detectLoginWall(`${base}/`, o)).toEqual({ loginWall: true, loginUrl: `${base}/login?next=%2F` });
+      expect(await detectLoginWall(`${base}/portal`, o)).toEqual({ loginWall: true, loginUrl: `${base}/portal` });
+      expect(await detectLoginWall(`${base}/shop`, o)).toEqual({ loginWall: false });
+      // Private addresses are only checked in local development.
+      expect(await detectLoginWall(`${base}/`, { ...o, trustTargets: false })).toEqual({ loginWall: false });
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });
 

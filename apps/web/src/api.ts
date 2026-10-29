@@ -336,6 +336,8 @@ export const api = {
   saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; kind?: 'password' | 'session'; session?: string; keepDays?: number | null }) =>
     request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
   deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
+  loginCheck: (target: string) => request<{ loginWall: boolean; loginUrl?: string }>('/api/sites/login-check', json('POST', { target })),
+  ensureSite: (target: string) => request<{ id: string; origin: string }>('/api/sites', json('POST', { target })),
   tracker: (projectId: string) => request<{ tracker: Tracker | null }>(`/api/projects/${projectId}/tracker`),
   connectTracker: (projectId: string, b: Record<string, string>) => request<{ tracker: Tracker }>(`/api/projects/${projectId}/tracker`, json('PUT', b)),
   disconnectTracker: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/tracker`, json('DELETE')),
