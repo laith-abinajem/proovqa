@@ -496,7 +496,6 @@ export const api = {
   runFlow: (id: string) => request<FlowRun>(`/api/flows/${id}/run`, json('POST')),
   deleteFlow: (id: string) => request<{ ok: boolean }>(`/api/flows/${id}`, { method: 'DELETE' }),
   cleanupScan: (scanId: string) => request<{ summary: CleanupSummary; reports: FormReport[] }>(`/api/scans/${scanId}/cleanup`, json('POST')),
-  sendOpenBugs: (scanId: string) => request<{ sent: SentIssue[]; alreadySent: number; reopened: SentIssue[]; error?: string }>(`/api/scans/${scanId}/issues`, json('POST')),
   access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),
   rotateBypass: (projectId: string) => request<{ header: string; value: string }>(`/api/projects/${projectId}/access/bypass`, json('POST')),
   removeBypass: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/bypass`, json('DELETE')),

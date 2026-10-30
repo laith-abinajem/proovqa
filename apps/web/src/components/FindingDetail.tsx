@@ -58,7 +58,7 @@ export function FindingDetail({
           : r.followUp === 'commented'
             ? tr(`Commented on ${r.key} in ${name} — it is closed, but Proov still finds it`, `أُضيف تعليق على ${r.key} في ${name} — مغلقة لكن Proov ما زال يرصدها`)
             : r.existing
-              ? tr(`Already in ${name} as ${r.key}`, `موجودة مسبقًا في ${name} برقم ${r.key}`)
+              ? tr(`${r.key} in ${name} is still open — nothing to change`, `${r.key} في ${name} ما زالت مفتوحة — لا شيء يتغيّر`)
               : tr(`Created ${r.key}`, `تم إنشاء ${r.key}`),
       );
     } catch (e) {
@@ -252,9 +252,21 @@ export function FindingDetail({
           <FileText size={14} /> {tr('Copy as issue', 'نسخ كتذكرة')}
         </button>
         {finding.issue ? (
-          <a className="btn sm" href={finding.issue.url} target="_blank" rel="noreferrer" title={tr('The issue opened for this problem', 'التذكرة المفتوحة لهذه المشكلة')}>
-            {TRACKER_NAME[finding.issue.tracker as Tracker['kind']] ?? finding.issue.tracker} {finding.issue.key} <ExternalLink size={12} />
-          </a>
+          <>
+            <a className="btn sm" href={finding.issue.url} target="_blank" rel="noreferrer" title={tr('The issue opened for this problem', 'التذكرة المفتوحة لهذه المشكلة')}>
+              {TRACKER_NAME[finding.issue.tracker as Tracker['kind']] ?? finding.issue.tracker} {finding.issue.key} <ExternalLink size={12} />
+            </a>
+            {tracker ? (
+              <button
+                className="btn sm"
+                disabled={sending}
+                onClick={() => void send()}
+                title={tr('If the team closed the issue, Proov reopens it with a note that the problem is still there', 'إن أغلق الفريق التذكرة، يعيد Proov فتحها مع ملاحظة بأن المشكلة ما زالت موجودة')}
+              >
+                {sending ? <Loader2 size={14} className="spin" /> : <Send size={14} />} {tr('Send again', 'إرسال مجددًا')}
+              </button>
+            ) : null}
+          </>
         ) : tracker ? (
           <button className="btn sm" disabled={sending} onClick={() => void send()} title={tr(`Open an issue in ${tracker.label}`, `فتح تذكرة في ${tracker.label}`)}>
             {sending ? <Loader2 size={14} className="spin" /> : <Send size={14} />} {tr(`Send to ${TRACKER_NAME[tracker.kind]}`, `إرسال إلى ${TRACKER_NAME[tracker.kind]}`)}

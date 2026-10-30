@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Send, Share2, SquarePen, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Share2, SquarePen, XCircle } from 'lucide-react';
 import { ApiTab } from '../components/ApiTab.js';
 import { LoadTab } from '../components/LoadTab.js';
 import { SiteMap } from '../components/SiteMap.js';
@@ -6,7 +6,7 @@ import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, TRACKER_NAME, type ApiCoverage, type ConcurrencyReport, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, type ApiCoverage, type ConcurrencyReport, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -306,24 +306,6 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
     }
   };
 
-  const sendAll = async (t: Tracker) => {
-    try {
-      const r = await api.sendOpenBugs(s.id);
-      const made = r.sent.length;
-      if (made) setFindings((await api.scan(s.id)).findings);
-      toast(
-        r.error
-          ? `${TRACKER_NAME[t.kind]}: ${r.error}${made ? tr(` (${made} sent before it stopped)`, ` (أُرسل ${made} قبل التوقف)`) : ''}`
-          : `${made ? tr(`${plural(made, 'issue')} created in ${t.label}`, `تم إنشاء ${made} تذكرة في ${t.label}`) : tr('Nothing new to send', 'لا جديد لإرساله')}${
-              r.reopened.length ? tr(` · ${r.reopened.length} closed but still found: reopened or commented on`, ` · ${r.reopened.length} مغلقة لكنها ما زالت موجودة: أُعيد فتحها أو أُضيف تعليق`) : ''
-            }${r.alreadySent ? tr(` · ${r.alreadySent} already had one`, ` · ${r.alreadySent} لها تذكرة مسبقًا`) : ''}`,
-        !!r.error,
-      );
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-
   const rep = (mode: string, lang: string, pdf = false) => `/api/scans/${s.id}/report${pdf ? '.pdf' : ''}?mode=${mode}&lang=${lang}`;
   const tabCount: Record<string, number> = { findings: bugs.length + review.length, pages: detail.pages.length, forms: (cov['forms'] as FormsCoverage | undefined)?.found ?? 0, api: (cov['api'] as ApiCoverage | undefined)?.endpoints.length ?? 0 };
   const activeTab = tab === 'issues' ? 'findings' : tab;
@@ -370,16 +352,6 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
           items={[
             { label: tr('Copy all fix prompts', 'نسخ كل أوامر الإصلاح'), hint: tr('for Cursor / Claude Code / Copilot', 'لـ Cursor / Claude Code / Copilot'), icon: <ClipboardCopy size={13} />, onClick: () => void copy(tr('Fix prompts', 'أوامر الإصلاح'), api.allFixPrompts(s.id)) },
             { label: tr('Fix prompts (.md)', 'أوامر الإصلاح (.md)'), href: `/api/scans/${s.id}/fix-prompts.md` },
-            ...(detail.tracker
-              ? [
-                  {
-                    label: tr(`Send open bugs to ${TRACKER_NAME[detail.tracker.kind]}`, `إرسال الأخطاء المفتوحة إلى ${TRACKER_NAME[detail.tracker.kind]}`),
-                    hint: detail.tracker.label,
-                    icon: <Send size={13} />,
-                    onClick: () => void sendAll(detail.tracker!),
-                  },
-                ]
-              : []),
             { label: tr('Findings (CSV)', 'النتائج (CSV)'), hint: tr('Excel, Sheets, CSV import in Jira / Linear', 'Excel وSheets والاستيراد عبر CSV في Jira / Linear'), href: `/api/scans/${s.id}/findings.csv` },
             { label: tr('Findings (JSON)', 'النتائج (JSON)'), href: `/api/scans/${s.id}/export.json` },
             { label: 'JUnit XML', hint: tr('CI test report', 'تقرير اختبار لـ CI'), href: `/api/scans/${s.id}/junit.xml` },

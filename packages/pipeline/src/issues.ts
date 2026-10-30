@@ -91,29 +91,3 @@ export async function sendFindingIssue(
     .onConflictDoNothing();
   return { tracker: tracker.kind, ...created, existing: false };
 }
-
-/** Send every open verified bug of a scan that has no issue yet. Stops at the first error that
- *  would repeat for every bug (a refused token, a missing project). */
-export async function sendOpenBugs(
-  db: Db,
-  vk: VaultKey,
-  scanId: string,
-  publish: PublishIssue,
-  opts: { hideSecurity: boolean; reportUrl?: (scanId: string, findingId: string) => string; foundAgain?: FoundAgainIssue; max?: number },
-): Promise<{ sent: SentIssue[]; alreadySent: number; reopened: SentIssue[]; error?: string }> {
-  const data = await buildReportData(db, scanId, { assetSrc: (k) => k, hideSecurity: opts.hideSecurity });
-  const open = (data?.findings ?? []).filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open' && f.id);
-  const out: { sent: SentIssue[]; alreadySent: number; reopened: SentIssue[]; error?: string } = { sent: [], alreadySent: 0, reopened: [] };
-  for (const f of open.slice(0, opts.max ?? 50)) {
-    try {
-      const r = await sendFindingIssue(db, vk, f.id!, publish, opts);
-      if (r.followUp) out.reopened.push(r);
-      else if (r.existing) out.alreadySent++;
-      else out.sent.push(r);
-    } catch (e) {
-      out.error = (e as Error).message;
-      break;
-    }
-  }
-  return out;
-}

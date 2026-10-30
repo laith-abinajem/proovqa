@@ -2,7 +2,7 @@ import { vaultKeyFrom } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { removeTracker, saveTracker, sendFindingIssue, sendOpenBugs, trackerFor, type FoundAgainIssue, type PublishIssue } from './issues.js';
+import { removeTracker, saveTracker, sendFindingIssue, trackerFor, type FoundAgainIssue, type PublishIssue } from './issues.js';
 import { getOrCreateProject } from './project.js';
 import { buildReportData } from './report-data.js';
 import { TEST_DB_URL } from './test-db.js';
@@ -80,28 +80,24 @@ describe('sending findings to an issue tracker', () => {
     await expect(sendFindingIssue(db, vk, s.ids[0]!, publish, { hideSecurity: true })).rejects.toThrow(/verify the site/);
   });
 
-  it('sends every open bug once, skips accepted risks, and stops when the tracker refuses', async () => {
+  it('only the finding asked for is sent; a refusal sends nothing and is said in plain words', async () => {
     const { projectId } = await getOrCreateProject(db, `https://issues-${Math.random().toString(36).slice(2)}.test/`);
     await saveTracker(db, vk, projectId, 'jira', 'Jira · WEB', { kind: 'jira' });
     const s = await scanWith(projectId, [
       { fp: 'a', title: 'Bug A' },
       { fp: 'b', title: 'Bug B' },
-      { fp: 'c', title: 'Accepted', status: 'accepted-risk' },
     ]);
-    let n = 0;
-    const ok: PublishIssue = async () => ({ key: `WEB-${++n}`, url: `https://acme.atlassian.net/browse/WEB-${n}` });
-    const r = await sendOpenBugs(db, vk, s.scanId, ok, { hideSecurity: false });
-    expect(r.sent.map((x) => x.key).sort()).toEqual(['WEB-1', 'WEB-2']);
-    expect(await sendOpenBugs(db, vk, s.scanId, ok, { hideSecurity: false })).toEqual({ sent: [], alreadySent: 2, reopened: [] });
+    const published: string[] = [];
+    const ok: PublishIssue = async (_c, issue) => (published.push(issue.title), { key: 'WEB-1', url: 'https://acme.atlassian.net/browse/WEB-1' });
+    await sendFindingIssue(db, vk, s.ids[1]!, ok, { hideSecurity: false });
+    expect(published).toEqual(['Bug B']);
 
-    const s2 = await scanWith(projectId, [{ fp: 'd', title: 'Bug D' }, { fp: 'e', title: 'Bug E' }]);
-    let calls = 0;
     const refused: PublishIssue = async () => {
-      calls++;
       throw new Error('Jira refused the token — check it has not expired');
     };
-    expect(await sendOpenBugs(db, vk, s2.scanId, refused, { hideSecurity: false })).toEqual({ sent: [], alreadySent: 0, reopened: [], error: 'Jira refused the token — check it has not expired' });
-    expect(calls).toBe(1);
+    await expect(sendFindingIssue(db, vk, s.ids[0]!, refused, { hideSecurity: false })).rejects.toThrow('Jira refused the token — check it has not expired');
+    // Nothing was recorded: the next click tries again.
+    expect(await sendFindingIssue(db, vk, s.ids[0]!, ok, { hideSecurity: false })).toMatchObject({ existing: false });
   });
 
   it('an issue in one repository never stands in for another after the site switches', async () => {
@@ -136,7 +132,6 @@ describe('sending findings to an issue tracker', () => {
     // Still open: nothing changes.
     const open: FoundAgainIssue = async () => 'open';
     expect(await sendFindingIssue(db, vk, later.ids[0]!, publish, { hideSecurity: false, foundAgain: open })).toEqual({ tracker: 'github', key: '#5', url: 'https://github.com/acme/shop/issues/5', existing: true });
-    expect(await sendOpenBugs(db, vk, later.scanId, publish, { hideSecurity: false, foundAgain: closed })).toMatchObject({ sent: [], alreadySent: 0, reopened: [{ key: '#5', followUp: 'reopened' }] });
   });
 
   it('says when a finding is not proven, and never lets the page mention people or link issues', async () => {

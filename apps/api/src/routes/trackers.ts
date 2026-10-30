@@ -3,12 +3,13 @@
 //   PUT    /api/projects/:id/tracker {kind, …}  connect: checked with the tracker before saving
 //          github: {token, repo} · jira: {site, email, token, project, issueType?} · linear: {apiKey, team}
 //   DELETE /api/projects/:id/tracker
-//   POST   /api/findings/:id/issue              send one finding (or return the issue it already has —
-//                                                reopened, or commented on, when the team had closed it)
-//   POST   /api/scans/:id/issues                send every open verified bug that has no issue yet
+//   POST   /api/findings/:id/issue              send one finding, on a person's click for that finding (or return
+//                                                the issue it already has — reopened, or commented on, when the team
+//                                                had closed it). There is no bulk send: a ticket is never created for
+//                                                a finding nobody chose.
 
 import { schema } from '@proov/db';
-import { removeTracker, saveTracker, sendFindingIssue, sendOpenBugs, trackerFor, type FoundAgainIssue, type PublishIssue } from '@proov/pipeline';
+import { removeTracker, saveTracker, sendFindingIssue, trackerFor, type FoundAgainIssue, type PublishIssue } from '@proov/pipeline';
 import { checkTracker, createIssue, issueFoundAgain, trackerLabel, trackerProblem, type TrackerConfig } from '@proov/trackers';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -82,15 +83,5 @@ export function registerTrackerRoutes(app: FastifyInstance, ctx: ApiContext): vo
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
-  });
-
-  app.post('/api/scans/:id/issues', async (req, reply) => {
-    const { id } = req.params as { id: string };
-    if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const scan = await scanById(ctx, id);
-    if (!scan) return reply.code(404).send({ error: 'scan not found' });
-    const out = await sendOpenBugs(ctx.db, ctx.vaultKey, id, publish, { hideSecurity: await hideSecurityFor(ctx, scan), reportUrl, foundAgain });
-    if (out.sent.length || out.reopened.length) await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'tracker.send-bulk', target: id, meta: { sent: out.sent.length, reopened: out.reopened.length } });
-    return out;
   });
 }
