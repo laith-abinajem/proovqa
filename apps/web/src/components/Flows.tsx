@@ -15,19 +15,21 @@ const ROLE_AR: Record<string, string> = { link: 'الرابط', button: 'الز�
 
 /** A step in the dashboard's language (the English matches packages/replay describeStep). */
 export function stepText(s: FlowStep): string {
+  // In Arabic, quoted values keep their own direction ("10 JOD" must not read "JOD 10").
+  const iso = (x: string) => tr(x, `\u2068${x}\u2069`);
   const t = s['target'] as { role?: string; name?: string; label?: string; placeholder?: string; text?: string; css: string } | undefined;
   const what = !t
     ? ''
     : t.name
-      ? tr(`${t.role ?? 'element'} "${t.name}"`, `${ROLE_AR[t.role ?? ''] ?? 'العنصر'} "${t.name}"`)
+      ? tr(`${t.role ?? 'element'} "${t.name}"`, `${ROLE_AR[t.role ?? ''] ?? 'العنصر'} "${iso(t.name)}"`)
       : t.label
-        ? tr(`field "${t.label}"`, `الحقل "${t.label}"`)
+        ? tr(`field "${t.label}"`, `الحقل "${iso(t.label)}"`)
         : t.placeholder
-          ? tr(`field "${t.placeholder}"`, `الحقل "${t.placeholder}"`)
+          ? tr(`field "${t.placeholder}"`, `الحقل "${iso(t.placeholder)}"`)
           : t.text
-            ? `"${t.text}"`
-            : t.css;
-  const v = (k: string) => String(s[k] ?? '');
+            ? `"${iso(t.text)}"`
+            : iso(t.css);
+  const v = (k: string) => iso(String(s[k] ?? ''));
   switch (s.kind) {
     case 'goto':
       return tr(`Open ${v('url')}`, `افتح ${v('url')}`);
@@ -158,7 +160,7 @@ export function FlowsDialog({ project, onClose }: { project: Project; onClose: (
                   )}
                   <span className="sp" />
                   <button type="button" className="btn sm" onClick={() => void run(f)} disabled={!!busy}>
-                    {busy === f.id ? <Loader2 size={13} className="spin" /> : <Play size={13} className="flip-rtl" />} {tr('Run now', 'شغّله الآن')}
+                    {busy === f.id ? <Loader2 size={13} className="spin" /> : <Play size={13} />} {tr('Run now', 'شغّله الآن')}
                   </button>
                   <button type="button" className="btn ghost sm danger" onClick={() => void remove(f)} aria-label={tr('Delete flow', 'حذف المسار')}>
                     <Trash2 size={13} />

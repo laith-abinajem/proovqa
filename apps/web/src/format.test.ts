@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, duration, hostOf, plural, shortUrl, siteFor, verdictHeadline } from './format.js';
+import { ago, duration, hostOf, plural, shortUrl, siteFor, stepLine, verdictHeadline } from './format.js';
 
 describe('format', () => {
   const now = new Date('2026-10-29T12:00:00Z').getTime();
@@ -40,5 +40,11 @@ describe('verdictHeadline', () => {
     expect(siteFor('http://www.shop.test', sites)).toBe(sites[0]);
     expect(siteFor('https://other.test', sites)).toBeNull();
     expect(siteFor('shop.test', sites)).toBeNull();
+  });
+});
+
+describe('stepLine', () => {
+  it('leaves English as it is', () => {
+    expect(stepLine('Open https://s.test/a at mobile width')).toBe('Open https://s.test/a at mobile width');
   });
 });

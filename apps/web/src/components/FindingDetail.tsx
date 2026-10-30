@@ -1,7 +1,7 @@
 import { AlertOctagon, Check, CircleHelp, ClipboardCopy, ExternalLink, FileText, Loader2, RotateCcw, Send, ShieldAlert, ThumbsDown } from 'lucide-react';
 import { useState } from 'react';
 import { api, TRACKER_NAME, type CustomerStatus, type Finding, type PageResult, type Tracker } from '../api.js';
-import { ago, CATEGORY_LABEL, dateTimeText, SEVERITY_LABEL } from '../format.js';
+import { ago, CATEGORY_LABEL, dateTimeText, SEVERITY_LABEL, stepLine } from '../format.js';
 import { tr } from '../i18n.js';
 import { SeverityTag, useCopy, useToast } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
@@ -158,8 +158,8 @@ export function FindingDetail({
         <div className="eyebrow">{tr('Steps to see it', 'خطوات ظهور المشكلة')}</div>
         <ol style={{ margin: '6px 0 0', paddingInlineStart: 20, color: 'var(--text-muted)' }}>
           {steps.map((s, i) => (
-            <li key={i} style={{ marginBottom: 4, wordBreak: 'break-word' }}>
-              {s}
+            <li key={i} style={{ marginBottom: 4, wordBreak: 'break-word' }} dir="auto">
+              {stepLine(s)}
             </li>
           ))}
         </ol>

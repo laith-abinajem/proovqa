@@ -188,3 +188,26 @@ export function dateText(d: string | number | Date): string {
 export function dateTimeText(d: string | number | Date): string {
   return new Date(d).toLocaleString(dateLocale());
 }
+
+/** Proov's step lines (packages/pipeline/src/findings.ts) in Arabic; null for any other line. */
+const STEP_AR: [RegExp, (...m: string[]) => string][] = [
+  [/^Log in as the "(.+)" test account$/, (r) => `سجّل الدخول بحساب الاختبار "${r}"`],
+  [/^Open (\S+) at (\S+) width$/, (u, w) => `افتح ${u} بعرض ${w}`],
+  [/^Open (\S+)$/, (u) => `افتح ${u}`],
+  [/^Look at: (.+)$/s, (l) => `انظر إلى: ${l}`],
+  [/^Inspect the page$/, () => 'افحص الصفحة'],
+  [/^(\d+) places: (.+)$/s, (n, l) => `${n} مواضع: ${l}`],
+  [/^Same issue on (\d+) pages, e\.g\. (.+)$/s, (n, l) => `المشكلة نفسها في ${n} صفحات، مثل ${l}`],
+  [/^Seen only in (.+), not in Chrome$/, (b) => `ظهرت في ${b} فقط، لا في Chrome`],
+  [/^Seen in (.+)$/, (b) => `ظهرت في ${b.replace(/ and /g, ' و')}`],
+];
+
+/** A finding's step line in the dashboard's language. */
+export function stepLine(line: string): string {
+  if (currentLang() !== 'ar') return line;
+  for (const [re, ar] of STEP_AR) {
+    const m = re.exec(line);
+    if (m) return ar(...m.slice(1)).replace(/logged in as "([^"]+)"/g, 'بحساب "$1"').replace(/as a visitor/g, 'كزائر');
+  }
+  return line;
+}

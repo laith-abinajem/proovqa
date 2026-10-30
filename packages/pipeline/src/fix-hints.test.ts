@@ -42,8 +42,8 @@ describe('fixHintArFor', () => {
   it('falls back like the English: axe review, axe, then the finding detail', () => {
     expect(fixHintArFor('a11y-review-color-contrast')).toBe('تحقّق من ذلك يدوياً — لم يستطع الفحص الآلي الحسم.');
     expect(fixHintArFor('a11y-image-alt')).toBe('أصلحه وفق قاعدة WCAG المرتبطة في تفاصيل الملاحظة.');
-    expect(fixHintArFor('conc-errors')).toBe('راجع تفاصيل الملاحظة.');
-    expect(fixHintFor('conc-errors')).toBe('See the finding detail.');
+    expect(fixHintArFor('no-such-rule')).toBe('راجع تفاصيل الملاحظة.');
+    expect(fixHintFor('no-such-rule')).toBe('See the finding detail.');
   });
 
   it('gives null without a rule id', () => {

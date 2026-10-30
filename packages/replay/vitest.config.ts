@@ -3,10 +3,10 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
-    // One test file at a time: every file here launches its own Chromium (some record video or
-    // throttle the CPU). Side by side, alongside the other packages' tests in the full gate, a
-    // dozen browsers starved each other and closing them overran the 10 s hook limit
-    // (2026-10-30). Same decision as packages/pipeline.
+    // Test files launch Chromium: one at a time, like packages/browser and packages/pipeline.
     fileParallelism: false,
+    // Opening and closing a Chromium in beforeAll / afterAll can take over 10 s while other
+    // packages' browsers run in the full gate (measured 2026-10-30, see packages/browser).
+    hookTimeout: 30_000,
   },
 });
