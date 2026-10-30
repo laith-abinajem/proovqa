@@ -208,6 +208,15 @@ const ENTRIES: Entry[] = [
   { rule: 'a11y-color-contrast-dark', re: /^Text has too little contrast in dark mode$/, ar: () => 'تباين النص ضعيف في الوضع الداكن' },
   { rule: 'a11y-motion-ignores-reduce', re: /^Animations keep running when the visitor asks for less motion$/, ar: () => 'الحركات تستمر رغم أن الزائر طلب تقليل الحركة' },
 
+  // ---- browser: a visitor with Saudi settings (Arabic, Riyadh time) ----
+  { rule: 'i18n-page-fails-locale', re: /^Page does not open for visitors with Saudi Arabic settings$/, ar: () => 'الصفحة لا تفتح لزوار بإعدادات عربية سعودية' },
+  { rule: 'i18n-broken-text-locale', re: /^Shows "(.+)" to visitors with Saudi Arabic settings$/s, ar: (t) => `تظهر "${t}" لزوار بإعدادات عربية سعودية` },
+  { rule: 'i18n-script-error-locale', re: /^A script fails only for visitors with Saudi Arabic settings$/, ar: () => 'سكربت يتعطّل فقط لزوار بإعدادات عربية سعودية' },
+  { rule: 'i18n-hijri-dates-locale', re: /^Dates change to the Hijri calendar for visitors with Saudi Arabic settings$/, ar: () => 'التواريخ تتحوّل إلى التقويم الهجري لزوار بإعدادات عربية سعودية' },
+
+  // ---- browser: front-end libraries with published advisories ----
+  { rule: 'sec-vulnerable-library', re: /^(.+) has published security flaws$/s, ar: (lib) => `مكتبة ${lib} فيها ثغرات أمنية منشورة` },
+
   // ---- browser: privacy ----
   { rule: 'privacy-tracking-before-consent', re: /^Visitors are tracked before they answer the cookie banner$/, ar: () => 'يُتتبَّع الزوار قبل أن يجيبوا على شريط ملفات تعريف الارتباط' },
   {

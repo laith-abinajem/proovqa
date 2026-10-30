@@ -122,6 +122,9 @@ export interface ContextOptions {
   /** The visitor's device settings: dark mode, "reduce motion". */
   colorScheme?: 'light' | 'dark';
   reducedMotion?: 'reduce' | 'no-preference';
+  /** The visitor's clock (IANA zone, e.g. "Asia/Riyadh"); UTC when left out, whatever the
+   *  host's clock, so runs compare and the report's "timezone: UTC" holds. */
+  timezoneId?: string;
 }
 
 export class BrowserSession {
@@ -156,6 +159,7 @@ export class BrowserSession {
       ...(opts.storageState ? { storageState: opts.storageState } : {}),
       ...(opts.colorScheme ? { colorScheme: opts.colorScheme } : {}),
       ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}),
+      timezoneId: opts.timezoneId ?? 'UTC',
       ...(opts.recordVideoDir ? { recordVideo: { dir: opts.recordVideoDir, size: { width: 960, height: Math.round((960 * v.height) / v.width) } } } : {}),
     });
     // Popups/new tabs opened by the page are closed immediately.

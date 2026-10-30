@@ -39,7 +39,7 @@ export function Monitors() {
         <div className="page-head">
           <div>
             <h1>{tr('Monitors', 'المراقبة')}</h1>
-            <div className="sub">{tr('Scheduled re-scans. You get an email or a Slack message only when something changes: a new bug, a bug that came back, or a different verdict.', 'إعادة فحص مجدولة. تصلك رسالة بريد إلكتروني أو رسالة على Slack فقط عند حدوث تغيير: خطأ جديد، أو خطأ عاد للظهور، أو حكم مختلف.')}</div>
+            <div className="sub">{tr('Scheduled re-scans. You get an email, a Slack or a Teams message only when something changes: a new bug, a bug that came back, or a different verdict.', 'إعادة فحص مجدولة. تصلك رسالة بريد إلكتروني أو رسالة على Slack أو Teams فقط عند حدوث تغيير: خطأ جديد، أو خطأ عاد للظهور، أو حكم مختلف.')}</div>
           </div>
         </div>
         {res.loading ? (
@@ -72,7 +72,7 @@ export function Monitors() {
                       )}
                     </td>
                     <td className="muted" style={{ fontSize: 12.5 }}>
-                      {[m.notifyEmail, m.slackWebhook ? 'Slack' : null].filter(Boolean).join(' + ') || tr('none', 'لا يوجد')}
+                      {[m.notifyEmail, m.slackWebhook ? 'Slack' : null, m.teamsWebhook ? 'Teams' : null].filter(Boolean).join(' + ') || tr('none', 'لا يوجد')}
                       <div className="faint">{m.onlyChanges ? tr('only on changes', 'عند التغيير فقط') : tr('every scan', 'مع كل فحص')}</div>
                     </td>
                     <td className="faint nowrap">{m.enabled ? dateTimeText(m.nextRunAt) : '—'}</td>

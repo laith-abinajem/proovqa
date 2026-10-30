@@ -1,13 +1,13 @@
 // Scheduled monitoring.
 //   GET    /api/monitors
-//   POST   /api/monitors {target, intervalHours, notifyEmail?, slackWebhook?, onlyChanges?, maxPages?, maxFullPages?}
-//   PATCH  /api/monitors/:id {enabled?, intervalHours?, notifyEmail?, slackWebhook?, onlyChanges?}
+//   POST   /api/monitors {target, intervalHours, notifyEmail?, slackWebhook?, teamsWebhook?, onlyChanges?, maxPages?, maxFullPages?}
+//   PATCH  /api/monitors/:id {enabled?, intervalHours?, notifyEmail?, slackWebhook?, teamsWebhook?, onlyChanges?}
 //   DELETE /api/monitors/:id
 //   POST   /api/monitors/:id/run          run now
-//   POST   /api/monitors/:id/test-alert   send a test email / Slack message
+//   POST   /api/monitors/:id/test-alert   send a test email / Slack / Teams message
 
 import { schema } from '@proov/db';
-import { isEmail, isSlackWebhook, type Notifier } from '@proov/notify';
+import { isEmail, isSlackWebhook, isTeamsWebhook, type Notifier } from '@proov/notify';
 import { getOrCreateProject, runDueMonitors, type ScanOptions } from '@proov/pipeline';
 import { desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -18,6 +18,7 @@ interface MonitorBody {
   intervalHours?: number;
   notifyEmail?: string | null;
   slackWebhook?: string | null;
+  teamsWebhook?: string | null;
   onlyChanges?: boolean;
   enabled?: boolean;
   maxPages?: number;
@@ -42,6 +43,11 @@ function monitorFields(b: MonitorBody): { set: Partial<typeof schema.monitors.$i
     if (w && !isSlackWebhook(w)) return { error: 'slackWebhook must be a Slack incoming-webhook URL (https://hooks.slack.com/services/…)' };
     set.slackWebhook = w || null;
   }
+  if (b.teamsWebhook !== undefined) {
+    const w = (b.teamsWebhook ?? '').trim();
+    if (w && !isTeamsWebhook(w)) return { error: 'teamsWebhook must be a Microsoft Teams Workflows webhook URL (…environment.api.powerplatform.com/…/workflows/… — Teams → channel → Workflows → "Send webhook alerts to a channel")' };
+    set.teamsWebhook = w || null;
+  }
   if (b.onlyChanges !== undefined) set.onlyChanges = !!b.onlyChanges;
   if (b.enabled !== undefined) set.enabled = !!b.enabled;
   return { set };
@@ -57,7 +63,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const scans = scanIds.length
       ? await ctx.db.select({ id: schema.scans.id, status: schema.scans.status, verdict: schema.scans.verdict, finishedAt: schema.scans.finishedAt }).from(schema.scans).where(inArray(schema.scans.id, scanIds))
       : [];
-    return rows.map((m) => ({ ...m, slackWebhook: maskWebhook(m.slackWebhook), lastScan: scans.find((s) => s.id === m.lastScanId) ?? null }));
+    return rows.map((m) => ({ ...m, slackWebhook: maskWebhook(m.slackWebhook), teamsWebhook: maskWebhook(m.teamsWebhook), lastScan: scans.find((s) => s.id === m.lastScanId) ?? null }));
   });
 
   app.post('/api/monitors', async (req, reply) => {
@@ -76,7 +82,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
       .values({ projectId: p.projectId, target: t.target, intervalHours: 24, options: options as Record<string, unknown>, ...f.set })
       .returning();
     await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'monitor.create', target: m!.id, meta: { target: t.target } });
-    return { ...m!, slackWebhook: maskWebhook(m!.slackWebhook) };
+    return { ...m!, slackWebhook: maskWebhook(m!.slackWebhook), teamsWebhook: maskWebhook(m!.teamsWebhook) };
   });
 
   app.patch('/api/monitors/:id', async (req, reply) => {
@@ -87,7 +93,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     if (!Object.keys(f.set).length) return reply.code(400).send({ error: 'nothing to update' });
     const [m] = await ctx.db.update(schema.monitors).set(f.set).where(eq(schema.monitors.id, id)).returning();
     if (!m) return reply.code(404).send({ error: 'monitor not found' });
-    return { ...m, slackWebhook: maskWebhook(m.slackWebhook) };
+    return { ...m, slackWebhook: maskWebhook(m.slackWebhook), teamsWebhook: maskWebhook(m.teamsWebhook) };
   });
 
   app.delete('/api/monitors/:id', async (req, reply) => {
@@ -122,7 +128,10 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     if (m.slackWebhook) {
       results['slack'] = await alerts.slack(m.slackWebhook, text).then(() => 'sent', (e: unknown) => `failed: ${(e as Error).message}`);
     }
-    if (!Object.keys(results).length) return reply.code(400).send({ error: 'add an email or a Slack webhook first' });
+    if (m.teamsWebhook) {
+      results['teams'] = await alerts.teams(m.teamsWebhook, `Proov test alert — ${m.target}`, text).then(() => 'sent', (e: unknown) => `failed: ${(e as Error).message}`);
+    }
+    if (!Object.keys(results).length) return reply.code(400).send({ error: 'add an email, a Slack webhook or a Teams webhook first' });
     return results;
   });
 }

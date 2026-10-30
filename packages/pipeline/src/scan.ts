@@ -15,7 +15,7 @@ import { analyzeApi, type ApiEndpoint } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { BrowserSession, checkConditions, checkPrivacy, checkResilience, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { advisoriesFor, BrowserSession, checkConditions, checkPrivacy, checkResilience, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
@@ -615,15 +615,15 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       await s.close().catch((e: unknown) => console.warn(`[scan] closing ${name} failed: ${(e as Error).message}`));
     }
 
-    // ---- 4b2. visitor settings: dark mode, reduce motion, a phone on 4G (conditions.ts) ----
+    // ---- 4b2. visitor settings: dark mode, reduce motion, a phone on 4G, a visitor in Saudi Arabia (conditions.ts) ----
     const conditionNotes: string[] = [];
-    let conditions: { pages: number; darkMode: boolean; slowLcp: number | null } | null = null;
+    let conditions: { pages: number; darkMode: boolean; slowLcp: number | null; saudi?: { lang: string; sameAsEnglish: boolean } } | null = null;
     const conditionPages = pages.filter((p) => p.full && p.tested && !p.result?.error).slice(0, 3);
     if (useBrowser && so.conditions !== false && conditionPages.length) {
       const cs = new BrowserSession();
       try {
         await cs.open();
-        await progress({ stage: 'browser', percent: 86, message: 'Checking dark mode, reduced motion and a phone on 4G…' }, true);
+        await progress({ stage: 'browser', percent: 86, message: 'Checking dark mode, reduced motion, a phone on 4G and a visitor in Saudi Arabia…' }, true);
         conditions = { pages: 0, darkMode: false, slowLcp: null };
         for (const p of conditionPages) {
           const state = p.role ? roles.get(p.role)?.state : undefined;
@@ -631,11 +631,12 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           conditions.pages++;
           conditions.darkMode ||= r.darkMode;
           if (r.slowLcp !== null && p === conditionPages[0]) conditions.slowLcp = r.slowLcp;
+          if (r.saudi && p === conditionPages[0]) conditions.saudi = r.saudi;
           for (const c of r.candidates) cands.push(scope(c, p, 'chromium', c.viewport ?? 'desktop'));
           for (const e of r.checkErrors) conditionNotes.push(`${p.url} — ${e}`);
         }
       } catch (e) {
-        conditionNotes.push(`Dark mode, reduced motion and slow-network checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        conditionNotes.push(`Dark mode, reduced motion, slow-network and Saudi-visitor checks could not run: ${(e as Error).message.split('\n')[0]}`);
       } finally {
         await cs.close().catch((e: unknown) => console.warn(`[scan] closing the conditions browser failed: ${(e as Error).message}`));
       }
@@ -1134,6 +1135,12 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (enginesUsed.some((e) => e.startsWith('WebKit'))) notCovered.push("Real iPhones and Android phones — the key pages were checked in Safari's engine (WebKit), not on real devices.");
     else if (!(useBrowser ? (so.engines ?? []) : []).length) notCovered.push('Safari (WebKit) and Firefox — not used in this scan (tick them, or run a Deep scan); real phones are not covered.');
     else notCovered.push("Real iPhones and Android phones — not covered; Safari's engine (WebKit) did not run in this scan.");
+    // Front-end libraries seen on any page, with how many published advisories cover each.
+    const libraries = [...new Map(pages.flatMap((p) => p.result?.libraries ?? []).map((l) => [`${l.id}@${l.version}`, l])).values()].map((l) => ({
+      name: l.name,
+      version: l.version,
+      advisories: advisoriesFor(l.id, l.version).length,
+    }));
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
     const coverage = {
@@ -1157,6 +1164,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pagesLight: lightOnly,
       pagesLoggedIn: tested.filter((p) => p.role).length,
       api: { calls: apiCalls.length, endpoints: api.endpoints },
+      libraries,
       ...(concurrency ? { concurrency } : {}),
       ...(conditions ? { conditions } : {}),
       ...(privacy ? { privacy } : {}),

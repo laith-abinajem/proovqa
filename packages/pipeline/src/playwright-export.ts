@@ -5,6 +5,7 @@
 // lost. Pages behind a test login are in their own file and run once the developer saves that
 // account's session (README). No secrets go into the project.
 
+import { SAUDI_VISITOR } from '@proov/browser';
 import { neverReplayed, type Flow, type FlowStep, type Target } from '@proov/replay';
 import type { ReportData, ReportFinding } from '@proov/report';
 import { strToU8, zipSync } from 'fflate';
@@ -25,6 +26,12 @@ function pathOf(url: string, origin: string): string {
 
 /** The failing address of a resource finding (second line of its detail). */
 const failingUrl = (f: ReportFinding) => (f.actual ?? '').split('\n')[1]?.trim();
+
+/** A test in its own browser context with the settings of a visitor in Saudi Arabia, as the scan
+ *  saw the bug (conditions.ts). `body` is indented for the try block. */
+function saudiTest(name: string, body: string): string {
+  return `  test(${name}, async ({ browser, baseURL }) => {\n    const context = await browser.newContext({ baseURL, locale: ${q(SAUDI_VISITOR.locale)}, timezoneId: ${q(SAUDI_VISITOR.timezoneId)} });\n    const page = await context.newPage();\n    try {\n${body}\n    } finally {\n      await context.close();\n    }\n  });`;
+}
 
 /** One regression test for a bug, or null when it needs a person (then it becomes fixme). */
 function bugTest(f: ReportFinding, path: string, origin: string): string | null {
@@ -47,6 +54,16 @@ function bugTest(f: ReportFinding, path: string, origin: string): string | null 
   }
   if (rule === 'js-uncaught-error') {
     return `  test(${name}, async ({ page }) => {\n    const errors: string[] = [];\n    page.on('pageerror', (e) => errors.push(e.message));\n${open}\n    await page.waitForLoadState('load');\n    expect(errors).toEqual([]);\n  });`;
+  }
+  if (rule === 'i18n-page-fails-locale') return saudiTest(name, `      const res = await page.goto(${q(path)});\n      expect(res?.status() ?? 0).toBeLessThan(400);`);
+  if (rule === 'i18n-script-error-locale') {
+    return saudiTest(name, `      const errors: string[] = [];\n      page.on('pageerror', (e) => errors.push(e.message));\n      await page.goto(${q(path)});\n      await page.waitForLoadState('load');\n      expect(errors).toEqual([]);`);
+  }
+  if (rule === 'i18n-broken-text-locale') {
+    // Only when the text never shows with English settings: then "not shown at all" is the fix.
+    const label = /^Shows "(.+)" to visitors with Saudi Arabic settings$/s.exec(f.title)?.[1];
+    if (!label || !/ and 0 time\(s\) with English settings/.test(f.actual ?? '')) return null;
+    return saudiTest(name, `      await page.goto(${q(path)});\n      await page.waitForLoadState('networkidle');\n      await expect(page.locator('body')).not.toContainText(${q(label)});`);
   }
   if (rule === 'responsive-overflow') {
     return `  test(${name}, async ({ page }) => {\n    await page.setViewportSize({ width: 360, height: 800 });\n${open}\n    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);\n    expect(sideways).toBeLessThanOrEqual(1);\n  });`;

@@ -27,6 +27,25 @@ export interface FindingSummary {
   customerStatus?: string;
   historyStatus?: string;
   affectedPages?: number;
+  /** Evidence (the scan detail carries it): what Proov saw, the steps, how often it was
+   *  reproduced, and paths of its picture, video and Playwright trace. */
+  actual?: string;
+  steps?: string[];
+  reproductions?: number;
+  deterministic?: boolean;
+  shotSrc?: string | null;
+  videoSrc?: string | null;
+  traceSrc?: string | null;
+  issue?: { tracker: string; key: string; url: string };
+}
+
+/** An issue opened in the site's tracker (GitHub, Jira, Linear) for a finding. */
+export interface SentIssue {
+  tracker: string;
+  key: string;
+  url: string;
+  /** It was sent before: nothing new was created. */
+  existing: boolean;
 }
 
 export interface ScanDetail {
@@ -143,6 +162,22 @@ export class ProovClient {
 
   async text(path: string): Promise<string> {
     return (await this.req(path)).text();
+  }
+
+  /** The full address of an API path (evidence links are paths). */
+  href(path: string): string {
+    return path.startsWith('/') ? this.base + path : path;
+  }
+
+  /** A file the API serves (a screenshot of the evidence), with its media type. */
+  async bytes(path: string): Promise<{ data: Uint8Array; type: string }> {
+    const res = await this.req(path);
+    return { data: new Uint8Array(await res.arrayBuffer()), type: res.headers.get('content-type') ?? 'application/octet-stream' };
+  }
+
+  /** Open an issue for a finding in the site's tracker; a finding sent before is not sent again. */
+  async sendIssue(findingId: string): Promise<SentIssue> {
+    return (await (await this.req(`/api/findings/${encodeURIComponent(findingId)}/issue`, { method: 'POST' })).json()) as SentIssue;
   }
 
   async fixPrompt(findingId: string): Promise<string> {

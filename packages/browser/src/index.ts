@@ -13,6 +13,7 @@ import type { DetectorCandidate } from './browser-types.js';
 import { checkNonLatinContrast } from './contrast.js';
 import { captureToCandidates } from './console-net.js';
 import { exerciseElements, type ExerciseOptions } from './exercise.js';
+import { detectLibraries, vulnerableLibraryCandidates, type LibrarySeen } from './libraries.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
 import { attachElementShots, capturePageScreenshots, type PageShot } from './screenshots.js';
@@ -55,6 +56,8 @@ export interface PageScanResult {
   evidence: { console: ConsoleEntry[]; network: NetworkEntry[] };
   /** The site's own API calls while the page was open. */
   api: ApiCall[];
+  /** Front-end libraries the page runs, with their versions (libraries.ts). */
+  libraries: LibrarySeen[];
   error?: string;
 }
 
@@ -96,7 +99,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const { page, capture } = await session.loadWithCapture(ctx, url);
     if (opts.light) {
       const resp = await check('responsive', () => checkResponsive(page, opts.screens), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
-      const candidates = [...captureToCandidates(capture, url), ...resp.candidates];
+      const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
+      const candidates = [...captureToCandidates(capture, url), ...resp.candidates, ...vulnerableLibraryCandidates(libraries)];
       const shots =
         opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false, ...(opts.shotSizes ? { sizes: opts.shotSizes } : {}) }), [] as PageShot[]);
       const html = await check('read html', () => page.content(), '');
@@ -115,6 +119,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         screens: resp.screens,
         evidence: { console: capture.console, network: capture.network },
         api: capture.api,
+        libraries,
       };
     }
     const metrics = await check('performance', () => measurePerformance(page), null);
@@ -122,7 +127,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const contrast = await check('contrast', () => checkNonLatinContrast(page), [] as DetectorCandidate[]);
     const consoleNet = captureToCandidates(capture, url);
     const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
-    const candidates: DetectorCandidate[] = [...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : [])];
+    const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
+    const candidates: DetectorCandidate[] = [...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : []), ...vulnerableLibraryCandidates(libraries)];
     if (opts.elementShots !== false) await check('element screenshots', () => attachElementShots(page, candidates), undefined);
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
     const html = await check('read html', () => page.content(), '');
@@ -150,6 +156,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       screens: resp.screens,
       evidence: { console: capture.console, network: capture.network },
       api: capture.api,
+      libraries,
     };
   })();
 
@@ -175,6 +182,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       screens: [],
       evidence: { console: [], network: [] },
       api: [],
+      libraries: [],
       error: firstLine(e),
     };
   } finally {
@@ -196,8 +204,9 @@ export async function runBrowserDetectors(url: string, opts: PageScanOptions = {
 }
 export { apiCallOf, redactUrl, shapeOf, stackTraceIn, type ApiCall } from './api-capture.js';
 export { recordPage, type PageRecording } from './evidence.js';
-export { checkConditions, SLOW_4G, type ConditionsResult } from './conditions.js';
+export { checkConditions, SAUDI_VISITOR, SLOW_4G, type ConditionsResult } from './conditions.js';
 export { checkPrivacy, type PrivacyResult } from './privacy.js';
+export { advisoriesFor, compareVersions, librariesFromUrls, type LibrarySeen } from './libraries.js';
 export { checkResilience, type ResilienceResult } from './resilience.js';
 export { inPage } from './in-page.js';
 export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome } from './forms.js';

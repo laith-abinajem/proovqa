@@ -131,6 +131,7 @@ export function MonitorDialog({ target, onClose }: { target: string; onClose: ()
   const [preset, setPreset] = useState<PresetName>('standard');
   const [email, setEmail] = useState('');
   const [slack, setSlack] = useState('');
+  const [teams, setTeams] = useState('');
   const [onlyChanges, setOnlyChanges] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -138,7 +139,7 @@ export function MonitorDialog({ target, onClose }: { target: string; onClose: ()
     setBusy(true);
     try {
       const p = PRESETS[preset];
-      await api.createMonitor({ target: site.trim(), intervalHours: interval, maxPages: p.maxPages, maxFullPages: p.maxFullPages, notifyEmail: email.trim() || null, slackWebhook: slack.trim() || null, onlyChanges });
+      await api.createMonitor({ target: site.trim(), intervalHours: interval, maxPages: p.maxPages, maxFullPages: p.maxFullPages, notifyEmail: email.trim() || null, slackWebhook: slack.trim() || null, teamsWebhook: teams.trim() || null, onlyChanges });
       toast(tr('Monitor created', 'تم إنشاء المراقبة'));
       onClose();
       navigate({ name: 'monitors' });
@@ -188,6 +189,11 @@ export function MonitorDialog({ target, onClose }: { target: string; onClose: ()
         <label className="field">
           {tr('Slack webhook (optional)', 'Slack webhook (اختياري)')}
           <input className="input" value={slack} onChange={(e) => setSlack(e.target.value)} placeholder="https://hooks.slack.com/services/…" dir="ltr" />
+        </label>
+        <label className="field">
+          {tr('Microsoft Teams webhook (optional)', 'Microsoft Teams webhook (اختياري)')}
+          <input className="input" value={teams} onChange={(e) => setTeams(e.target.value)} placeholder="https://….environment.api.powerplatform.com/…/workflows/…" dir="ltr" />
+          <span className="sub">{tr('In Teams: the channel’s ••• → Workflows → "Send webhook alerts to a channel", then copy the link.', 'في Teams: ••• بجانب القناة ← Workflows ← "Send webhook alerts to a channel"، ثم انسخ الرابط.')}</span>
         </label>
         <label className="row" style={{ gap: 8 }}>
           <input type="checkbox" checked={onlyChanges} onChange={(e) => setOnlyChanges(e.target.checked)} />

@@ -1,7 +1,8 @@
 // Conditions a visitor's device sets: a key page again in dark mode, with "reduce motion" on,
-// and as a mid-range phone on 4G (Chromium throttling). What shows only under a condition is
-// a finding of its own: text with low contrast only in dark mode, animations that ignore
-// "reduce motion", main content that takes over 4 s to appear on 4G. Nothing is clicked.
+// as a mid-range phone on 4G (Chromium throttling), and as a visitor in Saudi Arabia (Arabic
+// settings, Riyadh time). What shows only under a condition is a finding of its own: text with
+// low contrast only in dark mode, animations that ignore "reduce motion", main content that
+// takes over 4 s to appear on 4G, a page that breaks only with Saudi settings. Nothing is clicked.
 
 import type { Page } from 'playwright';
 import { contrastFailures } from './axe.js';
@@ -17,12 +18,84 @@ export interface ConditionsResult {
   darkMode: boolean;
   /** Largest contentful paint on the throttled phone, in ms (Chromium only). */
   slowLcp: number | null;
+  /** The page as a visitor with Saudi settings sees it: its language (`<html lang>`) and
+   *  whether it is the same language as with English settings. Null when it could not load. */
+  saudi: { lang: string; sameAsEnglish: boolean } | null;
   checkErrors: string[];
 }
 
 /** Mid-range phone on 4G: Lighthouse-like mobile throttling. */
 export const SLOW_4G = { latency: 150, downloadThroughput: (1.6 * 1024 * 1024) / 8, uploadThroughput: (750 * 1024) / 8, cpuSlowdown: 4 };
 const SLOW_LCP_MS = 4000;
+
+/** A visitor in Saudi Arabia: Arabic (Saudi Arabia) settings and Riyadh time. With "ar-SA" the
+ *  browser's own formatting writes dates in the Hijri calendar with Arabic-Indic digits, and
+ *  numbers with Arabic-Indic digits — which parseFloat() reads as NaN (verified in ICU 72). */
+export const SAUDI_VISITOR = { locale: 'ar-SA', timezoneId: 'Asia/Riyadh' } as const;
+
+/** Text a page shows when a script formatted or read a value wrongly. Arabic number formatting
+ *  writes NaN as "ليس رقم" (ar-SA) or "ليس رقمًا" (ar-AE). */
+const BROKEN_TEXT: [label: string, source: string][] = [
+  ['Invalid Date', '\\bInvalid Date\\b'],
+  ['NaN', '\\bNaN\\b'],
+  ['ليس رقم', 'ليس رقم'],
+  ['[object Object]', '\\[object Object\\]'],
+  ['undefined', '\\bundefined\\b'],
+];
+
+const readText = inPage((patterns: [string, string][]) => {
+  const name = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : ''}`;
+  const broken: Record<string, { count: number; where: string }> = {};
+  let hijri = 0;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    const el = t.parentElement;
+    const text = t.textContent ?? '';
+    if (!el || !text.trim() || el.closest('script,style,noscript,template,code,pre')) continue;
+    if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
+    for (const [label, source] of patterns) {
+      const n = text.match(new RegExp(source, 'g'))?.length ?? 0;
+      if (!n) continue;
+      const b = (broken[label] ??= { count: 0, where: name(el) });
+      b.count += n;
+    }
+    // A Hijri year (1400–1499 AH is 1979–2076) followed by the Hijri marker.
+    hijri += text.match(/(?:١٤[٠-٩]{2}|14\d{2})\s*هـ/g)?.length ?? 0;
+  }
+  return { broken, hijri, lang: document.documentElement.lang || '' };
+});
+
+interface Visit {
+  /** Why the page did not open (status 400+ or a navigation error); null when it did. */
+  failed: string | null;
+  errors: string[];
+  text: { broken: Record<string, { count: number; where: string }>; hijri: number; lang: string };
+}
+
+/** Load the page once with `opts`; the context stays open for `keep` (screenshots) when given. */
+async function visit(session: BrowserSession, url: string, opts: ContextOptions, keep?: (p: Page) => Promise<void>): Promise<Visit> {
+  const ctx = await session.newContext(opts);
+  try {
+    const p = await ctx.newPage();
+    const errors: string[] = [];
+    p.on('pageerror', (e) => errors.push((e.message || String(e)).split('\n')[0]!.slice(0, 200)));
+    let failed: string | null = null;
+    try {
+      const res = await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+      if (res && res.status() >= 400) failed = `the page answered ${res.status()}`;
+    } catch (e) {
+      failed = ((e as Error).message ?? String(e)).split('\n')[0]!;
+    }
+    if (failed) return { failed, errors, text: { broken: {}, hijri: 0, lang: '' } };
+    await p.waitForLoadState('load', { timeout: 30_000 }).catch(() => {});
+    await p.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    const text = await p.evaluate(readText, BROKEN_TEXT);
+    if (keep) await keep(p);
+    return { failed: null, errors, text };
+  } finally {
+    await ctx.close();
+  }
+}
 
 const looks = inPage(() => {
   const css = (el: Element | null) => (el ? getComputedStyle(el) : null);
@@ -57,7 +130,7 @@ async function open(session: BrowserSession, url: string, opts: ContextOptions, 
 }
 
 export async function checkConditions(session: BrowserSession, url: string, opts: ContextOptions = {}): Promise<ConditionsResult> {
-  const out: ConditionsResult = { candidates: [], darkMode: false, slowLcp: null, checkErrors: [] };
+  const out: ConditionsResult = { candidates: [], darkMode: false, slowLcp: null, saudi: null, checkErrors: [] };
   const step = async (name: string, run: () => Promise<void>) => {
     try {
       await run();
@@ -124,6 +197,102 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       }
     } finally {
       await ctx.close();
+    }
+  });
+
+  // ---- a visitor in Saudi Arabia: only what breaks with Saudi settings and not with English ----
+  await step('Saudi visitor', async () => {
+    const english = await visit(session, url, opts);
+    if (english.failed) return;
+    const saudiOpts: ContextOptions = { ...opts, ...SAUDI_VISITOR };
+    const first = await visit(session, url, saudiOpts);
+    const who = 'a visitor with Arabic (Saudi Arabia) browser settings in Riyadh time';
+    if (first.failed) {
+      // Broken only for Saudi settings: opened again before it is reported as more than a doubt.
+      const again = await visit(session, url, saudiOpts);
+      out.candidates.push({
+        detector: 'conditions',
+        ruleId: 'i18n-page-fails-locale',
+        category: 'rtl-i18n',
+        severity: 'S2',
+        oracle: 'product',
+        deterministic: true,
+        reproductions: again.failed ? 2 : 1,
+        ...(again.failed ? {} : { needsReview: true }),
+        title: 'Page does not open for visitors with Saudi Arabic settings',
+        locator: 'page',
+        detail: `With English settings the page opens; for ${who} ${first.failed}${again.failed && again.failed !== first.failed ? `, then ${again.failed}` : ''}. Sites that pick a language or country from the browser's Accept-Language header ("ar-SA,ar") often redirect to a page that is missing.`,
+      });
+      return;
+    }
+    out.saudi = { lang: first.text.lang, sameAsEnglish: first.text.lang.split('-')[0]!.toLowerCase() === english.text.lang.split('-')[0]!.toLowerCase() };
+
+    const brokenOnly = (v: Visit) => Object.entries(v.text.broken).filter(([label, b]) => b.count > (english.text.broken[label]?.count ?? 0));
+    const newErrors = (v: Visit) => [...new Set(v.errors.filter((e) => !english.errors.includes(e)))];
+    if (!brokenOnly(first).length && !newErrors(first).length && !(first.text.hijri > english.text.hijri)) return;
+
+    // Something showed only with Saudi settings: a second visit with each decides what is
+    // repeatable and what never shows with English settings.
+    let shot: Uint8Array | undefined;
+    let shotOf = '';
+    const second = await visit(session, url, saudiOpts, async (p) => {
+      const where = brokenOnly(first)[0]?.[1].where;
+      if (!where) return;
+      const c = { locator: where } as DetectorCandidate;
+      await attachElementShots(p, [c], 1);
+      if (c.shot) {
+        shot = c.shot;
+        shotOf = where;
+      }
+    });
+    const englishAgain = await visit(session, url, opts);
+    const inEnglish = (label: string) => Math.max(english.text.broken[label]?.count ?? 0, englishAgain.text.broken[label]?.count ?? 0);
+    for (const [label, b] of brokenOnly(first)) {
+      const repeat = second.text.broken[label]?.count ?? 0;
+      if (repeat <= inEnglish(label) || b.count <= inEnglish(label)) continue;
+      out.candidates.push({
+        detector: 'conditions',
+        ruleId: 'i18n-broken-text-locale',
+        category: 'rtl-i18n',
+        severity: 'S2',
+        oracle: 'product',
+        deterministic: true,
+        reproductions: 2,
+        title: `Shows "${label}" to visitors with Saudi Arabic settings`,
+        locator: b.where,
+        detail: `"${label}" appears ${b.count} time(s) for ${who} and ${inEnglish(label)} time(s) with English settings — first in ${b.where}. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits (١٬٢٣٤٫٥), which parseFloat() reads as NaN, and dates in the Hijri calendar.`,
+        ...(shot && shotOf === b.where ? { shot } : {}),
+      });
+    }
+    const errs = newErrors(first).filter((e) => second.errors.includes(e) && !englishAgain.errors.includes(e));
+    if (errs.length) {
+      out.candidates.push({
+        detector: 'conditions',
+        ruleId: 'i18n-script-error-locale',
+        category: 'rtl-i18n',
+        severity: 'S3',
+        oracle: 'product',
+        deterministic: true,
+        reproductions: 2,
+        title: 'A script fails only for visitors with Saudi Arabic settings',
+        locator: 'page',
+        detail: `On two visits as ${who}, and on neither of two with English settings: ${errs.slice(0, 3).join(' · ')}.`,
+      });
+    }
+    const hijriInEnglish = Math.max(english.text.hijri, englishAgain.text.hijri);
+    if (first.text.hijri > hijriInEnglish && second.text.hijri > hijriInEnglish) {
+      out.candidates.push({
+        detector: 'conditions',
+        ruleId: 'i18n-hijri-dates-locale',
+        category: 'rtl-i18n',
+        severity: 'S4',
+        oracle: 'users-desires',
+        deterministic: true,
+        observation: true,
+        title: 'Dates change to the Hijri calendar for visitors with Saudi Arabic settings',
+        locator: 'page',
+        detail: `${first.text.hijri} date(s) show in the Hijri calendar (e.g. ١٩/٥/١٤٤٨ هـ for 30 Oct 2026) for ${who}, and not with English settings: the page formats dates with the visitor's own settings, and "ar-SA" means Hijri. If that is not what the site means to show, format with a fixed locale and calendar — toLocaleDateString('ar-SA-u-ca-gregory-nu-latn') gives 30/10/2026.`,
+      });
     }
   });
 

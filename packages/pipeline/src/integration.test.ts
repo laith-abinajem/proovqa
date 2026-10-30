@@ -46,7 +46,7 @@ describe('monitors', () => {
     const p = await getOrCreateProject(db, target);
     const [m] = await db
       .insert(schema.monitors)
-      .values({ projectId: p.projectId, target, intervalHours: 24, notifyEmail: 'owner@shop.example.com', slackWebhook: 'https://hooks.slack.com/services/T/B/X' })
+      .values({ projectId: p.projectId, target, intervalHours: 24, notifyEmail: 'owner@shop.example.com', slackWebhook: 'https://hooks.slack.com/services/T/B/X', teamsWebhook: 'https://prod-1.westeurope.logic.azure.com/workflows/w/triggers/manual/paths/invoke' })
       .returning();
     // The test database outlives runs: monitors left by earlier runs fall due a day later, and
     // claiming them all made this test slow (and could push this monitor out of the batch).
@@ -64,6 +64,7 @@ describe('monitors', () => {
     const alerts: AlertSender = {
       email: async (msg) => void sent.push(`email:${msg.to}:${msg.subject}`),
       slack: async (_url, text) => void sent.push(`slack:${text.split('\n')[0]}`),
+      teams: async (_url, title) => void sent.push(`teams:${title}`),
     };
     // still queued → nothing to send
     expect(await notifyFinishedMonitorScans({ db, alerts, publicBaseUrl: 'http://x' })).toBe(0);
@@ -87,8 +88,9 @@ describe('monitors', () => {
       fixHint: 'z',
       historyStatus: 'new',
     });
-    expect(await notifyFinishedMonitorScans({ db, alerts, publicBaseUrl: 'http://x' })).toBe(2);
+    expect(await notifyFinishedMonitorScans({ db, alerts, publicBaseUrl: 'http://x' })).toBe(3);
     expect(sent[0]).toContain('email:owner@shop.example.com:Proov: 1 new issue(s) (worst S2)');
+    expect(sent[2]).toBe(sent[0]!.replace(/^email:owner@shop\.example\.com:/, 'teams:'));
     // each finished scan alerts once
     expect(await notifyFinishedMonitorScans({ db, alerts, publicBaseUrl: 'http://x' })).toBe(0);
   });

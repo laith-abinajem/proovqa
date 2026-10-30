@@ -65,6 +65,12 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['a11y-color-contrast-dark', 'Text has too little contrast in dark mode', []],
   ['a11y-motion-ignores-reduce', 'Animations keep running when the visitor asks for less motion', []],
   ['perf-lcp-slow-4g', 'Main content appears slowly on a phone on 4G', ['4G']],
+  ['sec-vulnerable-library', 'jQuery UI 1.12.1 has published security flaws', ['jQuery UI 1.12.1']],
+  ['i18n-page-fails-locale', 'Page does not open for visitors with Saudi Arabic settings', []],
+  ['i18n-broken-text-locale', 'Shows "NaN" to visitors with Saudi Arabic settings', ['"NaN"']],
+  ['i18n-broken-text-locale', 'Shows "ليس رقم" to visitors with Saudi Arabic settings', ['"ليس رقم"']],
+  ['i18n-script-error-locale', 'A script fails only for visitors with Saudi Arabic settings', []],
+  ['i18n-hijri-dates-locale', 'Dates change to the Hijri calendar for visitors with Saudi Arabic settings', []],
   // browser/src/privacy.ts
   ['privacy-tracking-before-consent', 'Visitors are tracked before they answer the cookie banner', []],
   ['privacy-tracking-without-consent', 'Visitors are tracked and the site asks no cookie consent', []],
@@ -245,6 +251,8 @@ const RULE_IDS = [
   'js-uncaught-error', 'net-4xx', 'net-5xx', 'sec-mixed-content',
   'perf-lcp-poor', 'perf-lcp-needs-improvement', 'perf-cls-poor', 'perf-cls-needs-improvement', 'perf-ttfb-slow', 'perf-page-heavy', 'perf-many-requests',
   'a11y-color-contrast-dark', 'a11y-motion-ignores-reduce', 'perf-lcp-slow-4g',
+  'i18n-page-fails-locale', 'i18n-broken-text-locale', 'i18n-script-error-locale', 'i18n-hijri-dates-locale',
+  'sec-vulnerable-library',
   'privacy-tracking-before-consent', 'privacy-tracking-without-consent', 'privacy-policy-link-missing',
   'ui-dead-click', 'responsive-overflow', 'perf-third-party-render-blocking', 'functional-breaks-without-third-party', 'a11y-contrast-non-latin',
   // pipeline

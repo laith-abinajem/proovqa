@@ -1,0 +1,1 @@
+ALTER TABLE "monitors" ADD COLUMN "teams_webhook" text;

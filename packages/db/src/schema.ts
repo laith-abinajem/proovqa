@@ -371,6 +371,8 @@ export const monitors = pgTable(
     options: jsonb('options').$type<Record<string, unknown>>(),
     notifyEmail: text('notify_email'),
     slackWebhook: text('slack_webhook'),
+    /** Microsoft Teams Workflows webhook (packages/notify isTeamsWebhook). */
+    teamsWebhook: text('teams_webhook'),
     /** Alert only when something changed (new/regressed bugs, verdict change) — default. */
     onlyChanges: boolean('only_changes').notNull().default(true),
     enabled: boolean('enabled').notNull().default(true),

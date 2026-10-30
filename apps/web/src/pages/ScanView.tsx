@@ -947,9 +947,10 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
   const facts = (cov['facts'] ?? {}) as Record<string, unknown>;
   const ssl = (facts['ssl'] ?? {}) as Record<string, unknown>;
   const notCovered = (cov['notCovered'] as string[] | undefined) ?? [];
-  const conditions = cov['conditions'] as { pages: number; darkMode: boolean; slowLcp: number | null } | undefined;
+  const conditions = cov['conditions'] as { pages: number; darkMode: boolean; slowLcp: number | null; saudi?: { lang: string; sameAsEnglish: boolean } } | undefined;
   const privacy = cov['privacy'] as { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | undefined;
   const api = cov['api'] as ApiCoverage | undefined;
+  const libraries = cov['libraries'] as { name: string; version: string; advisories: number }[] | undefined;
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="two-col">
@@ -986,10 +987,26 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
               {Array.isArray(facts['aiCrawlersBlocked']) && (facts['aiCrawlersBlocked'] as string[]).length ? tr(`blocks ${(facts['aiCrawlersBlocked'] as string[]).join(', ')}`, `يحجب ${(facts['aiCrawlersBlocked'] as string[]).join(', ')}`) : tr('no AI crawler blocked', 'لا يحجب أي زاحف ذكاء اصطناعي')} ·{' '}
               {facts['llmsTxt'] ? 'llms.txt ✓' : tr('no llms.txt', 'لا يوجد llms.txt')}
             </div>
+            <div>{tr('Front-end libraries', 'مكتبات الواجهة')}</div>
+            <div>
+              {libraries === undefined
+                ? '—'
+                : libraries.length
+                  ? libraries.map((l) => `\u2066${l.name} ${l.version}\u2069${l.advisories ? tr(` (${l.advisories} ${l.advisories === 1 ? 'advisory' : 'advisories'})`, ` (تنبيهات أمنية: ${l.advisories})`) : ''}`).join(' · ')
+                  : tr('none recognised', 'لم تُعرف أي مكتبة')}
+            </div>
             <div>{tr('Visitor settings', 'إعدادات الزائر')}</div>
             <div>
               {conditions
                 ? `${conditions.darkMode ? tr('has a dark mode', 'يدعم الوضع الداكن') : tr('no dark mode', 'لا يدعم الوضع الداكن')} · ${tr('reduce motion checked', 'تم فحص تقليل الحركة')}${conditions.slowLcp !== null ? tr(` · phone on 4G: main content at ${(conditions.slowLcp / 1000).toFixed(1)} s`, ` · هاتف على شبكة 4G: يظهر المحتوى الرئيسي خلال ${(conditions.slowLcp / 1000).toFixed(1)} ث`) : ''}`
+                : '—'}
+            </div>
+            <div>{tr('Visitor in Saudi Arabia', 'زائر من السعودية')}</div>
+            <div>
+              {conditions?.saudi
+                ? conditions.saudi.sameAsEnglish
+                  ? tr(`Arabic settings, Riyadh time: same page as with English settings${conditions.saudi.lang ? ` (lang="${conditions.saudi.lang}")` : ''}`, `إعدادات عربية بتوقيت الرياض: نفس الصفحة كما بالإعدادات الإنجليزية${conditions.saudi.lang ? ` (\u2066lang="${conditions.saudi.lang}"\u2069)` : ''}`)
+                  : tr(`Arabic settings, Riyadh time: the site answers in another language (lang="${conditions.saudi.lang}")`, `إعدادات عربية بتوقيت الرياض: يجيب الموقع بلغة أخرى (\u2066lang="${conditions.saudi.lang}"\u2069)`)
                 : '—'}
             </div>
             <div>{tr('Cookies and trackers', 'ملفات تعريف الارتباط وأدوات التتبع')}</div>

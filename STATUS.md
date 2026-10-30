@@ -1,8 +1,8 @@
 # Build status
 
-Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
+Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, **every form tested case by case** (sending only with the owner's tick), reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 25 projects typecheck, 319 tests pass (+1 WebKit case that runs in CI), boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, **every form tested case by case** (sending only with the owner's tick), reports, monitoring with alerts, share links, exports, a CI command and an MCP server. Gate: 27 projects typecheck, 498 tests pass (+1 WebKit case that runs in CI), boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (signup, billing, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -11,9 +11,9 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 3. **Profile** — site type P1–P4, platform, frameworks, payments seen, languages / RTL.
 4. **Site checks** — TLS + expiry, http→https, soft-404, robots, sitemap, favicon, broken internal/external links, security headers, AI crawlers shut out by robots.txt, `/llms.txt`.
 4b. **Logged-in area** (verified sites with saved test logins) — logs in as each role, finds the pages only that account sees in a real browser, never opens log-out or cancel/delete links.
-5. **Page pass** — public and logged-in pages, 3 at a time, each in its own browser (logged-in pages reuse the saved session and log in again if the site ends it); *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive on 11 screen sizes, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. Per-page deadline, one retry, failed checks listed as untested.
+5. **Page pass** — public and logged-in pages, 3 at a time, each in its own browser (logged-in pages reuse the saved session and log in again if the site ends it); *full* browser pass on key pages (axe WCAG 2.2 AA, Arabic contrast, lab Core Web Vitals, responsive on 11 screen sizes, console/network errors, mixed content, element screenshots, dead-click checks on verified domains) and a *light* browser pass with phone + desktop screenshots on every other page. On every page: front-end libraries and their versions, matched against published advisories (Retire.js data). Per-page deadline, one retry, failed checks listed as untested.
 5b. **Other engines** (Deep, or ticked) — the key pages again in Safari's engine (WebKit, as an iPhone) and Firefox: script errors, failed requests, pages that do not load, overflow, that engine's screenshot.
-5b2. **Visitor settings** — the home page and two key pages again in dark mode (contrast that fails only in dark), with "reduce motion" on (animations that ignore it), and as a mid-range phone on 4G (main content over 4 s).
+5b2. **Visitor settings** — the home page and two key pages again in dark mode (contrast that fails only in dark), with "reduce motion" on (animations that ignore it), as a mid-range phone on 4G (main content over 4 s), and as a visitor in Saudi Arabia (Arabic settings, Riyadh time: pages that fail, "NaN" or "Invalid Date" shown, script errors — only with Saudi settings; dates that switch to Hijri).
 5b3. **Consent and trackers** — the home page as a first-time visitor: trackers and tracking cookies before any choice, the cookie banner, the privacy-policy link.
 5b4. **Third-party outage** — the home page and one key page again with each third-party script host cut off: pages that stop working without one; render-blocking third-party scripts.
 5c. **Forms** — every distinct form on the tested pages, public and logged in (also app screens without a `<form>` and dialogs behind "Add …"): empty, only required, spaces only, wrong values one field at a time, a file of the wrong type where an upload limits types, Arabic + emoji + quotes, complete entry. Nothing leaves the browser unless the verified owner ticked *Submit forms with test data*; then the correct entries and at most two wrong ones per form are sent. Login, payment, sign-up / password and CAPTCHA forms are never submitted. *Delete test records* removes what it can prove is Proov's and lists the rest.
@@ -35,25 +35,26 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/safety` | SSRF guard, default-deny production writes, action guard, caps, logged-in guard (log-out / cancel / delete links), on-site check for site secrets | 24 |
 | `packages/auth-kit` | Credentials vault (envelope encryption), test inbox (Mailpit / in-memory; reads codes and sign-in links) + AI-free login executor (one page, two step, dialog, script-only, **authenticator-app codes**, **codes and links by email**, link-only sign-in, pasted sessions for Google / Microsoft sign-in; names CAPTCHA and SMS codes) | 45 |
 | `packages/config` | One env reader (zod); refuses unsafe production settings (dev share secret, dev vault key, dev trust) | 7 |
-| `packages/db` | Schema, 6 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
+| `packages/db` | Schema, 14 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
 | `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure, delete | 10 |
 | `packages/gatekeeper` | First-contact checks | 7 |
-| `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 10 |
+| `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out, AI crawlers shut out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 11 |
 | `packages/profiler` | P1–P4, platform, payments, locales | 5 |
-| `packages/detectors` | HTML detectors: SEO, content, RTL/bidi, forms, headers, hygiene, compromise | 22 |
-| `packages/browser` | Playwright session (+ **form finder and case runner**: fields, required marks, dialogs, nothing sent without permission) for Chromium, WebKit (Safari) and Firefox (logged-in contexts with the session guard, site headers on the site only), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines | 21 (+1 WebKit case, run in CI) |
-| `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments | 7 |
-| `packages/pipeline` | The scan, **form testing** (cases, judging, session renewal, end-to-end test), saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) + **protected-site end-to-end test** (firewall wall, staging password, Google-only dashboard, no secret to third parties) + **engines end-to-end test** (Firefox / Safari-only failures) + issue sending (one issue per problem) + CSV + **visual change end-to-end test** | 72 |
-| `packages/notify` | SMTP email + Slack webhooks (Slack URLs only) | 4 |
+| `packages/detectors` | HTML detectors: SEO (incl. structured data that does not parse or shows another price), content, RTL/bidi, forms, headers, hygiene, compromise | 25 |
+| `packages/browser` | Playwright session (+ **form finder and case runner**: fields, required marks, dialogs, nothing sent without permission) for Chromium, WebKit (Safari) and Firefox (logged-in contexts with the session guard, site headers on the site only), axe, Arabic contrast, perf, responsive on 11 screens, screenshots, dead clicks, deadlines; site API capture, visitor settings (dark, reduce motion, 4G, a visitor in Saudi Arabia), consent and trackers, third-party outages, front-end libraries against published advisories, video + trace | 45 (+1 WebKit case, run in CI) |
+| `packages/report` | Developer + owner reports, AR/EN, escaped, to-dos, counter-arguments, Arabic finding titles | 117 |
+| `packages/pipeline` | The scan, **form testing** (cases, judging, session renewal, end-to-end test), saved logins + logged-in sessions, plan preview, exports, monitors, share links + **bug zoo end-to-end gate** (incl. storage-down run) + **logged-in end-to-end test** (session expiry, log-out / cancel traps, password never stored readable) + **protected-site end-to-end test** (firewall wall, staging password, Google-only dashboard, no secret to third parties) + **engines end-to-end test** (Firefox / Safari-only failures) + issue sending (one issue per problem) + CSV + **visual change end-to-end test** + cleanup, many users at once, recorded flows, Playwright export end-to-end tests | 91 |
+| `packages/notify` | SMTP email, Slack webhooks and Microsoft Teams Workflows webhooks (Adaptive Card; only Slack and Microsoft Power Platform addresses accepted) | 6 |
 | `packages/trackers` | GitHub Issues, Jira Cloud and Linear clients: check a token, create an issue (Jira's document format), plain-language errors | 7 |
 | `packages/client` | API client for CLI + MCP, presets (Deep adds Safari + Firefox), CI gate | 4 |
+| `packages/replay` | Record a flow by clicking (locator chain per step, passwords never recorded) and replay it (writes follow the scan's permission; delete / cancel / log-out never pressed) | 7 |
 | `packages/api-testing` | API inventory (endpoint templates, timing, structure) + passive API checks and structure changes between scans | 5 |
 | `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
-| `apps/web` | The dashboard (React + Vite, black, token-driven, **English and Arabic (RTL)**): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 11 |
+| `apps/web` | The dashboard (React + Vite, black, token-driven, **English and Arabic (RTL)**): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 14 |
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
-| `apps/cli` | `proov ci` (exit codes, JUnit, JSON) and `proov preview` | 5 |
-| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow | 4 |
+| `apps/cli` | `proov ci` (exit codes, JUnit, JSON, `--baseline --new-only --summary` for pull-request previews) and `proov preview` | 8 |
+| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow, get_evidence (the screenshot as an image), send_to_tracker | 5 |
 
 ## Still to build
 

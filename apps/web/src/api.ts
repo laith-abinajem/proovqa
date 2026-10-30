@@ -280,6 +280,7 @@ export interface Monitor {
   intervalHours: number;
   notifyEmail: string | null;
   slackWebhook: string | null;
+  teamsWebhook: string | null;
   onlyChanges: boolean;
   enabled: boolean;
   nextRunAt: string;

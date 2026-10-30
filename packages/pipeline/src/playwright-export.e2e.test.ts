@@ -1,7 +1,8 @@
 // End to end: the Playwright project Proov generates really runs, and its bug tests fail on the
 // bugs and pass once they are fixed. A site with a page missing its <title>, an image without
-// alt text and a broken image is scanned; the generated project is run with Playwright Test;
-// then the site is "fixed" and the project is run again. Needs Postgres (proov_test) and Chromium.
+// alt text, a broken image and a total that shows "NaN" to visitors with Saudi settings is
+// scanned; the generated project is run with Playwright Test; then the site is "fixed" and the
+// project is run again. Needs Postgres (proov_test) and Chromium.
 
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +39,13 @@ beforeAll(async () => {
     const html = (s: string) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(s);
     switch (req.url) {
       case '/':
-        return html(doc('Home', '<p>Welcome</p>'));
+        // Reads back the price it formatted for the visitor: NaN once the digits are Arabic-Indic.
+        return html(
+          doc(
+            'Home',
+            `<p>Welcome</p><p>Total: <span id="total"></span> SAR</p><script>document.getElementById('total').textContent = ${fixed ? '(1234.5).toFixed(2)' : "parseFloat((1234.5).toLocaleString().replace(',', '')).toFixed(2)"};</script>`,
+          ),
+        );
       case '/about':
         return html(doc(fixed ? 'About' : null, '<p>About us</p>'));
       case '/gallery':
@@ -113,6 +120,9 @@ describe('Playwright project download (end to end)', () => {
     expect(bug('Page has no <title> — /about')).toBe('unexpected');
     expect(bug('— /gallery')).toBe('unexpected');
     expect(Object.keys(before).filter((t) => t.includes('— /gallery')).length).toBeGreaterThanOrEqual(2); // alt text + broken image
+    // Checked as a visitor with Saudi settings, in a context of its own.
+    expect(files['tests/bugs.spec.ts']).toContain(`locale: "ar-SA", timezoneId: "Asia/Riyadh"`);
+    expect(bug('Shows "NaN" to visitors with Saudi Arabic settings — /')).toBe('unexpected');
 
     fixed = true;
     const after = await playwright(dir);

@@ -14,6 +14,7 @@ import { queueScan } from './worker.js';
 export interface AlertSender {
   email(msg: { to: string; subject: string; text: string; html?: string }): Promise<void>;
   slack(webhookUrl: string, text: string): Promise<void>;
+  teams(webhookUrl: string, title: string, text: string): Promise<void>;
 }
 
 export interface MonitorDeps {
@@ -160,6 +161,12 @@ export async function notifyFinishedMonitorScans(deps: MonitorDeps): Promise<num
         .slack(m.slackWebhook, `*${summary.subject}*\n${summary.text}`)
         .then(() => sent++)
         .catch((e: unknown) => deps.log?.(`  [monitor] Slack alert for ${m.target} failed: ${(e as Error).message}`));
+    }
+    if (m.teamsWebhook) {
+      await deps.alerts
+        .teams(m.teamsWebhook, summary.subject, summary.text)
+        .then(() => sent++)
+        .catch((e: unknown) => deps.log?.(`  [monitor] Teams alert for ${m.target} failed: ${(e as Error).message}`));
     }
   }
   return sent;

@@ -235,11 +235,11 @@ Rules in [03 § Verification](03-rulebook.md#5-verification-nothing-reaches-the-
 - **Two files per Quick Scan, Audit and Re-test:** an **owner report** (≈2-page PDF, Arabic first, business language, verdict + top 5 problems + business impact; white-label for agencies — the disclaimer cannot be removed) and a **developer report** (full interactive HTML + PDF). Monitor runs send alerts and update the live report.
 - The **verdict is computed by code** from checklist results and findings ([03 § 14](03-rulebook.md#14-go-live-readiness-checklist)); no model decides it.
 - Large inventories are shown **collapsed by template cluster** in the page tree.
-- Developer outputs: interactive HTML, PDF, JSON (open schema `proov.report.v1`), JUnit XML (CI test reports), a Markdown issue per finding, **direct issues in GitHub / Jira / Linear** (one per problem, linked on the finding; `packages/trackers`), **CSV** (formula-safe cells), a **fix prompt** per finding and a bundle of all of them (for Cursor / Claude Code / Copilot), and an **evidence zip** whose `manifest.json` lists the SHA-256 of every file; Slack/email summary on monitors.
+- Developer outputs: interactive HTML, PDF, JSON (open schema `proov.report.v1`), JUnit XML (CI test reports), a Markdown issue per finding, **direct issues in GitHub / Jira / Linear** (one per problem, linked on the finding; `packages/trackers`), **CSV** (formula-safe cells), a **fix prompt** per finding and a bundle of all of them (for Cursor / Claude Code / Copilot), and an **evidence zip** whose `manifest.json` lists the SHA-256 of every file; Slack, Teams or email summary on monitors.
 - Every finding also carries **"why this might not be a bug"** — one honest counter-argument per rule, in Arabic and English, fixed text so it cannot be invented.
 - **"What we need from you"**: every coverage gap the customer can close (test account, staging with test payments, domain verification, a Deep scan, robots.txt allowance) is listed as a to-do.
 - **Share links**: read-only report for people without an account; expire (1–90 days), revocable, view-counted; only an HMAC of the token is stored; security details are never included.
-- **Developer integrations:** `proov ci` (exit codes 0 pass / 1 gate failed / 2 scan failed / 3 timed out; `--fail-on not-ready|S1…S4|never`) and an MCP server (`start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, and monitors: `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, and recorded flows: `list_flows`, `run_flow`). Both talk to the API only.
+- **Developer integrations:** `proov ci` (exit codes 0 pass / 1 gate failed / 2 scan failed / 3 timed out; `--fail-on not-ready|S1…S4|never`) and an MCP server (`start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, and monitors: `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, recorded flows: `list_flows`, `run_flow`, and a finding's evidence and issue: `get_evidence` — its screenshot as an MCP image —, `send_to_tracker`). Both talk to the API only.
 - Every finding carries a one-line generic fix hint from templates; detailed platform-specific fix guides are a paid add-on module.
 - Bilingual: Arabic and English side by side or toggled. Findings text is generated from structured fields with templates first; the LLM only writes the executive summary and plain-language explanation (batch, small model).
 - Sections: summary score per dimension, verified bugs by severity, needs review, suggestions, coverage map, **not covered**, session sheets, budget used.
@@ -607,7 +607,7 @@ Core tables (Postgres):
 | `env_permission` | environment, action type or form, allowed, set by, set at |
 | `created_record` | scan, environment, type, page, identifier, marker, cleanup status |
 | `budget_ledger` | scan, model, tokens in/out, cached tokens, browser minutes, cost |
-| `monitor` | project, target, interval (hours), scan options, alert email, Slack webhook, only-on-changes flag, enabled, next run, last scan, last alerted scan |
+| `monitor` | project, target, interval (hours), scan options, alert email, Slack webhook, Teams webhook, only-on-changes flag, enabled, next run, last scan, last alerted scan |
 | `share_link` | scan, **token hash** (HMAC; the token itself is never stored), report mode + language, expires at, revoked at, views |
 | `job` | type, payload, status, attempts, run after, locked at (heartbeat), last error — the Postgres queue |
 | `audit_log` | actor (user/agent), action, target, timestamp |
@@ -626,7 +626,7 @@ Core tables (Postgres):
 | DB | PostgreSQL | One database for metadata **and** the job queue |
 | Queue | Postgres-backed, own (`jobs` table, `FOR UPDATE SKIP LOCKED`, heartbeat + stale reclaim) — built 2026-10-28 instead of pg-boss: ~60 lines, no extra dependency | No Redis to run |
 | Object storage | S3-compatible in chosen region (DigitalOcean Spaces in production; SeaweedFS in local Docker) | Videos, traces, screenshots |
-| Outbound alerts | SMTP via nodemailer (Mailpit locally) + Slack incoming webhooks only | Change-only monitoring alerts |
+| Outbound alerts | SMTP via nodemailer (Mailpit locally) + Slack incoming webhooks + Microsoft Teams Workflows webhooks (Adaptive Card 1.2; hosts `*.api.powerplatform.com` / `*.logic.azure.com` only) | Change-only monitoring alerts |
 | AI | Claude API via one internal gateway module | Caching, routing, redaction, ledger in one place |
 | Email inbox | Own catch-all domain (mail server or inbound-email API) | OTP / magic links / confirmation emails |
 | PDF | Headless Chromium print of the HTML report | One template, two outputs |
@@ -658,7 +658,7 @@ ai-qa/
 │  ├─ gatekeeper/     First-contact checks used by the pipeline until apps/gatekeeper is isolated
 │  ├─ verify/         Domain-ownership rules (token, methods, scope, HTTPS gate)
 │  ├─ pipeline/       The scan: gatekeeper → crawl → profile → site checks → page pass → group → verdict → store; plan preview, exports, monitors, share links
-│  ├─ notify/         Email (SMTP) + Slack webhook sender
+│  ├─ notify/         Email (SMTP) + Slack and Teams webhook senders
 │  ├─ trackers/       GitHub Issues, Jira, Linear clients (send verified findings; no stored state)
 │  ├─ client/         Zero-dependency API client shared by apps/cli and apps/mcp (presets, CI gate)
 │  ├─ browser/        Playwright session factory, capture (video/trace/HAR), action executor

@@ -29,6 +29,24 @@ beforeAll(async () => {
         return html(page('<script src="/big.js"></script>', '<h1 style="font-size:48px">Welcome to the shop, everything is on sale today</h1>'));
       case '/big.js':
         return res.writeHead(200, { 'content-type': 'text/javascript' }).end(BIG);
+      case '/basket':
+        // Reads its own formatted price back (NaN once digits are Arabic-Indic), keeps settings
+        // only for English, and formats a date with the visitor's settings (Hijri for ar-SA).
+        return html(
+          page(
+            '',
+            `<h1>Basket</h1><p>Total: <span id="total"></span></p><p>Ordered <time id="on"></time></p><p id="ship"></p>
+            <script>const shown = (1234.5).toLocaleString(); document.getElementById('total').textContent = parseFloat(shown.replace(',', '')).toFixed(2) + ' SAR';
+            document.getElementById('on').textContent = new Date(Date.UTC(2026, 9, 30, 9)).toLocaleDateString();
+            const ship = { en: { days: 3 } }[navigator.language.split('-')[0]]; document.getElementById('ship').textContent = 'Arrives in ' + ship.days + ' days';</script>`,
+          ),
+        );
+      case '/welcome':
+        // Sends Arabic browsers to an Arabic page that does not exist.
+        if (String(req.headers['accept-language'] ?? '').startsWith('ar')) return res.writeHead(302, { location: '/ar/welcome' }).end();
+        return html(page('', '<h1>Welcome</h1>'));
+      case '/ar/welcome':
+        return res.writeHead(404).end('not found');
       default:
         return html(page('<style>body{background:#fff;color:#111}</style>', '<h1>Plain page</h1><p>Nothing special.</p>'));
     }
@@ -46,7 +64,7 @@ afterAll(async () => {
 describe('checkConditions', () => {
   it('a plain page: no dark mode, nothing moving, fast on 4G — no findings', async () => {
     const r = await checkConditions(session, `${base}/plain`, { allowPrivate: true });
-    expect(r).toMatchObject({ candidates: [], darkMode: false, checkErrors: [] });
+    expect(r).toMatchObject({ candidates: [], darkMode: false, saudi: { lang: 'en', sameAsEnglish: true }, checkErrors: [] });
     expect(r.slowLcp).toBeLessThan(4000);
   }, 120_000);
 
@@ -72,4 +90,23 @@ describe('checkConditions', () => {
     expect(slow!.needsReview).toBeUndefined();
     expect(r.slowLcp).toBeGreaterThan(4000);
   }, 180_000);
+
+  it('a page that breaks only with Saudi settings: NaN price, a script error, Hijri dates', async () => {
+    const r = await checkConditions(session, `${base}/basket`, { allowPrivate: true });
+    const nan = r.candidates.find((c) => c.ruleId === 'i18n-broken-text-locale');
+    expect(nan).toMatchObject({ title: 'Shows "NaN" to visitors with Saudi Arabic settings', locator: 'span#total', severity: 'S2', reproductions: 2, category: 'rtl-i18n' });
+    expect(nan!.detail).toMatch(/^"NaN" appears 1 time\(s\) for a visitor with Arabic \(Saudi Arabia\)/);
+    expect(nan!.shot?.length).toBeGreaterThan(100);
+    expect(r.candidates.find((c) => c.ruleId === 'i18n-script-error-locale')).toMatchObject({ severity: 'S3', reproductions: 2, detail: expect.stringContaining("reading 'days'") });
+    expect(r.candidates.find((c) => c.ruleId === 'i18n-hijri-dates-locale')).toMatchObject({ observation: true, severity: 'S4', detail: expect.stringMatching(/^1 date\(s\) show in the Hijri calendar/) });
+    expect(r.candidates.map((c) => c.ruleId).sort()).toEqual(['i18n-broken-text-locale', 'i18n-hijri-dates-locale', 'i18n-script-error-locale']);
+  }, 120_000);
+
+  it('a page that does not open for Arabic browsers (a language redirect to a missing page), checked twice', async () => {
+    const r = await checkConditions(session, `${base}/welcome`, { allowPrivate: true });
+    expect(r.candidates.filter((c) => c.ruleId.startsWith('i18n-'))).toEqual([
+      expect.objectContaining({ ruleId: 'i18n-page-fails-locale', reproductions: 2, severity: 'S2', detail: expect.stringContaining('the page answered 404') }),
+    ]);
+    expect(r.saudi).toBeNull();
+  }, 120_000);
 });

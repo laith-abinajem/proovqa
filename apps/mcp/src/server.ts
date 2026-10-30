@@ -97,6 +97,16 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { flowId: { type: 'string' } }, required: ['flowId'] },
   },
   {
+    name: 'get_evidence',
+    description: 'The evidence of one finding: what Proov saw, the steps to reproduce, how often it was reproduced, its screenshot (as an image), and links to its video and Playwright trace.',
+    inputSchema: { type: 'object', properties: { scanId: { type: 'string' }, findingId: { type: 'string' } }, required: ['scanId', 'findingId'] },
+  },
+  {
+    name: 'send_to_tracker',
+    description: "Open an issue for one finding in the site's connected tracker (GitHub Issues, Jira or Linear). A finding sent before is not sent twice.",
+    inputSchema: { type: 'object', properties: { findingId: { type: 'string' } }, required: ['findingId'] },
+  },
+  {
     name: 'preview_plan',
     description: 'Discover the pages of a site and show which will be tested and how long a scan takes, without scanning.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, preset: presetSchema }, required: ['url'] },
@@ -132,7 +142,36 @@ function summarize(d: ScanDetail): string {
   ].join('\n');
 }
 
-export async function callTool(client: ProovClient, name: string, args: ToolArgs): Promise<string> {
+/** MCP tool result content: text, or an image as base64 (MCP 2024-11-05 and later). */
+export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+
+/** Screenshots larger than this are linked, not sent inline. */
+const MAX_INLINE_IMAGE = 2_000_000;
+
+async function evidence(client: ProovClient, scanId: string, findingId: string): Promise<ToolContent[]> {
+  const d = await client.getScan(scanId);
+  if (d.scan.status !== 'done') return [{ type: 'text', text: summarize(d) }];
+  const f = d.findings.find((x) => x.id === findingId);
+  if (!f) throw new Error(`no finding ${findingId} in scan ${scanId} — list_findings gives the ids`);
+  const lines = [
+    `[${f.severity}] ${f.title} — ${f.url}${f.type && f.type !== 'bug' ? ` (${f.type})` : ''}`,
+    ...(f.actual ? ['', 'What Proov saw:', f.actual] : []),
+    ...(f.steps?.length ? ['', 'Steps:', ...f.steps.map((x, i) => `${i + 1}. ${x}`)] : []),
+    ...(f.reproductions ? ['', `Reproduced ${f.reproductions} time(s)${f.deterministic ? ', deterministic check' : ''}.`] : []),
+    ...(f.videoSrc ? [`Video: ${client.href(f.videoSrc)}`] : []),
+    ...(f.traceSrc ? [`Playwright trace: ${client.href(f.traceSrc)} (open with npx playwright show-trace <file>)`] : []),
+    ...(f.issue ? [`Issue: ${f.issue.tracker} ${f.issue.key} ${f.issue.url}`] : []),
+  ];
+  const out: ToolContent[] = [{ type: 'text', text: lines.join('\n') }];
+  if (f.shotSrc) {
+    const shot = await client.bytes(f.shotSrc);
+    if (shot.type.startsWith('image/') && shot.data.length <= MAX_INLINE_IMAGE) out.push({ type: 'image', data: Buffer.from(shot.data).toString('base64'), mimeType: shot.type.split(';')[0]! });
+    else out.push({ type: 'text', text: `Screenshot: ${client.href(f.shotSrc)}` });
+  }
+  return out;
+}
+
+export async function callTool(client: ProovClient, name: string, args: ToolArgs): Promise<string | ToolContent[]> {
   switch (name) {
     case 'start_scan': {
       const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;
@@ -196,6 +235,12 @@ export async function callTool(client: ProovClient, name: string, args: ToolArgs
       const lines = r.steps.map((s, i) => `${s.ok ? '✓' : '✗'} ${i + 1}. ${s.step}${s.note ? ` — ${s.note}` : ''}`);
       return [`Flow ${r.outcome}${r.message ? `: ${r.message}` : ''}`, ...lines].join('\n');
     }
+    case 'get_evidence':
+      return evidence(client, str(args, 'scanId'), str(args, 'findingId'));
+    case 'send_to_tracker': {
+      const r = await client.sendIssue(str(args, 'findingId'));
+      return `${r.existing ? 'Already sent' : 'Sent'} to ${r.tracker}: ${r.key} ${r.url}`;
+    }
     case 'preview_plan': {
       const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;
       const p = (await client.preview(str(args, 'url'), preset)) as {
@@ -241,7 +286,8 @@ export async function handleMessage(client: ProovClient, msg: JsonRpcRequest): P
       const name = String(msg.params?.['name'] ?? '');
       const args = (msg.params?.['arguments'] ?? {}) as ToolArgs;
       try {
-        return reply({ content: [{ type: 'text', text: await callTool(client, name, args) }] });
+        const out = await callTool(client, name, args);
+        return reply({ content: typeof out === 'string' ? [{ type: 'text', text: out }] : out });
       } catch (e) {
         // Tool failures are results the model can read and react to, not protocol errors.
         return reply({ content: [{ type: 'text', text: `Error: ${(e as Error).message}` }], isError: true });
