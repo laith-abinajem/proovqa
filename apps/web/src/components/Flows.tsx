@@ -1,6 +1,6 @@
 import { CheckCircle2, CircleHelp, Loader2, Play, Plus, Trash2, Undo2, Workflow, XCircle } from 'lucide-react';
 import { useEffect, useState, type MouseEvent } from 'react';
-import { api, type FlowRun, type Project, type RecorderAction, type RecorderState, type SavedFlow } from '../api.js';
+import { api, type FlowRun, type FlowStep, type Project, type RecorderAction, type RecorderState, type SavedFlow } from '../api.js';
 import { ago, hostOf } from '../format.js';
 import { tr } from '../i18n.js';
 import { Empty, Modal, Skeleton, useAsync, useToast } from '../ui.js';
@@ -10,6 +10,41 @@ const OUTCOME = {
   failed: { icon: <XCircle size={14} color="var(--verdict-not-ready)" />, label: () => tr('failed', 'فشل'), tone: 'v-not-ready' },
   stopped: { icon: <CircleHelp size={14} color="var(--verdict-risks)" />, label: () => tr('stopped', 'توقّف'), tone: 'v-ready-with-risks' },
 } as const;
+
+const ROLE_AR: Record<string, string> = { link: 'الرابط', button: 'الزر', textbox: 'الحقل', checkbox: 'خانة الاختيار', combobox: 'القائمة', radio: 'الخيار', tab: 'التبويب', menuitem: 'عنصر القائمة', option: 'الخيار' };
+
+/** A step in the dashboard's language (the English matches packages/replay describeStep). */
+export function stepText(s: FlowStep): string {
+  const t = s['target'] as { role?: string; name?: string; label?: string; placeholder?: string; text?: string; css: string } | undefined;
+  const what = !t
+    ? ''
+    : t.name
+      ? tr(`${t.role ?? 'element'} "${t.name}"`, `${ROLE_AR[t.role ?? ''] ?? 'العنصر'} "${t.name}"`)
+      : t.label
+        ? tr(`field "${t.label}"`, `الحقل "${t.label}"`)
+        : t.placeholder
+          ? tr(`field "${t.placeholder}"`, `الحقل "${t.placeholder}"`)
+          : t.text
+            ? `"${t.text}"`
+            : t.css;
+  const v = (k: string) => String(s[k] ?? '');
+  switch (s.kind) {
+    case 'goto':
+      return tr(`Open ${v('url')}`, `افتح ${v('url')}`);
+    case 'click':
+      return tr(`Click ${what}`, `انقر ${what}`);
+    case 'fill':
+      return tr(`Type "${v('value')}" into ${what}`, `اكتب "${v('value')}" في ${what}`);
+    case 'select':
+      return tr(`Choose "${v('value')}" in ${what}`, `اختر "${v('value')}" في ${what}`);
+    case 'press':
+      return tr(`Press ${v('key')}`, `اضغط ${v('key')}`);
+    case 'expect-text':
+      return tr(`Check "${v('text')}" is shown`, `تحقّق من ظهور "${v('text')}"`);
+    case 'expect-url':
+      return tr(`Check the address contains "${v('contains')}"`, `تحقّق من أن العنوان يحتوي "${v('contains')}"`);
+  }
+}
 
 /** A site's recorded flows: replayed in every scan; recorded here by clicking through the site. */
 export function FlowsDialog({ project, onClose }: { project: Project; onClose: () => void }) {
@@ -135,7 +170,7 @@ export function FlowsDialog({ project, onClose }: { project: Project; onClose: (
                       <div key={i} className="row" style={{ gap: 6, alignItems: 'flex-start' }}>
                         {s.ok ? <CheckCircle2 size={13} color="var(--verdict-ready)" /> : <XCircle size={13} color={last.outcome === 'stopped' ? 'var(--verdict-risks)' : 'var(--verdict-not-ready)'} />}
                         <span dir="auto">
-                          {i + 1}. {s.step}
+                          {i + 1}. {f.steps[i] ? stepText(f.steps[i]!) : s.step}
                           {s.note ? <span className="faint"> — {s.note}</span> : null}
                         </span>
                       </div>
@@ -264,16 +299,16 @@ function RecorderView({ initial, onDone }: { initial: RecorderState & { id: stri
         </div>
         <div className="stack" style={{ gap: 4 }}>
           <div className="row" style={{ gap: 6 }}>
-            <div className="eyebrow">{tr(`Steps · ${s.summary.length}`, `الخطوات · ${s.summary.length}`)}</div>
+            <div className="eyebrow">{tr(`Steps · ${s.steps.length}`, `الخطوات · ${s.steps.length}`)}</div>
             <span className="sp" />
             <button type="button" className="btn ghost sm" disabled={!s.summary.length || busy} onClick={() => void act({ kind: 'undo' })}>
               <Undo2 size={13} /> {tr('Undo last', 'تراجع عن الأخيرة')}
             </button>
           </div>
           <ol style={{ margin: 0, paddingInlineStart: 20, fontSize: 13, maxHeight: 220, overflow: 'auto' }}>
-            {s.summary.map((line, i) => (
+            {s.steps.map((step, i) => (
               <li key={i} dir="auto">
-                {line}
+                {stepText(step)}
               </li>
             ))}
           </ol>

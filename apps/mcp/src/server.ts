@@ -87,6 +87,16 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { monitorId: { type: 'string' } }, required: ['monitorId'] },
   },
   {
+    name: 'list_flows',
+    description: 'Journeys recorded in Proov for a site (sign-up, checkout …) with their last replay. Every scan replays them.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'the site' } }, required: ['url'] },
+  },
+  {
+    name: 'run_flow',
+    description: 'Replay one recorded flow now (writes nothing) and say which step fails, if any.',
+    inputSchema: { type: 'object', properties: { flowId: { type: 'string' } }, required: ['flowId'] },
+  },
+  {
     name: 'preview_plan',
     description: 'Discover the pages of a site and show which will be tested and how long a scan takes, without scanning.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, preset: presetSchema }, required: ['url'] },
@@ -174,6 +184,17 @@ export async function callTool(client: ProovClient, name: string, args: ToolArgs
     case 'run_monitor': {
       const id = await client.runMonitor(str(args, 'monitorId'));
       return id ? `Scan started: ${id}. Call wait_for_scan with this scanId.` : 'The monitor’s site already has a scan running — try again when it finishes.';
+    }
+    case 'list_flows': {
+      const flows = await client.listFlows(str(args, 'url'));
+      return flows.length
+        ? flows.map((f) => `- ${f.id} · ${f.name}${f.role ? ` (as "${f.role}")` : ''} · ${f.steps.length} steps · last: ${f.lastResult ? f.lastResult.outcome : 'not run yet'}`).join('\n')
+        : 'No recorded flows for this site — record one in Proov (Sites → Flows).';
+    }
+    case 'run_flow': {
+      const r = await client.runFlow(str(args, 'flowId'));
+      const lines = r.steps.map((s, i) => `${s.ok ? '✓' : '✗'} ${i + 1}. ${s.step}${s.note ? ` — ${s.note}` : ''}`);
+      return [`Flow ${r.outcome}${r.message ? `: ${r.message}` : ''}`, ...lines].join('\n');
     }
     case 'preview_plan': {
       const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;

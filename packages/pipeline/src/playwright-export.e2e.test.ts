@@ -82,8 +82,19 @@ describe('Playwright project download (end to end)', () => {
     const out = await runScan(scanId, { db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 5, maxFullPages: 3 } });
     expect(out.status).toBe('done');
     const data = (await buildReportData(db, scanId, { assetSrc: (k) => k }))!;
-    const files = playwrightProject(data, scanId, `${base}/`);
-    expect(Object.keys(files).sort()).toEqual(['.gitignore', 'README.md', 'package.json', 'playwright.config.ts', 'tests/bugs.spec.ts', 'tests/pages.spec.ts']);
+    // A journey recorded in Proov becomes a test too.
+    const flow = {
+      name: 'See the gallery',
+      startUrl: `${base}/`,
+      steps: [
+        { kind: 'click' as const, target: { role: 'link', name: 'Gallery', css: 'nav > a:nth-of-type(3)' } },
+        { kind: 'expect-text' as const, text: 'Gallery' },
+        { kind: 'expect-url' as const, contains: '/gallery' },
+      ],
+    };
+    const files = playwrightProject(data, scanId, `${base}/`, [flow]);
+    expect(Object.keys(files).sort()).toEqual(['.gitignore', 'README.md', 'package.json', 'playwright.config.ts', 'tests/bugs.spec.ts', 'tests/flows.spec.ts', 'tests/pages.spec.ts']);
+    expect(files['tests/flows.spec.ts']).toContain(`page.getByRole("link", { name: "Gallery", exact: true }).click()`);
     const dir = mkdtempSync(join(pkg, '.pw-export-'));
     dirs.push(dir);
     for (const [name, body] of Object.entries(files)) {
@@ -95,6 +106,7 @@ describe('Playwright project download (end to end)', () => {
     // Paths, not full addresses: BASE_URL can point the project at a local or staging copy.
     expect(before['/ loads without a script error']).toBe('expected');
     expect(before['/about loads without a script error']).toBe('expected');
+    expect(before['See the gallery']).toBe('expected');
     expect(Object.keys(before).filter((t) => t.endsWith('loads without a script error') && t.includes(base))).toEqual([]);
     expect(files['tests/bugs.spec.ts']).toContain(`expect(failed).not.toContain("/missing.png")`);
     const bug = (part: string) => Object.entries(before).find(([t]) => t.includes(part))?.[1];

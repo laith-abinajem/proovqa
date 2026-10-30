@@ -44,6 +44,25 @@ export const PRESETS = {
 } as const;
 export type Preset = keyof typeof PRESETS;
 
+/** A replay of a recorded flow. */
+export interface FlowRunSummary {
+  outcome: 'passed' | 'failed' | 'stopped';
+  at?: number;
+  message?: string;
+  steps: { step: string; ok: boolean; note?: string }[];
+  ranAt: string;
+}
+
+/** A journey recorded in Proov (Sites → Flows). */
+export interface FlowSummary {
+  id: string;
+  name: string;
+  role?: string;
+  startUrl: string;
+  steps: unknown[];
+  lastResult: FlowRunSummary | null;
+}
+
 /** A scheduled scan that alerts only when something changes. */
 export interface MonitorSummary {
   id: string;
@@ -145,6 +164,19 @@ export class ProovClient {
   /** Run a monitor's scan now; returns the new scan id (null when none could be queued). */
   async runMonitor(id: string): Promise<string | null> {
     return ((await (await this.req(`/api/monitors/${encodeURIComponent(id)}/run`, { method: 'POST' })).json()) as { scanId: string | null }).scanId;
+  }
+
+  /** Recorded flows of the site at `url` (same origin) with their last replay. */
+  async listFlows(url: string): Promise<FlowSummary[]> {
+    const origin = new URL(url).origin;
+    const projects = (await (await this.req('/api/projects')).json()) as { id: string; origin: string | null }[];
+    const p = projects.find((x) => !!x.origin && /^https?:/.test(x.origin) && new URL(x.origin).origin === origin);
+    return p ? ((await (await this.req(`/api/projects/${p.id}/flows`)).json()) as FlowSummary[]) : [];
+  }
+
+  /** Replay one flow now (it writes nothing). */
+  async runFlow(id: string): Promise<FlowRunSummary> {
+    return (await (await this.req(`/api/flows/${encodeURIComponent(id)}/run`, { method: 'POST' })).json()) as FlowRunSummary;
   }
 
   async listScans(): Promise<ScanSummary[]> {

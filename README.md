@@ -2,7 +2,7 @@
 
 Give us your website. AI agents walk it like a senior QA engineer and report **only bugs proven to be real** — a full-site **audit**, or a **feature test** that runs on every release to be your QA layer. Global core with regional packs: English/US and Arabic/RTL + Middle East (payments, platforms, Gulf hosting) at launch.
 
-Status: **running locally** · 2026-10-29 — full-site scans (including the pages behind a saved test login), reports, monitoring, CI command and MCP server work end to end; the AI flow agent waits for the Claude key. See [STATUS.md](STATUS.md) and [RUNNING.md](RUNNING.md).
+Status: **running locally** · 2026-10-30 — full-site scans (including the pages behind a saved test login), every form case by case, recorded flows replayed in every scan, the site's API, many users at once, visitor settings (dark mode, reduce motion, a phone on 4G), consent and trackers, AI-search readiness, third-party outages, video + trace for bugs, reports and a dashboard in Arabic and English, monitoring, pull-request previews, a Playwright test download and an MCP server work end to end; the AI flow agent waits for the Claude key. See [STATUS.md](STATUS.md) and [RUNNING.md](RUNNING.md).
 
 | Doc | What it answers |
 |---|---|
@@ -14,4 +14,4 @@ Status: **running locally** · 2026-10-29 — full-site scans (including the pag
 | [06 Security](docs/06-security.md) | What we hold, threat model (incl. prompt injection, SSRF), controls, phase plan |
 | [07 Legal and resilience](docs/07-legal-and-resilience.md) | Terms, consent records, insurance, founder accounts, spending limits, kill switch, backups, reputation, data minimisation |
 
-Research behind this plan: `/home/laith/shophawk/reports/AI QA agent competitor teardown.md` and the [competitor synthesis](docs/research/competitors/README.md) (Testers.ai, QA.tech, TestSprite, Momentic, Fix AI).
+Research behind this plan: `/home/laith/shophawk/reports/AI QA agent competitor teardown.md` and the [competitor synthesis](docs/research/competitors/README.md) (Testers.ai, QA.tech, TestSprite, Momentic, QA Wolf, Fix AI; re-checked 2026-10-29).

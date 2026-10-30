@@ -74,6 +74,10 @@ describe('MCP server', () => {
         if (key === 'POST /api/monitors') return new Response(JSON.stringify({ ...monitor, intervalHours: body['intervalHours'] }));
         if (key === 'PATCH /api/monitors/m1') return new Response(JSON.stringify({ ...monitor, enabled: body['enabled'] }));
         if (key === 'POST /api/monitors/m1/run') return new Response(JSON.stringify({ queued: true, scanId: 's3' }));
+        if (key === 'GET /api/projects') return new Response(JSON.stringify([{ id: 'p1', origin: 'https://shop.sa' }]));
+        if (key === 'GET /api/projects/p1/flows') return new Response(JSON.stringify([{ id: 'fl1', name: 'Buy a mug', startUrl: 'https://shop.sa/', steps: [{}, {}], lastResult: { outcome: 'passed', steps: [], ranAt: 'x' } }]));
+        if (key === 'POST /api/flows/fl1/run')
+          return new Response(JSON.stringify({ outcome: 'failed', at: 1, message: 'Could not find button "Add to cart" on the page.', steps: [{ step: 'Click link "Shop"', ok: true }, { step: 'Click button "Add to cart"', ok: false, note: 'Could not find it' }], ranAt: 'x' }));
         return new Response('{"error":"not found"}', { status: 404 });
       }) as unknown as typeof fetch,
     );
@@ -85,5 +89,7 @@ describe('MCP server', () => {
     expect(await text('pause_monitor', { monitorId: 'm1' })).toBe('Monitor m1 paused.');
     expect(await text('pause_monitor', { monitorId: 'm1', paused: false })).toBe('Monitor m1 resumed.');
     expect(await text('run_monitor', { monitorId: 'm1' })).toContain('s3');
+    expect(await text('list_flows', { url: 'https://shop.sa/checkout' })).toBe('- fl1 · Buy a mug · 2 steps · last: passed');
+    expect(await text('run_flow', { flowId: 'fl1' })).toBe('Flow failed: Could not find button "Add to cart" on the page.\n✓ 1. Click link "Shop"\n✗ 2. Click button "Add to cart" — Could not find it');
   });
 });

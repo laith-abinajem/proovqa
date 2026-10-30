@@ -53,7 +53,7 @@ Updated 2026-10-29. The [plan](docs/) is the source of truth; this maps it to co
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler | — |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
 | `apps/cli` | `proov ci` (exit codes, JUnit, JSON) and `proov preview` | 5 |
-| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor | 4 |
+| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow | 4 |
 
 ## Still to build
 

@@ -5,6 +5,7 @@
 // lost. Pages behind a test login are in their own file and run once the developer saves that
 // account's session (README). No secrets go into the project.
 
+import { neverReplayed, type Flow, type FlowStep, type Target } from '@proov/replay';
 import type { ReportData, ReportFinding } from '@proov/report';
 import { strToU8, zipSync } from 'fflate';
 
@@ -58,8 +59,40 @@ function fixme(f: ReportFinding, path: string): string {
   return `  test.fixme(${q(`${f.title} — ${path}`)}, async () => {\n    // Found by Proov (${f.severity}, ${f.category}). Write this check, or keep it as a reminder:\n${steps}\n  });`;
 }
 
-/** The project's files, by path. `siteUrl` is the address the scan tested. */
-export function playwrightProject(data: ReportData, scanId: string, siteUrl: string): Record<string, string> {
+/** The most stable way in the target's locator chain, as Playwright code. */
+function locatorCode(t: Target): string {
+  if (t.testId) return `page.getByTestId(${q(t.testId)})`;
+  if (t.role && t.name) return `page.getByRole(${q(t.role)}, { name: ${q(t.name)}, exact: true })`;
+  if (t.label) return `page.getByLabel(${q(t.label)}, { exact: true })`;
+  if (t.placeholder) return `page.getByPlaceholder(${q(t.placeholder)}, { exact: true })`;
+  if (t.text) return `page.getByText(${q(t.text)}, { exact: true })`;
+  return `page.locator(${q(t.css)})`;
+}
+
+function stepCode(s: FlowStep, origin: string): string {
+  const never = neverReplayed(s);
+  if (never) return `    // Proov never replays this step: ${never}`;
+  switch (s.kind) {
+    case 'goto':
+      return `    await page.goto(${q(pathOf(s.url, origin))});`;
+    case 'click':
+      return `    await ${locatorCode(s.target)}.click();`;
+    case 'fill':
+      return `    await ${locatorCode(s.target)}.fill(${q(s.value)});`;
+    case 'select':
+      return `    await ${locatorCode(s.target)}.selectOption(${q(s.value)});`;
+    case 'press':
+      return `    await page.keyboard.press(${q(s.key)});`;
+    case 'expect-text':
+      return `    await expect(page.getByText(${q(s.text)}).first()).toBeVisible();`;
+    case 'expect-url':
+      return `    await expect(page).toHaveURL(new RegExp(${q(s.contains.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}));`;
+  }
+}
+
+/** The project's files, by path. `siteUrl` is the address the scan tested; `flows` are the
+ *  site's recorded flows (each becomes a test). */
+export function playwrightProject(data: ReportData, scanId: string, siteUrl: string, flows: Flow[] = []): Record<string, string> {
   let origin = '';
   try {
     origin = new URL(siteUrl).origin;
@@ -69,7 +102,7 @@ export function playwrightProject(data: ReportData, scanId: string, siteUrl: str
   const host = origin ? new URL(origin).host : 'site';
   const pages = (data.pages ?? []).filter((p) => p.status !== 'not-tested' && p.httpStatus && p.httpStatus < 400);
   const visitor = pages.filter((p) => !p.role);
-  const roles = [...new Set(pages.flatMap((p) => (p.role ? [p.role] : [])))];
+  const roles = [...new Set([...pages.flatMap((p) => (p.role ? [p.role] : [])), ...flows.flatMap((f) => (f.role ? [f.role] : []))])];
   const bugs = data.findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open' && f.url);
   const bugTests = bugs.map((f) => bugTest(f, pathOf(f.url, origin), origin) ?? fixme(f, pathOf(f.url, origin)));
   const smoke = (list: typeof pages) =>
@@ -101,6 +134,7 @@ export function playwrightProject(data: ReportData, scanId: string, siteUrl: str
       '```',
       '',
       '- `tests/pages.spec.ts` — every public page loads without a script error.',
+      ...(flows.length ? [`- \`tests/flows.spec.ts\` — ${flows.length} journey(s) you recorded in Proov, step by step.`] : []),
       `- \`tests/bugs.spec.ts\` — ${bugs.length} open bug(s): ${bugTests.filter((t) => !t.includes('test.fixme')).length} checked in code (they fail until fixed), the rest as \`test.fixme\` with Proov's steps.`,
       ...(roles.length
         ? [
@@ -116,8 +150,17 @@ export function playwrightProject(data: ReportData, scanId: string, siteUrl: str
     ].join('\n'),
     '.gitignore': 'node_modules/\ntest-results/\nplaywright-report/\nauth/\n',
   };
-  if (roles.length) {
-    files['tests/logged-in.spec.ts'] = `import { existsSync } from 'node:fs';\nimport { expect, test } from '@playwright/test';\n\n// Pages only a logged-in account sees. Each account needs its saved session (README).\n${roles
+  if (flows.length) {
+    files['tests/flows.spec.ts'] = `import { existsSync } from 'node:fs';\nimport { expect, test } from '@playwright/test';\n\n// The journeys recorded in Proov (Sites → Flows), step by step.\n${flows
+      .map((f) => {
+        const auth = f.role ? `  test.skip(!existsSync(${q(`auth/${f.role}.json`)}), ${q(`Save the "${f.role}" session first — see README`)});\n  test.use({ storageState: ${q(`auth/${f.role}.json`)} });\n` : '';
+        return `test.describe(${q(f.name)}, () => {\n${auth}  test(${q(f.name)}, async ({ page }) => {\n    await page.goto(${q(pathOf(f.startUrl, origin))});\n${f.steps.map((s) => stepCode(s, origin)).join('\n')}\n  });\n});`;
+      })
+      .join('\n\n')}\n`;
+  }
+  const pageRoles = [...new Set(pages.flatMap((p) => (p.role ? [p.role] : [])))];
+  if (pageRoles.length) {
+    files['tests/logged-in.spec.ts'] = `import { existsSync } from 'node:fs';\nimport { expect, test } from '@playwright/test';\n\n// Pages only a logged-in account sees. Each account needs its saved session (README).\n${pageRoles
       .map((r) => {
         const list = pages.filter((p) => p.role === r).map((p) => pathOf(p.url, origin));
         return `test.describe(${q(`logged in as ${r}`)}, () => {\n  test.skip(!existsSync(${q(`auth/${r}.json`)}), ${q(`Save the "${r}" session first — see README`)});\n  test.use({ storageState: ${q(`auth/${r}.json`)} });\n  for (const path of ${JSON.stringify(list)}) {\n    test(\`\${path} loads without a script error\`, async ({ page }) => {\n      const errors: string[] = [];\n      page.on('pageerror', (e) => errors.push(e.message));\n      const res = await page.goto(path);\n      expect(res?.status() ?? 0).toBeLessThan(400);\n      expect(errors).toEqual([]);\n    });\n  }\n});`;
@@ -127,8 +170,8 @@ export function playwrightProject(data: ReportData, scanId: string, siteUrl: str
   return files;
 }
 
-export function playwrightProjectZip(data: ReportData, scanId: string, siteUrl: string): Uint8Array {
-  const files = playwrightProject(data, scanId, siteUrl);
+export function playwrightProjectZip(data: ReportData, scanId: string, siteUrl: string, flows: Flow[] = []): Uint8Array {
+  const files = playwrightProject(data, scanId, siteUrl, flows);
   const folder = `proov-tests-${scanId.slice(0, 8)}`;
   return zipSync(Object.fromEntries(Object.entries(files).map(([name, body]) => [`${folder}/${name}`, strToU8(body)])), { level: 6 });
 }

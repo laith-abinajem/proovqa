@@ -9,7 +9,7 @@
 //   GET /api/findings/:id/issue.md        (Markdown — paste into GitHub / Jira / Linear)
 
 import { schema } from '@proov/db';
-import { evidenceZip, exportCsv, exportJson, exportJunit, fixPrompt, fixPromptBundle, markdownIssue, playwrightProjectZip } from '@proov/pipeline';
+import { evidenceZip, exportCsv, exportJson, exportJunit, fixPrompt, fixPromptBundle, listFlows, markdownIssue, playwrightProjectZip } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { embeddedAssetSrc, isUuid, reportDataFor, scanById, type ApiContext } from '../context.js';
@@ -82,7 +82,8 @@ export function registerExportRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const scan = await finished(id, reply);
     if (!scan) return reply;
     const data = await reportDataFor(ctx, scan);
-    return download(reply, 'application/zip', `proov-tests-${id.slice(0, 8)}.zip`, Buffer.from(playwrightProjectZip(data!, id, scan.target ?? '')));
+    const flows = await listFlows(ctx.db, scan.projectId);
+    return download(reply, 'application/zip', `proov-tests-${id.slice(0, 8)}.zip`, Buffer.from(playwrightProjectZip(data!, id, scan.target ?? '', flows)));
   });
 
   const findingWithScan = async (id: string, reply: FastifyReply) => {
