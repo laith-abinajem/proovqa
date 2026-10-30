@@ -4,7 +4,11 @@
 
 export async function readCapped(res: Response, maxBytes: number): Promise<{ bytes: Uint8Array; cut: boolean }> {
   const reader = res.body?.getReader();
-  if (!reader) return { bytes: new Uint8Array(), cut: false };
+  if (!reader) {
+    // No stream: an empty answer, or a fetch-like stand-in that only offers text().
+    const all = typeof res.text === 'function' ? new TextEncoder().encode(await res.text()) : new Uint8Array();
+    return { bytes: all.subarray(0, maxBytes), cut: all.length > maxBytes };
+  }
   const chunks: Uint8Array[] = [];
   let size = 0;
   let cut = false;

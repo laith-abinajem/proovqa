@@ -24,5 +24,7 @@ describe('readCapped', () => {
   it('reads a small answer whole, as text', async () => {
     expect(await readCappedText(new Response('مرحبا hello'), 1000)).toEqual({ text: 'مرحبا hello', cut: false });
     expect(await readCappedText(new Response('abcdef'), 4)).toEqual({ text: 'abcd', cut: true });
+    // A fetch-like stand-in with only text() (callers may pass their own fetch).
+    expect(await readCappedText({ text: async () => 'abcdef' } as unknown as Response, 4)).toEqual({ text: 'abcd', cut: true });
   });
 });
