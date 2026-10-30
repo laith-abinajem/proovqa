@@ -328,11 +328,16 @@ export async function checkConditions(session: BrowserSession, url: string, opts
         }
       };
       const first = await measure();
+      // No largest paint recorded (the page stayed blank while measured): unknown, not fast.
+      if (!first) {
+        out.checkErrors.push('a phone on 4G: the page recorded no largest contentful paint, so its speed is unknown');
+        return;
+      }
       out.slowLcp = first;
       if (first <= SLOW_LCP_MS) return;
       // Over the line once: measured again before it is reported as more than a doubt.
       const second = await measure();
-      out.slowLcp = Math.min(first, second);
+      out.slowLcp = second ? Math.min(first, second) : first;
       out.candidates.push({
         detector: 'conditions',
         ruleId: 'perf-lcp-slow-4g',

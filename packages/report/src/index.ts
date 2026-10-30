@@ -7,8 +7,8 @@
 import type { Severity, Verdict } from '@proov/core';
 import { toStylesheet } from '@proov/tokens';
 
-export { arabicDetail, DETAIL_RULES } from './detail-ar.js';
-export { arabicTitle } from './finding-ar.js';
+export { arabicCaseDetail, arabicDetail, DETAIL_RULES } from './detail-ar.js';
+export { arabicCaseName, arabicTitle } from './finding-ar.js';
 
 export interface ReportFinding {
   id?: string;

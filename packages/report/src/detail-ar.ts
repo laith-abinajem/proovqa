@@ -541,3 +541,55 @@ export function arabicDetail(ruleId: string | undefined, detail: string): string
   }
   return null;
 }
+
+/** What one form case's result says (pipeline/src/forms.ts judge, and the notes around it). */
+const CASE_DETAIL_AR: Array<[RegExp, Build]> = [
+  [/^A script error was thrown when the form was sent: (.*)$/s, (e) => `ظهر خطأ في السكربت عند إرسال النموذج: ${e}`],
+  [/^The server failed with HTTP (\d+)\.$/, (st) => `فشل الخادم بالرمز HTTP ${st}.`],
+  [/^Stopped(?: — (.+) marked as wrong)?\.$/s, (f) => `أُوقف${f ? ` — عُلِّم ${f} على أنه خاطئ` : ''}.`],
+  [/^Nothing was sent and nothing on the page says what is wrong\.$/, () => 'لم يُرسَل شيء، ولا شيء في الصفحة يوضح الخطأ.'],
+  [
+    /^The page let it go out — Proov stopped it before the server\. Whether the server rejects it is not known \((.+)\)\.$/s,
+    (why) => (WHY_NOT_SENT_AR[why] ? `سمحت الصفحة بخروجه — أوقفه Proov قبل الخادم. لا يُعرف إن كان الخادم سيرفضه (${WHY_NOT_SENT_AR[why]}).` : ''),
+  ],
+  [/^The server refused it \(HTTP (\d+)\)\.$/, (st) => `رفضه الخادم (HTTP ${st}).`],
+  [/^The server refused it \(HTTP (\d+)\) but the page shows no message\.$/, (st) => `رفضه الخادم (HTTP ${st}) لكن الصفحة لا تعرض أي رسالة.`],
+  [/^The server answered, and the page shows the error\.$/, () => 'أجاب الخادم، والصفحة تعرض الخطأ.'],
+  [/^The server accepted it(?: \(HTTP (\d+)\))? — a wrong entry was saved\.$/, (st) => `قبِله الخادم${st ? ` (HTTP ${st})` : ''} — فحُفظ إدخال خاطئ.`],
+  [/^(.+) (?:is|are) not marked required, but the form will not send without (?:it|them)\.$/s, (f) => `${f}: غير معلَّم بأنه إلزامي، لكن النموذج لا يُرسَل بدونه.`],
+  [/^A correct entry was refused(?: — (.+) marked as wrong)?\. Proov's test value may not fit a rule the page does not state\.$/s, (f) => `رُفض إدخال صحيح${f ? ` — عُلِّم ${f} على أنه خاطئ` : ''}. قد لا توافق قيمة الاختبار من Proov قاعدة لا تذكرها الصفحة.`],
+  [/^Proov could not fill (.+), so the form could not be sent\.$/s, (f) => `تعذّر على Proov تعبئة ${f}، فلم يُمكن إرسال النموذج.`],
+  [/^Pressing the button did nothing: nothing was sent and no message appeared\.$/, () => 'الضغط على الزر لم يفعل شيئاً: لم يُرسَل شيء ولم تظهر أي رسالة.'],
+  [/^Accepted by the page \(not sent: (.+)\)\.$/s, (why) => (WHY_NOT_SENT_AR[why] ? `قبلته الصفحة (لم يُرسَل: ${WHY_NOT_SENT_AR[why]}).` : '')],
+  [/^The server refused a correct entry \(HTTP (\d+)\)\.$/, (st) => `رفض الخادم إدخالاً صحيحاً (HTTP ${st}).`],
+  [/^Sent and accepted(?: \(HTTP (\d+)\))?, but nothing on the page confirms it\.$/, (st) => `أُرسل وقُبل${st ? ` (HTTP ${st})` : ''}، لكن لا شيء في الصفحة يؤكّد ذلك.`],
+  [/^Sent and accepted(?: \(HTTP (\d+)\))?\.$/, (st) => `أُرسل وقُبل${st ? ` (HTTP ${st})` : ''}.`],
+  [/^The case could not run: (.*)$/s, (e) => `تعذّر تشغيل الحالة: ${e}`],
+  [/^The form could not be found again on a fresh load\.$/, () => 'تعذّر العثور على النموذج مرة أخرى عند إعادة تحميل الصفحة.'],
+  [/^The test account was logged out by the site and could not log in again\.$/, () => 'أخرج الموقع حساب الاختبار ولم يتمكن من تسجيل الدخول مرة أخرى.'],
+];
+
+/** A form case's result in Arabic, or null (an unknown shape stays English). The page's own
+ *  words ("The page said …") and field names carry over unchanged. */
+export function arabicCaseDetail(detail: string): string | null {
+  let core = detail;
+  let tail = '';
+  if (core.endsWith(' (Not repeated on a second try.)')) {
+    core = core.slice(0, -' (Not repeated on a second try.)'.length);
+    tail = ' (لم يتكرر في المحاولة الثانية.)';
+  }
+  let said = '';
+  core = core.replace(/ The page said: "(.*)"\.(?= |$)/s, (_m, words: string) => {
+    said = saidAr(words);
+    return '';
+  });
+  for (const [re, ar] of CASE_DETAIL_AR) {
+    const m = re.exec(core);
+    if (m) {
+      const out = ar(...m.slice(1).map((g) => g ?? ''));
+      return out ? `${out}${said}${tail}` : null;
+    }
+  }
+  return null;
+}
+

@@ -363,7 +363,7 @@ export interface FormReport {
   fields: { label: string; type: string; required: boolean }[];
   tested: boolean;
   note?: string;
-  cases: { name: string; entered: string; expected: 'stopped' | 'accepted'; result: 'ok' | 'bug' | 'review'; detail: string; sent: boolean; status?: number; ms: number }[];
+  cases: { name: string; nameAr?: string; entered: string; expected: 'stopped' | 'accepted'; result: 'ok' | 'bug' | 'review'; detail: string; detailAr?: string; sent: boolean; status?: number; ms: number }[];
   shotKey?: string;
   created: number;
   records?: CreatedRecord[];

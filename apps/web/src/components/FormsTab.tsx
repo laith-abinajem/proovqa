@@ -1,8 +1,8 @@
 import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, Lock, Send, SquarePen, Trash2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { api, type CreatedRecord, type FormReport, type FormsCoverage } from '../api.js';
-import { plural, shortUrl } from '../format.js';
-import { tr } from '../i18n.js';
+import { arText, plural, shortUrl } from '../format.js';
+import { currentLang, tr } from '../i18n.js';
 import { Empty, Stat, useToast } from '../ui.js';
 
 const KIND: Record<FormReport['kind'], string> = {
@@ -189,7 +189,7 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
                         {r.cases.map((c, k) => (
                           <tr key={k}>
                             <td style={{ fontWeight: 500, minWidth: 150, maxWidth: 230 }} dir="auto">
-                              {c.name}
+                              {tr(c.name, c.nameAr ?? c.name)}
                             </td>
                             <td className="faint" style={{ maxWidth: 200 }}>
                               <div className="ellipsis" title={c.entered} dir="auto">
@@ -203,7 +203,7 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
                               </span>
                             </td>
                             <td style={{ minWidth: 280 }}>
-                              <span dir="auto">{c.detail}</span>
+                              {currentLang() === 'ar' && c.detailAr ? <span dir="rtl">{arText(c.detailAr)}</span> : <span dir="auto">{c.detail}</span>}
                               {c.sent ? (
                                 <span className="badge" style={{ marginInlineStart: 6 }}>
                                   {tr('sent', 'أُرسل')}{c.status ? ` · HTTP ${c.status}` : ''}

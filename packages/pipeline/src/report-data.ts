@@ -3,7 +3,7 @@
 
 import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from '@proov/core';
 import { schema, type Db } from '@proov/db';
-import { arabicDetail, arabicTitle, type ReportData, type ReportFinding, type ReportPage } from '@proov/report';
+import { arabicCaseDetail, arabicCaseName, arabicDetail, arabicTitle, type ReportData, type ReportFinding, type ReportPage } from '@proov/report';
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
 import { fixHintArFor } from './fix-hints.js';
@@ -184,6 +184,27 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     }),
     ...(hidden ? { securityHidden: hidden } : {}),
   } as ReportData;
+}
+
+/** A scan's coverage with Arabic beside each form case's name and result (the Forms tab), when
+ *  there is one; everything else as stored. */
+export function withArabicForms(coverage: unknown): unknown {
+  const cov = coverage as { forms?: { reports?: { cases?: { name: string; detail: string }[] }[] } } | null;
+  if (!cov?.forms?.reports) return coverage;
+  return {
+    ...cov,
+    forms: {
+      ...cov.forms,
+      reports: cov.forms.reports.map((r) => ({
+        ...r,
+        cases: (r.cases ?? []).map((c) => {
+          const nameAr = arabicCaseName(c.name);
+          const detailAr = arabicCaseDetail(c.detail);
+          return { ...c, ...(nameAr ? { nameAr } : {}), ...(detailAr ? { detailAr } : {}) };
+        }),
+      })),
+    },
+  };
 }
 
 /** Recompute the verdict from stored checklist + current findings (after review actions). */

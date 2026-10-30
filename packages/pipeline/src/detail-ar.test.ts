@@ -5,7 +5,7 @@
 import { analyzeApi } from '@proov/api-testing';
 import type { ApiCall, CaseOutcome, DetectorCandidate, FormField, FoundForm } from '@proov/browser';
 import { perfCandidates, vulnerableLibraryCandidates } from '@proov/browser';
-import { arabicDetail } from '@proov/report';
+import { arabicCaseDetail, arabicCaseName, arabicDetail } from '@proov/report';
 import { describe, expect, it } from 'vitest';
 import { casesFor, judge } from './forms.js';
 import { detailOf } from './report-data.js';
@@ -63,6 +63,10 @@ describe('Arabic details for what the checks write', () => {
       new Set(['form-server-error', 'form-error-not-shown', 'form-validation-missing', 'form-invalid-accepted', 'form-optional-required', 'form-valid-refused', 'form-submit-does-nothing', 'form-no-confirmation', 'form-script-error']),
     );
     expectArabic(found);
+    // The Forms tab shows every case's own result too: each reads in Arabic.
+    expect(judged.filter((j) => arabicCaseDetail(j.detail) === null).map((j) => j.detail)).toEqual([]);
+    expect(arabicCaseDetail(`${judged[2]!.detail} (Not repeated on a second try.)`)).toContain('(لم يتكرر في المحاولة الثانية.)');
+    expect(cases.filter((c) => !/:/.test(c.name) && arabicCaseName(c.name) === null).map((c) => c.name)).toEqual([]);
   });
 
   it('page speed and weight, against the lab limits and the site’s own past', () => {

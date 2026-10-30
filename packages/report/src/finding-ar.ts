@@ -53,6 +53,12 @@ function caseAr(name: string): string {
   return name;
 }
 
+/** A form case's name in Arabic ("Empty form" → "نموذج فارغ"), or null when there is none. */
+export function arabicCaseName(name: string): string | null {
+  const ar = caseAr(name);
+  return ar === name ? null : ar;
+}
+
 /** `Form "<label>" on <path>: <tail>` — the label is matched lazily, the path has no spaces. */
 const form = (tail: RegExp) => new RegExp(`^Form "(.*?)" on (\\S+): ${tail.source}$`, 's');
 
