@@ -59,6 +59,7 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
     ['2', '١٩/٥/١٤٤٨ هـ', "toLocaleDateString('ar-SA-u-ca-gregory-nu-latn')", '30/10/2026'],
   ],
   ['perf-lcp-slow-4g', 'Largest contentful paint 5.2 s and 4.9 s (lab, mid-range phone on 4G: 150 ms latency, 1.6 Mbps down, 4× slower CPU; good ≤ 2.5 s, poor > 4 s).', ['5.2', '4.9', 'LCP', '4G']],
+  ['perf-lcp-slow-4g', 'Largest contentful paint 6.1 s (a second measurement did not finish) (lab, mid-range phone on 4G: 150 ms latency, 1.6 Mbps down, 4× slower CPU; good ≤ 2.5 s, poor > 4 s).', ['6.1', 'LCP', '4G']],
   // browser/src/perf.ts
   ['perf-lcp-poor', 'LCP 7.5 s (lab; good ≤ 2.5 s)', ['LCP', '7.5']],
   ['perf-lcp-needs-improvement', 'LCP 2.6 s (lab; good ≤ 2.5 s)', ['LCP', '2.6']],

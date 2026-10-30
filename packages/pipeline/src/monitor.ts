@@ -185,7 +185,11 @@ export async function notifyFinishedMonitorScans(deps: MonitorDeps): Promise<num
 
 /** Tick every `everyMs`: queue due runs, then alert on finished ones. */
 export function startMonitorScheduler(deps: MonitorDeps & { everyMs?: number }): { stop: () => void } {
+  // One tick at a time: slow alerts (a mail server, a webhook) must not stack ticks on each other.
+  let ticking = false;
   const tick = async () => {
+    if (ticking) return;
+    ticking = true;
     try {
       await runDueMonitors(deps);
       await notifyFinishedMonitorScans(deps);
@@ -193,6 +197,8 @@ export function startMonitorScheduler(deps: MonitorDeps & { everyMs?: number }):
       if (purged) deps.log?.(`  [logins] deleted ${purged} test login(s) whose keep period ended`);
     } catch (e) {
       deps.log?.(`  [monitor] scheduler error: ${(e as Error).message}`);
+    } finally {
+      ticking = false;
     }
   };
   const timer = setInterval(() => void tick(), deps.everyMs ?? 60_000);

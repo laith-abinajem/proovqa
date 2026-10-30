@@ -18,7 +18,7 @@ import { deleteLogin, detectLoginWall, getOrCreateProject, isVerified, listLogin
 import { isPrivateOrReservedHost } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { artifactPath, cleanTarget, isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
+import { artifactPath, BROWSER_BUSY, cleanTarget, isUuid, memberOf, orgProject, takeBrowserSlot, type ApiContext } from '../context.js';
 
 interface LoginBody {
   role?: string;
@@ -151,6 +151,8 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (!r) return reply.code(404).send({ error: 'site not found' });
     if (r.blocked) return reply.code(403).send({ error: r.blocked });
     if (testing.has(loginId)) return reply.code(409).send({ error: 'this login is being tested already' });
+    const release = takeBrowserSlot();
+    if (!release) return reply.code(429).send({ error: BROWSER_BUSY });
     testing.add(loginId);
     try {
       const headers = await siteHeaders(ctx.db, ctx.vaultKey, id).catch(() => ({}));
@@ -166,6 +168,7 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
       return { ...rest, shotSrc: shotKey ? `${artifactPath(shotKey)}?t=${Date.now()}` : null };
     } finally {
       testing.delete(loginId);
+      release();
     }
   });
 }

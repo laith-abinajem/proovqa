@@ -72,7 +72,10 @@ export function isEmail(s: string): boolean {
 }
 
 export function createNotifier(opts: { smtpHost: string; smtpPort: number; from: string; fetchImpl?: typeof fetch }): Notifier {
-  const transport = nodemailer.createTransport({ host: opts.smtpHost, port: opts.smtpPort, secure: opts.smtpPort === 465 });
+  // A mail server that stops answering gets seconds, not nodemailer's default minutes.
+  const transport = nodemailer.createTransport({ host: opts.smtpHost, port: opts.smtpPort, secure: opts.smtpPort === 465, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 });
+  /** A webhook gets 15 s to answer. */
+  const post = (url: string, body: unknown) => doFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
   const doFetch = opts.fetchImpl ?? fetch;
   return {
     async email(msg) {
@@ -81,12 +84,12 @@ export function createNotifier(opts: { smtpHost: string; smtpPort: number; from:
     },
     async slack(webhookUrl, text) {
       if (!isSlackWebhook(webhookUrl)) throw new Error('not a Slack incoming-webhook URL');
-      const res = await doFetch(webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+      const res = await post(webhookUrl, { text });
       if (!res.ok) throw new Error(`Slack webhook returned ${res.status}`);
     },
     async teams(webhookUrl, title, text) {
       if (!isTeamsWebhook(webhookUrl)) throw new Error('not a Microsoft Teams Workflows webhook URL');
-      const res = await doFetch(webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(teamsMessage(title, text)) });
+      const res = await post(webhookUrl, teamsMessage(title, text));
       if (!res.ok) throw new Error(`Teams webhook returned ${res.status}`);
     },
   };

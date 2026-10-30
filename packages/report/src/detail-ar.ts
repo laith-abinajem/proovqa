@@ -242,8 +242,8 @@ const ENTRIES: Entry[] = [
   },
   {
     rule: 'perf-lcp-slow-4g',
-    re: /^Largest contentful paint ([\d.]+) s and ([\d.]+) s \(lab, mid-range phone on 4G: 150 ms latency, 1\.6 Mbps down, 4× slower CPU; good ≤ 2\.5 s, poor > 4 s\)\.$/,
-    ar: (a, b) => `ظهر المحتوى الرئيسي (LCP) بعد ${seconds(a)} و${seconds(b)} (قياس مختبري، هاتف متوسط على شبكة 4G: تأخير 150 ms، وتنزيل 1.6 Mbps، ومعالج أبطأ 4 مرات؛ الجيد ≤ 2.5 ثانية، والضعيف > 4 ثوانٍ).`,
+    re: /^Largest contentful paint ([\d.]+) s(?: and ([\d.]+) s| \(a second measurement did not finish\)) \(lab, mid-range phone on 4G: 150 ms latency, 1\.6 Mbps down, 4× slower CPU; good ≤ 2\.5 s, poor > 4 s\)\.$/,
+    ar: (a, b) => `ظهر المحتوى الرئيسي (LCP) بعد ${seconds(a)}${b ? ` و${seconds(b)}` : ' (لم يكتمل قياس ثانٍ)'} (قياس مختبري، هاتف متوسط على شبكة 4G: تأخير 150 ms، وتنزيل 1.6 Mbps، ومعالج أبطأ 4 مرات؛ الجيد ≤ 2.5 ثانية، والضعيف > 4 ثوانٍ).`,
   },
   // ---- browser/src/perf.ts ----
   { rule: 'perf-lcp-poor', re: /^LCP ([\d.]+) s \(lab; good ≤ 2\.5 s\)$/, ar: (s) => `LCP ${seconds(s)} (قياس مختبري؛ الجيد ≤ 2.5 ثانية)` },

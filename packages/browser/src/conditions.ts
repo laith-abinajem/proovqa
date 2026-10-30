@@ -336,7 +336,11 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       out.slowLcp = first;
       if (first <= SLOW_LCP_MS) return;
       // Over the line once: measured again before it is reported as more than a doubt.
-      const second = await measure();
+      // A second measurement that fails leaves the first one, as a doubt (never a lost result).
+      const second = await measure().catch((e: unknown) => {
+        console.warn(`[conditions] the second 4G measurement of ${url} failed: ${(e as Error).message}`);
+        return 0;
+      });
       out.slowLcp = second ? Math.min(first, second) : first;
       out.candidates.push({
         detector: 'conditions',
@@ -351,7 +355,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
         viewport: 'mobile',
         title: 'Main content appears slowly on a phone on 4G',
         locator: 'page',
-        detail: `Largest contentful paint ${(first / 1000).toFixed(1)} s and ${(second / 1000).toFixed(1)} s (lab, mid-range phone on 4G: 150 ms latency, 1.6 Mbps down, 4× slower CPU; good ≤ 2.5 s, poor > 4 s).`,
+        detail: `Largest contentful paint ${(first / 1000).toFixed(1)} s${second ? ` and ${(second / 1000).toFixed(1)} s` : ' (a second measurement did not finish)'} (lab, mid-range phone on 4G: 150 ms latency, 1.6 Mbps down, 4× slower CPU; good ≤ 2.5 s, poor > 4 s).`,
       });
     });
   }

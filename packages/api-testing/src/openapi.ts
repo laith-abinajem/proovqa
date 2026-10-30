@@ -10,6 +10,7 @@
 
 import type { DetectorCandidate } from '@proov/browser';
 import { parse as parseYaml } from 'yaml';
+import { readCappedText } from '@proov/safety';
 
 /** Where API descriptions usually live (Swagger UI, springdoc, FastAPI, NestJS, ASP.NET); JSON first. */
 export const SPEC_PATHS = [
@@ -185,9 +186,8 @@ interface Answer {
 async function call(f: typeof fetch, url: string, ua: string, accept = 'application/json'): Promise<Answer | null> {
   try {
     const r = await f(url, { redirect: 'manual', headers: { accept, 'user-agent': ua }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    const buf = await r.arrayBuffer();
-    const cut = buf.byteLength > MAX_BODY;
-    return { status: r.status, type: r.headers.get('content-type') ?? '', text: new TextDecoder().decode(cut ? buf.slice(0, MAX_BODY) : buf), cut };
+    const { text, cut } = await readCappedText(r, MAX_BODY);
+    return { status: r.status, type: r.headers.get('content-type') ?? '', text, cut };
   } catch {
     return null;
   }

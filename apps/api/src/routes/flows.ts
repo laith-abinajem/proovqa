@@ -19,8 +19,12 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
+import { sharedBrowser } from '../shared-browser.js';
 
 const IDLE_MS = 10 * 60_000;
+/** A recording ends after this however often it is looked at, and an organization keeps a few. */
+const MAX_RECORDING_MS = 30 * 60_000;
+const RECORDINGS_PER_ORG = 3;
 
 interface Live {
   rec: Recorder;
@@ -29,22 +33,23 @@ interface Live {
   orgId: string;
   role?: string;
   usedAt: number;
+  startedAt: number;
 }
 
 export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void {
   const live = new Map<string, Live>();
-  let browser: BrowserSession | null = null;
-  const shared = async () => {
-    if (!browser) {
+  const browser = sharedBrowser(
+    async () => {
       const b = new BrowserSession();
       await b.open();
-      browser = b;
-    }
-    return browser;
-  };
+      return b;
+    },
+    (b) => b.isConnected,
+  );
+  const shared = () => browser.get();
   const sweep = setInterval(() => {
     for (const [sid, l] of live) {
-      if (Date.now() - l.usedAt > IDLE_MS) {
+      if (Date.now() - l.usedAt > IDLE_MS || Date.now() - l.startedAt > MAX_RECORDING_MS) {
         live.delete(sid);
         void l.rec.close();
       }
@@ -54,7 +59,7 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
   app.addHook('onClose', async () => {
     clearInterval(sweep);
     for (const l of live.values()) await l.rec.close();
-    await browser?.close().catch((e: unknown) => console.warn(`[flows] closing the recorder browser failed: ${(e as Error).message}`));
+    await (await browser.take())?.close().catch((e: unknown) => console.warn(`[flows] closing the recorder browser failed: ${(e as Error).message}`));
   });
 
   const site = async (req: FastifyRequest, id: string, reply: FastifyReply) => {
@@ -87,11 +92,13 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
     if (!p) return reply;
     if (!ctx.cfg.LOCAL_DEV_TRUST_TARGETS && !(await isVerified(ctx.db, p.id))) return reply.code(403).send({ error: 'flows are recorded only on sites whose owner is verified' });
     const role = typeof (req.body as { role?: unknown } | undefined)?.role === 'string' ? (req.body as { role: string }).role : undefined;
+    const orgId = memberOf(req).orgId;
+    if ([...live.values()].filter((l) => l.orgId === orgId).length >= RECORDINGS_PER_ORG) return reply.code(429).send({ error: `at most ${RECORDINGS_PER_ORG} recordings at a time — save or close one first` });
     const c = await contextFor(p.id, p.origin, role);
     if (!c.ok) return reply.code(400).send({ error: `could not log in as "${role}" — check that test login in Logins` });
     const rec = await Recorder.start(c.b, p.origin, c.opts);
     const sid = randomUUID();
-    const l: Live = { rec, projectId: p.id, orgId: memberOf(req).orgId, usedAt: Date.now(), ...(role ? { role } : {}) };
+    const l: Live = { rec, projectId: p.id, orgId, usedAt: Date.now(), startedAt: Date.now(), ...(role ? { role } : {}) };
     live.set(sid, l);
     return { id: sid, ...(await state(l)) };
   });

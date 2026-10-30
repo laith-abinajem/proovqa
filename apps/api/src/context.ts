@@ -179,3 +179,20 @@ export async function ownersOf(tx: Tx, orgId: string): Promise<number> {
   const [o] = await tx.select({ n: count() }).from(schema.memberships).where(and(eq(schema.memberships.orgId, orgId), eq(schema.memberships.role, 'owner')));
   return o?.n ?? 0;
 }
+
+/** Work in the API process that opens a browser of its own (testing a saved login, deleting test
+ *  records): a few at a time, so a burst of requests cannot exhaust the process's memory. */
+export const BROWSER_JOBS = 2;
+export const BROWSER_BUSY = 'Proov is busy with other browser work right now — try again in a minute';
+let browserJobs = 0;
+
+/** A place for one browser job, released by the function it returns; null when all are taken. */
+export function takeBrowserSlot(): (() => void) | null {
+  if (browserJobs >= BROWSER_JOBS) return null;
+  browserJobs++;
+  let released = false;
+  return () => {
+    if (!released) browserJobs--;
+    released = true;
+  };
+}

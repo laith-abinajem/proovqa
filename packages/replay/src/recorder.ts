@@ -44,17 +44,23 @@ export class Recorder {
   /** Open the start page in a fresh context (logged in through `opts.storageState` if given). */
   static async start(session: BrowserSession, startUrl: string, opts: ContextOptions = {}): Promise<Recorder> {
     const ctx = await session.newContext(opts);
-    const page = await ctx.newPage();
-    page.on('dialog', (d) => void d.dismiss().catch(() => {}));
-    // The recording stays on the site: leaving it is stopped.
-    await page.route('**/*', safeRoute((route) => {
-      const r = route.request();
-      if (r.isNavigationRequest() && r.frame() === page.mainFrame() && !isOnSite(r.url(), startUrl)) return route.abort('blockedbyclient');
-      return route.fallback();
-    }));
-    await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-    return new Recorder(ctx, page, startUrl);
+    try {
+      const page = await ctx.newPage();
+      page.on('dialog', (d) => void d.dismiss().catch(() => {}));
+      // The recording stays on the site: leaving it is stopped.
+      await page.route('**/*', safeRoute((route) => {
+        const r = route.request();
+        if (r.isNavigationRequest() && r.frame() === page.mainFrame() && !isOnSite(r.url(), startUrl)) return route.abort('blockedbyclient');
+        return route.fallback();
+      }));
+      await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+      return new Recorder(ctx, page, startUrl);
+    } catch (e) {
+      // A start that failed (site down, too slow) leaves nothing open on the shared browser.
+      await ctx.close().catch((closing: unknown) => console.warn(`[recorder] closing a failed start: ${(closing as Error).message}`));
+      throw e;
+    }
   }
 
   /** The page as the owner sees it: a JPEG of the viewport, its address and size. */

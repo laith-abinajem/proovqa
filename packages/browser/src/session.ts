@@ -173,6 +173,11 @@ export class BrowserSession {
     return this.browser !== null;
   }
 
+  /** Open and still running (a browser that crashed is open but no longer connected). */
+  get isConnected(): boolean {
+    return this.browser?.isConnected() ?? false;
+  }
+
   /** Browser engine and version, for the report's run context (e.g. "Chromium 130.0.6723.31"). */
   version(): string | null {
     return this.browser ? `${{ chromium: 'Chromium', webkit: 'WebKit', firefox: 'Firefox' }[this.engine]} ${this.browser.version()}` : null;

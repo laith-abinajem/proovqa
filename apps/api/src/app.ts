@@ -32,7 +32,7 @@ import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { chromium, type Browser } from 'playwright';
-import { artifactPath as art, cleanTarget, embeddedAssetSrc, hideSecurityFor, isUuid, keyMember, memberOf, orgFinding, orgProject, orgScan, sessionMember, type ApiContext } from './context.js';
+import { artifactPath as art, BROWSER_BUSY, cleanTarget, embeddedAssetSrc, hideSecurityFor, isUuid, keyMember, memberOf, orgFinding, orgProject, orgScan, sessionMember, takeBrowserSlot, type ApiContext } from './context.js';
 import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
 import { registerAccessRoutes } from './routes/access.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -45,6 +45,8 @@ import { registerPreviewRoutes } from './routes/preview.js';
 import { registerShareRoutes } from './routes/share.js';
 import { registerTeamRoutes } from './routes/team.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
+import { sharedBrowser } from './shared-browser.js';
+import { readCappedText } from '@proov/safety';
 
 /** Routes open without signing in: health, sign-in itself, the README badge (a verdict and a grade,
  *  nothing else) and the page a share link opens (outside /api). */
@@ -246,7 +248,7 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     return reply.type('text/html').send(html);
   });
 
-  let pdfBrowser: Browser | null = null;
+  const pdfBrowser = sharedBrowser(() => chromium.launch({ headless: true }), (b) => b.isConnected());
   app.get('/api/scans/:id/report.pdf', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
@@ -254,8 +256,7 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     const scan = await orgScan(ctx, req, id);
     const html = scan ? await reportHtml(scan, lang, mode, true, 'light') : null;
     if (!html) return reply.code(404).send({ error: 'scan not found' });
-    pdfBrowser ??= await chromium.launch({ headless: true });
-    const printer = await pdfBrowser.newContext();
+    const printer = await (await pdfBrowser.get()).newContext();
     try {
       const page = await printer.newPage();
       await page.setContent(html, { waitUntil: 'networkidle', timeout: 60_000 });
@@ -276,10 +277,14 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     if (!(await orgScan(ctx, req, id))) return reply.code(404).send({ error: 'scan not found' });
+    const release = takeBrowserSlot();
+    if (!release) return reply.code(429).send({ error: BROWSER_BUSY });
     try {
       return await cleanupScan(id, { db, vaultKey, trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS, ...(inbox ? { inbox } : {}) });
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
+    } finally {
+      release();
     }
   });
 
@@ -405,12 +410,12 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     try {
       if (method === 'meta') {
         const res = await fetch(origin + '/', { redirect: 'follow', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': cfg.SCANNER_USER_AGENT } });
-        const head = ((await res.text()).split(/<\/head>/i)[0] ?? '').slice(0, 300_000);
+        const head = ((await readCappedText(res, 300_000)).text.split(/<\/head>/i)[0] ?? '');
         ok = new RegExp(`<meta[^>]+name=["']proov-verification["'][^>]+content=["']${r.v.token}["']`, 'i').test(head);
         detail = ok ? 'meta tag found in <head>' : 'meta tag not found in the root page <head>';
       } else if (method === 'file') {
         const res = await fetch(origin + '/.well-known/proov-verification.txt', { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-        ok = res.status === 200 && (await res.text()).includes(r.v.token);
+        ok = res.status === 200 && (await readCappedText(res, 10_000)).text.includes(r.v.token);
         detail = ok ? 'file found' : `file not found at the exact path (HTTP ${res.status}, redirects not allowed)`;
       } else {
         const txt = (await resolveTxt(r.host)).map((x) => x.join(''));
@@ -527,7 +532,7 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     app,
     routes,
     close: async () => {
-      await pdfBrowser?.close();
+      await (await pdfBrowser.take())?.close();
       await app.close();
     },
   };

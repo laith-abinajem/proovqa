@@ -7,6 +7,7 @@
 import { parse } from 'node-html-parser';
 import { isAsset, isCriticalPath, normalizeUrl, noteSection, pageKind, routePattern, sameSite, skeletonHash } from './urls.js';
 import { isDisallowed, parseRobots, parseSitemap, type Robots } from './robots.js';
+import { readCappedText } from '@proov/safety';
 
 export * from './urls.js';
 export * from './robots.js';
@@ -100,7 +101,7 @@ async function get(url: string, f: typeof fetch, ua: string, wantBody = true): P
     const headers: Record<string, string> = {};
     res.headers?.forEach?.((v: string, k: string) => (headers[k] = v));
     const ct = headers['content-type'] ?? '';
-    const body = wantBody && /html|xml|text\/plain/i.test(ct || 'text/html') ? (await res.text()).slice(0, 3_000_000) : null;
+    const body = wantBody && /html|xml|text\/plain/i.test(ct || 'text/html') ? (await readCappedText(res, 3_000_000)).text : null;
     return { status: res.status, finalUrl: res.url || url, contentType: ct, body, headers };
   } catch (e) {
     return { status: 0, finalUrl: url, contentType: '', body: null, headers: {}, error: (e as Error).message };

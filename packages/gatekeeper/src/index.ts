@@ -6,7 +6,7 @@
 
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { isPrivateOrReservedHost } from '@proov/safety';
+import { isPrivateOrReservedHost, readCappedText } from '@proov/safety';
 
 export type GateVerdict = 'safe' | 'unsafe' | 'blocked';
 
@@ -75,7 +75,7 @@ export async function gatekeeperCheck(target: string, opts: GateOptions = {}): P
       headers: { 'user-agent': opts.userAgent ?? 'ProovBot/0.1 (+https://proovqa.com/bot)' },
       signal: AbortSignal.timeout(20_000),
     });
-    const body = (await res.text()).slice(0, 200_000);
+    const body = (await readCappedText(res, 200_000)).text;
     const finalUrl = res.url || url.toString();
     const finalHost = new URL(finalUrl).hostname;
     if (!opts.allowPrivate && isPrivateOrReservedHost(finalHost)) {

@@ -53,7 +53,8 @@ function certInfo(host: string): Promise<{ valid: boolean; daysLeft: number | nu
 async function status(url: string, ua: string, f: typeof fetch, redirect: RequestRedirect = 'follow'): Promise<{ status: number; location: string | null; url: string } | null> {
   try {
     const r = await f(url, { redirect, headers: { 'user-agent': ua }, signal: AbortSignal.timeout(15_000) });
-    await r.arrayBuffer().catch(() => null);
+    // Only the status matters: the body is never downloaded.
+    await r.body?.cancel().catch((e: unknown) => console.warn(`[site-checks] could not stop reading ${url}: ${(e as Error).message}`));
     return { status: r.status, location: r.headers.get('location'), url: r.url };
   } catch {
     return null;

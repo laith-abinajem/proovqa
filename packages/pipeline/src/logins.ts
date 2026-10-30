@@ -25,7 +25,7 @@ import { BrowserSession, type ContextOptions } from '@proov/browser';
 import { inboxAddress } from '@proov/core/inbox';
 import { schema, type Db } from '@proov/db';
 import { gatekeeperCheck } from '@proov/gatekeeper';
-import { isPrivateOrReservedHost } from '@proov/safety';
+import { isPrivateOrReservedHost, readCappedText } from '@proov/safety';
 import type { Storage } from '@proov/storage';
 import type { RoleCredentials } from './role-session.js';
 import { and, asc, eq, inArray, isNotNull, lt } from 'drizzle-orm';
@@ -107,7 +107,7 @@ export async function detectLoginWall(
   if (looksLikeSignIn(gate.finalUrl)) return { loginWall: true, loginUrl: gate.finalUrl };
   try {
     const res = await (opts.fetchImpl ?? fetch)(gate.finalUrl, { headers: { 'user-agent': opts.userAgent }, signal: AbortSignal.timeout(15_000) });
-    if (hasPasswordField((await res.text()).slice(0, 500_000))) return { loginWall: true, loginUrl: gate.finalUrl };
+    if (hasPasswordField((await readCappedText(res, 500_000)).text)) return { loginWall: true, loginUrl: gate.finalUrl };
   } catch (e) {
     // The safety check already reached the site; a failed second read only means "not detected".
     console.warn(`[logins] login-page check could not read ${gate.finalUrl}: ${(e as Error).message}`);

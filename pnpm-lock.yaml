@@ -163,6 +163,9 @@ importers:
       '@proov/core':
         specifier: workspace:*
         version: link:../core
+      '@proov/safety':
+        specifier: workspace:*
+        version: link:../safety
       yaml:
         specifier: 2.9.1
         version: 2.9.1

@@ -861,7 +861,8 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
       // Each attempt gets what is left of the probe's time, so the whole check keeps its budget.
       const left = RATE_PROBE.budgetMs - (Date.now() - t0);
       await within(Math.min(opts.caseLimitMs ?? CASE_LIMIT_MS, left), `attempt ${i + 1}`, async () => {
-        const opened = await reopen(loc, opts, false, ctxs);
+        // Opening a dialog writes nothing unless the owner allowed sending forms.
+        const opened = await reopen(loc, opts, !opts.submit, ctxs);
         if ('missing' in opened) {
           summary.protection = `after ${i} attempt(s) the form was no longer shown (${opened.missing})`;
           return;
