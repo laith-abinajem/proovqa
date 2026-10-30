@@ -69,4 +69,4 @@ Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to co
 
 ## Moving to the server (later)
 
-DigitalOcean Frankfurt: managed Postgres, Spaces (S3), containers for api / worker; secrets in the platform's secret store; `NODE_ENV=production` makes config refuse dev trust and the default share secret. Everything runs from the same `docker-compose`-tested code.
+DigitalOcean Frankfurt: managed Postgres, Spaces (S3), containers for api / worker, each restarted by the platform whenever it exits (the queue hands an interrupted scan to the next worker; a scan that stops a worker twice ends failed); secrets in the platform's secret store; `NODE_ENV=production` makes config refuse dev trust and the default share secret. Everything runs from the same `docker-compose`-tested code.

@@ -1,10 +1,10 @@
 // Queue worker loop: claims 'scan' jobs from Postgres and runs them one at a time
 // (browser scans are CPU/RAM heavy). Used by apps/worker and, in local dev, embedded in the API.
 
-import { claim, complete, enqueue, fail, heartbeat, HEARTBEAT_MS, type Db } from '@proov/db';
+import { abandonStale, claim, complete, enqueue, fail, heartbeat, HEARTBEAT_MS, MAX_ATTEMPTS, type Db } from '@proov/db';
 import { takeScan } from './plan-limits.js';
 import { createScan, type ScanOptions } from './project.js';
-import { runScan, type RunOptions } from './scan.js';
+import { failScan, runScan, type RunOptions } from './scan.js';
 
 /** Queues a scan for an organization, inside its plan: one of the month's scans is taken first
  *  (PlanLimitError when none is left or the page count is over the plan). */
@@ -29,42 +29,63 @@ export function startWorker(opts: RunOptions & { pollMs?: number; log?: (m: stri
   const current = new Set<Promise<void>>();
   const log = opts.log ?? ((m: string) => console.log(m));
 
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // Scans whose worker stopped every time they ran (a page that crashes the browser) are not
+  // tried again: they end failed, with the reason, and are never charged.
+  const sweep = async () => {
+    for (const job of await abandonStale(opts.db, 'scan')) {
+      const scanId = String(job.payload['scanId']);
+      await failScan(opts.db, scanId, `The scanner stopped ${job.attempts} times while running this scan, so it was not tried again. Run it again; if it stops the same way, the worker's log shows the error.`);
+      log(`  [worker] scan ${scanId} abandoned after ${job.attempts} stopped runs`);
+    }
+  };
+
+  const runOne = async (claimed: NonNullable<Awaited<ReturnType<typeof claim>>>) => {
+    const scanId = String(claimed.payload['scanId']);
+    log(`  [worker] scan ${scanId} started`);
+    const t0 = Date.now();
+    const beat = setInterval(() => {
+      heartbeat(opts.db, claimed.id).catch((e: unknown) => log(`  [worker] heartbeat failed for scan ${scanId}: ${(e as Error).message}`));
+    }, HEARTBEAT_MS);
+    try {
+      const res = await runScan(scanId, opts);
+      await complete(opts.db, claimed.id);
+      log(`  [worker] scan ${scanId} ${res.status} in ${Math.round((Date.now() - t0) / 1000)}s — ${res.findingCount} findings, ${res.pagesTested} pages${res.error ? ` (${res.error})` : ''}`);
+    } catch (e) {
+      const msg = (e as Error).message;
+      log(`  [worker] scan ${scanId} crashed (run ${claimed.attempts} of ${MAX_ATTEMPTS}): ${msg}`);
+      await fail(opts.db, claimed, msg);
+      // The last run: the scan itself ends failed instead of showing "running" for ever.
+      if (claimed.attempts >= MAX_ATTEMPTS) await failScan(opts.db, scanId, `The scan could not finish: ${msg}`);
+    } finally {
+      clearInterval(beat);
+    }
+  };
+
   // `concurrency` loops each claim and run one scan at a time; jobs are claimed with
   // FOR UPDATE SKIP LOCKED, so two loops (or two worker processes) never take the same scan.
+  // Every round is guarded: a database that is briefly unreachable pauses the loop, never ends it.
   const loop = async () => {
     while (running) {
-      let job = null;
       try {
-        job = await claim(opts.db, 'scan');
-      } catch (e) {
-        log(`  [worker] queue error: ${(e as Error).message}`);
-      }
-      if (!job) {
-        await new Promise((r) => setTimeout(r, opts.pollMs ?? 1500));
-        continue;
-      }
-      const claimed = job;
-      const scanId = String(claimed.payload['scanId']);
-      log(`  [worker] scan ${scanId} started`);
-      const t0 = Date.now();
-      const beat = setInterval(() => {
-        heartbeat(opts.db, claimed.id).catch((e: unknown) => log(`  [worker] heartbeat failed for scan ${scanId}: ${(e as Error).message}`));
-      }, HEARTBEAT_MS);
-      const run = (async () => {
-        try {
-          const res = await runScan(scanId, opts);
-          await complete(opts.db, claimed.id);
-          log(`  [worker] scan ${scanId} ${res.status} in ${Math.round((Date.now() - t0) / 1000)}s — ${res.findingCount} findings, ${res.pagesTested} pages${res.error ? ` (${res.error})` : ''}`);
-        } catch (e) {
-          await fail(opts.db, claimed, (e as Error).message);
-          log(`  [worker] scan ${scanId} crashed: ${(e as Error).message}`);
-        } finally {
-          clearInterval(beat);
+        await sweep();
+        const job = await claim(opts.db, 'scan');
+        if (!job) {
+          await pause(opts.pollMs ?? 1500);
+          continue;
         }
-      })();
-      current.add(run);
-      await run;
-      current.delete(run);
+        const run = runOne(job);
+        current.add(run);
+        try {
+          await run;
+        } finally {
+          current.delete(run);
+        }
+      } catch (e) {
+        log(`  [worker] queue error: ${(e as Error).message} — trying again in 5 s`);
+        await pause(5_000);
+      }
     }
   };
   const loops = Array.from({ length: Math.max(1, opts.concurrency ?? 1) }, () => loop());

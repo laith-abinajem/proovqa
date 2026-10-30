@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # One command for local development:
-#   docker stack -> wait for Postgres -> migrations -> Chromium -> API + dashboard (+ worker)
+#   docker stack -> wait for Postgres -> migrations -> browsers -> API + dashboard, and the worker
+# The API and the scan worker run as two processes, each restarted after a crash, so a scan that
+# breaks the browser can never leave the dashboard or the scanner down.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'; then
+  echo "Proov needs Node 20 or newer (this shell has $(node -v)) — e.g. nvm use 22" >&2
+  exit 1
+fi
 
 if [ ! -f .env ]; then
   cp .env.example .env
@@ -32,13 +39,27 @@ done
 echo "• applying database migrations…"
 pnpm --filter @proov/db db:migrate
 
-if [ ! -d "${HOME}/.cache/ms-playwright" ] || ! ls "${HOME}/.cache/ms-playwright" | grep -q chromium || ! ls "${HOME}/.cache/ms-playwright" | grep -q firefox || ! ls "${HOME}/.cache/ms-playwright" | grep -q webkit; then
-  echo "• installing the browsers for the checks (Chromium; WebKit = Safari's engine; Firefox)…"
-  pnpm --filter @proov/browser install-browser
-fi
+# Always asked: Playwright downloads only what this version is missing (a folder named "chromium"
+# from an older version is not the one it needs).
+echo "• checking the browsers for the checks (Chromium; WebKit = Safari's engine; Firefox)…"
+pnpm --filter @proov/browser install-browser
 
 echo "• building the dashboard…"
 pnpm --filter @proov/web build >/dev/null
 
-echo "• starting API + dashboard on http://localhost:${API_PORT:-3001}"
-exec pnpm --filter @proov/api start
+# Runs a command again 2 s after it stops on its own (a crash); Ctrl+C stops everything.
+supervise() {
+  local name=$1
+  shift
+  while true; do
+    "$@" && return 0
+    echo "• ${name} stopped (exit $?) — starting it again in 2 s" >&2
+    sleep 2
+  done
+}
+trap 'trap - INT TERM; kill 0' INT TERM
+
+echo "• starting API + dashboard on http://localhost:${API_PORT:-3001}, and the scan worker"
+EMBEDDED_WORKER=false supervise "API" pnpm --filter @proov/api start &
+supervise "worker" pnpm --filter @proov/worker start &
+wait

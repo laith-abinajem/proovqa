@@ -142,6 +142,15 @@ async function scanWithRetry(session: BrowserSession, url: string, o: PageScanOp
 
 const viewportOf = (c: DetectorCandidate) => c.viewport ?? (/at mobile/.test(c.title) ? 'mobile' : /at tablet/.test(c.title) ? 'tablet' : 'desktop');
 
+/** A scan that cannot finish: failed with the reason the dashboard shows, and never charged. */
+export async function failScan(db: Db, scanId: string, msg: string): Promise<void> {
+  await db
+    .update(schema.scans)
+    .set({ status: 'failed', error: msg, finishedAt: new Date(), progress: { stage: 'failed', percent: 100, message: msg } })
+    .where(eq(schema.scans.id, scanId));
+  await giveScanBack(db, scanId);
+}
+
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
   const { db, storage } = opts;
   const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
@@ -167,11 +176,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     await db.update(schema.scans).set({ progress: p as unknown as Record<string, unknown> }).where(eq(schema.scans.id, scanId));
   };
   const fail = async (msg: string): Promise<ScanSummary> => {
-    await db
-      .update(schema.scans)
-      .set({ status: 'failed', error: msg, finishedAt: new Date(), progress: { stage: 'failed', percent: 100, message: msg } })
-      .where(eq(schema.scans.id, scanId));
-    await giveScanBack(db, scanId);
+    await failScan(db, scanId, msg);
     return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: msg };
   };
 

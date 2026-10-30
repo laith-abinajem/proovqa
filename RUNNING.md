@@ -15,7 +15,7 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs the browsers the first time (Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1` and `gstreamer1.0-libav`), builds the dashboard (`apps/web`) and starts the API with the dashboard, the scan worker and the monitor scheduler.
+`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, checks the browsers (Playwright downloads what its version is missing: Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1` and `gstreamer1.0-libav`), builds the dashboard (`apps/web`) and starts two processes: the API with the dashboard, and the scan worker with the monitor scheduler. Each is started again 2 s after it stops on its own, so a scan that breaks the browser never leaves the dashboard or the scanner down; the interrupted scan is picked up again, and a scan that stops the worker twice ends failed with the reason (never charged) instead of stopping it a third time.
 
 Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with hot reload on http://localhost:5173 (API calls go to the running API on 3001).
 
@@ -83,9 +83,9 @@ Start it directly as above — not through `pnpm run`, which prints a banner on 
 
 Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, `list_flows`, `run_flow`, `get_evidence`, `send_to_tracker`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
 
-## Separate worker (optional)
+## Worker
 
-Set `EMBEDDED_WORKER=false` in `.env` and run `pnpm worker` in another terminal (queue worker + monitor scheduler). Several workers can run at once: jobs and monitor runs are claimed with `FOR UPDATE SKIP LOCKED`, and running jobs send a heartbeat so they are not reclaimed.
+`pnpm dev` runs the worker as its own process. To run it by hand instead: `EMBEDDED_WORKER=false` for the API, and `pnpm worker` in another terminal (queue worker + monitor scheduler); `EMBEDDED_WORKER=true` keeps everything in the API process (one crash then stops both). Several workers can run at once: jobs and monitor runs are claimed with `FOR UPDATE SKIP LOCKED`, and running jobs send a heartbeat so they are not reclaimed.
 
 ## Quality gate (what CI runs)
 

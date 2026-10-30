@@ -17,9 +17,14 @@ export async function enqueue(db: Db, type: string, payload: Record<string, unkn
   return row!.id;
 }
 
+/** Times a job may start before it is left failed: a job that stops its worker every time it
+ *  runs (a page that crashes the browser) must not take the worker down again and again. */
+export const MAX_ATTEMPTS = 2;
+
 /** Atomically claim the oldest runnable job of a type. Returns null when the queue is empty.
  *  A running job whose lock has not been refreshed for `staleMs` belongs to a crashed worker
- *  and is reclaimed; live workers refresh it with heartbeat() (see HEARTBEAT_MS). */
+ *  and is reclaimed while it has attempts left; live workers refresh it with heartbeat()
+ *  (see HEARTBEAT_MS). abandonStale() ends the ones that have none. */
 export async function claim(db: Db, type: string, staleMs = 5 * 60_000): Promise<Job | null> {
   const staleBefore = new Date(Date.now() - staleMs).toISOString();
   const rows = await db.execute(sql`
@@ -28,7 +33,7 @@ export async function claim(db: Db, type: string, staleMs = 5 * 60_000): Promise
       SELECT id FROM jobs
       WHERE type = ${type}
         AND run_after <= now()
-        AND (status = 'queued' OR (status = 'running' AND locked_at < ${staleBefore}::timestamptz))
+        AND (status = 'queued' OR (status = 'running' AND locked_at < ${staleBefore}::timestamptz AND attempts < ${MAX_ATTEMPTS}))
       ORDER BY created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -37,6 +42,18 @@ export async function claim(db: Db, type: string, staleMs = 5 * 60_000): Promise
   `);
   const r = (rows as unknown as Job[])[0];
   return r ?? null;
+}
+
+/** Running jobs whose worker stopped and that have no attempts left: left failed and returned, so
+ *  the caller can mark what they were doing (a scan) as failed with the reason. */
+export async function abandonStale(db: Db, type: string, staleMs = 5 * 60_000): Promise<Job[]> {
+  const staleBefore = new Date(Date.now() - staleMs).toISOString();
+  const rows = await db.execute(sql`
+    UPDATE jobs SET status = 'failed', locked_at = NULL, last_error = 'its worker stopped ' || attempts || ' time(s) while running it'
+    WHERE type = ${type} AND status = 'running' AND locked_at < ${staleBefore}::timestamptz AND attempts >= ${MAX_ATTEMPTS}
+    RETURNING id, type, payload, attempts
+  `);
+  return rows as unknown as Job[];
 }
 
 /** How often a worker refreshes the lock of the job it is running (well under claim's staleMs). */
@@ -52,7 +69,7 @@ export async function complete(db: Db, id: string): Promise<void> {
 }
 
 /** Mark failed; retry with backoff until maxAttempts, then leave it failed. */
-export async function fail(db: Db, job: Job, error: string, maxAttempts = 2): Promise<void> {
+export async function fail(db: Db, job: Job, error: string, maxAttempts = MAX_ATTEMPTS): Promise<void> {
   if (job.attempts < maxAttempts) {
     const runAfter = new Date(Date.now() + 30_000 * job.attempts);
     await db
