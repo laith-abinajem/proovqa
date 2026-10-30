@@ -11,6 +11,8 @@
 
 import type { ApiCall, DetectorCandidate } from '@proov/browser';
 
+export { MAX_CALLS, runSpecChecks, shapeProblems, SPEC_PATHS, specOperations, type SpecCheckResult, type SpecOperation } from './openapi.js';
+
 export interface ApiEndpoint {
   /** "GET example.com/api/orders/:id" */
   key: string;

@@ -17,19 +17,55 @@ function apiCounts(a: ApiCoverage | undefined) {
   return { endpoints: endpoints.length, slow: endpoints.filter(isSlow).length, failing: endpoints.filter((e) => failed(e) > 0).length };
 }
 
+/** The site's own API description: where it was, what was called, what was not and why. */
+function SpecPanel({ spec }: { spec: NonNullable<ApiCoverage['spec']> }) {
+  return (
+    <div className="panel panel-pad stack" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <Braces size={16} />
+        <strong>{tr('API description', 'وصف الـ API')}</strong>
+        <span className="ellipsis faint" dir="ltr" title={spec.url}>
+          {shortUrl(spec.url)}
+        </span>
+      </div>
+      <div className="faint" style={{ fontSize: 13 }}>
+        {tr(
+          `${plural(spec.operations, 'documented read')}; ${spec.checked} called once each — read-only, without a login — and held to the description. What does not match is in Findings.`,
+          `قراءات موثّقة: ${spec.operations}؛ استُدعي منها ${spec.checked} مرة واحدة لكلٍّ — للقراءة فقط ودون تسجيل دخول — وقورنت بالوصف. ما لا يطابقه تجده في النتائج.`,
+        )}
+      </div>
+      {spec.skipped.length ? (
+        <ul className="faint" style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
+          {spec.skipped.slice(0, 8).map((x) => (
+            <li key={x.path}>
+              <span dir="ltr" style={{ fontFamily: 'var(--font-mono)' }}>
+                {x.path}
+              </span>{' '}
+              — {x.reason}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 /** Every API endpoint the site's pages called while Proov tested them. */
 export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
   const [open, setOpen] = useState<string | null>(null);
   const endpoints = api?.endpoints ?? [];
   if (!endpoints.length) {
     return (
-      <div className="panel">
-        <Empty icon={<Braces size={18} />} title={tr('No API calls seen', 'لم نرصد أي استدعاء API')}>
-          {tr(
-            'The tested pages did not call the site’s own API (fetch or XHR) while they loaded. Server-rendered sites often have none.',
-            'لم تستدعِ الصفحات المفحوصة API الخاص بالموقع (fetch أو XHR) أثناء تحميلها. المواقع التي تُعرض من الخادم غالباً لا تستخدمه.',
-          )}
-        </Empty>
+      <div className="stack" style={{ gap: 14 }}>
+        <div className="panel">
+          <Empty icon={<Braces size={18} />} title={tr('No API calls seen', 'لم نرصد أي استدعاء API')}>
+            {tr(
+              'The tested pages did not call the site’s own API (fetch or XHR) while they loaded. Server-rendered sites often have none.',
+              'لم تستدعِ الصفحات المفحوصة API الخاص بالموقع (fetch أو XHR) أثناء تحميلها. المواقع التي تُعرض من الخادم غالباً لا تستخدمه.',
+            )}
+          </Empty>
+        </div>
+        {api?.spec ? <SpecPanel spec={api.spec} /> : null}
       </div>
     );
   }
@@ -44,10 +80,15 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
           <Stat label={tr('Logged in', 'بعد تسجيل الدخول')} value={endpoints.filter((e) => e.roles.length).length} hint={tr('seen with a test account', 'رُصدت بحساب تجريبي')} />
         </div>
         <div className="faint" style={{ margin: '0 16px 14px', fontSize: 13 }}>
-          {tr(
-            'Read from what the pages did — Proov sends no extra request. Problems (slow, failing, leaking, changed since the last scan) are in Findings.',
-            'مأخوذة مما فعلته الصفحات — لا يرسل Proov أي طلب إضافي. المشكلات (البطء، الفشل، تسريب البيانات، التغيّر منذ الفحص السابق) تجدها في النتائج.',
-          )}
+          {api?.spec
+            ? tr(
+                'Read from what the pages did, plus the documented reads of the site’s API description (below). Problems (slow, failing, leaking, changed since the last scan, not as described) are in Findings.',
+                'مأخوذة مما فعلته الصفحات، إضافةً إلى القراءات الموثّقة في وصف الـ API الخاص بالموقع (أدناه). المشكلات (البطء، الفشل، تسريب البيانات، التغيّر منذ الفحص السابق، المخالفة للوصف) تجدها في النتائج.',
+              )
+            : tr(
+                'Read from what the pages did — Proov sends no extra request. Problems (slow, failing, leaking, changed since the last scan) are in Findings.',
+                'مأخوذة مما فعلته الصفحات — لا يرسل Proov أي طلب إضافي. المشكلات (البطء، الفشل، تسريب البيانات، التغيّر منذ الفحص السابق) تجدها في النتائج.',
+              )}
         </div>
       </div>
       <div className="panel" style={{ overflowX: 'auto' }}>
@@ -129,6 +170,7 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
           </tbody>
         </table>
       </div>
+      {api?.spec ? <SpecPanel spec={api.spec} /> : null}
     </div>
   );
 }

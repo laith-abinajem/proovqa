@@ -323,6 +323,9 @@ const ENTRIES: Entry[] = [
   { rule: 'api-secret-fields', re: /^API answer includes secret fields: (.+)$/s, ar: (w) => `رد API يتضمّن حقولاً سرية: ${w}` },
   { rule: 'api-credential-in-url', re: /^Credentials sent in an API address: (.+)$/s, ar: (w) => `بيانات اعتماد مُرسلة في عنوان API: ${w}` },
   { rule: 'api-contract-changed', re: /^API answer structure changed since the last scan: (.+)$/s, ar: (w) => `تغيّرت بنية رد API منذ الفحص السابق: ${w}` },
+  { rule: 'api-auth-not-enforced', re: /^(.+) answers without a login that the API description requires$/s, ar: (p) => `${p} يجيب دون تسجيل الدخول الذي يشترطه وصف الـ API` },
+  { rule: 'api-spec-server-error', re: /^(.+) fails with a server error$/s, ar: (p) => `${p} يفشل بخطأ في الخادم` },
+  { rule: 'api-spec-mismatch', re: /^(.+) answers differently from its API description$/s, ar: (p) => `${p} يجيب بشكل يخالف وصف الـ API الخاص به` },
 ];
 
 const BY_RULE = new Map<string, Entry[]>();

@@ -41,6 +41,8 @@ const runtimeVersions = inPage(() => {
   const read: Record<string, unknown> = {
     jquery: at(jq, ['fn', 'jquery']),
     'jquery-ui': at(jq, ['ui', 'version']),
+    // WordPress loads it as …/jquery-migrate.min.js?ver=… — only the library says its version.
+    'jquery-migrate': at(jq, ['migrateVersion']),
     'jquery-mobile': at(jq, ['mobile', 'version']),
     'jquery-validation': at(jq, ['validation', 'version']),
     'jquery.datatables': at(w, ['DataTable', 'version']) ?? at(jq, ['fn', 'dataTable', 'version']),

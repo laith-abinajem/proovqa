@@ -129,6 +129,9 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['api-secret-fields', 'API answer includes secret fields: GET /api/me', ['API', 'GET /api/me']],
   ['api-credential-in-url', 'Credentials sent in an API address: GET /api/search', ['API', 'GET /api/search']],
   ['api-contract-changed', 'API answer structure changed since the last scan: GET /api/cart/:id', ['API', 'GET /api/cart/:id']],
+  ['api-auth-not-enforced', '/orders answers without a login that the API description requires', ['/orders', 'API']],
+  ['api-spec-server-error', '/stats fails with a server error', ['/stats']],
+  ['api-spec-mismatch', '/products/{id} answers differently from its API description', ['/products/{id}', 'API']],
 ];
 
 /** axe-core 4.10 rules (browser/src/axe.ts): id and its English `help` text. */
@@ -264,7 +267,7 @@ const RULE_IDS = [
   'perf-slower-than-usual', 'perf-heavier-than-usual',
   'conc-login-fails', 'conc-single-session', 'conc-errors', 'conc-slow', 'conc-rate-limited', 'conc-sessions-ended', 'flow-failed',
   // api-testing
-  'api-slow', 'api-error-details', 'api-secret-fields', 'api-credential-in-url', 'api-contract-changed',
+  'api-slow', 'api-error-details', 'api-secret-fields', 'api-credential-in-url', 'api-contract-changed', 'api-auth-not-enforced', 'api-spec-server-error', 'api-spec-mismatch',
   // axe (browser/src/axe.ts): violations and "needs review"
   ...AXE_HELP.flatMap(([id]) => [`a11y-${id}`, `a11y-review-${id}`]),
 ];

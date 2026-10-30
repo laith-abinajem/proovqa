@@ -413,6 +413,8 @@ export interface ApiEndpoint {
 export interface ApiCoverage {
   calls: number;
   endpoints: ApiEndpoint[];
+  /** The site's API description (verified sites): where it was found, its documented reads and how many were called. */
+  spec?: { url: string; operations: number; checked: number; skipped: { path: string; reason: string }[] };
 }
 
 /** Many users at once (scan coverage.concurrency). */

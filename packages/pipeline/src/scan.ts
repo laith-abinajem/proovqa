@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { analyzeApi, type ApiEndpoint } from '@proov/api-testing';
+import { analyzeApi, runSpecChecks, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
@@ -820,6 +820,22 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       if (p) cands.push(scope(f.candidate, p, 'chromium'));
     }
 
+    // ---- 4d1. the site's own API description, held against its API (verified sites; openapi.ts) ----
+    let apiSpec: SpecCheckResult | null = null;
+    const apiNotes: string[] = [];
+    if (verified && !isFile && /^https?:/.test(target)) {
+      await progress({ stage: 'api', percent: 87, message: "Looking for the site's API description and checking its documented reads…" }, true);
+      try {
+        apiSpec = await runSpecChecks({ origin: new URL(target).origin, fetch: sf, userAgent: opts.userAgent });
+        for (const c of apiSpec.candidates) cands.push(scope(c, home, 'http'));
+        const unread = apiSpec.skipped.filter((x) => x.path !== '*');
+        if (unread.length) apiNotes.push(`${unread.length} documented API read(s) were not called (e.g. ${unread[0]!.path}: ${unread[0]!.reason}).`);
+        for (const x of apiSpec.skipped.filter((y) => y.path === '*')) apiNotes.push(`The site's API description was found, but ${x.reason}.`);
+      } catch (e) {
+        apiNotes.push(`The site's API description could not be checked: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+
     // ---- 4d2. page speed against the site's own past (speed-history.ts) --------------------
     const earlierScans = await db
       .select({ id: schema.scans.id })
@@ -1119,7 +1135,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...flowNotes, ...loadNotes, ...conditionNotes.slice(0, 5));
+    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...flowNotes, ...loadNotes, ...apiNotes, ...conditionNotes.slice(0, 5));
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(
@@ -1163,7 +1179,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pagesFull: pages.filter((p) => p.full).length,
       pagesLight: lightOnly,
       pagesLoggedIn: tested.filter((p) => p.role).length,
-      api: { calls: apiCalls.length, endpoints: api.endpoints },
+      api: {
+        calls: apiCalls.length,
+        endpoints: api.endpoints,
+        ...(apiSpec?.specUrl ? { spec: { url: apiSpec.specUrl, operations: apiSpec.operations, checked: apiSpec.checked, skipped: apiSpec.skipped.slice(0, 50) } } : {}),
+      },
       libraries,
       ...(concurrency ? { concurrency } : {}),
       ...(conditions ? { conditions } : {}),

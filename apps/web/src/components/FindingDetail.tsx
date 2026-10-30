@@ -2,7 +2,7 @@ import { AlertOctagon, Check, CircleHelp, ClipboardCopy, ExternalLink, FileText,
 import { useState } from 'react';
 import { api, TRACKER_NAME, type CustomerStatus, type Finding, type PageResult, type Tracker } from '../api.js';
 import { ago, CATEGORY_LABEL, dateTimeText, SEVERITY_LABEL, stepLine } from '../format.js';
-import { tr } from '../i18n.js';
+import { currentLang, tr } from '../i18n.js';
 import { SeverityTag, useCopy, useToast } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
 
@@ -24,6 +24,12 @@ export interface VerdictUpdate {
 }
 
 /** Everything about one finding: assessment, evidence, steps, network/console, actions. */
+/** What Proov saw, without the title it starts with (the report stores "title\ndetail"). */
+function sawDetail(f: Finding): string {
+  const saw = f.actual ?? '';
+  return (saw.startsWith(f.title) ? saw.slice(f.title.length) : saw).replace(/^\s+/, '');
+}
+
 export function FindingDetail({
   finding,
   pages = [],
@@ -115,9 +121,24 @@ export function FindingDetail({
         </div>
         <div className="assess-grid">
           <div className="eyebrow">{tr('What Proov saw', 'ما رصده Proov')}</div>
-          <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} dir="auto">
-            {finding.actual ?? finding.title}
-          </div>
+          {currentLang() === 'ar' && finding.titleAr ? (
+            // The measured detail is written in English by the checks; the Arabic title leads it.
+            <div className="stack" style={{ gap: 6 }}>
+              <div>{finding.titleAr}</div>
+              {sawDetail(finding) ? (
+                <div className="faint" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13 }} dir="ltr" lang="en">
+                  <span className="eyebrow" dir="rtl" lang="ar" style={{ display: 'block' }}>
+                    التفاصيل التقنية (بالإنجليزية)
+                  </span>
+                  {sawDetail(finding)}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} dir="auto">
+              {finding.actual ?? finding.title}
+            </div>
+          )}
           {finding.expected && finding.expected !== 'Conforms to the rule' ? (
             <>
               <div className="eyebrow">{tr('Expected', 'المتوقع')}</div>

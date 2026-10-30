@@ -56,7 +56,7 @@ beforeAll(async () => {
     // that throws; Moment.js only from its CDN address.
     res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title>
       <script src="/ajax/libs/moment.js/2.29.1/moment.min.js"></script>
-      <script>window.jQuery = function () {}; window.jQuery.fn = { jquery: '3.4.1' };
+      <script>window.jQuery = function () {}; window.jQuery.fn = { jquery: '3.4.1' }; window.jQuery.migrateVersion = '3.4.1';
       window._ = { VERSION: '1.13.8', debounce() {} };
       Object.defineProperty(window, 'Vue', { get() { throw new Error('no peeking'); } });</script></head><body><h1>Shop</h1></body></html>`);
   });
@@ -79,6 +79,7 @@ describe('detectLibraries (in a browser)', () => {
       const seen = await detectLibraries(page);
       expect(seen).toEqual([
         { id: 'jquery', name: 'jQuery', version: '3.4.1', from: 'runtime' },
+        { id: 'jquery-migrate', name: 'jQuery Migrate', version: '3.4.1', from: 'runtime' },
         { id: 'underscore.js', name: 'Underscore', version: '1.13.8', from: 'runtime' },
         { id: 'moment.js', name: 'Moment.js', version: '2.29.1', from: `${base}/ajax/libs/moment.js/2.29.1/moment.min.js` },
       ]);
