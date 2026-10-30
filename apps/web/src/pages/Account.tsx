@@ -75,10 +75,13 @@ const Problem = ({ error }: { error: string | null }) => (error ? <div className
 function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [ticket, setTicket] = useState<string | null>(null);
   const { busy, error, submit } = useSubmit(async () => {
-    await api.signIn(email, password);
+    const r = await api.signIn(email, password);
+    if (!r.ok) return setTicket(r.ticket);
     onSignedIn();
   });
+  if (ticket) return <TwoStepCode ticket={ticket} onSignedIn={onSignedIn} />;
   return (
     <Card title={tr('Sign in to Proov', 'تسجيل الدخول إلى Proov')} foot={<a href={href({ name: 'signup' })}>{tr('No account yet? Create one', 'ليس لديك حساب؟ أنشئ حساباً')}</a>}>
       <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
@@ -242,6 +245,29 @@ function Verify({ onSignedIn }: { onSignedIn: () => void }) {
         </Field>
         <Problem error={error} />
         <Submit busy={busy}>{tr('Save and sign in', 'حفظ وتسجيل الدخول')}</Submit>
+      </form>
+    </Card>
+  );
+}
+
+/** The second step of signing in: the code from the authenticator app, or a recovery code. */
+function TwoStepCode({ ticket, onSignedIn }: { ticket: string; onSignedIn: () => void }) {
+  const [code, setCode] = useState('');
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.twoStepVerify(ticket, code);
+    onSignedIn();
+  });
+  return (
+    <Card title={tr('Two-step sign-in', 'تسجيل الدخول بخطوتين')} foot={<a href={href({ name: 'signin' })} onClick={() => window.location.reload()}>{tr('Start again', 'البدء من جديد')}</a>}>
+      <div className="muted" style={{ fontSize: 13 }}>
+        {tr('Type the 6-digit code your authenticator app shows for Proov — or one of your recovery codes.', 'اكتب الرمز المكوّن من 6 أرقام الذي يعرضه تطبيق المصادقة لـ Proov — أو أحد رموز الاسترداد.')}
+      </div>
+      <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        <Field label={tr('Code', 'الرمز')}>
+          <input className="input mono" autoComplete="one-time-code" inputMode="text" required autoFocus value={code} onChange={(e) => setCode(e.target.value)} dir="ltr" />
+        </Field>
+        <Problem error={error} />
+        <Submit busy={busy}>{tr('Sign in', 'تسجيل الدخول')}</Submit>
       </form>
     </Card>
   );

@@ -196,7 +196,7 @@ function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () =>
     case 'plan':
       return <PlanPage me={me} />;
     case 'account':
-      return <YourAccount me={me} />;
+      return <YourAccount me={me} onChanged={onChanged} />;
     case 'join':
       return <JoinTeam onChanged={onChanged} />;
     case 'reset':

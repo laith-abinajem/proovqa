@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AiGateway, AllowanceExceededError, BudgetLedger, type Allowance, type ModelClient } from '@proov/ai-gateway';
-import { vaultKeyFrom } from '@proov/auth-kit';
+import { totpCode, vaultKeyFrom } from '@proov/auth-kit';
 import { loadConfig } from '@proov/config';
 import { periodStart } from '@proov/core';
 import { closeDb, createDb, schema } from '@proov/db';
@@ -162,6 +162,48 @@ describe('signing in', () => {
     expect((await call('POST', '/api/auth/sessions/end-others', { cookie: c, body: {} })).json()).toEqual({ ok: true, ended: 2 });
     expect((await call('GET', '/api/projects', { cookie: a })).statusCode).toBe(401);
     expect((await call('GET', '/api/projects', { cookie: c })).statusCode).toBe(200);
+  });
+
+  it('two-step sign-in: on with a right code, asked after the password, each code once, recovery codes once', async () => {
+    const c = await account('tia@tau.test');
+    const code = (secret: string, step: number) => totpCode({ secret, algorithm: 'SHA1', digits: 6, period: 30 }, step * 30_000);
+    const now = Math.floor(Date.now() / 30_000);
+    const { secret, uri } = (await call('POST', '/api/auth/two-step/setup', { cookie: c })).json() as { secret: string; uri: string };
+    expect(uri).toBe(`otpauth://totp/Proov%3Atia%40tau.test?secret=${secret}&issuer=Proov&algorithm=SHA1&digits=6&period=30`);
+    expect((await call('POST', '/api/auth/two-step/enable', { cookie: c, body: { code: '000000' } })).statusCode).toBe(400);
+    const on = (await call('POST', '/api/auth/two-step/enable', { cookie: c, body: { code: code(secret, now) } })).json() as { recoveryCodes: string[] };
+    expect(on.recoveryCodes).toHaveLength(10);
+    expect(on.recoveryCodes[0]).toMatch(/^[A-Z2-7]{5}-[A-Z2-7]{5}$/);
+    expect((await call('GET', '/api/auth/me', { cookie: c })).json()).toMatchObject({ user: { twoStep: true } });
+    expect(mail.at(-1)).toMatchObject({ to: 'tia@tau.test', subject: 'Two-step sign-in is on for your Proov account' });
+
+    // The password alone is not enough: a ticket waits for the code, and no session is made.
+    const signin = async () => {
+      const r = await call('POST', '/api/auth/signin', { body: { email: 'tia@tau.test', password: 'a long enough password' } });
+      expect(r.headers['set-cookie']).toBeUndefined();
+      return (r.json() as { next: string; ticket: string }).ticket;
+    };
+    const t1 = await signin();
+    expect((await call('POST', '/api/auth/two-step/verify', { body: { ticket: t1, code: '123456' } })).statusCode).toBe(401);
+    // The code that turned it on was used: it is never accepted again.
+    expect((await call('POST', '/api/auth/two-step/verify', { body: { ticket: t1, code: code(secret, now) } })).statusCode).toBe(401);
+    const ok = await call('POST', '/api/auth/two-step/verify', { body: { ticket: t1, code: code(secret, now + 1) } });
+    expect(ok.statusCode).toBe(200);
+    expect((await call('GET', '/api/auth/me', { cookie: cookieOf(ok) })).statusCode).toBe(200);
+    // A ticket works once.
+    expect((await call('POST', '/api/auth/two-step/verify', { body: { ticket: t1, code: on.recoveryCodes[0] } })).statusCode).toBe(400);
+
+    // A recovery code instead of the app: once only.
+    const t2 = await signin();
+    expect((await call('POST', '/api/auth/two-step/verify', { body: { ticket: t2, code: on.recoveryCodes[0]!.toLowerCase() } })).statusCode).toBe(200);
+    const t3 = await signin();
+    expect((await call('POST', '/api/auth/two-step/verify', { body: { ticket: t3, code: on.recoveryCodes[0] } })).statusCode).toBe(401);
+
+    // Turning it off takes a code too.
+    expect((await call('POST', '/api/auth/two-step/disable', { cookie: c, body: { code: 'nope' } })).statusCode).toBe(401);
+    expect((await call('POST', '/api/auth/two-step/disable', { cookie: c, body: { code: on.recoveryCodes[1] } })).statusCode).toBe(200);
+    expect((await call('GET', '/api/auth/me', { cookie: c })).json()).toMatchObject({ user: { twoStep: false } });
+    expect((await call('POST', '/api/auth/signin', { body: { email: 'tia@tau.test', password: 'a long enough password' } })).json()).toEqual({ ok: true });
   });
 
   it('signing out ends the session', async () => {

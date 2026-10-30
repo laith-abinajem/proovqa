@@ -68,6 +68,14 @@ export const users = pgTable('users', {
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   /** scrypt$N$r$p$salt$hash (apps/api/src/auth.ts); null until the person sets one. */
   passwordHash: text('password_hash'),
+  /** Two-step sign-in with an authenticator app: the secret, sealed with VAULT_KEY (the user's id
+   *  as its owner); the one being set up until its first code is confirmed; when it was turned on;
+   *  the last 30-second step used (a code is never accepted twice); recovery codes as SHA-256. */
+  totpSecret: jsonb('totp_secret'),
+  totpPending: jsonb('totp_pending'),
+  totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
+  totpLastStep: integer('totp_last_step'),
+  recoveryCodes: jsonb('recovery_codes').$type<string[]>(),
   createdAt: createdAt(),
 });
 
@@ -94,7 +102,7 @@ export const sessions = pgTable(
 export const emailTokens = pgTable('email_tokens', {
   id: pk(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  purpose: text('purpose').notNull(), // 'verify' | 'reset'
+  purpose: text('purpose').notNull(), // 'verify' | 'reset' | 'two-step' (a sign-in waiting for its code)
   tokenHash: text('token_hash').notNull().unique(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),

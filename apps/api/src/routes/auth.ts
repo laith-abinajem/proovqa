@@ -16,6 +16,7 @@
 // with someone else's address gains nothing, and a link never signs anyone in by itself.
 // accept, switch and leave are the person's own, so a viewer may use them (app.ts PERSONAL_ROUTES).
 
+import { seal, unseal, type SealedSecret } from '@proov/auth-kit';
 import { schema } from '@proov/db';
 import type { Notifier } from '@proov/notify';
 import { and, count, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
@@ -23,6 +24,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   checkPassword,
   deviceOf,
+  newRecoveryCodes,
+  newTotpSecret,
+  otpauthUri,
+  recoveryHash,
+  totpStep,
   hashPassword,
   isEmail,
   newToken,
@@ -38,6 +44,8 @@ import {
 import { isUuid, memberOf, NEEDS_OWNER, orgLocked, ownersOf, revokeWhatTheyMade, sessionMember, type ApiContext } from '../context.js';
 
 const LINK_HOURS = { verify: 24, reset: 1 } as const;
+/** How long a right password waits for its two-step code. */
+const TWO_STEP_MINUTES = 5;
 /** Sign-in attempts per address of the requester in ten minutes, whatever the email. */
 const PER_IP = 30;
 const perIp = new Map<string, { n: number; since: number }>();
@@ -185,18 +193,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     return { ok: true };
   });
 
-  app.post('/api/auth/signin', async (req, reply) => {
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    const email = str(b['email']).toLowerCase();
-    const password = typeof b['password'] === 'string' ? b['password'] : '';
-    if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
-    // The attempt is counted before its password is checked, in one statement: guesses sent at the
-    // same moment share the same five instead of each reading "no failures yet". Only a lock that
-    // has run out starts the count again.
+  /** Counts one attempt for `key` before it is checked, in one statement — attempts sent at the
+   *  same moment share the same five instead of each reading "no failures yet" — and returns when
+   *  its lock ends, or null. Only a lock that has run out starts the count again. */
+  async function attempt(key: string): Promise<Date | null> {
     const L = schema.signInLimits;
     const [count] = await db
       .insert(L)
-      .values({ key: email, failures: 1 })
+      .values({ key, failures: 1 })
       .onConflictDoUpdate({
         target: L.key,
         set: {
@@ -206,28 +210,20 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
         },
       })
       .returning({ failures: L.failures, lockedUntil: L.lockedUntil });
-    let lockedUntil = count?.lockedUntil ?? null;
-    if (!lockedUntil && (count?.failures ?? 0) > SIGN_IN_FAILURES) {
-      const [locked] = await db
-        .update(L)
-        .set({ lockedUntil: sql`coalesce(${L.lockedUntil}, now() + make_interval(mins => ${SIGN_IN_LOCK_MINUTES}))` })
-        .where(eq(L.key, email))
-        .returning({ lockedUntil: L.lockedUntil });
-      lockedUntil = locked?.lockedUntil ?? null;
-    }
-    if (lockedUntil) {
-      const minutes = Math.max(1, Math.ceil((lockedUntil.getTime() - Date.now()) / 60_000));
-      return reply.code(429).send({ error: `too many wrong passwords — try again in ${minutes} minute(s), or set a new password` });
-    }
-    const [user] = email ? await db.select().from(schema.users).where(eq(schema.users.email, email)) : [];
-    const ok = await checkPassword(password, user?.passwordHash ?? null);
-    if (!ok || !user) return reply.code(401).send({ error: 'wrong email or password' });
-    await db.delete(schema.signInLimits).where(eq(schema.signInLimits.key, email));
-    if (!user.emailVerifiedAt) {
-      await emailLink(user.id, email, 'verify');
-      return reply.code(403).send({ error: 'confirm your email first — we sent you a new link', next: 'verify' });
-    }
-    // A sign-in from a browser this account has not signed in from before: its owner is told.
+    if (count?.lockedUntil) return count.lockedUntil;
+    if ((count?.failures ?? 0) <= SIGN_IN_FAILURES) return null;
+    const [locked] = await db
+      .update(L)
+      .set({ lockedUntil: sql`coalesce(${L.lockedUntil}, now() + make_interval(mins => ${SIGN_IN_LOCK_MINUTES}))` })
+      .where(eq(L.key, key))
+      .returning({ lockedUntil: L.lockedUntil });
+    return locked?.lockedUntil ?? null;
+  }
+  const minutesUntil = (t: Date) => Math.max(1, Math.ceil((t.getTime() - Date.now()) / 60_000));
+
+  /** The end of every sign-in: a browser this account has not signed in from before is emailed to
+   *  its owner, then the session starts. */
+  async function finishSignIn(req: FastifyRequest, reply: FastifyReply, user: { id: string; email: string }): Promise<void> {
     const ua = (req.headers['user-agent'] ?? '').slice(0, 300);
     const signins = await db
       .select({ ua: sql<string | null>`${schema.auditLog.meta}->>'ua'` })
@@ -242,6 +238,30 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     }
     await startSession(req, reply, user.id);
     await db.insert(schema.auditLog).values({ actorType: 'user', actorId: user.id, action: 'account.signin', target: user.id, meta: { ua, ip: req.ip } });
+  }
+
+  app.post('/api/auth/signin', async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const email = str(b['email']).toLowerCase();
+    const password = typeof b['password'] === 'string' ? b['password'] : '';
+    if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
+    const lockedUntil = await attempt(email);
+    if (lockedUntil) return reply.code(429).send({ error: `too many wrong passwords — try again in ${minutesUntil(lockedUntil)} minute(s), or set a new password` });
+    const [user] = email ? await db.select().from(schema.users).where(eq(schema.users.email, email)) : [];
+    const ok = await checkPassword(password, user?.passwordHash ?? null);
+    if (!ok || !user) return reply.code(401).send({ error: 'wrong email or password' });
+    await db.delete(schema.signInLimits).where(eq(schema.signInLimits.key, email));
+    if (!user.emailVerifiedAt) {
+      await emailLink(user.id, email, 'verify');
+      return reply.code(403).send({ error: 'confirm your email first — we sent you a new link', next: 'verify' });
+    }
+    // Two-step sign-in on: the password is right, and a short ticket waits for the code.
+    if (user.totpEnabledAt) {
+      const ticket = newToken();
+      await db.insert(schema.emailTokens).values({ userId: user.id, purpose: 'two-step', tokenHash: sha256(ticket), expiresAt: new Date(Date.now() + TWO_STEP_MINUTES * 60_000) });
+      return { ok: false, next: 'two-step', ticket };
+    }
+    await finishSignIn(req, reply, user);
     return { ok: true };
   });
 
@@ -255,7 +275,8 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
   app.get('/api/auth/me', async (req: FastifyRequest, reply) => {
     const m = await sessionMember(ctx, req);
     if (!m) return reply.code(401).send({ error: 'not signed in' });
-    const [user] = await db.select({ id: schema.users.id, email: schema.users.email, name: schema.users.name }).from(schema.users).where(eq(schema.users.id, m.userId!));
+    const [found] = await db.select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, totpEnabledAt: schema.users.totpEnabledAt }).from(schema.users).where(eq(schema.users.id, m.userId!));
+    const user = found ? { id: found.id, email: found.email, name: found.name, twoStep: Boolean(found.totpEnabledAt) } : undefined;
     const [org] = await db.select({ id: schema.organizations.id, name: schema.organizations.name, plan: schema.organizations.plan }).from(schema.organizations).where(eq(schema.organizations.id, m.orgId));
     const orgs = await db
       .select({ id: schema.organizations.id, name: schema.organizations.name, role: schema.memberships.role })
@@ -409,5 +430,98 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const ended = await db.delete(schema.sessions).where(and(eq(schema.sessions.userId, me.userId), ne(schema.sessions.tokenHash, me.current))).returning({ id: schema.sessions.id });
     await db.insert(schema.auditLog).values({ actorType: 'user', actorId: me.userId, action: 'account.sessions-end-others', target: me.userId, meta: { ended: ended.length } });
     return { ok: true, ended: ended.length };
+  });
+
+  // ---- two-step sign-in with an authenticator app -------------------------------------------
+  const owner = (userId: string) => `user:${userId}`;
+  const WRONG_CODE = 'that code is not right — use the current code from your authenticator app, or one of your recovery codes';
+
+  /** A current authenticator code (each 30-second step used once) or an unused recovery code
+   *  (removed in the same statement that finds it), for `user`. */
+  async function codeIsRight(user: { id: string; totpSecret: unknown; totpLastStep: number | null }, code: string): Promise<'app' | 'recovery' | null> {
+    const U = schema.users;
+    const secret = unseal(user.totpSecret as SealedSecret, ctx.vaultKey, owner(user.id));
+    const step = totpStep(secret, code, user.totpLastStep);
+    if (step !== null) {
+      const [moved] = await db
+        .update(U)
+        .set({ totpLastStep: step })
+        .where(and(eq(U.id, user.id), sql`(${U.totpLastStep} is null or ${U.totpLastStep} < ${step})`))
+        .returning({ id: U.id });
+      return moved ? 'app' : null;
+    }
+    const h = recoveryHash(code);
+    const [used] = await db
+      .update(U)
+      .set({ recoveryCodes: sql`${U.recoveryCodes} - ${h}::text` })
+      .where(and(eq(U.id, user.id), sql`jsonb_exists(${U.recoveryCodes}, ${h}::text)`))
+      .returning({ left: U.recoveryCodes });
+    if (!used) return null;
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: user.id, action: 'account.recovery-code-used', target: user.id, meta: { left: (used.left ?? []).length } });
+    return 'recovery';
+  }
+
+  app.post('/api/auth/two-step/verify', async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
+    const T = schema.emailTokens;
+    const [ticket] = await db
+      .select({ id: T.id, userId: T.userId })
+      .from(T)
+      .where(and(eq(T.tokenHash, sha256(str(b['ticket']))), eq(T.purpose, 'two-step'), isNull(T.usedAt), gt(T.expiresAt, new Date())));
+    if (!ticket) return reply.code(400).send({ error: 'this sign-in has expired — sign in again' });
+    const lockedUntil = await attempt(`two-step:${ticket.userId}`);
+    if (lockedUntil) return reply.code(429).send({ error: `too many wrong codes — try again in ${minutesUntil(lockedUntil)} minute(s)` });
+    const [user] = await db.select().from(schema.users).where(eq(schema.users.id, ticket.userId));
+    if (!user?.totpEnabledAt || !user.totpSecret) return reply.code(400).send({ error: 'this sign-in has expired — sign in again' });
+    if (!(await codeIsRight(user, str(b['code'])))) return reply.code(401).send({ error: WRONG_CODE });
+    const [used] = await db.update(T).set({ usedAt: new Date() }).where(and(eq(T.id, ticket.id), isNull(T.usedAt))).returning({ id: T.id });
+    if (!used) return reply.code(400).send({ error: 'this sign-in has expired — sign in again' });
+    await db.delete(schema.signInLimits).where(eq(schema.signInLimits.key, `two-step:${user.id}`));
+    await finishSignIn(req, reply, user);
+    return { ok: true };
+  });
+
+  app.post('/api/auth/two-step/setup', async (req, reply) => {
+    const me = own(req, reply);
+    if (!me) return reply;
+    const [u] = await db.select({ email: schema.users.email, on: schema.users.totpEnabledAt }).from(schema.users).where(eq(schema.users.id, me.userId));
+    if (u?.on) return reply.code(409).send({ error: 'two-step sign-in is already on' });
+    const secret = newTotpSecret();
+    await db.update(schema.users).set({ totpPending: seal(secret, ctx.vaultKey, owner(me.userId)) }).where(eq(schema.users.id, me.userId));
+    return { secret, uri: otpauthUri(u!.email, secret) };
+  });
+
+  app.post('/api/auth/two-step/enable', async (req, reply) => {
+    const me = own(req, reply);
+    if (!me) return reply;
+    const [u] = await db.select().from(schema.users).where(eq(schema.users.id, me.userId));
+    if (!u?.totpPending) return reply.code(400).send({ error: 'start the set-up first' });
+    const secret = unseal(u.totpPending as SealedSecret, ctx.vaultKey, owner(me.userId));
+    const step = totpStep(secret, str(((req.body ?? {}) as Record<string, unknown>)['code']), null);
+    if (step === null) return reply.code(400).send({ error: 'that code is not right — type the 6 digits your authenticator app shows now' });
+    const codes = newRecoveryCodes();
+    await db
+      .update(schema.users)
+      .set({ totpSecret: u.totpPending, totpPending: null, totpEnabledAt: new Date(), totpLastStep: step, recoveryCodes: codes.map(recoveryHash) })
+      .where(eq(schema.users.id, me.userId));
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: me.userId, action: 'account.two-step-on', target: me.userId });
+    send({ to: u.email, subject: 'Two-step sign-in is on for your Proov account', text: `From now on, signing in to Proov asks for a code from your authenticator app after your password. If you did not turn it on, set a new password now: ${base}/#/forgot` });
+    return { recoveryCodes: codes };
+  });
+
+  app.post('/api/auth/two-step/disable', async (req, reply) => {
+    const me = own(req, reply);
+    if (!me) return reply;
+    const [u] = await db.select().from(schema.users).where(eq(schema.users.id, me.userId));
+    if (!u?.totpEnabledAt || !u.totpSecret) return reply.code(400).send({ error: 'two-step sign-in is not on' });
+    const lockedUntil = await attempt(`two-step:${me.userId}`);
+    if (lockedUntil) return reply.code(429).send({ error: `too many wrong codes — try again in ${minutesUntil(lockedUntil)} minute(s)` });
+    if (!(await codeIsRight(u, str(((req.body ?? {}) as Record<string, unknown>)['code'])))) return reply.code(401).send({ error: WRONG_CODE });
+    await db.delete(schema.signInLimits).where(eq(schema.signInLimits.key, `two-step:${me.userId}`));
+    await db.update(schema.users).set({ totpSecret: null, totpPending: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: null }).where(eq(schema.users.id, me.userId));
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: me.userId, action: 'account.two-step-off', target: me.userId });
+    send({ to: u.email, subject: 'Two-step sign-in is off for your Proov account', text: `Signing in to Proov no longer asks for an authenticator code. If you did not turn it off, set a new password now and turn it on again: ${base}/#/forgot` });
+    return { ok: true };
   });
 }

@@ -1,0 +1,5 @@
+ALTER TABLE "users" ADD COLUMN "totp_secret" jsonb;--> statement-breakpoint
+ALTER TABLE "users" ADD COLUMN "totp_pending" jsonb;--> statement-breakpoint
+ALTER TABLE "users" ADD COLUMN "totp_enabled_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "users" ADD COLUMN "totp_last_step" integer;--> statement-breakpoint
+ALTER TABLE "users" ADD COLUMN "recovery_codes" jsonb;

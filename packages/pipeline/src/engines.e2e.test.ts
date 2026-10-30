@@ -30,7 +30,8 @@ const doc = (title: string, body: string) =>
 beforeAll(async () => {
   for (const e of ['firefox', 'webkit'] as const) {
     const s = new BrowserSession(e);
-    const ok = await s.open().then(
+    // Each engine gets its own time to start, so this check cannot outlast the hook.
+    const ok = await s.open({ timeoutMs: 25_000 }).then(
       () => s.close().then(() => true),
       () => false,
     );
@@ -60,7 +61,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await new Promise<void>((r) => server.close(() => r()));
+  if (server) await new Promise<void>((r) => server.close(() => r()));
 });
 
 describe('other browser engines (end to end)', () => {

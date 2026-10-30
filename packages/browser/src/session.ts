@@ -163,8 +163,10 @@ export class BrowserSession {
 
   constructor(readonly engine: Engine = 'chromium') {}
 
-  async open(): Promise<void> {
-    this.browser = await LAUNCHER[this.engine].launch({ headless: true });
+  /** Starts the browser; a launch that does not finish in `timeoutMs` fails instead of waiting on
+   *  (Playwright's own default is three minutes; a busy machine or a missing library can hang it). */
+  async open(opts: { timeoutMs?: number } = {}): Promise<void> {
+    this.browser = await LAUNCHER[this.engine].launch({ headless: true, timeout: opts.timeoutMs ?? 60_000 });
     this.scope = scanBrowsers.getStore();
     this.scope?.add(this);
   }

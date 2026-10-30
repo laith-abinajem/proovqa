@@ -370,7 +370,7 @@ export interface ApiKey {
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 
 export interface Me {
-  user: { id: string; email: string; name: string | null };
+  user: { id: string; email: string; name: string | null; twoStep: boolean };
   org: { id: string; name: string; plan: string };
   role: Role;
   /** Every organization the person belongs to (switch with api.switchOrg). */
@@ -557,7 +557,12 @@ export const api = {
   keys: () => request<ApiKey[]>('/api/keys'),
   createKey: (name: string) => request<ApiKey & { key: string }>('/api/keys', json('POST', { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${id}`, json('DELETE')),
-  signIn: (email: string, password: string) => request<{ ok: true }>('/api/auth/signin', json('POST', { email, password })),
+  /** `next: 'two-step'`: the password is right, and `ticket` waits for the authenticator code. */
+  signIn: (email: string, password: string) => request<{ ok: true } | { ok: false; next: 'two-step'; ticket: string }>('/api/auth/signin', json('POST', { email, password })),
+  twoStepVerify: (ticket: string, code: string) => request<{ ok: true }>('/api/auth/two-step/verify', json('POST', { ticket, code })),
+  twoStepSetup: () => request<{ secret: string; uri: string }>('/api/auth/two-step/setup', json('POST', {})),
+  twoStepEnable: (code: string) => request<{ recoveryCodes: string[] }>('/api/auth/two-step/enable', json('POST', { code })),
+  twoStepDisable: (code: string) => request<{ ok: true }>('/api/auth/two-step/disable', json('POST', { code })),
   signUp: (b: { email: string; name?: string; company?: string }) => request<{ ok: true; next: 'verify' }>('/api/auth/signup', json('POST', b)),
   confirmEmail: (token: string, password: string) => request<{ ok: true }>('/api/auth/verify', json('POST', { token, password })),
   signOut: () => request<{ ok: true }>('/api/auth/signout', json('POST', {})),

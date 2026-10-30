@@ -52,13 +52,13 @@ import { readCappedText } from '@proov/safety';
  *  nothing else) and the page a share link opens (outside /api). */
 export const PUBLIC_ROUTES = new Set([
   '/api/health',
-  ...['signup', 'verify', 'signin', 'signout', 'forgot', 'reset', 'me', 'invite', 'join'].map((r) => `/api/auth/${r}`),
+  ...['signup', 'verify', 'signin', 'signout', 'forgot', 'reset', 'me', 'invite', 'join', 'two-step/verify'].map((r) => `/api/auth/${r}`),
   '/api/projects/:id/badge.svg',
 ]);
 
 /** A person's own changes — joining a team, switching organization, leaving — which a viewer may
  *  make too: the viewer rule is about the organization's data, not about the person. */
-export const PERSONAL_ROUTES = new Set(['/api/auth/accept', '/api/auth/switch', '/api/auth/leave', '/api/auth/sessions/:id', '/api/auth/sessions/end-others']);
+export const PERSONAL_ROUTES = new Set(['/api/auth/accept', '/api/auth/switch', '/api/auth/leave', '/api/auth/sessions/:id', '/api/auth/sessions/end-others', '/api/auth/two-step/setup', '/api/auth/two-step/enable', '/api/auth/two-step/disable']);
 
 /** The app, every route it registered (app.test.ts checks each one needs a sign-in), and what it
  *  holds open (the PDF browser), to close on shutdown. */
