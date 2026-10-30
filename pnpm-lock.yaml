@@ -156,6 +156,9 @@ importers:
       '@proov/core':
         specifier: workspace:*
         version: link:../core
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   packages/auth-kit:
     dependencies:
@@ -2343,6 +2346,11 @@ packages:
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   zod@3.23.8:
     resolution: {integrity: sha512-XBx9AXhXktjUqnepgTiE5flcKIYWi/rme0Eaj+5Y0lftuGBq+jyRu/md4WnuxqgP1ubdpNCsYEYPxrzVHD8d6g==}
 
@@ -4028,5 +4036,7 @@ snapshots:
   xmlbuilder@11.0.1: {}
 
   yallist@3.1.1: {}
+
+  yaml@2.9.1: {}
 
   zod@3.23.8: {}

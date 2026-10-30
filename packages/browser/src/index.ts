@@ -206,7 +206,7 @@ export { apiCallOf, redactUrl, shapeOf, stackTraceIn, type ApiCall } from './api
 export { recordPage, type PageRecording } from './evidence.js';
 export { checkConditions, SAUDI_VISITOR, SLOW_4G, type ConditionsResult } from './conditions.js';
 export { checkPrivacy, type PrivacyResult } from './privacy.js';
-export { advisoriesFor, compareVersions, librariesFromUrls, type LibrarySeen } from './libraries.js';
+export { advisoriesFor, compareVersions, librariesFromUrls, vulnerableLibraryCandidates, type LibrarySeen } from './libraries.js';
 export { checkResilience, type ResilienceResult } from './resilience.js';
 export { inPage } from './in-page.js';
 export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome } from './forms.js';

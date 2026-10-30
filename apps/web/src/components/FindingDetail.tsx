@@ -1,7 +1,7 @@
 import { AlertOctagon, Check, CircleHelp, ClipboardCopy, ExternalLink, FileText, Loader2, RotateCcw, Send, ShieldAlert, ThumbsDown } from 'lucide-react';
 import { useState } from 'react';
 import { api, TRACKER_NAME, type CustomerStatus, type Finding, type PageResult, type Tracker } from '../api.js';
-import { ago, CATEGORY_LABEL, dateTimeText, SEVERITY_LABEL, stepLine } from '../format.js';
+import { ago, arText, CATEGORY_LABEL, dateTimeText, findingTitle, SEVERITY_LABEL, stepLine } from '../format.js';
 import { currentLang, tr } from '../i18n.js';
 import { SeverityTag, useCopy, useToast } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
@@ -24,10 +24,12 @@ export interface VerdictUpdate {
 }
 
 /** Everything about one finding: assessment, evidence, steps, network/console, actions. */
-/** What Proov saw, without the title it starts with (the report stores "title\ndetail"). */
+/** What Proov saw, without the title it starts with (the report stores "title\ndetail", with the
+ *  title before " (N pages)" was added to a grouped finding). */
 function sawDetail(f: Finding): string {
   const saw = f.actual ?? '';
-  return (saw.startsWith(f.title) ? saw.slice(f.title.length) : saw).replace(/^\s+/, '');
+  const title = f.title.replace(/ \(\d+ pages\)$/, '');
+  return (saw.startsWith(title) ? saw.slice(title.length) : saw).replace(/^\s+/, '');
 }
 
 export function FindingDetail({
@@ -88,8 +90,8 @@ export function FindingDetail({
       <div>
         <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
           <SeverityTag value={finding.severity} />
-          <div style={{ fontWeight: 600, fontSize: 16, lineHeight: 1.35 }} dir="auto">
-            {tr(finding.title, finding.titleAr ?? finding.title)}
+          <div style={{ fontWeight: 600, fontSize: 16, lineHeight: 1.35 }} dir={findingTitle(finding).dir}>
+            {findingTitle(finding).text}
           </div>
         </div>
         <div className="row wrap" style={{ gap: 6, marginTop: 10 }}>
@@ -122,10 +124,15 @@ export function FindingDetail({
         <div className="assess-grid">
           <div className="eyebrow">{tr('What Proov saw', 'ما رصده Proov')}</div>
           {currentLang() === 'ar' && finding.titleAr ? (
-            // The measured detail is written in English by the checks; the Arabic title leads it.
+            // The checks write the detail in English; it is shown in Arabic when its shape is
+            // known (detail-ar.ts), otherwise in English under the Arabic title.
             <div className="stack" style={{ gap: 6 }}>
-              <div>{finding.titleAr}</div>
-              {sawDetail(finding) ? (
+              <div>{arText(finding.titleAr)}</div>
+              {finding.detailAr ? (
+                <div className="faint" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13 }} dir="rtl" lang="ar">
+                  {arText(finding.detailAr)}
+                </div>
+              ) : sawDetail(finding) ? (
                 <div className="faint" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13 }} dir="ltr" lang="en">
                   <span className="eyebrow" dir="rtl" lang="ar" style={{ display: 'block' }}>
                     التفاصيل التقنية (بالإنجليزية)
@@ -146,7 +153,7 @@ export function FindingDetail({
             </>
           ) : null}
           <div className="eyebrow">{tr('How to fix', 'طريقة الإصلاح')}</div>
-          <div>{tr(finding.fixHint, finding.fixHintAr ?? finding.fixHint)}</div>
+          <div>{tr(finding.fixHint, arText(finding.fixHintAr ?? finding.fixHint))}</div>
         </div>
       </div>
       {finding.whyNotBug ? (

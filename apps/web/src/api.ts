@@ -79,8 +79,9 @@ export interface Finding {
   historyStatus?: 'new' | 'existing' | 'fixed' | 'regressed';
   customerStatus?: CustomerStatus;
   shotSrc?: string | null;
-  /** Arabic title and fix hint, when the rule has them (shown in the Arabic dashboard). */
+  /** Arabic title, the detail under it and fix hint, when the rule has them (shown in the Arabic dashboard). */
   titleAr?: string;
+  detailAr?: string;
   fixHintAr?: string;
   /** Video of the page loading and scrolling, and its Playwright trace (bugs only). */
   videoSrc?: string | null;

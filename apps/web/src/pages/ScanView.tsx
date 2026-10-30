@@ -13,7 +13,7 @@ import { IssueDrawer } from '../components/IssueDrawer.js';
 import { TodoCards } from '../components/Todos.js';
 import { Menu } from '../components/Menu.js';
 import { PageDrawer } from '../components/PageDrawer.js';
-import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, hostOf, plural, SEVERITY_LABEL, shortUrl, verdictHeadline } from '../format.js';
+import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, findingTitle, hostOf, plural, SEVERITY_LABEL, shortUrl, verdictHeadline } from '../format.js';
 import { href, navigate } from '../router.js';
 import { Bar, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
 import { tr } from '../i18n.js';
@@ -744,8 +744,8 @@ function IssueRow({ f, onOpen, selected = false }: { f: Finding; onOpen: (f: Fin
       <SeverityTag value={f.severity} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="row" style={{ gap: 8 }}>
-          <span className="ellipsis" style={{ fontWeight: 500 }} dir="auto">
-            {tr(f.title, f.titleAr ?? f.title)}
+          <span className="ellipsis" style={{ fontWeight: 500 }} dir={findingTitle(f).dir}>
+            {findingTitle(f).text}
           </span>
           {f.historyStatus === 'new' ? <span className="badge tag-new">{tr('new', 'جديد')}</span> : null}
           {f.historyStatus === 'regressed' ? <span className="badge tag-regressed">{tr('came back', 'عاد مجددًا')}</span> : null}

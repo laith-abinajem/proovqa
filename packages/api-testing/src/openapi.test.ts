@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSpecChecks, shapeProblems, specOperations } from './openapi.js';
+import { readSpec, runSpecChecks, shapeProblems, specOperations } from './openapi.js';
 
 const product = { type: 'object', required: ['id', 'name', 'price'], properties: { id: { type: 'integer' }, name: { type: 'string' }, price: { type: 'number' } } };
 const SPEC = {
@@ -118,5 +118,103 @@ describe('the API description as the oracle', () => {
     expect(shapeProblems(spec, { type: 'array', items: { $ref: '#/components/schemas/P' } }, [{ id: 1 }])).toEqual(['first item: required fields missing: name, price']);
     expect(shapeProblems(spec, { type: 'integer' }, 3)).toEqual([]);
     expect(shapeProblems(spec, undefined, 'anything')).toEqual([]);
+  });
+});
+
+/** A test server; closes its kept-alive connections so it shuts down at once. */
+async function serve(handler: Parameters<typeof createServer>[1]): Promise<{ base: string; close: () => Promise<void> }> {
+  const s = createServer(handler);
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+  return {
+    base: `http://127.0.0.1:${(s.address() as AddressInfo).port}`,
+    close: async () => {
+      s.closeAllConnections();
+      await new Promise<void>((r) => s.close(() => r()));
+    },
+  };
+}
+
+// The same shop, described in YAML (status codes as YAML numbers, a list item with a $ref).
+const YAML_SPEC = `openapi: 3.0.3
+info: { title: Shop, version: '1' }
+servers:
+  - url: /api
+security:
+  - bearer: []
+paths:
+  /products/{id}:
+    get:
+      security: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, example: 7 } }
+      responses:
+        200:
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+  /orders:
+    get:
+      responses:
+        200: { description: Orders }
+components:
+  schemas:
+    Product:
+      type: object
+      required: [id, name, price]
+`;
+
+describe('API descriptions written in YAML', () => {
+  it('reads a .yaml description and holds the API to it like a JSON one', async () => {
+    const site = await serve((req, res) => {
+      const json = (v: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
+      if (req.url === '/openapi.yaml') return res.writeHead(200, { 'content-type': 'application/yaml' }).end(YAML_SPEC);
+      if (req.url === '/api/products/7') return json({ id: 7, name: 'Mug' });
+      if (req.url === '/api/orders') return json([{ id: 1001 }]);
+      // Every other address answers the shop's own page, as single-page apps do.
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Shop</title>');
+    });
+    try {
+      const r = await runSpecChecks({ origin: site.base, fetch, userAgent: 'ProovBot/0.1' });
+      expect(r).toMatchObject({ specUrl: `${site.base}/openapi.yaml`, operations: 2, checked: 2 });
+      expect(r.candidates.map((c) => c.ruleId)).toEqual(['api-spec-mismatch', 'api-auth-not-enforced']);
+      expect(r.candidates[0]!.detail).toContain('required field missing: price');
+    } finally {
+      await site.close();
+    }
+  });
+
+  it('YAML only at a .yaml / .yml address, never from a page; an alias bomb or a broken file is not a description', () => {
+    expect(readSpec('/openapi.yml', 'text/plain', YAML_SPEC)).toMatchObject({ openapi: '3.0.3', paths: { '/orders': { get: { responses: { '200': { description: 'Orders' } } } } } });
+    expect(readSpec('/openapi.json', 'text/plain', YAML_SPEC)).toBeUndefined();
+    expect(readSpec('/openapi.yaml', 'text/html; charset=utf-8', YAML_SPEC)).toBeUndefined();
+    const bomb = ['a: &a [x, x, x, x, x, x, x, x, x]', ...'bcdefgh'.split('').map((k, i) => `${k}: &${k} [${Array(9).fill(`*${'abcdefgh'[i]}`).join(', ')}]`), 'openapi: 3.0.0', 'paths: {}'].join('\n');
+    expect(readSpec('/openapi.yaml', 'application/yaml', bomb)).toBeUndefined();
+    expect(readSpec('/openapi.yaml', 'application/yaml', 'openapi: 3.0.0\npaths: {\n  /a: [')).toBeUndefined();
+    expect(readSpec('/swagger.json', 'application/json', '{"swagger":"2.0","paths":{}}')).toEqual({ swagger: '2.0', paths: {} });
+  });
+
+  it('a description over 2 MB is reported as unread, never read in part', async () => {
+    const paths = Object.fromEntries(Array.from({ length: 30_000 }, (_, i) => [`/items/${i}`, { get: { security: [], responses: { 200: { description: 'An item' } } } }]));
+    const big = JSON.stringify({ openapi: '3.0.3', security: [{ key: [] }], paths });
+    expect(big.length).toBeGreaterThan(2_000_000);
+    const seen: string[] = [];
+    const site = await serve((req, res) => {
+      seen.push(req.url ?? '');
+      if (req.url === '/openapi.json') return res.writeHead(200, { 'content-type': 'application/json' }).end(big);
+      res.writeHead(404).end();
+    });
+    try {
+      const r = await runSpecChecks({ origin: site.base, fetch, userAgent: 'ProovBot/0.1' });
+      expect(r).toEqual({
+        specUrl: `${site.base}/openapi.json`,
+        operations: 0,
+        checked: 0,
+        skipped: [{ path: '*', reason: 'it is larger than 2 MB, the most Proov reads' }],
+        candidates: [],
+      });
+      expect(seen).toEqual(['/openapi.json']);
+    } finally {
+      await site.close();
+    }
   });
 });

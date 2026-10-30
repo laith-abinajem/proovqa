@@ -3,7 +3,7 @@
 
 import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from '@proov/core';
 import { schema, type Db } from '@proov/db';
-import { arabicTitle, type ReportData, type ReportFinding, type ReportPage } from '@proov/report';
+import { arabicDetail, arabicTitle, type ReportData, type ReportFinding, type ReportPage } from '@proov/report';
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
 import { fixHintArFor } from './fix-hints.js';
@@ -17,6 +17,13 @@ export interface BuildOptions {
 }
 
 const SEV: Record<string, number> = { S1: 0, S2: 1, S3: 2, S4: 3 };
+
+/** The detail under a finding's title: `actual` is "title\ndetail" (findings.ts), with the title
+ *  before " (N pages)" was added for a grouped finding. */
+export function detailOf(title: string, actual: string): string {
+  const base = title.replace(/ \(\d+ pages\)$/, '');
+  return actual.startsWith(`${base}\n`) ? actual.slice(base.length + 1) : actual === base ? '' : actual;
+}
 
 export async function buildReportData(db: Db, scanId: string, opts: BuildOptions): Promise<ReportData | null> {
   const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
@@ -64,6 +71,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     }
     const key = shotOf.get(r.id);
     const titleAr = arabicTitle(r.ruleId ?? undefined, r.title);
+    const detail = detailOf(r.title, r.actual);
+    const detailAr = detail ? arabicDetail(r.ruleId ?? undefined, detail) : null;
     const fixHintAr = fixHintArFor(r.ruleId ?? undefined);
     findings.push({
       id: r.id,
@@ -80,6 +89,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       customerStatus: r.customerStatus,
       shotSrc: key ? await opts.assetSrc(key) : null,
       ...(titleAr ? { titleAr } : {}),
+      ...(detailAr ? { detailAr } : {}),
       ...(fixHintAr ? { fixHintAr } : {}),
       ...(videoOf.get(r.id) ? { videoSrc: await opts.assetSrc(videoOf.get(r.id)!) } : {}),
       ...(traceOf.get(r.id) ? { traceSrc: await opts.assetSrc(traceOf.get(r.id)!) } : {}),

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, type Finding, type Severity, type SiteFinding } from '../api.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
-import { ago, CATEGORY_LABEL, hostOf, SEVERITY_LABEL, shortUrl } from '../format.js';
+import { ago, CATEGORY_LABEL, findingTitle, hostOf, SEVERITY_LABEL, shortUrl } from '../format.js';
 import { tr } from '../i18n.js';
 import { Empty, SeverityTag, Skeleton, Stat, useAsync } from '../ui.js';
 
@@ -76,8 +76,8 @@ export function Issues() {
               <button key={`${f.scanId}-${f.id}`} className="item click" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'start' }} onClick={() => setOpen(f)}>
                 <SeverityTag value={f.severity} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="ellipsis" style={{ fontWeight: 500 }} dir="auto">
-                    {tr(f.title, f.titleAr ?? f.title)}
+                  <div className="ellipsis" style={{ fontWeight: 500 }} dir={findingTitle(f).dir}>
+                    {findingTitle(f).text}
                   </div>
                   <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 2 }}>
                     {hostOf(f.site)} · {CATEGORY_LABEL[f.category] ?? f.category} · {shortUrl(f.url)}

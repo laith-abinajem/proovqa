@@ -39,6 +39,37 @@ export function shortUrl(url: string): string {
   return currentLang() === 'ar' ? `\u2066${short}\u2069` : short;
 }
 
+/** Arabic text with technical parts in it (code, addresses, field names, quoted page text,
+ *  numbers with units): each run without Arabic letters that holds a Latin letter or a digit is
+ *  wrapped in a Unicode first-strong isolate, so it keeps its own order inside the right-to-left
+ *  sentence ("parseFloat()", not "()parseFloat"). Spaces, sentence punctuation, dashes and a
+ *  bracket whose partner is in the Arabic stay outside the isolate. */
+export function isolateRuns(text: string): string {
+  return text.replace(/[^\u0600-\u06FF\n\u2066-\u2069]+/g, (run) => {
+    if (!/[A-Za-z0-9]/.test(run)) return run;
+    let [lead, core, trail] = ['', run, ''];
+    const count = (c: string) => core.split(c).length - 1;
+    for (let before = ''; before !== core; ) {
+      before = core;
+      const m = /^([\s—–:,;]*)(.*?)([\s.,:;—–-]*)$/s.exec(core)!;
+      [lead, core, trail] = [`${lead}${m[1]}`, m[2]!, `${m[3]}${trail}`];
+      if (/[([]$/.test(core) || (core.endsWith(')') && count(')') > count('('))) [core, trail] = [core.slice(0, -1), `${core.slice(-1)}${trail}`];
+      if (/^[)\]]/.test(core) || (core.startsWith('(') && count('(') > count(')'))) [lead, core] = [`${lead}${core[0]}`, core.slice(1)];
+    }
+    return core ? `${lead}\u2068${core}\u2069${trail}` : run;
+  });
+}
+
+/** Text for the dashboard's language: in Arabic, its technical runs isolated (isolateRuns). */
+export const arText = (text: string): string => (currentLang() === 'ar' ? isolateRuns(text) : text);
+
+/** A finding's title in the dashboard's language and the direction to show it in. An Arabic
+ *  title is right to left: `dir="auto"` would read the first Latin run (an address, a field
+ *  name) and turn the whole line left to right. An English title keeps its own direction. */
+export function findingTitle(f: { title: string; titleAr?: string }): { text: string; dir: 'rtl' | 'auto' } {
+  return currentLang() === 'ar' && f.titleAr ? { text: isolateRuns(f.titleAr), dir: 'rtl' } : { text: f.title, dir: 'auto' };
+}
+
 export function hostOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');

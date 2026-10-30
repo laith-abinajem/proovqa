@@ -13,12 +13,12 @@ interface Entry {
 }
 
 /** "5 أيام" for 3–10 (mod 100), "15 يوم" / "2.5 ثانية" otherwise; the number stays as written. */
-function counted(n: string, plural: string, singular: string): string {
+export function counted(n: string, plural: string, singular: string): string {
   const k = Number(n) % 100;
   return `${n} ${Number.isInteger(k) && k >= 3 && k <= 10 ? plural : singular}`;
 }
 
-const seconds = (n: string) => counted(n, 'ثوانٍ', 'ثانية');
+export const seconds = (n: string) => counted(n, 'ثوانٍ', 'ثانية');
 
 // ---- live form tests: `Form "<button>" on <path>: <what happened>` ----
 

@@ -7,6 +7,7 @@
 import type { Severity, Verdict } from '@proov/core';
 import { toStylesheet } from '@proov/tokens';
 
+export { arabicDetail, DETAIL_RULES } from './detail-ar.js';
 export { arabicTitle } from './finding-ar.js';
 
 export interface ReportFinding {
@@ -23,8 +24,9 @@ export interface ReportFinding {
   historyStatus?: string;
   customerStatus?: string;
   shotSrc?: string | null;
-  /** Arabic title and fix hint (finding-ar.ts / fix-hints.ts), when the rule has them. */
+  /** Arabic title, the detail under it and fix hint (finding-ar.ts / detail-ar.ts / fix-hints.ts), when the rule has them. */
   titleAr?: string;
+  detailAr?: string;
   fixHintAr?: string;
   /** A video of the page loading and scrolling, and its Playwright trace (bugs only). */
   videoSrc?: string | null;

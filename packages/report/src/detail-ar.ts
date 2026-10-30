@@ -1,0 +1,507 @@
+// Arabic finding details — the "What Proov saw" text under the title. Checks write the detail in
+// English (a finding stores "title\ndetail"); this table maps each rule's detail shape to Arabic,
+// as finding-ar.ts does for titles, carrying addresses, selectors, field names, entered values,
+// page text, numbers, versions and error messages over unchanged. A detail that is only data (an
+// address, an error message, the matched text) reads the same in both languages. A rule that is
+// not listed, or a detail whose shape no longer matches its entry, gives null — the caller then
+// shows the English detail, marked as English.
+
+import { counted, seconds } from './finding-ar.js';
+
+type Build = (...groups: string[]) => string;
+
+/** Rules whose detail is only data: an address, a list of addresses, an error message, the text found. */
+const AS_IS = new Set([
+  'js-uncaught-error',
+  'net-4xx',
+  'net-5xx',
+  'sec-mixed-content',
+  'content-placeholder',
+  'bidi-unisolated-run',
+  'seo-structured-data-invalid',
+  'compromise-hidden-spam-links',
+  'form-script-error',
+]);
+
+const WHO = 'a visitor with Arabic \\(Saudi Arabia\\) browser settings in Riyadh time';
+const WHO_AR = 'زائر بإعدادات متصفح عربية (السعودية) وبتوقيت الرياض';
+
+const sec = (s: string) => seconds(s.replace(/ s$/, ''));
+const users = (n: string) => counted(n, 'مستخدمين', 'مستخدم');
+const scans = (n: string) => counted(n, 'فحوصات', 'فحص');
+
+/** "مرة واحدة", "مرتين", "5 مرات", "12 مرة". */
+function times(n: string): string {
+  if (n === '1') return 'مرة واحدة';
+  if (n === '2') return 'مرتين';
+  return counted(n, 'مرات', 'مرة');
+}
+
+/** ` The page said: "…".` — the page's own words stay as they are. */
+const SAID = '(?: The page said: "(.*)"\\.)?';
+const saidAr = (m: string) => (m ? ` ظهر في الصفحة: "${m}".` : '');
+
+/** Why Proov did not send a form (forms.ts). */
+const WHY_NOT_SENT_AR: Record<string, string> = {
+  'sending was off': 'كان الإرسال متوقفاً',
+  'sending was off — turn on "Submit forms with test data" to check': 'كان الإرسال متوقفاً — فعّل "إرسال النماذج ببيانات اختبار" للتحقق',
+  'this kind of form is never sent': 'هذا النوع من النماذج لا يُرسَل أبداً',
+  'two wrong entries were already sent for this form': 'سبق إرسال إدخالين خاطئين لهذا النموذج',
+};
+
+/** What Proov saw the browser record (privacy.ts): "trackers: A, B; tracking cookies: _ga". */
+const trackedAr = (what: string) => what.replace(/^trackers: /, 'أدوات تتبّع: ').replace(/(^|; )tracking cookies: /, (_m, sep: string) => `${sep ? '؛ ' : ''}ملفات تعريف ارتباط للتتبّع: `);
+
+/** The screens of session.ts; device names stay as they are. */
+const SCREEN_AR: Record<string, string> = {
+  'Small phone': 'هاتف صغير',
+  'Phone landscape': 'هاتف بالوضع الأفقي',
+  'iPad portrait': 'iPad بالوضع العمودي',
+  'iPad landscape': 'iPad بالوضع الأفقي',
+  Laptop: 'حاسوب محمول',
+  Desktop: 'حاسوب مكتبي',
+};
+
+/** What an API error answer gives away (browser/src/api-capture.ts). */
+const LEAK_AR: Record<string, string> = {
+  'Python traceback': 'تتبّع أخطاء Python (traceback)',
+  'JavaScript stack trace': 'تتبّع مكدّس JavaScript (stack trace)',
+  'PHP error with file and line': 'خطأ PHP مع اسم الملف ورقم السطر',
+  'database error': 'خطأ من قاعدة البيانات',
+  'Java / .NET exception': 'استثناء Java / .NET',
+  'Rails error': 'خطأ Rails',
+  'server file paths': 'مسارات ملفات على الخادم',
+};
+
+const SEVERITY_AR: Record<string, string> = { low: 'منخفضة', medium: 'متوسطة', high: 'عالية', critical: 'حرجة' };
+
+const JSON_TYPE_AR: Record<string, string> = {
+  object: 'كائن (object)',
+  array: 'قائمة (array)',
+  string: 'نص (string)',
+  number: 'رقم (number)',
+  integer: 'عدد صحيح (integer)',
+  boolean: 'قيمة منطقية (boolean)',
+  null: 'null',
+};
+
+/** One structure problem of openapi.ts shapeProblems(), or null. */
+function shapeProblemAr(p: string): string | null {
+  const nested = /^first item: (.+)$/s.exec(p);
+  if (nested) {
+    const inner = shapeProblemAr(nested[1]!);
+    return inner === null ? null : `العنصر الأول: ${inner}`;
+  }
+  const type = /^the answer is an? (\w+), documented as an? (\w+)$/.exec(p);
+  if (type) return `الإجابة ${JSON_TYPE_AR[type[1]!] ?? type[1]}، والموثّق ${JSON_TYPE_AR[type[2]!] ?? type[2]}`;
+  const missing = /^required field(s?) missing: (.+)$/s.exec(p);
+  if (missing) return `${missing[1] ? 'حقول إلزامية ناقصة' : 'حقل إلزامي ناقص'}: ${missing[2]}`;
+  return null;
+}
+
+/** A recorded flow's target (replay/src/flow.ts describeStep): `button "Add"`, `field "Email"`. */
+const ROLE_AR: Record<string, string> = {
+  button: 'الزر',
+  link: 'الرابط',
+  textbox: 'الحقل',
+  searchbox: 'حقل البحث',
+  checkbox: 'مربع الاختيار',
+  radio: 'زر الاختيار',
+  combobox: 'القائمة',
+  menuitem: 'عنصر القائمة',
+  tab: 'التبويب',
+  option: 'الخيار',
+  heading: 'العنوان',
+  element: 'العنصر',
+  field: 'الحقل',
+};
+const targetAr = (t: string) => t.replace(/^([a-z]+) (".*")$/s, (m, role: string, name: string) => (ROLE_AR[role] ? `${ROLE_AR[role]} ${name}` : m));
+
+const STEP_AR: Array<[RegExp, Build]> = [
+  [/^Open (\S+)$/, (u) => `افتح ${u}`],
+  [/^Click (.+)$/s, (t) => `انقر على ${targetAr(t)}`],
+  [/^Type "(.*)" into (.+)$/s, (v, t) => `اكتب "${v}" في ${targetAr(t)}`],
+  [/^Choose "(.*)" in (.+)$/s, (v, t) => `اختر "${v}" في ${targetAr(t)}`],
+  [/^Press (\S+)$/, (k) => `اضغط ${k}`],
+  [/^Check the address contains "(.*)"$/s, (c) => `تحقّق من أن العنوان يحتوي "${c}"`],
+  [/^Check "(.*)" is shown$/s, (t) => `تحقّق من ظهور "${t}"`],
+];
+
+/** Why a replayed step failed (replay/src/replay.ts); a browser's own error message stays as it is. */
+const FLOW_PROBLEM_AR: Array<[RegExp, Build]> = [
+  [/^The start page did not open: (.*)$/s, (e) => `لم تفتح صفحة البداية: ${e}`],
+  [/^Could not find (.+) on the page\.$/s, (t) => `لم يُعثر على ${targetAr(t)} في الصفحة.`],
+  [/^"(.*)" is not shown on the page\.$/s, (t) => `"${t}" غير ظاهر في الصفحة.`],
+  [/^The address is (\S+), which does not contain "(.*)"\.$/s, (u, c) => `العنوان ${u}، وهو لا يحتوي "${c}".`],
+];
+
+function mapFirst(table: Array<[RegExp, Build]>, text: string): string | null {
+  for (const [re, ar] of table) {
+    const m = re.exec(text);
+    if (m) return ar(...m.slice(1).map((g) => g ?? ''));
+  }
+  return null;
+}
+
+function flowAr(detail: string): string | null {
+  const at = detail.lastIndexOf('\nSteps: ');
+  if (at < 0) return null;
+  const problem = detail.slice(0, at);
+  const steps = detail
+    .slice(at + '\nSteps: '.length)
+    .split(' · ')
+    .map((s) => {
+      const m = /^(\d+)\. (.*)$/s.exec(s);
+      const step = m ? mapFirst(STEP_AR, m[2]!) : null;
+      return m && step !== null ? `${m[1]}. ${step}` : null;
+    });
+  if (steps.some((s) => s === null)) return null;
+  return `${problem ? (mapFirst(FLOW_PROBLEM_AR, problem) ?? problem) : ''}\nالخطوات: ${steps.join(' · ')}`;
+}
+
+function overflowAr(detail: string): string | null {
+  const lines = detail.split('\n').map((l) => {
+    const m = /^(.+) (\d+)×(\d+): page is (\d+)px wide \(widest element: (.+)\)$/s.exec(l);
+    return m ? `${SCREEN_AR[m[1]!] ?? m[1]} ${m[2]}×${m[3]}: عرض الصفحة ${m[4]}px (أعرض عنصر: ${m[5]})` : null;
+  });
+  return lines.some((l) => l === null) ? null : lines.join('\n');
+}
+
+function libraryAr(name: string, version: string, from: string, n: string, upgrade: string, listed: string, more: string, date: string): string | null {
+  const fromAr = from === 'read from the library itself' ? 'قُرئ الإصدار من المكتبة نفسها' : `من ${from.replace(/^from /, '')}`;
+  const fixed = /^fixed in (\S+) or later$/.exec(upgrade);
+  const latest = /^the latest fixes are in (\S+), and this line is end of life, so move to a supported version$/.exec(upgrade);
+  const upgradeAr = fixed
+    ? `أُصلحت في ${fixed[1]} وما بعده`
+    : latest
+      ? `أحدث الإصلاحات في ${latest[1]}، وهذا الإصدار انتهى دعمه، فانتقل إلى إصدار مدعوم`
+      : upgrade === 'this line is end of life and gets no fixes, so move to a supported version'
+        ? 'هذا الإصدار انتهى دعمه ولا يتلقى إصلاحات، فانتقل إلى إصدار مدعوم'
+        : null;
+  if (upgradeAr === null) return null;
+  // Each advisory: "CVE-… (medium): <the advisory's own summary> <link>" — the summary stays as published.
+  const items = listed.split(' · ').map((x) => x.replace(/^(advisory|[^()]*?) \((low|medium|high|critical)\)/, (_m, ids: string, sev: string) => `${ids === 'advisory' ? 'تنبيه' : ids} (${SEVERITY_AR[sev]})`));
+  return `تشغّل الصفحة ${name} ${version} (${fromAr})، وتشمل هذا الإصدار ${counted(n, 'تنبيهات أمنية منشورة', 'تنبيه أمني منشور')} — ${upgradeAr}. ${items.join(' · ')}${more ? ` · و${more} غيرها` : ''}. إمكانية استغلال الثغرة تعتمد على طريقة استخدام الموقع للمكتبة؛ والترقية تحسم المسألة. (بيانات تنبيهات Retire.js، ${date}).`;
+}
+
+interface Entry {
+  rule: string;
+  re: RegExp;
+  ar: Build;
+}
+
+const ENTRIES: Entry[] = [
+  // ---- browser/src/conditions.ts: visitor settings ----
+  {
+    rule: 'a11y-color-contrast-dark',
+    re: /^(\d+) element\(s\) pass WCAG contrast in light mode but fail it when the visitor's device is in dark mode: (.*)\. (https:\/\/\S+)$/s,
+    ar: (n, sels, url) => `عدد العناصر التي تحقق تباين WCAG في الوضع الفاتح ولا تحققه عندما يكون جهاز الزائر في الوضع الداكن: ${n} — ${sels}. ${url}`,
+  },
+  {
+    rule: 'a11y-motion-ignores-reduce',
+    re: /^With "reduce motion" on \(an accessibility setting for people with vestibular disorders\), these keep moving for over 5 s or forever: (.*)\. Wrap them in @media \(prefers-reduced-motion: no-preference\) — WCAG 2\.3\.3, and 2\.2\.2 for anything that moves longer than 5 s\.$/s,
+    ar: (els) =>
+      `مع تفعيل "تقليل الحركة" (إعداد إتاحة لمن يعانون اضطرابات التوازن)، تستمر هذه العناصر في الحركة أكثر من 5 ثوانٍ أو بلا توقف: ${els}. ضعها داخل @media (prefers-reduced-motion: no-preference) — المعيار WCAG 2.3.3، و2.2.2 لكل ما يتحرك أكثر من 5 ثوانٍ.`,
+  },
+  {
+    rule: 'i18n-page-fails-locale',
+    re: new RegExp(
+      `^With English settings the page opens; for ${WHO} (.+?)(?:, then (.+?))?\\. Sites that pick a language or country from the browser's Accept-Language header \\("ar-SA,ar"\\) often redirect to a page that is missing\\.$`,
+      's',
+    ),
+    ar: (first, then) => {
+      const failed = (f: string) => f.replace(/^the page answered (\d+)$/, 'أجابت الصفحة بالرمز $1');
+      return `بالإعدادات الإنجليزية تفتح الصفحة، أما مع ${WHO_AR}: ${failed(first)}${then ? `، ثم ${failed(then)}` : ''}. المواقع التي تختار اللغة أو البلد من ترويسة Accept-Language في المتصفح ("ar-SA,ar") كثيراً ما تحوّل الزائر إلى صفحة غير موجودة.`;
+    },
+  },
+  {
+    rule: 'i18n-broken-text-locale',
+    re: new RegExp(
+      `^"(.+?)" appears (\\d+) time\\(s\\) for ${WHO} and (\\d+) time\\(s\\) with English settings — first in (.+?)\\. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits \\(١٬٢٣٤٫٥\\), which parseFloat\\(\\) reads as NaN, and dates in the Hijri calendar\\.$`,
+      's',
+    ),
+    ar: (label, n, english, where) =>
+      `يظهر "${label}" ${times(n)} لـ${WHO_AR}، ${english === '0' ? 'ولا يظهر' : `و${times(english)}`} بالإعدادات الإنجليزية — أول ظهور في ${where}. أحد السكربتات ينسّق تاريخاً أو رقماً أو يقرؤه بإعدادات الزائر: مع "ar-SA" تُكتب الأرقام بالأرقام الهندية (١٬٢٣٤٫٥) فتقرؤها parseFloat() على أنها NaN، وتُكتب التواريخ بالتقويم الهجري.`,
+  },
+  {
+    rule: 'i18n-script-error-locale',
+    re: new RegExp(`^On two visits as ${WHO}, and on neither of two with English settings: (.+)\\.$`, 's'),
+    ar: (errs) => `في زيارتين بصفة ${WHO_AR}، ولم يحدث في أي من زيارتين بالإعدادات الإنجليزية: ${errs}.`,
+  },
+  {
+    rule: 'i18n-hijri-dates-locale',
+    re: new RegExp(
+      `^(\\d+) date\\(s\\) show in the Hijri calendar \\(e\\.g\\. (.+?) for 30 Oct 2026\\) for ${WHO}, and not with English settings: the page formats dates with the visitor's own settings, and "ar-SA" means Hijri\\. If that is not what the site means to show, format with a fixed locale and calendar — (.+) gives 30/10/2026\\.$`,
+      's',
+    ),
+    ar: (n, example, call) =>
+      `عدد التواريخ الظاهرة بالتقويم الهجري: ${n} (مثل ${example} بدلاً من 30 أكتوبر 2026) لـ${WHO_AR}، ولا تظهر كذلك بالإعدادات الإنجليزية: الصفحة تنسّق التواريخ بإعدادات الزائر نفسه، و"ar-SA" تعني التقويم الهجري. إن لم يكن هذا ما يقصد الموقع عرضه، فنسّق بلغة وتقويم ثابتين — ${call} تعطي 30/10/2026.`,
+  },
+  {
+    rule: 'perf-lcp-slow-4g',
+    re: /^Largest contentful paint ([\d.]+) s and ([\d.]+) s \(lab, mid-range phone on 4G: 150 ms latency, 1\.6 Mbps down, 4× slower CPU; good ≤ 2\.5 s, poor > 4 s\)\.$/,
+    ar: (a, b) => `ظهر المحتوى الرئيسي (LCP) بعد ${seconds(a)} و${seconds(b)} (قياس مختبري، هاتف متوسط على شبكة 4G: تأخير 150 ms، وتنزيل 1.6 Mbps، ومعالج أبطأ 4 مرات؛ الجيد ≤ 2.5 ثانية، والضعيف > 4 ثوانٍ).`,
+  },
+  // ---- browser/src/perf.ts ----
+  { rule: 'perf-lcp-poor', re: /^LCP ([\d.]+) s \(lab; good ≤ 2\.5 s\)$/, ar: (s) => `LCP ${seconds(s)} (قياس مختبري؛ الجيد ≤ 2.5 ثانية)` },
+  { rule: 'perf-lcp-needs-improvement', re: /^LCP ([\d.]+) s \(lab; good ≤ 2\.5 s\)$/, ar: (s) => `LCP ${seconds(s)} (قياس مختبري؛ الجيد ≤ 2.5 ثانية)` },
+  { rule: 'perf-cls-poor', re: /^CLS ([\d.]+) \(lab; good ≤ 0\.1\)$/, ar: (c) => `CLS ${c} (قياس مختبري؛ الجيد ≤ 0.1)` },
+  { rule: 'perf-cls-needs-improvement', re: /^CLS ([\d.]+) \(lab; good ≤ 0\.1\)$/, ar: (c) => `CLS ${c} (قياس مختبري؛ الجيد ≤ 0.1)` },
+  { rule: 'perf-ttfb-slow', re: /^TTFB ([\d.]+) s$/, ar: (s) => `TTFB ${seconds(s)}` },
+  { rule: 'perf-page-heavy', re: /^([\d.]+) MB transferred$/, ar: (mb) => `نُقل ${mb} MB` },
+  { rule: 'perf-many-requests', re: /^(\d+) requests$/, ar: (n) => counted(n, 'طلبات', 'طلب') },
+  // ---- browser/src/resilience.ts ----
+  {
+    rule: 'perf-third-party-render-blocking',
+    re: /^In the page head without async or defer: scripts from (.+?)\. While such a host is slow, visitors see a blank page; add async or defer, or load them after the page\.$/s,
+    ar: (hosts) => `في رأس الصفحة دون async أو defer: سكربتات من ${hosts}. عندما يبطئ أحد هذه الخوادم يرى الزوار صفحة فارغة؛ أضف async أو defer، أو حمّلها بعد الصفحة.`,
+  },
+  {
+    rule: 'functional-breaks-without-third-party',
+    re: /^With requests to (\S+) cut off \(as in an outage of that service\), the page showed (\d+) characters of text and (\d+) controls, against (\d+) and (\d+) normally\. If \1 is not the platform the site runs on, load what the page needs without it, or show a fallback\.$/,
+    ar: (host, text, controls, usualText, usualControls) =>
+      `عند قطع الطلبات إلى ${host} (كما يحدث عند تعطّل تلك الخدمة) عرضت الصفحة ${counted(text, 'أحرف', 'حرف')} من النص و${counted(controls, 'عناصر تحكم', 'عنصر تحكم')}، مقابل ${usualText} و${usualControls} في العادة. إن لم يكن ${host} المنصة التي يعمل عليها الموقع، فحمّل ما تحتاجه الصفحة دونه، أو اعرض بديلاً.`,
+  },
+  // ---- browser: responsive.ts, contrast.ts, exercise.ts ----
+  { rule: 'responsive-overflow', re: /^(.+)$/s, ar: (d) => overflowAr(d) ?? '' },
+  {
+    rule: 'a11y-contrast-non-latin',
+    re: /^"(.*)" — text (.+?) on (.+?)\. Standard tools \(axe-core\) skip contrast on text without Latin letters; Proov checks it with the WCAG formula\.$/s,
+    ar: (text, fg, bg) => `"${text}" — نص بلون ${fg} على خلفية ${bg}. الأدوات المعتادة (axe-core) لا تفحص التباين في النص الخالي من الحروف اللاتينية؛ ويفحصه Proov بمعادلة WCAG.`,
+  },
+  {
+    rule: 'ui-dead-click',
+    re: /^No DOM change, navigation, network request or focus change after 2 clicks\.( The control has no label, so its purpose is unknown — a person should check it\.)?$/,
+    ar: (unlabelled) =>
+      `لم يتغيّر شيء بعد نقرتين: لا تغيير في الصفحة (DOM)، ولا انتقال، ولا طلب شبكة، ولا انتقال للتركيز.${unlabelled ? ' وليس لعنصر التحكم اسم، فالغرض منه غير معروف — يجب أن يتحقق منه شخص.' : ''}`,
+  },
+  // ---- browser/src/libraries.ts ----
+  {
+    rule: 'sec-vulnerable-library',
+    re: /^The page runs (.+?) (\S+) \((read from the library itself|from \S+)\), which (\d+) published advisor(?:y covers|ies cover) — (.+?)\. (.+?)(?: · and (\d+) more)?\. Whether a flaw can be used depends on how the site calls the library; upgrading removes the question\. \(Retire\.js advisory data, ([^)]+)\.\)$/s,
+    ar: (name, version, from, n, upgrade, listed, more, date) => libraryAr(name, version, from, n, upgrade, listed, more, date) ?? '',
+  },
+  // ---- browser/src/privacy.ts ----
+  {
+    rule: 'privacy-tracking-before-consent',
+    re: /^The site asks for cookie consent \((.+?)\), but before any answer it already loads (.+?)\. Load these only after the visitor accepts \(or use your consent platform's blocking \/ Google consent mode\)\.$/s,
+    ar: (banner, what) =>
+      `يطلب الموقع الموافقة على ملفات تعريف الارتباط (${banner === 'cookie notice' ? 'إشعار ملفات تعريف الارتباط' : banner})، لكنه قبل أي إجابة يحمّل بالفعل ${trackedAr(what)}. لا تحمّلها إلا بعد موافقة الزائر (أو استخدم الحظر في منصة الموافقة لديك / وضع الموافقة من Google).`,
+  },
+  {
+    rule: 'privacy-tracking-without-consent',
+    re: /^On the first visit, with nothing clicked, the site loads (.+?), and shows no cookie banner\. Many privacy laws \(the EU's among them\) require consent first — check what your market's law asks\.$/s,
+    ar: (what) =>
+      `في الزيارة الأولى ودون النقر على أي شيء، يحمّل الموقع ${trackedAr(what)}، ولا يعرض أي شريط لملفات تعريف الارتباط. كثير من قوانين الخصوصية (ومنها قانون الاتحاد الأوروبي) تشترط الموافقة أولاً — تحقّق مما يطلبه القانون في سوقك.`,
+  },
+  {
+    rule: 'privacy-policy-link-missing',
+    re: /^No link to a privacy policy was found on the home page(?:, though it loads (.+?))?\. Visitors \(and app stores, payment providers and ad platforms\) expect one, usually in the footer\.$/s,
+    ar: (what) =>
+      `لم يُعثر على رابط لسياسة الخصوصية في الصفحة الرئيسية${what ? `، مع أنها تحمّل ${trackedAr(what)}` : ''}. يتوقع الزوار (ومتاجر التطبيقات ومزوّدو الدفع ومنصات الإعلان) وجوده، وعادةً في تذييل الصفحة.`,
+  },
+  // ---- detectors ----
+  {
+    rule: 'seo-structured-price-mismatch',
+    re: /^Structured data says (.+?), and the page shows no such price\. Search results and AI assistants may quote a wrong price; update the structured data with the price\.$/s,
+    ar: (prices) => `البيانات المنظَّمة تذكر ${prices}، والصفحة لا تعرض سعراً كهذا. قد تعرض نتائج البحث والمساعدات الذكية سعراً خاطئاً؛ حدّث البيانات المنظَّمة بالسعر الظاهر.`,
+  },
+  { rule: 'compromise-cryptominer', re: /^(.+)$/s, ar: (src) => (src === 'inline script' ? 'سكربت مضمَّن في الصفحة' : src) },
+  // ---- pipeline/src/site-checks.ts ----
+  {
+    rule: 'seo-ai-crawlers-blocked',
+    re: /^Blocked entirely: (.+?)\. AI assistants and AI search that rely on them cannot read — or cite — your pages\. Fine if intended; otherwise remove these groups or narrow their Disallow rules\.$/s,
+    ar: (bots) =>
+      `محظورة كلياً: ${bots}. المساعدات الذكية ومحركات البحث بالذكاء الاصطناعي التي تعتمد عليها لا تستطيع قراءة صفحاتك — ولا الاستشهاد بها. لا بأس إن كان ذلك مقصوداً؛ وإلا فاحذف هذه المجموعات أو ضيّق قواعد Disallow فيها.`,
+  },
+  { rule: 'link-broken-internal', re: /^Linked from:\n(.*)$/s, ar: (pages) => `الصفحات التي فيها الرابط:\n${pages}` },
+  { rule: 'link-broken-internal', re: /^Found in sitemap$/, ar: () => 'ورد في خريطة الموقع (sitemap)' },
+  { rule: 'link-broken-external', re: /^Linked from:\n(.*)$/s, ar: (pages) => `الصفحات التي فيها الرابط:\n${pages}` },
+  // ---- pipeline/src/scan.ts: other engines, recorded flows ----
+  { rule: 'browser-page-fails', re: /^It loads in Chrome, but in (.+?) it failed twice: (.*)$/s, ar: (engine, err) => `تفتح في Chrome، لكنها فشلت مرتين في ${engine}: ${err}` },
+  { rule: 'flow-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
+  // ---- pipeline/src/forms.ts (judge) ----
+  {
+    rule: 'form-server-error',
+    re: new RegExp(`^Entered: (.*?)\\. The server answered HTTP (\\d+)\\.${SAID}$`, 's'),
+    ar: (entered, status, said) => `المُدخَل: ${entered}. أجاب الخادم بالرمز HTTP ${status}.${saidAr(said)}`,
+  },
+  {
+    rule: 'form-error-not-shown',
+    re: /^Entered: (.*?)\. The form did not send, but no field was marked and no message appeared — a person would not know what to fix\.$/s,
+    ar: (entered) => `المُدخَل: ${entered}. لم يُرسَل النموذج، لكن لم يُعلَّم أي حقل ولم تظهر أي رسالة — فلن يعرف الشخص ما الذي عليه تصحيحه.`,
+  },
+  {
+    rule: 'form-error-not-shown',
+    re: /^Entered: (.*?)\. The server answered HTTP (\d+), and the page shows nothing — the person does not learn why\.$/s,
+    ar: (entered, status) => `المُدخَل: ${entered}. أجاب الخادم بالرمز HTTP ${status}، والصفحة لا تعرض شيئاً — فلا يعرف الشخص السبب.`,
+  },
+  {
+    rule: 'form-validation-missing',
+    re: /^Entered: (.*?)\. The page sent it without a warning \(Proov stopped the request; (.+?)\)\. The server may still reject it\.$/s,
+    ar: (entered, why) => (WHY_NOT_SENT_AR[why] ? `المُدخَل: ${entered}. أرسلته الصفحة دون أي تحذير (أوقف Proov الطلب؛ ${WHY_NOT_SENT_AR[why]}). قد يرفضه الخادم مع ذلك.` : ''),
+  },
+  {
+    rule: 'form-invalid-accepted',
+    re: new RegExp(`^Entered: (.*?)\\. The server answered(?: HTTP (\\d+))? with no error — wrong data is saved\\.${SAID}$`, 's'),
+    ar: (entered, status, said) => `المُدخَل: ${entered}. أجاب الخادم${status ? ` بالرمز HTTP ${status}` : ''} دون أي خطأ — فحُفظت بيانات خاطئة.${saidAr(said)}`,
+  },
+  {
+    rule: 'form-optional-required',
+    re: new RegExp(`^Left empty: (.*?)\\. The form refused to send, but the field has no required mark \\(no \\* or required attribute\\)\\.${SAID}$`, 's'),
+    ar: (fields, said) => `تُرك فارغاً: ${fields}. رفض النموذج الإرسال، لكن الحقل لا يحمل علامة الإلزام (لا * ولا السمة required).${saidAr(said)}`,
+  },
+  // The server's refusal first: the general shape below would also read "HTTP 422." as part of the entry.
+  {
+    rule: 'form-valid-refused',
+    re: new RegExp(`^Entered: (.*?)\\. HTTP (\\d+)\\.${SAID}$`, 's'),
+    ar: (entered, status, said) => `المُدخَل: ${entered}. HTTP ${status}.${saidAr(said)}`,
+  },
+  {
+    rule: 'form-valid-refused',
+    re: new RegExp(`^Entered: (.*?)\\.(?: Marked as wrong: (.+?)\\.)?${SAID}$`, 's'),
+    ar: (entered, wrong, said) => `المُدخَل: ${entered}.${wrong ? ` عُلِّم على أنه خاطئ: ${wrong}.` : ''}${saidAr(said)}`,
+  },
+  {
+    rule: 'form-submit-does-nothing',
+    re: /^Entered: (.*?)\. Nothing was sent, no field was marked and no message appeared\.$/s,
+    ar: (entered) => `المُدخَل: ${entered}. لم يُرسَل شيء، ولم يُعلَّم أي حقل، ولم تظهر أي رسالة.`,
+  },
+  {
+    rule: 'form-no-confirmation',
+    re: /^The server accepted the entry, but no message, page change or update tells the person it worked\.$/,
+    ar: () => 'قبِل الخادم الإدخال، لكن لا رسالة ولا تغيّر في الصفحة ولا تحديث يُخبر الشخص بأن العملية نجحت.',
+  },
+  // ---- pipeline/src/speed-history.ts ----
+  {
+    rule: 'perf-slower-than-usual',
+    re: /^Largest contentful paint ([\d.]+ s) now; usually ([\d.]+ s) \(median of the last (\d+) scan\(s\), lab\)\. A one-off can be noise — if it shows again, look at what changed on this page\.$/,
+    ar: (now, usual, n) => `ظهر المحتوى الرئيسي (LCP) الآن بعد ${sec(now)}، وعادةً بعد ${sec(usual)} (الوسيط في آخر ${scans(n)}، قياس مختبري). قد تكون مرة عابرة — فإن تكررت، فانظر ما الذي تغيّر في هذه الصفحة.`,
+  },
+  {
+    rule: 'perf-heavier-than-usual',
+    re: /^The page now downloads ([\d.]+ [KM]B); usually ([\d.]+ [KM]B) \(median of the last (\d+) scan\(s\)\)\. New large images, videos or scripts are the usual cause\.$/,
+    ar: (now, usual, n) => `تنزّل الصفحة الآن ${now}، وعادةً ${usual} (الوسيط في آخر ${scans(n)}). السبب المعتاد صور أو فيديوهات أو سكربتات كبيرة جديدة.`,
+  },
+  // ---- pipeline/src/concurrency.ts ----
+  {
+    rule: 'conc-login-fails',
+    re: /^(\d+) of (\d+) logins made at the same time with the correct password failed; one login alone works\. It may be the site's protection against many logins — if real customers share an account \(a team, a family\), they will hit it\.$/,
+    ar: (failed, all) =>
+      `فشل ${failed} من أصل ${all} تسجيل دخول تمت في الوقت نفسه بكلمة المرور الصحيحة، بينما ينجح تسجيل الدخول منفرداً. قد تكون هذه حماية الموقع من كثرة تسجيلات الدخول — لكن إن كان عملاء حقيقيون يتشاركون حساباً (فريق أو عائلة) فسيواجهونها.`,
+  },
+  {
+    rule: 'conc-single-session',
+    re: /^Logging in a second time ended the first session(?: \(after (\d+) logins at once, (\d+) still worked\))?\. The site keeps one session per account — fine if intended, a surprise for people who use two devices\.$/,
+    ar: (all, still) =>
+      `تسجيل الدخول مرة ثانية أنهى الجلسة الأولى${all ? ` (بعد ${all} تسجيلات دخول في آن واحد، بقي ${still} منها يعمل)` : ''}. يُبقي الموقع جلسة واحدة لكل حساب — لا بأس إن كان ذلك مقصوداً، لكنه مفاجئ لمن يستخدم جهازين.`,
+  },
+  {
+    rule: 'conc-errors',
+    re: /^Alone it answered HTTP (\d+)\. With (\d+) users at the same time, (\d+) of (\d+) requests failed \((.*)\)\.$/s,
+    ar: (status, n, failed, all, errors) =>
+      `منفرداً أجاب بالرمز HTTP ${status}. ومع ${users(n)} في الوقت نفسه فشل ${failed} من أصل ${all} طلب (${errors.replace(/\btime-out\b/g, 'انتهاء المهلة').replace(/\bno answer\b/g, 'بلا إجابة')}).`,
+  },
+  {
+    rule: 'conc-slow',
+    re: /^Alone: ([\d.]+ s)\. With (\d+) users at once: median ([\d.]+ s), slowest 5% over ([\d.]+ s)\.$/,
+    ar: (alone, n, median, p95) => `منفرداً: ${sec(alone)}. ومع ${users(n)} في آن واحد: الوسيط ${sec(median)}، وأبطأ 5% أكثر من ${sec(p95)}.`,
+  },
+  {
+    rule: 'conc-sessions-ended',
+    re: /^(\d+) request\(s\) of logged-in sessions got the login page or "not allowed" \(401 \/ 403\) instead of the page, on: (.+?)\. It can be the site's session policy \(short sessions, one session per account\) — or sessions lost when several users are active\. Those requests are not counted as failures\.$/s,
+    ar: (n, where) =>
+      `عدد طلبات الجلسات المسجّلة الدخول التي تلقّت صفحة تسجيل الدخول أو "غير مسموح" (401 / 403) بدلاً من الصفحة: ${n}، في: ${where}. قد تكون هذه سياسة الجلسات في الموقع (جلسات قصيرة، أو جلسة واحدة لكل حساب) — أو جلسات تضيع عندما ينشط عدة مستخدمين. هذه الطلبات لا تُحسب حالات فشل.`,
+  },
+  {
+    rule: 'conc-rate-limited',
+    re: /^With (\d+) users at once the site answered "too many requests" on: (.+?)\. Rate limits protect a site; check they do not hit real customers \(an office behind one address, a busy sale\)\.$/s,
+    ar: (n, where) => `مع ${users(n)} في آن واحد أجاب الموقع بـ"طلبات كثيرة جداً" في: ${where}. حدود الطلبات تحمي الموقع؛ تأكّد أنها لا تصيب عملاء حقيقيين (مكتب خلف عنوان واحد، أو تخفيضات مزدحمة).`,
+  },
+  // ---- api-testing/src/index.ts (a curl line may follow; it stays as it is) ----
+  {
+    rule: 'api-slow',
+    re: /^(\d+) of (\d+) call\(s\) took longer than ([\d.]+ s) \(median ([\d.]+ s), slowest ([\d.]+ s)\)\. Pages waiting on it: (.*?)\.$/s,
+    ar: (slow, all, limit, median, slowest, pages) => `استغرق ${slow} من أصل ${all} استدعاء أكثر من ${sec(limit)} (الوسيط ${sec(median)}، والأبطأ ${sec(slowest)}). الصفحات التي تنتظره: ${pages}.`,
+  },
+  {
+    rule: 'api-error-details',
+    re: /^An error answer \(HTTP (\d+)\) contains a (.+?)\. Internals like these help an attacker map the server; show a plain message and log the details on the server\.$/s,
+    ar: (status, leak) => `إجابة خطأ (HTTP ${status}) تحتوي ${LEAK_AR[leak] ?? leak}. تفاصيل داخلية كهذه تساعد المهاجم على رسم خريطة الخادم؛ اعرض رسالة بسيطة وسجّل التفاصيل على الخادم.`,
+  },
+  {
+    rule: 'api-secret-fields',
+    re: /^The answer carries (.+?) with a value \(values not recorded\)\. The browser — and anyone who opens the developer tools — receives them; remove them from the answer\.$/s,
+    ar: (fields) => `تحمل الإجابة ${fields} بقيمة (لم تُسجَّل القيم). يستلمها المتصفح — وكل من يفتح أدوات المطوّر؛ احذفها من الإجابة.`,
+  },
+  {
+    rule: 'api-credential-in-url',
+    re: /^The address carries (.+?) in its query \(value redacted here\)\. Addresses end up in server logs, browser history and proxies; send it in a header or the body\.$/s,
+    ar: (params) => `يحمل العنوان ${params} في معاملات الاستعلام (القيمة محجوبة هنا). العناوين تنتهي في سجلات الخادم وسجل المتصفح والوسطاء (proxies)؛ أرسلها في ترويسة أو في جسم الطلب.`,
+  },
+  {
+    rule: 'api-contract-changed',
+    re: /^(?:Fields gone: (.+?)(?: and (\d+) more)?\. )?(?:Type changed: (.+?)\. )?If an app or integration reads these fields, it breaks; if the change was intended, mark this as not a bug\.$/s,
+    ar: (gone, more, changed) =>
+      `${gone ? `حقول اختفت: ${gone}${more ? ` و${more} غيرها` : ''}. ` : ''}${changed ? `حقول تغيّر نوعها: ${changed}. ` : ''}إن كان تطبيق أو تكامل يقرأ هذه الحقول فسيتعطّل؛ وإن كان التغيير مقصوداً فعلِّم هذه الملاحظة بأنها ليست خطأ.`,
+  },
+  // ---- api-testing/src/openapi.ts ----
+  {
+    rule: 'api-auth-not-enforced',
+    re: /^The site's API description \((\S+)\) says GET (\S+) needs credentials; called with none, it answered (\d+) with (\d+) bytes(?: of JSON \((?:a list of (\d+)|fields: (.*?))\))?\. Values are not shown here\.$/s,
+    ar: (spec, path, status, bytes, items, fields) =>
+      `وصف واجهة API في الموقع (${spec}) يقول إن GET ${path} يحتاج بيانات اعتماد؛ وعند طلبه دونها أجاب بالرمز ${status} ومعه ${bytes} بايت${items ? ` من JSON (قائمة من ${counted(items, 'عناصر', 'عنصر')})` : fields ? ` من JSON (الحقول: ${fields})` : ''}. القيم لا تُعرض هنا.`,
+  },
+  {
+    rule: 'api-spec-server-error',
+    re: /^A documented read \((\S+)\) answered (\d+)(?: and then (\d+))? to a plain GET with no values Proov made up\.$/,
+    ar: (spec, first, then) => `قراءة موثّقة (${spec}) أجابت بالرمز ${first}${then ? ` ثم ${then}` : ''} على طلب GET بسيط لم يختلق Proov فيه أي قيمة.`,
+  },
+  {
+    rule: 'api-spec-mismatch',
+    re: /^GET (\S+) answered (\d+), and (.+) \((\S+)\)\. Apps built on the description — mobile apps, partners, generated clients — read this answer wrongly\.$/s,
+    ar: (path, status, problems, spec) => {
+      const ar = problems.split('; ').map(shapeProblemAr);
+      return ar.some((p) => p === null)
+        ? ''
+        : `أجاب GET ${path} بالرمز ${status}، و${ar.join('؛ ')} (${spec}). التطبيقات المبنية على الوصف — تطبيقات الجوال والشركاء والعملاء المولَّدون آلياً — ستقرأ هذه الإجابة خطأً.`;
+    },
+  },
+];
+
+const BY_RULE = new Map<string, Entry[]>();
+for (const e of ENTRIES) BY_RULE.set(e.rule, [...(BY_RULE.get(e.rule) ?? []), e]);
+
+/** Rules with an Arabic detail (for tests and coverage). */
+export const DETAIL_RULES: readonly string[] = [...new Set([...AS_IS, ...BY_RULE.keys()])];
+
+/** Added by recheck.ts to a resource that failed once and loaded when fetched again. */
+const RECHECKED = /\nFailed while the page loaded, worked when Proov fetched it again \(HTTP (\d+)\)\.$/;
+
+/** The Arabic detail of a finding, or null (unknown rule, or a detail whose shape changed). `detail`
+ *  is the text under the title — the finding's `actual` without its first line. */
+export function arabicDetail(ruleId: string | undefined, detail: string): string | null {
+  if (!ruleId) return null;
+  let core = detail;
+  let tail = '';
+  const rechecked = RECHECKED.exec(core);
+  if (rechecked) {
+    core = core.slice(0, rechecked.index);
+    tail = `\nفشل أثناء تحميل الصفحة، ونجح عندما طلبه Proov مرة أخرى (HTTP ${rechecked[1]}).`;
+  }
+  const curlAt = core.indexOf('\ncurl -X ');
+  if (curlAt >= 0) {
+    tail = `${core.slice(curlAt)}${tail}`;
+    core = core.slice(0, curlAt);
+  }
+  // axe-core findings carry only the rule's reference page.
+  if (AS_IS.has(ruleId) || (ruleId.startsWith('a11y-') && !BY_RULE.has(ruleId) && /^https:\/\/\S+$/.test(core))) return `${core}${tail}`;
+  for (const e of BY_RULE.get(ruleId) ?? []) {
+    const m = e.re.exec(core);
+    if (m) {
+      const ar = e.ar(...m.slice(1).map((g) => g ?? ''));
+      return ar ? `${ar}${tail}` : null;
+    }
+  }
+  return null;
+}

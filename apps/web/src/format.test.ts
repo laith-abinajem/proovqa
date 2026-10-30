@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, duration, hostOf, plural, shortUrl, siteFor, stepLine, verdictHeadline } from './format.js';
+import { ago, duration, hostOf, isolateRuns, plural, shortUrl, siteFor, stepLine, verdictHeadline } from './format.js';
 
 describe('format', () => {
   const now = new Date('2026-10-29T12:00:00Z').getTime();
@@ -46,5 +46,27 @@ describe('verdictHeadline', () => {
 describe('stepLine', () => {
   it('leaves English as it is', () => {
     expect(stepLine('Open https://s.test/a at mobile width')).toBe('Open https://s.test/a at mobile width');
+  });
+});
+
+describe('isolateRuns', () => {
+  const I = (s: string) => `\u2068${s}\u2069`;
+  it('keeps code, addresses and quoted text in their own order inside Arabic', () => {
+    expect(isolateRuns('فتقرؤها parseFloat() على أنها NaN، وتُكتب')).toBe(`فتقرؤها ${I('parseFloat()')} على أنها ${I('NaN')}، وتُكتب`);
+    expect(isolateRuns('أول ظهور في span#total. أحد السكربتات')).toBe(`أول ظهور في ${I('span#total')}. أحد السكربتات`);
+    expect(isolateRuns('إجابة خطأ (HTTP 500) تحتوي')).toBe(`إجابة خطأ ${I('(HTTP 500)')} تحتوي`);
+    expect(isolateRuns('يظهر "NaN" مرة')).toBe(`يظهر ${I('"NaN"')} مرة`);
+  });
+  it('leaves a bracket whose partner is in the Arabic outside the isolate', () => {
+    expect(isolateRuns('jQuery 2.2.4 (من https://cdn.example/jquery.min.js)، وتشمل')).toBe(`${I('jQuery 2.2.4')} (من ${I('https://cdn.example/jquery.min.js')})، وتشمل`);
+    expect(isolateRuns('من JSON (الحقول: id, email, phone). القيم')).toBe(`من ${I('JSON')} (الحقول: ${I('id, email, phone')}). القيم`);
+    expect(isolateRuns('CVE-2020-11023 (متوسطة): passing HTML · CVE-2020-11022 (متوسطة): Regex')).toBe(
+      `${I('CVE-2020-11023')} (متوسطة): ${I('passing HTML · CVE-2020-11022')} (متوسطة): ${I('Regex')}`,
+    );
+  });
+  it('isolates each line on its own, and leaves Arabic-only text and text without Latin as it is', () => {
+    expect(isolateRuns('الصفحات التي فيها الرابط:\nhttps://s.test/a\nhttps://s.test/b')).toBe(`الصفحات التي فيها الرابط:\n${I('https://s.test/a')}\n${I('https://s.test/b')}`);
+    expect(isolateRuns('لا يوجد عنوان في الصفحة')).toBe('لا يوجد عنوان في الصفحة');
+    expect(isolateRuns('(١٬٢٣٤٫٥) — نص')).toBe('(١٬٢٣٤٫٥) — نص');
   });
 });

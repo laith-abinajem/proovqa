@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import type { Finding, PageResult } from '../api.js';
+import { findingTitle } from '../format.js';
 import { tr } from '../i18n.js';
 import { href } from '../router.js';
 import { Drawer, SeverityTag } from '../ui.js';
@@ -130,8 +131,8 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
           here.map((f) => (
             <button key={f.id} className="item click" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'start' }} onClick={() => onOpenFinding(f)}>
               <SeverityTag value={f.severity} />
-              <span className="ellipsis" style={{ flex: 1 }} dir="auto">
-                {tr(f.title, f.titleAr ?? f.title)}
+              <span className="ellipsis" style={{ flex: 1 }} dir={findingTitle(f).dir}>
+                {findingTitle(f).text}
               </span>
             </button>
           ))

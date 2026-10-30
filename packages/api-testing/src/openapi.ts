@@ -1,4 +1,4 @@
-// The site's own API description (OpenAPI 3 / Swagger 2, JSON), held against what the API does.
+// The site's own API description (OpenAPI 3 / Swagger 2, JSON or YAML), held against what the API does.
 // Proov looks for the description at the usual addresses on the site, then calls each documented
 // GET that needs no value it cannot know — read-only, without any login, on the site's own
 // address only, one call at a time, at most MAX_CALLS. Findings (the description is the oracle):
@@ -9,9 +9,26 @@
 // Verified owners only: these are requests a visitor's browser did not make.
 
 import type { DetectorCandidate } from '@proov/browser';
+import { parse as parseYaml } from 'yaml';
 
-/** Where API descriptions usually live (Swagger UI, springdoc, FastAPI, NestJS, ASP.NET). */
-export const SPEC_PATHS = ['/openapi.json', '/swagger.json', '/v3/api-docs', '/api-docs', '/api/openapi.json', '/api/swagger.json', '/swagger/v1/swagger.json', '/api-docs.json'];
+/** Where API descriptions usually live (Swagger UI, springdoc, FastAPI, NestJS, ASP.NET); JSON first. */
+export const SPEC_PATHS = [
+  '/openapi.json',
+  '/swagger.json',
+  '/v3/api-docs',
+  '/api-docs',
+  '/api/openapi.json',
+  '/api/swagger.json',
+  '/swagger/v1/swagger.json',
+  '/api-docs.json',
+  '/openapi.yaml',
+  '/openapi.yml',
+  '/swagger.yaml',
+  '/swagger.yml',
+  '/v3/api-docs.yaml',
+  '/api/openapi.yaml',
+  '/api/swagger.yaml',
+];
 export const MAX_CALLS = 25;
 const TIMEOUT_MS = 15_000;
 const MAX_BODY = 2_000_000;
@@ -161,13 +178,16 @@ interface Answer {
   status: number;
   type: string;
   text: string;
+  /** The body was longer than MAX_BODY and was cut: never read as a description. */
+  cut: boolean;
 }
 
-async function call(f: typeof fetch, url: string, ua: string): Promise<Answer | null> {
+async function call(f: typeof fetch, url: string, ua: string, accept = 'application/json'): Promise<Answer | null> {
   try {
-    const r = await f(url, { redirect: 'manual', headers: { accept: 'application/json', 'user-agent': ua }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const r = await f(url, { redirect: 'manual', headers: { accept, 'user-agent': ua }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     const buf = await r.arrayBuffer();
-    return { status: r.status, type: r.headers.get('content-type') ?? '', text: new TextDecoder().decode(buf.byteLength > MAX_BODY ? buf.slice(0, MAX_BODY) : buf) };
+    const cut = buf.byteLength > MAX_BODY;
+    return { status: r.status, type: r.headers.get('content-type') ?? '', text: new TextDecoder().decode(cut ? buf.slice(0, MAX_BODY) : buf), cut };
   } catch {
     return null;
   }
@@ -182,14 +202,38 @@ const parse = (a: Answer): unknown => {
   }
 };
 
+const YAML_PATH = /\.ya?ml$/;
+
+/** A description body: JSON by its type, YAML at a .yaml / .yml address (served as YAML, text or
+ *  octet-stream). The YAML parser refuses alias bombs (over 100 aliases), runs no tags and reads
+ *  YAML 1.2 core types only; a body that does not parse is not a description ('error' throws on
+ *  a parse error — 'silent' would drop it — and keeps the site's warnings out of our logs). */
+export function readSpec(path: string, type: string, text: string): unknown {
+  if (/json/i.test(type)) return parse({ status: 200, type, text, cut: false });
+  if (!YAML_PATH.test(path) || /html/i.test(type)) return undefined;
+  try {
+    return parseYaml(text, { logLevel: 'error', maxAliasCount: 100 }) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Find the site's API description and hold each documented read to it. */
 export async function runSpecChecks(o: { origin: string; fetch: typeof fetch; userAgent: string }): Promise<SpecCheckResult> {
   const out: SpecCheckResult = { specUrl: null, operations: 0, checked: 0, skipped: [], candidates: [] };
   let spec: Json | null = null;
   for (const p of SPEC_PATHS) {
     const url = `${o.origin}${p}`;
-    const a = await call(o.fetch, url, o.userAgent);
-    const body = a && a.status === 200 ? parse(a) : undefined;
+    const a = await call(o.fetch, url, o.userAgent, YAML_PATH.test(p) ? 'application/yaml, text/yaml, */*' : 'application/json');
+    if (!a || a.status !== 200) continue;
+    if (a.cut) {
+      // Part of a description could drop an endpoint's "no login needed" and make a false finding.
+      if (/html/i.test(a.type) || !/\b(?:openapi|swagger)["']?\s*:\s*["']?[23]\./.test(a.text.slice(0, 4000))) continue;
+      out.specUrl = url;
+      out.skipped.push({ path: '*', reason: `it is larger than ${MAX_BODY / 1_000_000} MB, the most Proov reads` });
+      return out;
+    }
+    const body = readSpec(p, a.type, a.text);
     if (isSpec(body)) {
       spec = body;
       out.specUrl = url;

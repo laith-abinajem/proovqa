@@ -10,5 +10,5 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
-  "dependencies": { "@proov/browser": "workspace:*", "@proov/core": "workspace:*" }
+  "dependencies": { "@proov/browser": "workspace:*", "@proov/core": "workspace:*", "yaml": "2.9.1" }
 }
