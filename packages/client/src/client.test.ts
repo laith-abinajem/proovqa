@@ -37,6 +37,17 @@ describe('ProovClient', () => {
     await expect(c.getScan('nope')).rejects.toThrow('scan not found');
   });
 
+  it('sends the API key, and a refused sign-in names PROOV_API_KEY', async () => {
+    const seen: (string | null)[] = [];
+    const fake = (async (_url: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get('authorization'));
+      return new Response(JSON.stringify({ error: 'sign in first' }), { status: 401 });
+    }) as unknown as typeof fetch;
+    await expect(new ProovClient('http://localhost:3001', fake).getScan('s')).rejects.toThrow('set PROOV_API_KEY');
+    await expect(new ProovClient('http://localhost:3001', fake, 'proov_abc').getScan('s')).rejects.toThrow('unknown or was revoked');
+    expect(seen).toEqual([null, 'Bearer proov_abc']);
+  });
+
   it('times out waiting for a scan that never finishes', async () => {
     const fake = (async () =>
       new Response(JSON.stringify({ scan: { status: 'running', progress: { message: 'Checking 3/9' } }, findings: [], pages: [] }), { status: 200 })) as unknown as typeof fetch;

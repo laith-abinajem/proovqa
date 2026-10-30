@@ -1,8 +1,9 @@
-import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, Plus, Radar, Settings, Sparkles } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { api, type Health } from './api.js';
+import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, LogOut, Plus, Radar, Settings, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { api, SIGNED_OUT, type Health, type Me } from './api.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { href, useRoute, type Route } from './router.js';
+import { AccountPage } from './pages/Account.js';
 import { Home } from './pages/Home.js';
 import { Issues } from './pages/Issues.js';
 import { Learning } from './pages/Learning.js';
@@ -39,8 +40,24 @@ function LangSwitch() {
   );
 }
 
+/** Who is signed in decides what shows: the account screens, or the dashboard. */
 export function App() {
   const route = useRoute();
+  // undefined while asking; null when nobody is signed in (or the session ended).
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const check = useCallback(() => void api.me().then(setMe, () => setMe(null)), []);
+  useEffect(() => {
+    check();
+    const out = () => setMe(null);
+    window.addEventListener(SIGNED_OUT, out);
+    return () => window.removeEventListener(SIGNED_OUT, out);
+  }, [check]);
+  if (me === undefined) return null;
+  if (!me) return <AccountPage route={route} onSignedIn={check} />;
+  return <Shell route={route} me={me} onSignedOut={() => setMe(null)} />;
+}
+
+function Shell({ route, me, onSignedOut }: { route: Route; me: Me; onSignedOut: () => void }) {
   const health = useAsync<Health>(() => api.health(), []);
   usePoll(health.reload, 30_000, true);
 
@@ -61,6 +78,13 @@ export function App() {
           </div>
         ))}
         <div className="side-foot">
+          <div className="faint" style={{ padding: '6px 10px', fontSize: 12, wordBreak: 'break-all' }} dir="ltr" title={me.org.name}>
+            {me.user.email}
+          </div>
+          <button className="nav-item" onClick={() => void api.signOut().finally(onSignedOut)} style={{ border: 0, background: 'transparent', width: '100%', cursor: 'pointer', textAlign: 'start' }}>
+            <LogOut size={16} />
+            {tr('Sign out', 'تسجيل الخروج')}
+          </button>
           <LangSwitch />
           <a className="nav-item" href="/bot" target="_blank" rel="noreferrer">
             <BookOpen size={16} />
@@ -120,6 +144,11 @@ function Page({ route }: { route: Route }) {
       return <Learning />;
     case 'settings':
       return <SettingsPage />;
+    case 'signin':
+    case 'signup':
+    case 'forgot':
+    case 'reset':
+      return <Home />;
     default:
       return (
         <>

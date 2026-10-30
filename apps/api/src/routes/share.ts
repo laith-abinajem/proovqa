@@ -7,14 +7,15 @@
 import { schema } from '@proov/db';
 import { createShareLink, listShareLinks, resolveShareLink, revokeShareLink } from '@proov/pipeline';
 import { renderReportHtml } from '@proov/report';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { embeddedAssetSrc, isUuid, reportDataFor, scanById, type ApiContext } from '../context.js';
+import { embeddedAssetSrc, isUuid, memberOf, orgScan, reportDataFor, type ApiContext } from '../context.js';
 
 export function registerShareRoutes(app: FastifyInstance, ctx: ApiContext): void {
   app.post('/api/scans/:id/share', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const scan = await scanById(ctx, id);
+    const scan = await orgScan(ctx, req, id);
     if (!scan) return reply.code(404).send({ error: 'scan not found' });
     if (scan.status !== 'done') return reply.code(409).send({ error: `scan is ${scan.status}` });
     const b = (req.body ?? {}) as { mode?: string; lang?: string; days?: number };
@@ -24,19 +25,22 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ApiContext): void
       days: Number(b.days ?? 14) || 14,
       secret: ctx.cfg.SHARE_SECRET,
     });
-    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'share.create', target: id, meta: { linkId: link.id } });
+    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'share.create', target: id, meta: { linkId: link.id } });
     return { id: link.id, url: `${ctx.cfg.PUBLIC_BASE_URL}/share/${link.token}`, expiresAt: link.expiresAt };
   });
 
   app.get('/api/scans/:id/shares', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    if (!(await orgScan(ctx, req, id))) return reply.code(404).send({ error: 'scan not found' });
     return listShareLinks(ctx.db, id);
   });
 
   app.delete('/api/shares/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    const [link] = await ctx.db.select({ scanId: schema.shareLinks.scanId }).from(schema.shareLinks).where(eq(schema.shareLinks.id, id));
+    if (!link || !(await orgScan(ctx, req, link.scanId))) return reply.code(404).send({ error: 'link not found or already revoked' });
     const ok = await revokeShareLink(ctx.db, id);
     return ok ? { ok } : reply.code(404).send({ error: 'link not found or already revoked' });
   });
@@ -46,7 +50,8 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ApiContext): void
     reply.header('cache-control', 'no-store').header('x-robots-tag', 'noindex, nofollow').header('referrer-policy', 'no-referrer');
     const link = await resolveShareLink(ctx.db, token, ctx.cfg.SHARE_SECRET);
     if (!link) return reply.code(404).type('text/html').send('<!doctype html><meta charset="utf-8"><title>Link expired</title><p style="font-family:sans-serif">This Proov link has expired or was revoked.</p>');
-    const scan = await scanById(ctx, link.scanId);
+    // The link itself is the permission: the scan it was made for, whoever opens it.
+    const [scan] = await ctx.db.select().from(schema.scans).where(eq(schema.scans.id, link.scanId));
     const data = scan ? await reportDataFor(ctx, scan, { assetSrc: embeddedAssetSrc(ctx), forceHideSecurity: true }) : null;
     if (!data) return reply.code(404).send({ error: 'report not found' });
     return reply.type('text/html').send(renderReportHtml(data, link.lang, { mode: link.mode, theme: 'light' }));

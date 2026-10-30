@@ -1115,7 +1115,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     for (const [ruleId, { n, g }] of byRule) {
       await db
         .insert(schema.issuePatterns)
-        .values({ ruleId, category: g.finding.category, severity: g.finding.severity, title: g.finding.title.replace(/ \(\d+ pages\)$/, ''), sitesSeen: 1, occurrences: n })
+        .values({ ruleId, category: g.finding.category, severity: g.finding.severity, sitesSeen: 1, occurrences: n })
         .onConflictDoUpdate({
           target: schema.issuePatterns.ruleId,
           set: {

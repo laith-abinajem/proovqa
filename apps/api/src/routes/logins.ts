@@ -17,8 +17,8 @@ import { schema } from '@proov/db';
 import { deleteLogin, detectLoginWall, getOrCreateProject, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, siteHeaders, testSavedLogin } from '@proov/pipeline';
 import { isPrivateOrReservedHost } from '@proov/safety';
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
-import { artifactPath, cleanTarget, isUuid, type ApiContext } from '../context.js';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { artifactPath, cleanTarget, isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
 
 interface LoginBody {
   role?: string;
@@ -47,8 +47,8 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
   const testing = new Set<string>();
 
   /** The project, and why its logins cannot be used (null when they can). */
-  const projectFor = async (id: string) => {
-    const [p] = await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, id));
+  const projectFor = async (req: FastifyRequest, id: string) => {
+    const p = await orgProject(ctx, req, id);
     if (!p?.origin || !/^https?:/.test(p.origin)) return null;
     const usable = ctx.cfg.LOCAL_DEV_TRUST_TARGETS || (await isVerified(ctx.db, p.id));
     return { project: p, blocked: usable ? null : 'Verify you own this site first — test logins are only used on verified sites.' };
@@ -64,14 +64,14 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     const t = cleanTarget((req.body as { target?: string } | null)?.target);
     if ('error' in t) return reply.code(400).send(t);
     if (!/^https?:\/\//i.test(t.target)) return reply.code(400).send({ error: 'only websites (http/https) can have test logins' });
-    const p = await getOrCreateProject(ctx.db, t.target);
+    const p = await getOrCreateProject(ctx.db, t.target, memberOf(req).orgId);
     return { id: p.projectId, origin: p.origin };
   });
 
   app.get('/api/projects/:id/logins', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const r = await projectFor(id);
+    const r = await projectFor(req, id);
     if (!r) return reply.code(404).send({ error: 'site not found' });
     const logins = (await listLogins(ctx.db, id, ctx.vaultKey)).map((l) => ({ ...l, ...(ctx.inbox ? { inboxAddress: inboxAddress(id, l.role, ctx.inbox.domain) } : {}) }));
     return { logins, blocked: r.blocked, keepDays: KEEP_DAYS, inbox: ctx.inbox ? { domain: ctx.inbox.domain } : null };
@@ -80,7 +80,7 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
   app.post('/api/projects/:id/logins', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const r = await projectFor(id);
+    const r = await projectFor(req, id);
     if (!r) return reply.code(404).send({ error: 'site not found' });
     if (r.blocked) return reply.code(403).send({ error: r.blocked });
     const b = (req.body ?? {}) as LoginBody;
@@ -116,8 +116,9 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
       await ctx.db
         .insert(schema.auditLog)
         .values({
+          orgId: memberOf(req).orgId,
           actorType: 'user',
-          actorId: 'local',
+          actorId: memberOf(req).userId ?? 'api-key',
           action: 'login.save',
           target: id,
           meta: {
@@ -137,16 +138,16 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
   app.delete('/api/projects/:id/logins/:loginId', async (req, reply) => {
     const { id, loginId } = req.params as { id: string; loginId: string };
     if (!isUuid(id) || !isUuid(loginId)) return reply.code(400).send({ error: 'bad id' });
-    if (!(await deleteLogin(ctx.db, id, loginId))) return reply.code(404).send({ error: 'not found' });
+    if (!(await orgProject(ctx, req, id)) || !(await deleteLogin(ctx.db, id, loginId))) return reply.code(404).send({ error: 'not found' });
     await ctx.storage.delete(loginShotKey(loginId)).catch((e: unknown) => console.warn(`  [logins] could not delete the landing screenshot: ${(e as Error).message}`));
-    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.delete', target: id, meta: { loginId } });
+    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'login.delete', target: id, meta: { loginId } });
     return { ok: true };
   });
 
   app.post('/api/projects/:id/logins/:loginId/test', async (req, reply) => {
     const { id, loginId } = req.params as { id: string; loginId: string };
     if (!isUuid(id) || !isUuid(loginId)) return reply.code(400).send({ error: 'bad id' });
-    const r = await projectFor(id);
+    const r = await projectFor(req, id);
     if (!r) return reply.code(404).send({ error: 'site not found' });
     if (r.blocked) return reply.code(403).send({ error: r.blocked });
     if (testing.has(loginId)) return reply.code(409).send({ error: 'this login is being tested already' });
@@ -160,7 +161,7 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
         ...(Object.keys(headers).length ? { siteHeaders: { site: r.project.origin!, headers } } : {}),
       });
       if (!out) return reply.code(404).send({ error: 'not found' });
-      await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'login.test', target: id, meta: { loginId, ok: out.ok } });
+      await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'login.test', target: id, meta: { loginId, ok: out.ok } });
       const { shotKey, ...rest } = out;
       return { ...rest, shotSrc: shotKey ? `${artifactPath(shotKey)}?t=${Date.now()}` : null };
     } finally {

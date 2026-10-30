@@ -347,8 +347,30 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     /* plain text */
   }
+  // Signed out (or the session ended): the app shows the sign-in screen.
+  if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!res.ok) throw new ApiError((body as { error?: string } | null)?.error ?? res.statusText, res.status);
   return body as T;
+}
+
+/** Fired when the API answers 401: the session is gone. */
+export const SIGNED_OUT = 'proov:signed-out';
+
+/** An API key as listed (the key itself is shown once, when made). */
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt?: string | null;
+  revokedAt?: string | null;
+}
+
+/** Who is signed in (GET /api/auth/me). */
+export interface Me {
+  user: { id: string; email: string; name: string | null };
+  org: { id: string; name: string; plan: string };
+  role: 'owner' | 'admin' | 'member' | 'viewer';
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -466,6 +488,15 @@ export interface ScanRequest {
 }
 
 export const api = {
+  me: () => request<Me>('/api/auth/me'),
+  keys: () => request<ApiKey[]>('/api/keys'),
+  createKey: (name: string) => request<ApiKey & { key: string }>('/api/keys', json('POST', { name })),
+  revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${id}`, json('DELETE')),
+  signIn: (email: string, password: string) => request<{ ok: true }>('/api/auth/signin', json('POST', { email, password })),
+  signUp: (b: { email: string; password: string; name?: string; company?: string }) => request<{ ok: true; next: 'verify' }>('/api/auth/signup', json('POST', b)),
+  signOut: () => request<{ ok: true }>('/api/auth/signout', json('POST', {})),
+  forgot: (email: string) => request<{ ok: true }>('/api/auth/forgot', json('POST', { email })),
+  resetPassword: (token: string, password: string) => request<{ ok: true }>('/api/auth/reset', json('POST', { token, password })),
   health: () => request<Health>('/api/health'),
   scans: () => request<ScanListItem[]>('/api/scans'),
   scan: (id: string) => request<ScanDetail>(`/api/scans/${id}`),

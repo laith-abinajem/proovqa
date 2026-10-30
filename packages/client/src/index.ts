@@ -110,6 +110,8 @@ export class ProovClient {
   constructor(
     baseUrl: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    /** An API key from Integrations → API keys (PROOV_API_KEY); sent as a Bearer token. */
+    private readonly apiKey?: string,
   ) {
     this.base = baseUrl.replace(/\/+$/, '');
   }
@@ -117,7 +119,11 @@ export class ProovClient {
   private async req(path: string, init: RequestInit = {}): Promise<Response> {
     const res = await this.fetchImpl(this.base + path, {
       ...init,
-      headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) },
+      headers: {
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
+        ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+        ...(init.headers as Record<string, string> | undefined),
+      },
     });
     if (!res.ok) {
       const body = await res.text();
@@ -127,6 +133,7 @@ export class ProovClient {
       } catch {
         /* plain-text error body */
       }
+      if (res.status === 401) msg = this.apiKey ? 'this API key is unknown or was revoked — make a new one in Integrations → API keys' : 'set PROOV_API_KEY to an API key from Integrations → API keys';
       throw new ProovApiError(`${init.method ?? 'GET'} ${path} → ${res.status}: ${msg.slice(0, 300)}`, res.status);
     }
     return res;

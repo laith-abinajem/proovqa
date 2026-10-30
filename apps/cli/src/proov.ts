@@ -8,7 +8,8 @@
 //   proov preview <url> [--api URL] [--preset …]
 //
 // Exit codes: 0 passed · 1 gate failed · 2 scan failed or bad input · 3 timed out.
-// The API URL can also come from PROOV_API_URL (default http://localhost:3001).
+// The API URL can also come from PROOV_API_URL (default http://localhost:3001), and the API key
+// from PROOV_API_KEY (Integrations → API keys in the dashboard).
 
 import { writeFileSync } from 'node:fs';
 import { ciGate, compareScans, PRESETS, prSummary, ProovApiError, ProovClient, type FailOn, type Preset, type ScanDetail } from '@proov/client';
@@ -17,6 +18,8 @@ export interface CliArgs {
   cmd: string;
   target: string;
   api: string;
+  /** PROOV_API_KEY: sent with every request. */
+  apiKey?: string;
   preset: Preset;
   failOn: FailOn;
   junit?: string;
@@ -57,6 +60,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     cmd,
     target,
     api: opt('api') ?? env['PROOV_API_URL'] ?? 'http://localhost:3001',
+    ...(env['PROOV_API_KEY'] ? { apiKey: env['PROOV_API_KEY'] } : {}),
     preset,
     failOn,
     timeoutMin,
@@ -88,7 +92,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     console.error(`proov: ${a.error}\n\n${USAGE}`);
     return 2;
   }
-  const c = client ?? new ProovClient(a.api);
+  const c = client ?? new ProovClient(a.api, fetch, a.apiKey);
   try {
     if (a.cmd === 'preview') {
       console.log(JSON.stringify(await c.preview(a.target, a.preset), null, 2));

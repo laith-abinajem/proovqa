@@ -102,7 +102,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 ### C5. Tenant isolation
 
 - Every scan runs in a **fresh container and browser context**, destroyed afterwards; nothing shared between customers.
-- Database: tenant id on every row, enforced with **Postgres row-level security** in addition to application checks.
+- Database: tenant id on every row, enforced with **Postgres row-level security** in addition to application checks. *Today (2026-10-30): the application checks are built and tested — every route reads and writes inside the caller's organization, another organization's ids answer 404 (`apps/api/src/app.test.ts`); row-level security is still to build, before hosting (04 § Accounts).*
 - Object storage: per-tenant prefixes; artifacts served only through short-lived signed URLs.
 - Shared report links: expiring by default, optional password; security findings hidden from shared links unless the owner includes them.
 
@@ -149,6 +149,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
   - Recovery codes shown once at setup; 2FA reset only through a verified support process.
   - **Step-up:** ask for 2FA again before adding/viewing/replacing site credentials, downloading security findings, changing org settings or members, creating API keys.
 - **Our login:** rate limiting and temporary lockout, breached-password check, email alert on login from a new device, sessions listed and revocable.
+- *Built 2026-10-30 (04 § Accounts):* email verification before any use, 5 wrong passwords → 15-minute lock, 30 attempts per address in 10 minutes, one-time links (verify 24 h, reset 1 h, three resets an hour), no answer that reveals whether an account exists, HttpOnly SameSite=Lax session cookie stored as a hash, writes only from the dashboard's own origin, viewers read-only, API keys shown once, stored hashed, last use shown, revocable, unable to manage keys. Still to build: CAPTCHA, breached-password check, new-device email, sessions list, 2FA, per-project key scopes, alerts on unusual key use.
 - **Signups and payments:** signup limits per IP/device; free Quick Scans per account/IP/domain capped; card fraud checks via the payment provider; first large orders reviewed by hand.
 - **Uploads** (OpenAPI, Postman, GraphQL, Figma exports, sample files): size and type limits, content-type sniffing, parsers with external references and entity expansion disabled, parsed in an isolated worker with no network.
 - **Webhooks and API keys:** inbound webhooks signed (HMAC + timestamp, replay window); API keys shown once, stored hashed, scoped per project, rotatable, last-used shown, alerts on unusual use.

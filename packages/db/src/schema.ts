@@ -64,7 +64,63 @@ export const users = pgTable('users', {
   email: text('email').notNull().unique(),
   name: text('name'),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+  /** scrypt$N$r$p$salt$hash (apps/api/src/auth.ts); null until the person sets one. */
+  passwordHash: text('password_hash'),
   createdAt: createdAt(),
+});
+
+// ---- Proov's own sign-in (apps/api/src/auth.ts) ----
+/** A signed-in browser: the cookie holds a random token, the table only its SHA-256. */
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: pk(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byUser: index('sessions_user').on(t.userId) }),
+);
+
+/** One-time links sent by email: verify the address, or set a new password. */
+export const emailTokens = pgTable('email_tokens', {
+  id: pk(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  purpose: text('purpose').notNull(), // 'verify' | 'reset'
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/** Keys for the CLI, CI and MCP: shown once when made, stored only as a SHA-256, revocable. */
+export const apiKeys = pgTable(
+  'api_keys',
+  {
+    id: pk(),
+    orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** The first characters of the key, to recognise it in the list ("proov_3Fk9…"). */
+    prefix: text('prefix').notNull(),
+    keyHash: text('key_hash').notNull().unique(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byOrg: index('api_keys_org').on(t.orgId) }),
+);
+
+/** Wrong passwords per email address (known or not, so the answer never says which): after
+ *  five, sign-in is refused until `lockedUntil`. */
+export const signInLimits = pgTable('sign_in_limits', {
+  key: text('key').primaryKey(),
+  failures: integer('failures').notNull().default(0),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const memberships = pgTable(
@@ -347,11 +403,11 @@ export const jobs = pgTable(
 );
 
 // ---- recurring issues across sites (deterministic part of the experience library) ----
+// Shared by every organization, so counts only: no title or other text from a customer's site.
 export const issuePatterns = pgTable('issue_patterns', {
   ruleId: text('rule_id').primaryKey(),
   category: text('category').notNull(),
   severity: text('severity').notNull(),
-  title: text('title').notNull(),
   sitesSeen: integer('sites_seen').notNull().default(0),
   occurrences: integer('occurrences').notNull().default(0),
   approved: integer('approved').notNull().default(0),

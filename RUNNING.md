@@ -22,11 +22,17 @@ Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with h
 |---|---|
 | Dashboard | http://localhost:3001 |
 | ProovBot page | http://localhost:3001/bot |
-| Test emails (monitor alerts) | http://localhost:8025 (Mailpit) |
+| Test emails (sign-up and reset links, monitor alerts) | http://localhost:8025 (Mailpit) |
 | Postgres | `localhost:5433`, user / password / db `proov` |
 | S3 storage | `http://localhost:9102` (keys in `.env.example`) |
 
 `LOCAL_DEV_TRUST_TARGETS=true` (the default in `.env.example`) treats every target as owner-verified so you can test click-through checks and see security details on your own sites. It is refused when `NODE_ENV=production`.
+
+## Signing in
+
+The first time, open the dashboard and **Create account**: the confirmation link lands in Mailpit (http://localhost:8025) — open it and you are signed in. The first account on an installation owns *Local workspace*, with every site and scan made before accounts existed; each later account gets its own organization and sees only its own. Five wrong passwords lock an address for 15 minutes; *Forgot your password?* sends a one-hour link (to Mailpit as well).
+
+For the CLI, CI and MCP: Integrations → **API keys** → name it → *Create key*, copy it (it is shown once) and set `PROOV_API_KEY`. *Revoke* stops it at once.
 
 ## Using it
 
@@ -49,7 +55,7 @@ Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with h
 # One-off scan straight into the database, reports written to apps/worker/out/
 pnpm scan https://example.com --pages 40 --full 8
 
-# CI gate against a running API (exit 0 pass · 1 gate failed · 2 scan failed · 3 timed out)
+# CI gate against a running API (needs PROOV_API_KEY; exit 0 pass · 1 gate failed · 2 scan failed · 3 timed out)
 pnpm proov ci https://staging.example.com --preset standard --fail-on S2 --junit proov.xml --json proov.json
 pnpm proov preview https://example.com          # plan only, no scan
 
@@ -59,13 +65,13 @@ pnpm proov ci https://pr-12.example.vercel.app --baseline https://example.com --
 
 Bugs are matched across hosts by rule and problem (the host part of addresses is ignored), so the preview's findings line up with production's. Integrations → *CI* has a ready GitHub workflow that runs on every preview deployment and keeps one Proov comment on the pull request — found by a hidden mark, so no other tool's comment is ever edited; a deployment without an open pull request (production) ends quietly. It runs once Proov is hosted and its CLI is published.
 
-`--api` (or `PROOV_API_URL`) points the CLI at another Proov API.
+`--api` (or `PROOV_API_URL`) points the CLI at another Proov API; `PROOV_API_KEY` signs it in (Integrations → API keys) — the workflow reads it from the repository secret of the same name.
 
 ## MCP server (coding agents)
 
 ```bash
 # Claude Code (any other MCP client: same command, stdio transport)
-claude mcp add proov -e PROOV_API_URL=http://localhost:3001 -- /home/laith/ai-qa/node_modules/.bin/tsx /home/laith/ai-qa/apps/mcp/src/bin.ts
+claude mcp add proov -e PROOV_API_URL=http://localhost:3001 -e PROOV_API_KEY=proov_… -- /home/laith/ai-qa/node_modules/.bin/tsx /home/laith/ai-qa/apps/mcp/src/bin.ts
 ```
 
 Start it directly as above — not through `pnpm run`, which prints a banner on stdout (the protocol channel).
@@ -80,7 +86,7 @@ Set `EMBEDDED_WORKER=false` in `.env` and run `pnpm worker` in another terminal 
 
 ```bash
 pnpm -r typecheck
-pnpm -r test         # needs Postgres running (DB tests use a separate proov_test database) and the browsers;
+pnpm -r test         # needs Postgres running (DB tests use separate proov_test and proov_api_test databases) and the browsers;
                      # the pipeline's files run one at a time (real scans inside) — about 4–6 minutes
 pnpm boundaries
 ```

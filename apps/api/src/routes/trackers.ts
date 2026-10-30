@@ -12,8 +12,8 @@ import { schema } from '@proov/db';
 import { removeTracker, saveTracker, sendFindingIssue, trackerFor, type FoundAgainIssue, type PublishIssue } from '@proov/pipeline';
 import { checkTracker, createIssue, issueFoundAgain, trackerLabel, trackerProblem, type TrackerConfig } from '@proov/trackers';
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
-import { hideSecurityFor, isUuid, scanById, type ApiContext } from '../context.js';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { hideSecurityFor, isUuid, memberOf, orgFinding, orgProject, type ApiContext } from '../context.js';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
@@ -38,47 +38,42 @@ const foundAgain: FoundAgainIssue = (config, key, comment) => issueFoundAgain(co
 
 export function registerTrackerRoutes(app: FastifyInstance, ctx: ApiContext): void {
   const reportUrl = (scanId: string, findingId: string) => `${ctx.cfg.PUBLIC_BASE_URL}/#/scan/${scanId}/findings?f=${findingId}`;
-  const project = async (id: string) => {
-    if (!isUuid(id)) return null;
-    const [p] = await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, id));
-    return p ?? null;
-  };
+  const project = (req: FastifyRequest, id: string) => orgProject(ctx, req, id);
 
   app.get('/api/projects/:id/tracker', async (req, reply) => {
-    const p = await project((req.params as { id: string }).id);
+    const p = await project(req, (req.params as { id: string }).id);
     if (!p) return reply.code(404).send({ error: 'site not found' });
     return { tracker: await trackerFor(ctx.db, p.id) };
   });
 
   app.put('/api/projects/:id/tracker', async (req, reply) => {
-    const p = await project((req.params as { id: string }).id);
+    const p = await project(req, (req.params as { id: string }).id);
     if (!p) return reply.code(404).send({ error: 'site not found' });
     const t = configFrom((req.body ?? {}) as Record<string, unknown>);
     if ('error' in t) return reply.code(400).send(t);
     const check = await checkTracker(t);
     if (!check.ok) return reply.code(400).send({ error: check.message });
     await saveTracker(ctx.db, ctx.vaultKey, p.id, t.kind, trackerLabel(t), t);
-    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'tracker.connect', target: p.id, meta: { kind: t.kind, label: trackerLabel(t) } });
+    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'tracker.connect', target: p.id, meta: { kind: t.kind, label: trackerLabel(t) } });
     return { tracker: { kind: t.kind, label: trackerLabel(t) } };
   });
 
   app.delete('/api/projects/:id/tracker', async (req, reply) => {
-    const p = await project((req.params as { id: string }).id);
+    const p = await project(req, (req.params as { id: string }).id);
     if (!p) return reply.code(404).send({ error: 'site not found' });
     await removeTracker(ctx.db, p.id);
-    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'tracker.disconnect', target: p.id });
+    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'tracker.disconnect', target: p.id });
     return { ok: true };
   });
 
   app.post('/api/findings/:id/issue', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const [f] = await ctx.db.select({ scanId: schema.findings.scanId }).from(schema.findings).where(eq(schema.findings.id, id));
-    const scan = f ? await scanById(ctx, f.scanId) : null;
+    const scan = (await orgFinding(ctx, req, id))?.scan ?? null;
     if (!scan) return reply.code(404).send({ error: 'finding not found' });
     try {
       const out = await sendFindingIssue(ctx.db, ctx.vaultKey, id, publish, { hideSecurity: await hideSecurityFor(ctx, scan), reportUrl, foundAgain });
-      if (!out.existing || out.followUp) await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: out.followUp ? `tracker.${out.followUp}` : 'tracker.send', target: id, meta: { key: out.key } });
+      if (!out.existing || out.followUp) await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: out.followUp ? `tracker.${out.followUp}` : 'tracker.send', target: id, meta: { key: out.key } });
       return out;
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });

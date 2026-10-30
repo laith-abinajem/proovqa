@@ -11,42 +11,43 @@
 import { schema } from '@proov/db';
 import { clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setBasicAuth } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance, FastifyReply } from 'fastify';
-import { isUuid, type ApiContext } from '../context.js';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
 
 export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const site = async (id: string, reply: FastifyReply) => {
+  const site = async (req: FastifyRequest, id: string, reply: FastifyReply) => {
     if (!isUuid(id)) return void reply.code(400).send({ error: 'bad id' });
-    const [p] = await ctx.db.select({ id: schema.projects.id, origin: schema.projects.origin }).from(schema.projects).where(eq(schema.projects.id, id));
+    const p = await orgProject(ctx, req, id);
     if (!p?.origin || !/^https?:/.test(p.origin)) return void reply.code(404).send({ error: 'site not found' });
     return p;
   };
-  const audit = (target: string, action: string) => ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action, target });
+  const audit = (req: FastifyRequest, target: string, action: string) =>
+    ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action, target });
 
   app.get('/api/projects/:id/access', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     return getSiteAccess(ctx.db, ctx.vaultKey, p.id);
   });
 
   app.post('/api/projects/:id/access/bypass', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     const out = await rotateBypass(ctx.db, ctx.vaultKey, p.id);
-    await audit(p.id, 'access.bypass.rotate');
+    await audit(req, p.id, 'access.bypass.rotate');
     return out;
   });
 
   app.delete('/api/projects/:id/access/bypass', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     await clearBypass(ctx.db, p.id);
-    await audit(p.id, 'access.bypass.remove');
+    await audit(req, p.id, 'access.bypass.remove');
     return { ok: true };
   });
 
   app.put('/api/projects/:id/access/basic-auth', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     const b = (req.body ?? {}) as { username?: string; password?: string };
     const username = String(b.username ?? '').trim();
@@ -54,15 +55,15 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     if (!username || username.length > 200 || username.includes(':')) return reply.code(400).send({ error: 'enter the staging username (without ":")' });
     if (!password || password.length > 500) return reply.code(400).send({ error: 'enter the staging password' });
     await setBasicAuth(ctx.db, ctx.vaultKey, p.id, username, password);
-    await audit(p.id, 'access.basic-auth.set');
+    await audit(req, p.id, 'access.basic-auth.set');
     return { ok: true };
   });
 
   app.delete('/api/projects/:id/access/basic-auth', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     await clearBasicAuth(ctx.db, p.id);
-    await audit(p.id, 'access.basic-auth.remove');
+    await audit(req, p.id, 'access.basic-auth.remove');
     return { ok: true };
   });
 }

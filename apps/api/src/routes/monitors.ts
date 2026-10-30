@@ -9,9 +9,9 @@
 import { schema } from '@proov/db';
 import { isEmail, isSlackWebhook, isTeamsWebhook, type Notifier } from '@proov/notify';
 import { getOrCreateProject, runDueMonitors, type ScanOptions } from '@proov/pipeline';
-import { desc, eq, inArray } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
-import { cleanTarget, isUuid, type ApiContext } from '../context.js';
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { cleanTarget, isUuid, memberOf, type ApiContext } from '../context.js';
 
 interface MonitorBody {
   target?: string;
@@ -57,8 +57,25 @@ function monitorFields(b: MonitorBody): { set: Partial<typeof schema.monitors.$i
 const maskWebhook = (w: string | null) => (w ? `${w.slice(0, 35)}…` : null);
 
 export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, alerts: Notifier): void {
-  app.get('/api/monitors', async () => {
-    const rows = await ctx.db.select().from(schema.monitors).orderBy(desc(schema.monitors.createdAt));
+  /** A monitor of one of the caller's organization's sites, or null (see orgProject). */
+  const orgMonitor = async (req: FastifyRequest, id: string) => {
+    const [row] = await ctx.db
+      .select({ m: schema.monitors })
+      .from(schema.monitors)
+      .innerJoin(schema.projects, eq(schema.projects.id, schema.monitors.projectId))
+      .where(and(eq(schema.monitors.id, id), eq(schema.projects.orgId, memberOf(req).orgId)));
+    return row?.m ?? null;
+  };
+
+  app.get('/api/monitors', async (req) => {
+    const rows = (
+      await ctx.db
+        .select({ m: schema.monitors })
+        .from(schema.monitors)
+        .innerJoin(schema.projects, eq(schema.projects.id, schema.monitors.projectId))
+        .where(eq(schema.projects.orgId, memberOf(req).orgId))
+        .orderBy(desc(schema.monitors.createdAt))
+    ).map((r) => r.m);
     const scanIds = rows.map((m) => m.lastScanId).filter((x): x is string => !!x);
     const scans = scanIds.length
       ? await ctx.db.select({ id: schema.scans.id, status: schema.scans.status, verdict: schema.scans.verdict, finishedAt: schema.scans.finishedAt }).from(schema.scans).where(inArray(schema.scans.id, scanIds))
@@ -76,12 +93,12 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const options: ScanOptions = {};
     if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
     if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
-    const p = await getOrCreateProject(ctx.db, t.target);
+    const p = await getOrCreateProject(ctx.db, t.target, memberOf(req).orgId);
     const [m] = await ctx.db
       .insert(schema.monitors)
       .values({ projectId: p.projectId, target: t.target, intervalHours: 24, options: options as Record<string, unknown>, ...f.set })
       .returning();
-    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'monitor.create', target: m!.id, meta: { target: t.target } });
+    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'monitor.create', target: m!.id, meta: { target: t.target } });
     return { ...m!, slackWebhook: maskWebhook(m!.slackWebhook), teamsWebhook: maskWebhook(m!.teamsWebhook) };
   });
 
@@ -91,6 +108,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const f = monitorFields((req.body ?? {}) as MonitorBody);
     if ('error' in f) return reply.code(400).send(f);
     if (!Object.keys(f.set).length) return reply.code(400).send({ error: 'nothing to update' });
+    if (!(await orgMonitor(req, id))) return reply.code(404).send({ error: 'monitor not found' });
     const [m] = await ctx.db.update(schema.monitors).set(f.set).where(eq(schema.monitors.id, id)).returning();
     if (!m) return reply.code(404).send({ error: 'monitor not found' });
     return { ...m, slackWebhook: maskWebhook(m.slackWebhook), teamsWebhook: maskWebhook(m.teamsWebhook) };
@@ -99,6 +117,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
   app.delete('/api/monitors/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    if (!(await orgMonitor(req, id))) return reply.code(404).send({ error: 'monitor not found' });
     const rows = await ctx.db.delete(schema.monitors).where(eq(schema.monitors.id, id)).returning({ id: schema.monitors.id });
     return rows.length ? { ok: true } : reply.code(404).send({ error: 'monitor not found' });
   });
@@ -106,6 +125,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
   app.post('/api/monitors/:id/run', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    if (!(await orgMonitor(req, id))) return reply.code(404).send({ error: 'monitor not found' });
     const [m] = await ctx.db.update(schema.monitors).set({ nextRunAt: new Date() }).where(eq(schema.monitors.id, id)).returning();
     if (!m) return reply.code(404).send({ error: 'monitor not found' });
     const queued = await runDueMonitors({ db: ctx.db, publicBaseUrl: ctx.cfg.PUBLIC_BASE_URL });
@@ -116,7 +136,7 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
   app.post('/api/monitors/:id/test-alert', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const [m] = await ctx.db.select().from(schema.monitors).where(eq(schema.monitors.id, id));
+    const m = await orgMonitor(req, id);
     if (!m) return reply.code(404).send({ error: 'monitor not found' });
     const results: Record<string, string> = {};
     const text = `This is a test alert from Proov for ${m.target}. Real alerts arrive only when something changes.`;

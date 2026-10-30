@@ -1,9 +1,10 @@
-import { Bot, Copy, GitBranch, Plug, Terminal } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Bot, Copy, GitBranch, KeyRound, Plug, Terminal } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { TopBar } from '../App.js';
-import { api, type Health } from '../api.js';
+import { api, type ApiKey, type Health } from '../api.js';
+import { dateTimeText } from '../format.js';
 import { tr } from '../i18n.js';
-import { useAsync, useCopy } from '../ui.js';
+import { useAsync, useCopy, useToast } from '../ui.js';
 
 const origin = typeof window === 'undefined' ? 'http://localhost:3001' : window.location.origin;
 
@@ -22,6 +23,7 @@ jobs:
           PREVIEW_URL: \${{ github.event.deployment_status.target_url }}
           PRODUCTION_URL: \${{ vars.PRODUCTION_URL }}
           PROOV_API_URL: \${{ secrets.PROOV_API_URL }}
+          PROOV_API_KEY: \${{ secrets.PROOV_API_KEY }}
         run: npx proov ci "$PREVIEW_URL" --baseline "$PRODUCTION_URL" --new-only --fail-on S2 --junit proov.xml --summary proov.md
       # One Proov comment per pull request, found by its hidden mark — never another tool's comment.
       # A deployment without an open pull request (production) has nothing to comment on.
@@ -47,8 +49,8 @@ jobs:
 export function SettingsPage() {
   const health = useAsync<Health>(() => api.health(), []);
   const { copy, view } = useCopy();
-  const mcp = `claude mcp add proov -e PROOV_API_URL=${origin} -- <proov-repo>/node_modules/.bin/tsx <proov-repo>/apps/mcp/src/bin.ts`;
-  const cli = `pnpm proov ci https://staging.yoursite.com --api ${origin} --fail-on S2 --junit proov.xml`;
+  const mcp = `claude mcp add proov -e PROOV_API_URL=${origin} -e PROOV_API_KEY=<your key> -- <proov-repo>/node_modules/.bin/tsx <proov-repo>/apps/mcp/src/bin.ts`;
+  const cli = `PROOV_API_KEY=<your key> pnpm proov ci https://staging.yoursite.com --api ${origin} --fail-on S2 --junit proov.xml`;
   return (
     <>
       <TopBar crumbs={[{ label: tr('Integrations', 'التكاملات') }]} />
@@ -60,6 +62,16 @@ export function SettingsPage() {
           </div>
         </div>
         <div className="stack" style={{ gap: 16 }}>
+          <Block
+            icon={<KeyRound size={16} />}
+            title={tr('API keys', 'مفاتيح API')}
+            text={tr(
+              'For the command line, CI and coding agents: set PROOV_API_KEY. A key is shown once when you make it, can do what a member can (scan and read), and stops working the moment you revoke it.',
+              'لسطر الأوامر وCI ووكلاء البرمجة: اضبط PROOV_API_KEY. يظهر المفتاح مرة واحدة عند إنشائه، ويستطيع ما يستطيعه العضو (الفحص والقراءة)، ويتوقف عن العمل لحظة إلغائه.',
+            )}
+          >
+            <KeysPanel />
+          </Block>
           <Block icon={<Terminal size={16} />} title={tr('Command line', 'سطر الأوامر')} text={tr('Run a scan and fail on bugs at or above a severity. Exit codes: 0 passed · 1 failed the gate · 2 scan failed · 3 timed out.', 'شغّل فحصًا يفشل عند وجود أخطاء بدرجة خطورة محددة أو أعلى. رموز الخروج: 0 نجح · 1 لم يجتز الشرط · 2 فشل الفحص · 3 انتهت المهلة.')}>
             <Snippet text={cli} onCopy={() => void copy(tr('Command', 'الأمر'), cli)} />
           </Block>
@@ -93,6 +105,71 @@ export function SettingsPage() {
       </div>
       {view}
     </>
+  );
+}
+
+function KeysPanel() {
+  const keys = useAsync<ApiKey[]>(() => api.keys(), []);
+  const [name, setName] = useState('');
+  const [made, setMade] = useState<string | null>(null);
+  const toast = useToast();
+  const { copy, view } = useCopy();
+  const create = async () => {
+    try {
+      const k = await api.createKey(name.trim());
+      setMade(k.key);
+      setName('');
+      keys.reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const revoke = async (k: ApiKey) => {
+    try {
+      await api.revokeKey(k.id);
+      keys.reload();
+      toast(tr(`Revoked "${k.name}"`, `أُلغي "${k.name}"`));
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      {made ? (
+        <div className="callout info stack" style={{ gap: 6 }}>
+          <b>{tr('Copy this key now — it is not shown again.', 'انسخ هذا المفتاح الآن — لن يظهر مرة أخرى.')}</b>
+          <Snippet text={made} onCopy={() => void copy(tr('API key', 'مفتاح API'), made)} />
+        </div>
+      ) : null}
+      <div className="row" style={{ gap: 8 }}>
+        <input className="input" style={{ flex: 1 }} value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Name, e.g. GitHub Actions', 'الاسم، مثلاً GitHub Actions')} />
+        <button className="btn sm" disabled={!name.trim()} onClick={() => void create()}>
+          {tr('Create key', 'إنشاء مفتاح')}
+        </button>
+      </div>
+      {(keys.data ?? []).map((k) => (
+        <div key={k.id} className="row" style={{ gap: 10, fontSize: 13 }}>
+          <b>{k.name}</b>
+          <span className="mono faint" dir="ltr">
+            {k.prefix}…
+          </span>
+          <span className="faint">
+            {k.revokedAt
+              ? tr('revoked', 'مُلغى')
+              : k.lastUsedAt
+                ? tr(`last used ${dateTimeText(k.lastUsedAt)}`, `آخر استخدام ${dateTimeText(k.lastUsedAt)}`)
+                : tr('never used', 'لم يُستخدم بعد')}
+          </span>
+          <span className="sp" />
+          {k.revokedAt ? null : (
+            <button className="btn sm" onClick={() => void revoke(k)}>
+              {tr('Revoke', 'إلغاء')}
+            </button>
+          )}
+        </div>
+      ))}
+      {view}
+    </div>
   );
 }
 

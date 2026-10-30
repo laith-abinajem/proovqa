@@ -2,7 +2,7 @@
 
 import { resolve } from 'node:path';
 import { schema, type Db } from '@proov/db';
-import { and, eq, isNotNull, desc } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
 export interface ScanOptions {
   maxPages?: number;
@@ -52,10 +52,17 @@ async function workspaceOrg(db: Db): Promise<string> {
   return created!.id;
 }
 
-export async function getOrCreateProject(db: Db, target: string): Promise<{ projectId: string; environmentId: string; origin: string; isFile: boolean }> {
+/** The organization's site for this address (created on first use). Without an organization:
+ *  the local workspace (command-line runs, tests). Two organizations testing the same site each
+ *  have their own. */
+export async function getOrCreateProject(db: Db, target: string, org?: string): Promise<{ projectId: string; environmentId: string; origin: string; isFile: boolean }> {
   const { origin, name, isFile } = originOf(target);
-  const orgId = await workspaceOrg(db);
-  let [project] = await db.select().from(schema.projects).where(eq(schema.projects.origin, origin)).limit(1);
+  const orgId = org ?? (await workspaceOrg(db));
+  let [project] = await db
+    .select()
+    .from(schema.projects)
+    .where(and(eq(schema.projects.orgId, orgId), eq(schema.projects.origin, origin)))
+    .limit(1);
   if (!project) {
     [project] = await db
       .insert(schema.projects)
@@ -70,8 +77,8 @@ export async function getOrCreateProject(db: Db, target: string): Promise<{ proj
 }
 
 /** Create a queued scan record (the API returns its id immediately; a worker runs it). */
-export async function createScan(db: Db, target: string, options: ScanOptions = {}, from: { monitorId?: string; type?: 'audit' | 'monitor' | 'ci' } = {}): Promise<string> {
-  const p = await getOrCreateProject(db, target);
+export async function createScan(db: Db, target: string, options: ScanOptions = {}, from: { monitorId?: string; type?: 'audit' | 'monitor' | 'ci'; orgId?: string } = {}): Promise<string> {
+  const p = await getOrCreateProject(db, target, from.orgId);
   const [scan] = await db
     .insert(schema.scans)
     .values({

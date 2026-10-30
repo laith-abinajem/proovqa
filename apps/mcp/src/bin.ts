@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { ProovClient } from '@proov/client';
 import { handleMessage } from './server.js';
 
-const client = new ProovClient(process.env['PROOV_API_URL'] ?? 'http://localhost:3001');
+const client = new ProovClient(process.env['PROOV_API_URL'] ?? 'http://localhost:3001', fetch, process.env['PROOV_API_KEY']);
 const rl = createInterface({ input: process.stdin });
 const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + '\n');
 const pending = new Set<Promise<unknown>>();

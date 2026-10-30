@@ -17,7 +17,7 @@ export function Learning() {
         <div className="page-head">
           <div>
             <h1>{tr('What Proov has learned', 'ما تعلّمه Proov')}</h1>
-            <div className="sub">{tr('The issues Proov keeps finding across every site it tests. Each “Not a bug” you mark makes the rule more careful; each accepted finding confirms it.', 'المشكلات التي يجدها Proov مرارًا في كل المواقع التي يختبرها. كل نتيجة تضع عليها «ليس خطأ» تجعل القاعدة أكثر حذرًا، وكل نتيجة مقبولة تؤكدها.')}</div>
+            <div className="sub">{tr('The issues found on your sites, and how often Proov finds each across every site it tests. Each “Not a bug” you mark makes the rule more careful; each accepted finding confirms it.', 'المشكلات التي وُجدت في مواقعك، وكم مرة يجد Proov كلًّا منها في كل المواقع التي يختبرها. كل نتيجة تضع عليها «ليس خطأ» تجعل القاعدة أكثر حذرًا، وكل نتيجة مقبولة تؤكدها.')}</div>
           </div>
         </div>
         <div className="panel" style={{ marginBottom: 16 }}>
@@ -68,7 +68,7 @@ export function Learning() {
             </table>
           ) : (
             <Empty icon={<Sparkles size={18} />} title={tr('Nothing learned yet', 'لا يوجد ما تعلّمه بعد')}>
-              {tr('Run a few scans — patterns appear here as Proov sees them on more sites.', 'شغّل بعض الفحوصات — ستظهر الأنماط هنا كلما رصدها Proov في مواقع أكثر.')}
+              {tr('Run a few scans — the issues they find appear here, with how often Proov sees each on other sites.', 'شغّل بعض الفحوصات — ستظهر هنا المشكلات التي تجدها، مع عدد مرات رصد Proov لكل منها في مواقع أخرى.')}
             </Empty>
           )}
         </div>

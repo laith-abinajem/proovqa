@@ -87,11 +87,12 @@ export async function runDueMonitors(deps: MonitorDeps): Promise<string[]> {
       FOR UPDATE SKIP LOCKED
       LIMIT 20
     )
-    RETURNING m.id, m.target, m.options
-  `)) as unknown as { id: string; target: string; options: ScanOptions | null }[];
+    RETURNING m.id, m.target, m.options, (SELECT p.org_id FROM projects p WHERE p.id = m.project_id) AS org_id
+  `)) as unknown as { id: string; target: string; options: ScanOptions | null; org_id: string }[];
   const ids: string[] = [];
   for (const m of due) {
-    const scanId = await queueScan(db, m.target, m.options ?? {}, { monitorId: m.id });
+    // The monitor's own organization: its scans belong to the site the monitor watches.
+    const scanId = await queueScan(db, m.target, m.options ?? {}, { monitorId: m.id, orgId: m.org_id });
     await db.update(schema.monitors).set({ lastScanId: scanId }).where(eq(schema.monitors.id, m.id));
     deps.log?.(`  [monitor] ${m.target}: queued scan ${scanId}`);
     ids.push(scanId);

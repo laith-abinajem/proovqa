@@ -17,14 +17,16 @@ import { deleteFlow, getFlow, isVerified, listFlows, recordFlowRun, saveFlow, si
 import { Recorder, replayFlow, type RecorderAnswer } from '@proov/replay';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance, FastifyReply } from 'fastify';
-import { isUuid, type ApiContext } from '../context.js';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
 
 const IDLE_MS = 10 * 60_000;
 
 interface Live {
   rec: Recorder;
   projectId: string;
+  /** The organization that started it: no one else can see or drive it. */
+  orgId: string;
   role?: string;
   usedAt: number;
 }
@@ -55,15 +57,15 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
     await browser?.close().catch((e: unknown) => console.warn(`[flows] closing the recorder browser failed: ${(e as Error).message}`));
   });
 
-  const site = async (id: string, reply: FastifyReply) => {
+  const site = async (req: FastifyRequest, id: string, reply: FastifyReply) => {
     if (!isUuid(id)) return void reply.code(400).send({ error: 'bad id' });
-    const [p] = await ctx.db.select({ id: schema.projects.id, origin: schema.projects.origin }).from(schema.projects).where(eq(schema.projects.id, id));
+    const p = await orgProject(ctx, req, id);
     if (!p?.origin || !/^https?:/.test(p.origin)) return void reply.code(404).send({ error: 'site not found' });
     return { id: p.id, origin: p.origin };
   };
-  const recording = (sid: string, reply: FastifyReply) => {
+  const recording = (req: FastifyRequest, sid: string, reply: FastifyReply) => {
     const l = live.get(sid);
-    if (!l) return void reply.code(404).send({ error: 'this recording has ended — start a new one' });
+    if (!l || l.orgId !== memberOf(req).orgId) return void reply.code(404).send({ error: 'this recording has ended — start a new one' });
     l.usedAt = Date.now();
     return l;
   };
@@ -81,7 +83,7 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
   };
 
   app.post('/api/projects/:id/recorder', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     if (!ctx.cfg.LOCAL_DEV_TRUST_TARGETS && !(await isVerified(ctx.db, p.id))) return reply.code(403).send({ error: 'flows are recorded only on sites whose owner is verified' });
     const role = typeof (req.body as { role?: unknown } | undefined)?.role === 'string' ? (req.body as { role: string }).role : undefined;
@@ -89,26 +91,26 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
     if (!c.ok) return reply.code(400).send({ error: `could not log in as "${role}" — check that test login in Logins` });
     const rec = await Recorder.start(c.b, p.origin, c.opts);
     const sid = randomUUID();
-    const l: Live = { rec, projectId: p.id, usedAt: Date.now(), ...(role ? { role } : {}) };
+    const l: Live = { rec, projectId: p.id, orgId: memberOf(req).orgId, usedAt: Date.now(), ...(role ? { role } : {}) };
     live.set(sid, l);
     return { id: sid, ...(await state(l)) };
   });
 
   app.get('/api/recorder/:sid', async (req, reply) => {
-    const l = recording((req.params as { sid: string }).sid, reply);
+    const l = recording(req, (req.params as { sid: string }).sid, reply);
     if (!l) return reply;
     return state(l);
   });
 
   app.get('/api/recorder/:sid/screen.jpg', async (req, reply) => {
-    const l = recording((req.params as { sid: string }).sid, reply);
+    const l = recording(req, (req.params as { sid: string }).sid, reply);
     if (!l) return reply;
     const s = await l.rec.screen();
     return reply.type('image/jpeg').header('cache-control', 'no-store').send(Buffer.from(s.jpeg));
   });
 
   app.post('/api/recorder/:sid/action', async (req, reply) => {
-    const l = recording((req.params as { sid: string }).sid, reply);
+    const l = recording(req, (req.params as { sid: string }).sid, reply);
     if (!l) return reply;
     const b = (req.body ?? {}) as { kind?: string; x?: unknown; y?: unknown; text?: unknown; key?: unknown; value?: unknown; url?: unknown; index?: unknown };
     const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -149,7 +151,7 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
 
   app.post('/api/recorder/:sid/save', async (req, reply) => {
     const sid = (req.params as { sid: string }).sid;
-    const l = recording(sid, reply);
+    const l = recording(req, sid, reply);
     if (!l) return reply;
     const name = String((req.body as { name?: unknown } | undefined)?.name ?? '').trim();
     if (!name) return reply.code(400).send({ error: 'give the flow a name' });
@@ -157,20 +159,21 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
     const flow = await saveFlow(ctx.db, l.projectId, { name, startUrl: l.rec.startUrl, steps: l.rec.steps, ...(l.role ? { role: l.role } : {}) });
     live.delete(sid);
     await l.rec.close();
-    await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'flow.create', target: flow.id, meta: { name } });
+    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'flow.create', target: flow.id, meta: { name } });
     return flow;
   });
 
   app.delete('/api/recorder/:sid', async (req) => {
     const sid = (req.params as { sid: string }).sid;
     const l = live.get(sid);
+    if (!l || l.orgId !== memberOf(req).orgId) return { ok: true };
     live.delete(sid);
     await l?.rec.close();
     return { ok: true };
   });
 
   app.get('/api/projects/:id/flows', async (req, reply) => {
-    const p = await site((req.params as { id: string }).id, reply);
+    const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     return listFlows(ctx.db, p.id);
   });
@@ -179,7 +182,7 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     const f = await getFlow(ctx.db, id);
-    if (!f) return reply.code(404).send({ error: 'flow not found' });
+    if (!f || !(await orgProject(ctx, req, f.projectId))) return reply.code(404).send({ error: 'flow not found' });
     const c = await contextFor(f.projectId, f.startUrl, f.role);
     if (!c.ok) return reply.code(400).send({ error: `could not log in as "${f.role}" — check that test login in Logins` });
     // A replay from the dashboard writes nothing: sending test data is a scan permission.
@@ -196,6 +199,8 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
   app.delete('/api/flows/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    const f = await getFlow(ctx.db, id);
+    if (!f || !(await orgProject(ctx, req, f.projectId))) return reply.code(404).send({ error: 'flow not found' });
     return (await deleteFlow(ctx.db, id)) ? { ok: true } : reply.code(404).send({ error: 'flow not found' });
   });
 }

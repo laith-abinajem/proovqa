@@ -7,7 +7,9 @@ import { schema, type Db } from '@proov/db';
 import { buildReportData, isVerified } from '@proov/pipeline';
 import type { ReportData } from '@proov/report';
 import type { Storage } from '@proov/storage';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
+import { readCookie, SESSION_COOKIE, sha256 } from './auth.js';
 
 export interface ApiContext {
   cfg: Config;
@@ -17,6 +19,52 @@ export interface ApiContext {
   vaultKey: VaultKey;
   /** Test inbox for logins whose sign-in codes or links come by email; absent = off. */
   inbox?: TestInbox;
+}
+
+export type Role = 'owner' | 'admin' | 'member' | 'viewer';
+
+/** Who is calling: the organization everything is read and written in, the role there, and
+ *  the signed-in person (absent for an API key). */
+export interface Member {
+  orgId: string;
+  role: Role;
+  userId?: string;
+  via: 'session' | 'key';
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** Set by the sign-in check in app.ts on every route that needs one. */
+    member?: Member;
+  }
+}
+
+/** The member behind the request's session cookie, or null (none, unknown or expired). */
+export async function sessionMember(ctx: ApiContext, req: FastifyRequest): Promise<Member | null> {
+  const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+  if (!token) return null;
+  const [row] = await ctx.db
+    .select({ id: schema.sessions.id, userId: schema.sessions.userId, orgId: schema.sessions.orgId, expiresAt: schema.sessions.expiresAt, lastSeenAt: schema.sessions.lastSeenAt, role: schema.memberships.role })
+    .from(schema.sessions)
+    .innerJoin(schema.memberships, and(eq(schema.memberships.userId, schema.sessions.userId), eq(schema.memberships.orgId, schema.sessions.orgId)))
+    .where(eq(schema.sessions.tokenHash, sha256(token)));
+  if (!row || row.expiresAt < new Date()) return null;
+  if (Date.now() - row.lastSeenAt.getTime() > 3_600_000) await ctx.db.update(schema.sessions).set({ lastSeenAt: new Date() }).where(eq(schema.sessions.id, row.id));
+  return { orgId: row.orgId, role: row.role, userId: row.userId, via: 'session' };
+}
+
+/** The member behind an `Authorization: Bearer proov_…` key, or null (none, unknown or revoked).
+ *  A key acts as a member of its organization: it can scan and read, not manage keys or people. */
+export async function keyMember(ctx: ApiContext, req: FastifyRequest): Promise<Member | null> {
+  const key = /^Bearer (proov_[\w-]{20,})$/.exec(req.headers.authorization ?? '')?.[1];
+  if (!key) return null;
+  const [row] = await ctx.db
+    .select({ id: schema.apiKeys.id, orgId: schema.apiKeys.orgId, revokedAt: schema.apiKeys.revokedAt, lastUsedAt: schema.apiKeys.lastUsedAt })
+    .from(schema.apiKeys)
+    .where(eq(schema.apiKeys.keyHash, sha256(key)));
+  if (!row || row.revokedAt) return null;
+  if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) await ctx.db.update(schema.apiKeys).set({ lastUsedAt: new Date() }).where(eq(schema.apiKeys.id, row.id));
+  return { orgId: row.orgId, role: 'member', via: 'key' };
 }
 
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -32,9 +80,46 @@ export async function hideSecurityFor(ctx: ApiContext, scan: Pick<ScanRow, 'proj
   return !(await isVerified(ctx.db, scan.projectId));
 }
 
-export async function scanById(ctx: ApiContext, id: string): Promise<ScanRow | null> {
-  const [scan] = await ctx.db.select().from(schema.scans).where(eq(schema.scans.id, id));
-  return scan ?? null;
+/** The caller, set by the sign-in check in app.ts; a route without it is a bug, not a visitor. */
+export function memberOf(req: FastifyRequest): Member {
+  if (!req.member) throw new Error(`${req.method} ${req.url} has no sign-in check`);
+  return req.member;
+}
+
+type ProjectRow = typeof schema.projects.$inferSelect;
+
+/** A site of the caller's organization, or null — unknown or another organization's, which a
+ *  route answers alike (404), so ids of other customers cannot even be confirmed. */
+export async function orgProject(ctx: ApiContext, req: FastifyRequest, id: string): Promise<ProjectRow | null> {
+  if (!isUuid(id)) return null;
+  const [p] = await ctx.db
+    .select()
+    .from(schema.projects)
+    .where(and(eq(schema.projects.id, id), eq(schema.projects.orgId, memberOf(req).orgId)));
+  return p ?? null;
+}
+
+/** A scan of one of the caller's organization's sites, or null (see orgProject). */
+export async function orgScan(ctx: ApiContext, req: FastifyRequest, id: string): Promise<ScanRow | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await ctx.db
+    .select({ scan: schema.scans })
+    .from(schema.scans)
+    .innerJoin(schema.projects, eq(schema.projects.id, schema.scans.projectId))
+    .where(and(eq(schema.scans.id, id), eq(schema.projects.orgId, memberOf(req).orgId)));
+  return row?.scan ?? null;
+}
+
+/** A finding of one of the caller's organization's scans, with its scan, or null. */
+export async function orgFinding(ctx: ApiContext, req: FastifyRequest, id: string): Promise<{ finding: typeof schema.findings.$inferSelect; scan: ScanRow } | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await ctx.db
+    .select({ finding: schema.findings, scan: schema.scans })
+    .from(schema.findings)
+    .innerJoin(schema.scans, eq(schema.scans.id, schema.findings.scanId))
+    .innerJoin(schema.projects, eq(schema.projects.id, schema.scans.projectId))
+    .where(and(eq(schema.findings.id, id), eq(schema.projects.orgId, memberOf(req).orgId)));
+  return row ?? null;
 }
 
 /** Image src as a data URI — for self-contained files (evidence zip, shared reports). */

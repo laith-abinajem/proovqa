@@ -1,0 +1,1 @@
+ALTER TABLE "issue_patterns" DROP COLUMN IF EXISTS "title";

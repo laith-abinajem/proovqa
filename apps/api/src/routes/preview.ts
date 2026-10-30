@@ -5,9 +5,9 @@
 
 import { schema } from '@proov/db';
 import { isVerified, listLogins, loginExtraSeconds, originOf, previewPlan, siteFetch, siteHeaders } from '@proov/pipeline';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { cleanTarget, type ApiContext } from '../context.js';
+import { cleanTarget, memberOf, type ApiContext } from '../context.js';
 
 export function registerPreviewRoutes(app: FastifyInstance, ctx: ApiContext): void {
   app.post('/api/preview', async (req, reply) => {
@@ -16,7 +16,8 @@ export function registerPreviewRoutes(app: FastifyInstance, ctx: ApiContext): vo
     if ('error' in t) return reply.code(400).send(t);
     // A protected site is previewed with its access settings (bypass header, staging password).
     const { origin: siteOrigin, isFile: targetIsFile } = originOf(t.target);
-    const [site] = targetIsFile ? [] : await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.origin, siteOrigin)).limit(1);
+    const orgId = memberOf(req).orgId;
+    const [site] = targetIsFile ? [] : await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(and(eq(schema.projects.orgId, orgId), eq(schema.projects.origin, siteOrigin))).limit(1);
     const headers = site ? await siteHeaders(ctx.db, ctx.vaultKey, site.id).catch(() => ({})) : {};
     const preview = await previewPlan(t.target, {
       fetchImpl: siteFetch(headers, t.target),
@@ -29,7 +30,7 @@ export function registerPreviewRoutes(app: FastifyInstance, ctx: ApiContext): vo
     if (!preview.ok || b.logins === false) return preview;
     const { origin, isFile } = originOf(t.target);
     if (isFile) return preview;
-    const [project] = await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.origin, origin)).limit(1);
+    const [project] = await ctx.db.select({ id: schema.projects.id }).from(schema.projects).where(and(eq(schema.projects.orgId, orgId), eq(schema.projects.origin, origin))).limit(1);
     if (!project || !(ctx.cfg.LOCAL_DEV_TRUST_TARGETS || (await isVerified(ctx.db, project.id)))) return preview;
     const roles = (await listLogins(ctx.db, project.id)).map((l) => l.role);
     if (!roles.length) return preview;

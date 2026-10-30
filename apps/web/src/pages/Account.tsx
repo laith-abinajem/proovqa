@@ -1,0 +1,177 @@
+import { Loader2 } from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { api } from '../api.js';
+import { tr } from '../i18n.js';
+import { href, type Route } from '../router.js';
+
+/** Sign in, create an account, forgot password, set a new password — shown until someone is signed in. */
+export function AccountPage({ route, onSignedIn }: { route: Route; onSignedIn: () => void }) {
+  switch (route.name) {
+    case 'signup':
+      return <SignUp />;
+    case 'forgot':
+      return <Forgot />;
+    case 'reset':
+      return <Reset onSignedIn={onSignedIn} />;
+    default:
+      return <SignIn onSignedIn={onSignedIn} />;
+  }
+}
+
+function Card({ title, children, foot }: { title: string; children: ReactNode; foot?: ReactNode }) {
+  return (
+    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
+      <div className="panel" style={{ width: '100%', maxWidth: 400 }}>
+        <div className="panel-pad stack" style={{ gap: 14 }}>
+          <div className="row" style={{ gap: 10 }}>
+            <span className="logo">P</span>
+            <b style={{ fontSize: 17 }}>{title}</b>
+          </div>
+          {children}
+        </div>
+      </div>
+      {foot ? <div className="faint" style={{ marginTop: 14, fontSize: 13 }}>{foot}</div> : null}
+    </div>
+  );
+}
+
+function useSubmit(run: () => Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await run();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, submit };
+}
+
+const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+  <label className="stack" style={{ gap: 6, fontSize: 13 }}>
+    <span className="muted">{label}</span>
+    {children}
+  </label>
+);
+
+const Submit = ({ busy, children }: { busy: boolean; children: ReactNode }) => (
+  <button className="btn primary" type="submit" disabled={busy}>
+    {busy ? <Loader2 size={14} className="spin" /> : null} {children}
+  </button>
+);
+
+const Problem = ({ error }: { error: string | null }) => (error ? <div className="callout danger" role="alert">{error}</div> : null);
+
+function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const expired = /link=expired/.test(window.location.hash);
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.signIn(email, password);
+    onSignedIn();
+  });
+  return (
+    <Card title={tr('Sign in to Proov', 'تسجيل الدخول إلى Proov')} foot={<a href={href({ name: 'signup' })}>{tr('No account yet? Create one', 'ليس لديك حساب؟ أنشئ حساباً')}</a>}>
+      {expired ? <div className="callout info">{tr('That link has expired or was already used. Sign in, or ask for a new one.', 'انتهت صلاحية ذلك الرابط أو استُخدم من قبل. سجّل الدخول، أو اطلب رابطاً جديداً.')}</div> : null}
+      <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        <Field label={tr('Email', 'البريد الإلكتروني')}>
+          <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
+        </Field>
+        <Field label={tr('Password', 'كلمة المرور')}>
+          <input className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+        </Field>
+        <Problem error={error} />
+        <Submit busy={busy}>{tr('Sign in', 'تسجيل الدخول')}</Submit>
+        <a href={href({ name: 'forgot' })} style={{ fontSize: 13 }}>
+          {tr('Forgot your password?', 'نسيت كلمة المرور؟')}
+        </a>
+      </form>
+    </Card>
+  );
+}
+
+function SignUp() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [company, setCompany] = useState('');
+  const [sent, setSent] = useState(false);
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.signUp({ email, password, ...(company ? { company } : {}) });
+    setSent(true);
+  });
+  if (sent) {
+    return (
+      <Card title={tr('Check your email', 'تحقّق من بريدك الإلكتروني')} foot={<a href={href({ name: 'signin' })}>{tr('Back to sign in', 'العودة إلى تسجيل الدخول')}</a>}>
+        <div>{tr(`We sent a link to ${email}. Open it to confirm your email and sign in.`, `أرسلنا رابطاً إلى ${email}. افتحه لتأكيد بريدك وتسجيل الدخول.`)}</div>
+      </Card>
+    );
+  }
+  return (
+    <Card title={tr('Create your Proov account', 'أنشئ حسابك في Proov')} foot={<a href={href({ name: 'signin' })}>{tr('Already have an account? Sign in', 'لديك حساب؟ سجّل الدخول')}</a>}>
+      <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        <Field label={tr('Company or team', 'الشركة أو الفريق')}>
+          <input className="input" autoComplete="organization" value={company} onChange={(e) => setCompany(e.target.value)} />
+        </Field>
+        <Field label={tr('Work email', 'بريد العمل')}>
+          <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
+        </Field>
+        <Field label={tr('Password (at least 10 characters)', 'كلمة المرور (10 أحرف على الأقل)')}>
+          <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+        </Field>
+        <Problem error={error} />
+        <Submit busy={busy}>{tr('Create account', 'إنشاء الحساب')}</Submit>
+      </form>
+    </Card>
+  );
+}
+
+function Forgot() {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false);
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.forgot(email);
+    setSent(true);
+  });
+  return (
+    <Card title={tr('Set a new password', 'تعيين كلمة مرور جديدة')} foot={<a href={href({ name: 'signin' })}>{tr('Back to sign in', 'العودة إلى تسجيل الدخول')}</a>}>
+      {sent ? (
+        <div>{tr(`If ${email} has an account, we sent it a link to set a new password.`, `إن كان للعنوان ${email} حساب، فقد أرسلنا إليه رابطاً لتعيين كلمة مرور جديدة.`)}</div>
+      ) : (
+        <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+          <Field label={tr('Email', 'البريد الإلكتروني')}>
+            <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
+          </Field>
+          <Problem error={error} />
+          <Submit busy={busy}>{tr('Send me a link', 'أرسل لي رابطاً')}</Submit>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+function Reset({ onSignedIn }: { onSignedIn: () => void }) {
+  const token = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('token') ?? '';
+  const [password, setPassword] = useState('');
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.resetPassword(token, password);
+    window.location.hash = '#/';
+    onSignedIn();
+  });
+  return (
+    <Card title={tr('Choose a new password', 'اختر كلمة مرور جديدة')} foot={<a href={href({ name: 'forgot' })}>{tr('Ask for a new link', 'اطلب رابطاً جديداً')}</a>}>
+      <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        <Field label={tr('New password (at least 10 characters)', 'كلمة المرور الجديدة (10 أحرف على الأقل)')}>
+          <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+        </Field>
+        <Problem error={error} />
+        <Submit busy={busy}>{tr('Save and sign in', 'حفظ وتسجيل الدخول')}</Submit>
+      </form>
+    </Card>
+  );
+}

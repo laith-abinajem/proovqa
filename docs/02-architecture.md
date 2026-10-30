@@ -492,6 +492,8 @@ Every site we test makes the next scan smarter. Confirmed bugs become reusable *
 
 **2. Abstract** — a pattern stores only generic facts, **never customer data** (no URLs, names, content, credentials):
 
+*Built so far (2026-10-30): the counting part — `issue_patterns` holds per rule only its category, severity, sites seen, times found and people's confirmations and rejections, shared by every organization; the Learning page lists the rules found on the caller's own sites, named by their own findings (a finding's title can carry page text, so it never goes into the shared table).*
+
 | Field | Example |
 |---|---|
 | Category + oracle | permissions · Product oracle |
@@ -630,7 +632,7 @@ Core tables (Postgres):
 | AI | Claude API via one internal gateway module | Caching, routing, redaction, ledger in one place |
 | Email inbox | Own catch-all domain (mail server or inbound-email API) | OTP / magic links / confirmation emails |
 | PDF | Headless Chromium print of the HTML report | One template, two outputs |
-| Auth for our app | Managed auth or a simple well-tested library | Solo founder — don't build auth |
+| Auth for our app | Own, small (decided 2026-10-30, 04 § Decision log): scrypt passwords (Node `crypto`, OWASP settings), sessions in an HttpOnly cookie stored as a hash, one-time email links, hashed API keys — `apps/api/src/auth.ts` | No service or dependency to run or pay for; every route's sign-in is tested (`apps/api/src/app.test.ts`); passkeys and two-step sign-in come later (06 § C10) |
 | Billing | Stripe / regional PSP | Decide with company country |
 | Design tokens | One JSON source → CSS variables + Tailwind theme | See [05 design system](05-design-system.md) |
 | Boundaries | dependency-cruiser (or eslint-plugin-boundaries) in CI | Package rules enforced, not just documented |
