@@ -2,7 +2,7 @@
 
 Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to code. Phase-by-phase detail: [04 Roadmap § Build progress](docs/04-roadmap.md#build-progress-updated-2026-10-29).
 
-**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, **every form tested case by case** (sending only with the owner's tick), reports, monitoring with alerts, share links, exports, a CI command and an MCP server, and **accounts** (sign-up with email confirmation, sign-in with a wrong-password lock, each organization seeing only its own, API keys for the CLI, CI and MCP). Gate: 27 projects typecheck, 505 tests pass (+1 WebKit case that runs in CI), boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (billing, real email, isolated gatekeeper, real IPs).
+**Honest summary:** everything that does not need a Claude key or a hosted server is **built, tested and running locally** — full-site scans in a real browser, **testing behind a login with saved test accounts**, **every form tested case by case** (sending only with the owner's tick), reports, monitoring with alerts, share links, exports, a CI command and an MCP server, and **accounts** (sign-up with email confirmation, sign-in with a wrong-password lock, each organization seeing only its own, API keys for the CLI, CI and MCP, **plans with monthly limits** and the AI allowance ledger). Gate: 27 projects typecheck, 505 tests pass (+1 WebKit case that runs in CI), boundaries OK. What is missing is the **AI flow agent** (checkout, sign-up and plain-English feature tests), which needs the key, and **hosting** (billing, real email, isolated gatekeeper, real IPs).
 
 ## What a scan does today
 
@@ -31,11 +31,11 @@ Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to co
 
 | | What it does | Tests |
 |---|---|---|
-| `packages/core` | Enums, Finding schema + validator, `computeVerdict`, score, inbox addresses | 21 |
+| `packages/core` | Enums, Finding schema + validator, `computeVerdict`, score, inbox addresses, **plans and their limits** | 24 |
 | `packages/safety` | SSRF guard, default-deny production writes, action guard, caps, logged-in guard (log-out / cancel / delete links), on-site check for site secrets | 24 |
 | `packages/auth-kit` | Credentials vault (envelope encryption), test inbox (Mailpit / in-memory; reads codes and sign-in links) + AI-free login executor (one page, two step, dialog, script-only, **authenticator-app codes**, **codes and links by email**, link-only sign-in, pasted sessions for Google / Microsoft sign-in; names CAPTCHA and SMS codes) | 45 |
 | `packages/config` | One env reader (zod); refuses unsafe production settings (dev share secret, dev vault key, dev trust) | 7 |
-| `packages/db` | Schema, 17 migrations, Postgres job queue (heartbeat), migrate helpers | 4 |
+| `packages/db` | Schema, 20 migrations, monthly usage ledger, Postgres job queue (heartbeat), migrate helpers | 4 |
 | `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure, delete | 10 |
 | `packages/gatekeeper` | First-contact checks | 7 |
 | `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out, AI crawlers shut out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 11 |
@@ -49,9 +49,9 @@ Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/client` | API client for CLI + MCP (sends `PROOV_API_KEY`), presets (Deep adds Safari + Firefox), CI gate | 6 |
 | `packages/replay` | Record a flow by clicking (locator chain per step, passwords never recorded) and replay it (writes follow the scan's permission; delete / cancel / log-out never pressed) | 7 |
 | `packages/api-testing` | API inventory (endpoint templates, timing, structure) + passive API checks and structure changes between scans + the site's API description (OpenAPI / Swagger, JSON or YAML) held against its documented reads | 12 |
-| `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key), design tokens | 8 / 6 / 13 / 3 |
+| `packages/verify`, `inputs`, `ai-gateway`, `tokens` | Ownership rules, ISTQB inputs, AI gateway (stub until key; every call checked against the scan's budget and the month's allowance), design tokens | 8 / 6 / 15 / 3 |
 | `apps/web` | The dashboard (React + Vite, black, token-driven, **English and Arabic (RTL)**): live run canvas, verdict-first report, findings split view with evidence dock, test logins per site, Ctrl/⌘+K | 17 |
-| `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler; **accounts** (sign-up, email confirmation, sign-in lock, password reset), every route inside the caller's organization, API keys (`app.ts`, `auth.ts`, `routes/auth.ts`, `routes/keys.ts`) | 10 |
+| `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler; **accounts** (sign-up, email confirmation, sign-in lock, password reset), every route inside the caller's organization, API keys, plan limits and usage (`app.ts`, `auth.ts`, `routes/auth.ts`, `routes/keys.ts`) | 14 |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
 | `apps/cli` | `proov ci` (exit codes, JUnit, JSON, `--baseline --new-only --summary` for pull-request previews) and `proov preview` | 8 |
 | `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow, get_evidence (the screenshot as an image), send_to_tracker | 5 |
@@ -64,7 +64,7 @@ Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to co
 | Site brief, prompt-injection stripping, plain-language summaries | Claude key | 04 Phase 1 |
 | Hosted test inbox (MX for inbox.proovqa.com + inbound-mail service — the code is built); SMS codes (only if Salla needs them); payments profiles | Mail on proovqa.com, Salla answers, staging sites | 04 Phase 2a / 2b |
 | Isolated gatekeeper service, parser service | Hosting | 02 § Gatekeeper |
-| Plans and limits, team invites (04 § Accounts D–E); billing, marketing site, status page; row-level security, CAPTCHA, 2FA (06 § C5 / C10) — sign-in, organizations and API keys are built | D–E: nothing; billing: hosting + payments account; CAPTCHA: the hosted domain | 04 § Accounts, Phase 1 |
+| Team invites and roles (04 § Accounts E); billing, marketing site, status page; row-level security, CAPTCHA, 2FA (06 § C5 / C10) — sign-in, organizations, API keys and plan limits are built | E: nothing; billing: hosting + payments account; CAPTCHA: the hosted domain | 04 § Accounts, Phase 1 |
 | A GitHub App (status checks without a workflow file) — `proov ci --baseline --new-only --summary` and the preview workflow are built | Hosted API | 04 Phase 4 |
 
 ## Moving to the server (later)

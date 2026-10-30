@@ -373,6 +373,16 @@ export interface Me {
   role: 'owner' | 'admin' | 'member' | 'viewer';
 }
 
+/** This month's use against the organization's plan (GET /api/usage). */
+export interface Usage {
+  plan: { id: string; name: string; nameAr: string; scansPerMonth: number | null; pagesPerScan: number | null; monitors: number | null; aiUsdPerMonth: number | null };
+  periodStart: string;
+  periodEnd: string;
+  scans: number;
+  monitors: number;
+  aiUsd: number;
+}
+
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
 /** One form and what each test case did (scan coverage.forms.reports). */
@@ -489,6 +499,7 @@ export interface ScanRequest {
 
 export const api = {
   me: () => request<Me>('/api/auth/me'),
+  usage: () => request<Usage>('/api/usage'),
   keys: () => request<ApiKey[]>('/api/keys'),
   createKey: (name: string) => request<ApiKey & { key: string }>('/api/keys', json('POST', { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${id}`, json('DELETE')),

@@ -101,9 +101,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const name = str(b['name']).slice(0, 120) || null;
     const company = str(b['company']).slice(0, 120);
     await db.transaction(async (tx) => {
-      // The first account on an installation owns the workspace that already holds its scans.
+      // The first account on an installation owns the workspace that already holds its scans
+      // (Proov's own, plan "internal": packages/pipeline/src/project.ts).
       const [anyone] = await tx.select({ n: count() }).from(schema.users);
-      const [local] = anyone && anyone.n === 0 ? await tx.select({ id: schema.organizations.id }).from(schema.organizations).where(eq(schema.organizations.name, 'Local workspace')).limit(1) : [];
+      const [local] =
+        anyone && anyone.n === 0
+          ? await tx.select({ id: schema.organizations.id }).from(schema.organizations).where(eq(schema.organizations.plan, 'internal')).orderBy(schema.organizations.createdAt).limit(1)
+          : [];
       const orgId = local?.id ?? (await tx.insert(schema.organizations).values({ name: company || email.split('@')[1]! }).returning({ id: schema.organizations.id }))[0]!.id;
       const [user] = await tx.insert(schema.users).values({ email, name, passwordHash }).returning({ id: schema.users.id });
       await tx.insert(schema.memberships).values({ orgId, userId: user!.id, role: 'owner' });

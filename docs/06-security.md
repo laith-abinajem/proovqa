@@ -140,7 +140,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 ### C10. Our front door
 
 - **URL intake:** only `http`/`https`; reject `javascript:`, `file:`, `data:`, `ftp:` and others; normalise and resolve the host, reject private/reserved IPs (incl. hex/octal/IPv6-mapped forms); show the punycode form of look-alike domains; reputation check before any request.
-- **Edge protection:** CDN/WAF in front of the web app and API; rate limits per IP, per account, per target domain; queue length limits; per-account daily AI and browser-minute caps so abuse can't burn our budget.
+- **Edge protection:** CDN/WAF in front of the web app and API; rate limits per IP, per account, per target domain; queue length limits; per-account daily AI and browser-minute caps so abuse can't burn our budget. *Built 2026-10-30: per-organization monthly limits on scans, pages per scan, monitors and AI spend, each scan start and AI reservation taken atomically (04 § Accounts D); daily caps, browser minutes and the edge come with hosting.*
 - **Email verification:** required before any scan of any kind; verification links expire; changing the account email re-verifies.
 - **CAPTCHA:** invisible / low-friction (e.g. Cloudflare Turnstile) on signup, the public Quick Scan form, password reset, and login after repeated failures. No image-puzzle CAPTCHAs — they block blind users, and our own product must pass the accessibility checks we sell.
 - **Two-factor authentication:**

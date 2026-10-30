@@ -11,6 +11,7 @@ export * from './exports.js';
 export { doubtFor, type Doubt } from './doubts.js';
 export { customerTodos, type CustomerTodo } from './todos.js';
 export * from './monitor.js';
+export * from './plan-limits.js';
 export * from './share.js';
 export * from './plan.js';
 export * from './logins.js';

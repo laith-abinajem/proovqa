@@ -6,12 +6,14 @@
 
 import { relations, sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   index,
   integer,
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -114,6 +116,24 @@ export const apiKeys = pgTable(
   (t) => ({ byOrg: index('api_keys_org').on(t.orgId) }),
 );
 
+/** What an organization used in a month (packages/core/src/plans.ts periodStart): the ledger the
+ *  plan's limits are checked against. Each scan start and each model call's cost is counted
+ *  here with one conditional UPDATE, so two at once can never both take the last of a limit. */
+export const orgUsage = pgTable(
+  'org_usage',
+  {
+    orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    periodStart: timestamp('period_start', { withTimezone: true }).notNull(),
+    scans: integer('scans').notNull().default(0),
+    /** AI spend in millionths of a dollar: reserved before a model call, settled after it. */
+    aiMicroUsd: bigint('ai_micro_usd', { mode: 'number' }).notNull().default(0),
+    aiCalls: integer('ai_calls').notNull().default(0),
+    /** When the owner was told 80% of the AI allowance is used (once a month). */
+    aiWarnedAt: timestamp('ai_warned_at', { withTimezone: true }),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.orgId, t.periodStart] }) }),
+);
+
 /** Wrong passwords per email address (known or not, so the answer never says which): after
  *  five, sign-in is refused until `lockedUntil`. */
 export const signInLimits = pgTable('sign_in_limits', {
@@ -150,7 +170,8 @@ export const projects = pgTable(
     region: text('region').notNull().default('fra1'),
     createdAt: createdAt(),
   },
-  (t) => ({ byOrg: index('projects_org').on(t.orgId), byOrigin: index('projects_origin').on(t.origin) }),
+  // One site per address in each organization (two customers may test the same site).
+  (t) => ({ byOrgOrigin: uniqueIndex('projects_org_origin').on(t.orgId, t.origin), byOrigin: index('projects_origin').on(t.origin) }),
 );
 
 export const domainVerifications = pgTable('domain_verifications', {
@@ -165,19 +186,23 @@ export const domainVerifications = pgTable('domain_verifications', {
   createdAt: createdAt(),
 });
 
-export const environments = pgTable('environments', {
-  id: pk(),
-  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  type: environmentType('type').notNull(),
-  baseUrl: text('base_url').notNull(),
-  headers: jsonb('headers').$type<Record<string, string>>(),
-  bypassHeader: text('bypass_header'), // per-project WAF skip header
-  safeMode: jsonb('safe_mode').$type<Record<string, unknown>>(),
-  denylist: jsonb('denylist').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
-  mutationCaps: jsonb('mutation_caps').$type<Record<string, number>>(),
-  attestedProdByUser: uuid('attested_prod_by_user').references(() => users.id),
-  createdAt: createdAt(),
-});
+export const environments = pgTable(
+  'environments',
+  {
+    id: pk(),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    type: environmentType('type').notNull(),
+    baseUrl: text('base_url').notNull(),
+    headers: jsonb('headers').$type<Record<string, string>>(),
+    bypassHeader: text('bypass_header'), // per-project WAF skip header
+    safeMode: jsonb('safe_mode').$type<Record<string, unknown>>(),
+    denylist: jsonb('denylist').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    mutationCaps: jsonb('mutation_caps').$type<Record<string, number>>(),
+    attestedProdByUser: uuid('attested_prod_by_user').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byProjectType: uniqueIndex('environments_project_type').on(t.projectId, t.type) }),
+);
 
 // ---- site logins (test accounts the customer gives us, one per role) ----
 // The password is stored only as a sealed secret (envelope encryption, @proov/auth-kit vault);

@@ -7,6 +7,7 @@ import { schema, type Db } from '@proov/db';
 import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { purgeExpiredLogins } from './logins.js';
+import { PlanLimitError } from './plan-limits.js';
 import type { ScanOptions } from './project.js';
 import { queueScan } from './worker.js';
 
@@ -91,8 +92,17 @@ export async function runDueMonitors(deps: MonitorDeps): Promise<string[]> {
   `)) as unknown as { id: string; target: string; options: ScanOptions | null; org_id: string }[];
   const ids: string[] = [];
   for (const m of due) {
-    // The monitor's own organization: its scans belong to the site the monitor watches.
-    const scanId = await queueScan(db, m.target, m.options ?? {}, { monitorId: m.id, orgId: m.org_id });
+    // The monitor's own organization: its scans belong to the site the monitor watches. A run
+    // over the plan is skipped (the usage line in the dashboard says why); the next one is due
+    // at its usual time.
+    let scanId: string;
+    try {
+      scanId = await queueScan(db, m.target, m.options ?? {}, { monitorId: m.id, orgId: m.org_id });
+    } catch (e) {
+      if (!(e instanceof PlanLimitError)) throw e;
+      deps.log?.(`  [monitor] ${m.target}: skipped — ${e.message}`);
+      continue;
+    }
     await db.update(schema.monitors).set({ lastScanId: scanId }).where(eq(schema.monitors.id, m.id));
     deps.log?.(`  [monitor] ${m.target}: queued scan ${scanId}`);
     ids.push(scanId);

@@ -8,7 +8,7 @@
 
 import { schema } from '@proov/db';
 import { isEmail, isSlackWebhook, isTeamsWebhook, type Notifier } from '@proov/notify';
-import { getOrCreateProject, runDueMonitors, type ScanOptions } from '@proov/pipeline';
+import { assertCanAddMonitor, assertScanLeft, getOrCreateProject, PlanLimitError, runDueMonitors, type ScanOptions } from '@proov/pipeline';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { cleanTarget, isUuid, memberOf, type ApiContext } from '../context.js';
@@ -93,6 +93,12 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const options: ScanOptions = {};
     if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
     if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
+    try {
+      await assertCanAddMonitor(ctx.db, memberOf(req).orgId, options);
+    } catch (e) {
+      if (e instanceof PlanLimitError) return reply.code(402).send({ error: e.message });
+      throw e;
+    }
     const p = await getOrCreateProject(ctx.db, t.target, memberOf(req).orgId);
     const [m] = await ctx.db
       .insert(schema.monitors)
@@ -126,6 +132,12 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     if (!(await orgMonitor(req, id))) return reply.code(404).send({ error: 'monitor not found' });
+    try {
+      await assertScanLeft(ctx.db, memberOf(req).orgId);
+    } catch (e) {
+      if (e instanceof PlanLimitError) return reply.code(402).send({ error: e.message });
+      throw e;
+    }
     const [m] = await ctx.db.update(schema.monitors).set({ nextRunAt: new Date() }).where(eq(schema.monitors.id, id)).returning();
     if (!m) return reply.code(404).send({ error: 'monitor not found' });
     const queued = await runDueMonitors({ db: ctx.db, publicBaseUrl: ctx.cfg.PUBLIC_BASE_URL });

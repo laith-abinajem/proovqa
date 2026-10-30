@@ -26,7 +26,7 @@ import fastifyStatic from '@fastify/static';
 import { schema } from '@proov/db';
 import { grade, overallScore } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { buildReportData, cleanupScan, isVerified, listLogins, queueScan, recomputeVerdict, trackerFor, withArabicForms, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, cleanupScan, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -122,8 +122,18 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     if (b.rateLimits === true) options.rateLimits = true;
     if (typeof b.concurrency?.sessions === 'number' && Number.isFinite(b.concurrency.sessions)) options.concurrency = { sessions: Math.max(2, Math.min(25, Math.round(b.concurrency.sessions))) };
     if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
-    const scanId = await queueScan(db, target, options, { orgId: memberOf(req).orgId });
-    return { scanId };
+    try {
+      return { scanId: await queueScan(db, target, options, { orgId: memberOf(req).orgId }) };
+    } catch (e) {
+      if (e instanceof PlanLimitError) return reply.code(402).send({ error: e.message });
+      throw e;
+    }
+  });
+
+  // This month's use against the plan (packages/core/src/plans.ts).
+  app.get('/api/usage', async (req) => {
+    const u = await usageOf(db, memberOf(req).orgId);
+    return { ...u, aiUsd: Math.round(u.aiUsd * 100) / 100 };
   });
 
   app.get('/api/scans', async (req) => {

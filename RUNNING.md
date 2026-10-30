@@ -32,6 +32,8 @@ Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with h
 
 The first time, open the dashboard and **Create account**: the confirmation link lands in Mailpit (http://localhost:8025) — open it and you are signed in. The first account on an installation owns *Local workspace*, with every site and scan made before accounts existed; each later account gets its own organization and sees only its own. Five wrong passwords lock an address for 15 minutes; *Forgot your password?* sends a one-hour link (to Mailpit as well).
 
+Plans: the sites and scans from before accounts (*Local workspace*) have no limits; a new account starts on **Free** (10 scans a month, 25 pages per scan, 1 monitor, no AI) — the line under your email shows the month's use. Until billing exists, change a plan in Postgres: `update organizations set plan = 'pro' where name = '…';` (plans: `packages/core/src/plans.ts`).
+
 For the CLI, CI and MCP: Integrations → **API keys** → name it → *Create key*, copy it (it is shown once) and set `PROOV_API_KEY`. *Revoke* stops it at once.
 
 ## Using it

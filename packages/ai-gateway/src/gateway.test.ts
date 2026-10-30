@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BudgetLedger, BudgetExceededError } from './budget.js';
-import { AiGateway, AiOffError, BudgetGuardError, StubModelClient, type ModelClient } from './gateway.js';
+import { AiGateway, AiOffError, AllowanceExceededError, BudgetGuardError, MemoryAllowance, StubModelClient, type ModelClient } from './gateway.js';
 
 const cost = (usd: number) => ({ inputTokens: 100, outputTokens: 50, usd });
 
@@ -33,7 +33,7 @@ describe('AiGateway', () => {
         return { text: 'ok', model: 'stub-small', cost: cost(0.01) };
       },
     };
-    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), client });
+    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), allowance: new MemoryAllowance(null), client });
     await g.run({
       tier: 'small',
       system: 'admin password is Hunter2Pass!',
@@ -47,14 +47,14 @@ describe('AiGateway', () => {
   });
 
   it('refuses when the budget guard fails', async () => {
-    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 0.001 }), client: new StubModelClient() });
+    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 0.001 }), allowance: new MemoryAllowance(null), client: new StubModelClient() });
     await expect(
       g.run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(1) }),
     ).rejects.toBeInstanceOf(BudgetGuardError);
   });
 
   it('refuses every call in AI-off mode', async () => {
-    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), client: new StubModelClient(), aiOff: true });
+    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), allowance: new MemoryAllowance(null), client: new StubModelClient(), aiOff: true });
     await expect(
       g.run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(0) }),
     ).rejects.toBeInstanceOf(AiOffError);
@@ -62,8 +62,27 @@ describe('AiGateway', () => {
 
   it('records the ledger after a successful call', async () => {
     const ledger = new BudgetLedger({ usd: 1 });
-    const g = new AiGateway({ ledger, client: new StubModelClient(() => 'hi') });
+    const g = new AiGateway({ ledger, allowance: new MemoryAllowance(null), client: new StubModelClient(() => 'hi') });
     await g.run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(0) });
     expect(ledger.snapshot().calls).toBe(1);
+  });
+
+  it("stops at the month's allowance across scans: reserved before the call, settled with the real cost after", async () => {
+    const allowance = new MemoryAllowance(0.05);
+    const pay = (usd: number): ModelClient => ({ complete: async () => ({ text: 'ok', model: 'm', cost: cost(usd) }) });
+    // Two scans, each with its own budget, share the organization's month.
+    await new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), allowance, client: pay(0.015) }).run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(0.02) });
+    expect(allowance.spentUsd).toBeCloseTo(0.015);
+    const second = new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), allowance, client: pay(0.03) });
+    await second.run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(0.03) });
+    await expect(second.run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(0.01) })).rejects.toBeInstanceOf(AllowanceExceededError);
+    expect(allowance.spentUsd).toBeCloseTo(0.045);
+  });
+
+  it('gives a failed call its reservation back', async () => {
+    const allowance = new MemoryAllowance(1);
+    const broken: ModelClient = { complete: async () => Promise.reject(new Error('provider down')) };
+    await expect(new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), allowance, client: broken }).run({ tier: 'small', system: '', prompt: 'x', estimatedCost: cost(0.5) })).rejects.toThrow('provider down');
+    expect(allowance.spentUsd).toBe(0);
   });
 });

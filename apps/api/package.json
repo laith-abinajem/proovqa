@@ -29,6 +29,7 @@
     "playwright": "1.48.0"
   },
   "devDependencies": {
+    "@proov/ai-gateway": "workspace:*",
     "@proov/client": "workspace:*"
   }
 }

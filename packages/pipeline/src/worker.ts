@@ -2,13 +2,22 @@
 // (browser scans are CPU/RAM heavy). Used by apps/worker and, in local dev, embedded in the API.
 
 import { claim, complete, enqueue, fail, heartbeat, HEARTBEAT_MS, type Db } from '@proov/db';
+import { takeScan } from './plan-limits.js';
 import { createScan, type ScanOptions } from './project.js';
 import { runScan, type RunOptions } from './scan.js';
 
-export async function queueScan(db: Db, target: string, options: ScanOptions = {}, from: Parameters<typeof createScan>[3] = {}): Promise<string> {
-  const scanId = await createScan(db, target, options, from);
-  await enqueue(db, 'scan', { scanId });
-  return scanId;
+/** Queues a scan for an organization, inside its plan: one of the month's scans is taken first
+ *  (PlanLimitError when none is left or the page count is over the plan). */
+export async function queueScan(db: Db, target: string, options: ScanOptions, from: { orgId: string; monitorId?: string }): Promise<string> {
+  const slot = await takeScan(db, from.orgId, options);
+  try {
+    const scanId = await createScan(db, target, options, from);
+    await enqueue(db, 'scan', { scanId });
+    return scanId;
+  } catch (e) {
+    await slot.release();
+    throw e;
+  }
 }
 
 export interface WorkerHandle {

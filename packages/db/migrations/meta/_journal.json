@@ -127,6 +127,20 @@
       "when": 1793369882984,
       "tag": "0017_aromatic_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1793370325841,
+      "tag": "0018_rainy_bullseye",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1793370716837,
+      "tag": "0019_magenta_virginia_dare",
+      "breakpoints": true
     }
   ]
 }

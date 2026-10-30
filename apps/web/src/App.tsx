@@ -1,6 +1,6 @@
 import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, LogOut, Plus, Radar, Settings, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, SIGNED_OUT, type Health, type Me } from './api.js';
+import { api, SIGNED_OUT, type Health, type Me, type Usage } from './api.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { href, useRoute, type Route } from './router.js';
 import { AccountPage } from './pages/Account.js';
@@ -57,6 +57,24 @@ export function App() {
   return <Shell route={route} me={me} onSignedOut={() => setMe(null)} />;
 }
 
+/** "Free plan · 3 / 10 scans this month" — the plan's limits are checked before each scan. */
+function UsageLine() {
+  const u = useAsync<Usage>(() => api.usage(), []);
+  usePoll(u.reload, 30_000, true);
+  if (!u.data) return null;
+  const { plan, scans, aiUsd } = u.data;
+  const full = plan.scansPerMonth !== null && scans >= plan.scansPerMonth;
+  return (
+    <div className="faint" style={{ padding: '0 10px 6px', fontSize: 12 }}>
+      {tr(`${plan.name} plan`, `خطة ${plan.nameAr}`)} ·{' '}
+      <span style={full ? { color: 'var(--verdict-not-ready)' } : undefined}>
+        {plan.scansPerMonth === null ? tr(`${scans} scans this month`, `${scans} فحص هذا الشهر`) : tr(`${scans} / ${plan.scansPerMonth} scans this month`, `${scans} / ${plan.scansPerMonth} فحص هذا الشهر`)}
+      </span>
+      {plan.aiUsdPerMonth ? <span dir="ltr"> · AI ${aiUsd.toFixed(2)} / ${plan.aiUsdPerMonth.toFixed(2)}</span> : null}
+    </div>
+  );
+}
+
 function Shell({ route, me, onSignedOut }: { route: Route; me: Me; onSignedOut: () => void }) {
   const health = useAsync<Health>(() => api.health(), []);
   usePoll(health.reload, 30_000, true);
@@ -81,6 +99,7 @@ function Shell({ route, me, onSignedOut }: { route: Route; me: Me; onSignedOut: 
           <div className="faint" style={{ padding: '6px 10px', fontSize: 12, wordBreak: 'break-all' }} dir="ltr" title={me.org.name}>
             {me.user.email}
           </div>
+          <UsageLine />
           <button className="nav-item" onClick={() => void api.signOut().finally(onSignedOut)} style={{ border: 0, background: 'transparent', width: '100%', cursor: 'pointer', textAlign: 'start' }}>
             <LogOut size={16} />
             {tr('Sign out', 'تسجيل الخروج')}

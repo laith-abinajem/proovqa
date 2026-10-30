@@ -40,6 +40,7 @@ import { testForms, type FormReport } from './forms.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { compareShots } from './visual.js';
+import { planForProject } from './plan-limits.js';
 
 export interface RunOptions {
   db: Db;
@@ -147,7 +148,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   if (!scan || !scan.target) throw new Error(`scan ${scanId} not found`);
   const target = scan.target;
   const so = (scan.options ?? {}) as ScanOptions;
-  const maxPages = so.maxPages ?? opts.defaults.maxPages;
+  // The plan's pages per scan bound the scanner's default too, whichever way the scan was queued.
+  const pageLimit = (await planForProject(db, scan.projectId)).pagesPerScan;
+  const maxPages = Math.min(so.maxPages ?? opts.defaults.maxPages, pageLimit ?? Infinity);
   const maxFull = so.maxFullPages ?? opts.defaults.maxFullPages;
   const useBrowser = so.browser !== false;
   const lightBrowser = useBrowser && so.lightBrowser !== false;

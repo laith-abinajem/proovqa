@@ -135,6 +135,7 @@ Prices also scale with **size**: number of templates, roles and page cap (a 200k
 Rules for pricing (ours):
 - Every plan has a **hard AI budget per scan**; our cost can never exceed the plan's margin.
 - Every subscriber also has a **monthly AI allowance set by what they pay** (founder, 2026-10-30: "he can't pay $20 and use $50"). Each plan fixes its AI allowance per billing period as a share of its price, so a subscriber's AI cost can never pass what the plan earns. It covers everything that spends AI on that account — scans, monitors, recorded-flow repairs, CI and MCP runs — and is checked in code before every model call, against a ledger kept per account and period (not per scan). At 80% the owner is told; at 100% the AI steps stop (the checks without AI keep running, and the report names what was skipped) until the next period, a plan upgrade, or a top-up the owner buys. Nothing is billed beyond the plan without the owner's explicit choice.
+- *In code (2026-10-30):* the plans and their limits are one table, `packages/core/src/plans.ts`, with placeholder numbers until pilot prices are set (04 § Decision log); the AI allowance is 20% of the price, and Free has none. The ledger, the 80% email and the stop at 100% are built (04 § Accounts D).
 - Exploration is priced per audit/session (AI-heavy). Replay is cheap and priced per run or included.
 - Never bill heals as a penalty for UI churn.
 - No unlimited-exploration plan under ~$600/mo (the Octomind trap).

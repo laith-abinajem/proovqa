@@ -46,9 +46,11 @@ export function originOf(target: string): { origin: string; name: string; isFile
 }
 
 async function workspaceOrg(db: Db): Promise<string> {
-  const [org] = await db.select({ id: schema.organizations.id }).from(schema.organizations).where(eq(schema.organizations.name, 'Local workspace')).limit(1);
+  // Found by its plan, which only an operator sets — never by a name a customer could also type.
+  const [org] = await db.select({ id: schema.organizations.id }).from(schema.organizations).where(eq(schema.organizations.plan, 'internal')).orderBy(schema.organizations.createdAt).limit(1);
   if (org) return org.id;
-  const [created] = await db.insert(schema.organizations).values({ name: 'Local workspace' }).returning({ id: schema.organizations.id });
+  // Proov's own workspace (local tools, tests): never sold, so no plan limits.
+  const [created] = await db.insert(schema.organizations).values({ name: 'Local workspace', plan: 'internal' }).returning({ id: schema.organizations.id });
   return created!.id;
 }
 
@@ -58,20 +60,24 @@ async function workspaceOrg(db: Db): Promise<string> {
 export async function getOrCreateProject(db: Db, target: string, org?: string): Promise<{ projectId: string; environmentId: string; origin: string; isFile: boolean }> {
   const { origin, name, isFile } = originOf(target);
   const orgId = org ?? (await workspaceOrg(db));
-  let [project] = await db
+  // Insert-if-missing, then read: two first scans of a new site at once (parallel CI jobs) share
+  // one site and one environment (unique indexes in packages/db/src/schema.ts).
+  await db
+    .insert(schema.projects)
+    .values({ orgId, name, origin, baseUrls: [target], allowedHosts: isFile ? [] : [new URL(origin).hostname] })
+    .onConflictDoNothing({ target: [schema.projects.orgId, schema.projects.origin] });
+  const [project] = await db
     .select()
     .from(schema.projects)
     .where(and(eq(schema.projects.orgId, orgId), eq(schema.projects.origin, origin)))
     .limit(1);
-  if (!project) {
-    [project] = await db
-      .insert(schema.projects)
-      .values({ orgId, name, origin, baseUrls: [target], allowedHosts: isFile ? [] : [new URL(origin).hostname] })
-      .returning();
-  }
-  let [env] = await db.select().from(schema.environments).where(eq(schema.environments.projectId, project!.id)).limit(1);
+  let [env] = await db.select().from(schema.environments).where(eq(schema.environments.projectId, project!.id)).orderBy(schema.environments.createdAt).limit(1);
   if (!env) {
-    [env] = await db.insert(schema.environments).values({ projectId: project!.id, type: 'production', baseUrl: isFile ? origin : target }).returning();
+    await db
+      .insert(schema.environments)
+      .values({ projectId: project!.id, type: 'production', baseUrl: isFile ? origin : target })
+      .onConflictDoNothing({ target: [schema.environments.projectId, schema.environments.type] });
+    [env] = await db.select().from(schema.environments).where(eq(schema.environments.projectId, project!.id)).orderBy(schema.environments.createdAt).limit(1);
   }
   return { projectId: project!.id, environmentId: env!.id, origin, isFile };
 }

@@ -5,10 +5,13 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AiGateway, AllowanceExceededError, BudgetLedger, type Allowance, type ModelClient } from '@proov/ai-gateway';
 import { vaultKeyFrom } from '@proov/auth-kit';
 import { loadConfig } from '@proov/config';
+import { periodStart } from '@proov/core';
 import { closeDb, createDb, schema } from '@proov/db';
 import type { EmailMessage, Notifier } from '@proov/notify';
+import { orgAllowance } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
 import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -57,7 +60,7 @@ async function account(email: string, password = 'a long enough password'): Prom
 beforeAll(async () => {
   // A clean installation: no accounts, one workspace that already holds scans.
   await db.execute(sql`TRUNCATE users, organizations, sign_in_limits, issue_patterns CASCADE`);
-  await db.insert(schema.organizations).values({ name: 'Local workspace' });
+  await db.insert(schema.organizations).values({ name: 'Local workspace', plan: 'internal' });
   ({ app, routes, close } = await buildApp(ctx, alerts));
   await app.ready();
 });
@@ -74,6 +77,12 @@ describe('signing in', () => {
     expect(me).toMatchObject({ user: { email: 'owner@shop.test' }, org: { name: 'Local workspace' }, role: 'owner' });
     const second = await account('someone@other.test');
     expect((await call('GET', '/api/auth/me', { cookie: second })).json()).toMatchObject({ org: { name: 'other.test' }, role: 'owner' });
+    // A company that calls itself "Local workspace" is still its own organization, on the free plan.
+    await call('POST', '/api/auth/signup', { body: { email: 'boss@lookalike.test', password: 'a long enough password', company: 'Local workspace' } });
+    const link = new URL(lastLink('boss@lookalike.test'));
+    const lookalike = (await call('GET', '/api/auth/me', { cookie: cookieOf(await call('GET', link.pathname + link.search)) })).json();
+    expect(lookalike.org.id).not.toBe(me.org.id);
+    expect(lookalike.org.plan).toBe('free');
   });
 
   it('a new account must confirm its email first; the answer never says whether an address exists', async () => {
@@ -229,5 +238,68 @@ describe('API keys', () => {
     expect((await call('GET', '/api/projects', { key })).statusCode).toBe(401);
     expect((await call('GET', '/api/projects', { key: `proov_${'x'.repeat(43)}` })).statusCode).toBe(401);
     expect((await call('DELETE', `/api/keys/${id}`, { cookie: d })).statusCode).toBe(404);
+  });
+});
+
+describe('plans', () => {
+  const orgOf = async (cookie: string) => ((await call('GET', '/api/auth/me', { cookie })).json() as { org: { id: string } }).org.id;
+  const setScansUsed = (orgId: string, scans: number) =>
+    db.insert(schema.orgUsage).values({ orgId, periodStart: periodStart(new Date()), scans }).onConflictDoUpdate({ target: [schema.orgUsage.orgId, schema.orgUsage.periodStart], set: { scans } });
+  const scan = (cookie: string, body: Record<string, unknown> = {}) => call('POST', '/api/scans', { cookie, body: { target: 'https://shop.zeta.test/', ...body } });
+
+  it('a scan over the plan is refused in plain words, the last one cannot be taken twice, and usage matches', async () => {
+    const z = await account('zoe@zeta.test');
+    const org = await orgOf(z);
+    const tooBig = await scan(z, { maxPages: 100 });
+    expect([tooBig.statusCode, tooBig.json().error]).toEqual([402, 'The Free plan tests up to 25 pages per scan — choose 25 or fewer, or change plan.']);
+
+    await setScansUsed(org, 7);
+    // Five at once with three left: exactly three start.
+    const codes = (await Promise.all([1, 2, 3, 4, 5].map(() => scan(z)))).map((r) => r.statusCode).sort();
+    expect(codes).toEqual([200, 200, 200, 402, 402]);
+    const full = await scan(z);
+    expect(full.json().error).toMatch(/^All 10 scans of this month on the Free plan are used — scans start again on \d{4}-\d{2}-01, or change plan\.$/);
+    const usage = (await call('GET', '/api/usage', { cookie: z })).json();
+    expect(usage).toMatchObject({ plan: { id: 'free', scansPerMonth: 10 }, scans: 10, monitors: 0, aiUsd: 0 });
+    const [queued] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.scans).innerJoin(schema.projects, eq(schema.projects.id, schema.scans.projectId)).where(eq(schema.projects.orgId, org));
+    expect(queued!.n).toBe(3);
+  });
+
+  it('monitors count against the plan, and "run now" says when the month is used', async () => {
+    const y = await account('yan@eta.test');
+    const org = await orgOf(y);
+    const first = await call('POST', '/api/monitors', { cookie: y, body: { target: 'https://shop.eta.test/', notifyEmail: 'yan@eta.test' } });
+    expect(first.statusCode).toBe(200);
+    const second = await call('POST', '/api/monitors', { cookie: y, body: { target: 'https://blog.eta.test/', notifyEmail: 'yan@eta.test' } });
+    expect([second.statusCode, second.json().error]).toEqual([402, 'The Free plan keeps 1 monitor — delete one first, or change plan.']);
+    await setScansUsed(org, 10);
+    const run = await call('POST', `/api/monitors/${(first.json() as { id: string }).id}/run`, { cookie: y });
+    expect([run.statusCode, run.json().error]).toEqual([402, expect.stringContaining('All 10 scans of this month')]);
+  });
+
+  it("Proov's own workspace has no limits", async () => {
+    const signin = await call('POST', '/api/auth/signin', { body: { email: 'owner@shop.test', password: 'a long enough password' } });
+    expect((await call('GET', '/api/auth/me', { cookie: cookieOf(signin) })).json()).toMatchObject({ org: { plan: 'internal' } });
+    expect((await scan(cookieOf(signin), { maxPages: 400 })).statusCode).toBe(200);
+  });
+
+  it("the month's AI allowance stops model calls across scans, and owners hear at 80% once", async () => {
+    const w = await account('wes@theta.test');
+    const org = await orgOf(w);
+    await db.update(schema.organizations).set({ plan: 'monitor' }).where(eq(schema.organizations.id, org)); // $9.80 of AI a month
+    const allowance: Allowance = orgAllowance(db, org, { alerts });
+    const costs = (usd: number): ModelClient => ({ complete: async () => ({ text: 'ok', model: 'm', cost: { inputTokens: 1, outputTokens: 1, usd } }) });
+    const call1 = (usd: number, est = usd) => new AiGateway({ ledger: new BudgetLedger({ usd: 50 }), allowance, client: costs(usd) }).run({ tier: 'small', system: '', prompt: 'x', estimatedCost: { inputTokens: 1, outputTokens: 1, usd: est } });
+
+    const before = mail.length;
+    await call1(4, 5); // reserved 5, cost 4
+    await call1(4); // 8 of 9.80: past 80%
+    await call1(1); // 9: still fits
+    expect(mail.slice(before).filter((m) => m.to === 'wes@theta.test').map((m) => m.subject)).toEqual(["Proov: 80% of this month's AI allowance is used"]);
+    await expect(call1(1)).rejects.toBeInstanceOf(AllowanceExceededError);
+    expect((await call('GET', '/api/usage', { cookie: w })).json()).toMatchObject({ plan: { id: 'monitor', aiUsdPerMonth: 9.8 }, aiUsd: 9 });
+    // Two calls at once for the last of it: one goes through.
+    const last = await Promise.allSettled([call1(0.5), call1(0.5)]);
+    expect(last.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 });

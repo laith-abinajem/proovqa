@@ -75,6 +75,9 @@ importers:
         specifier: 1.48.0
         version: 1.48.0
     devDependencies:
+      '@proov/ai-gateway':
+        specifier: workspace:*
+        version: link:../../packages/ai-gateway
       '@proov/client':
         specifier: workspace:*
         version: link:../../packages/client
