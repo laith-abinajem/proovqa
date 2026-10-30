@@ -242,7 +242,7 @@ The Salla app is built only if checks 2 and 4 pass.
 - Experience library **promote/retire** automation; promoted patterns become rulebook items/detectors with mutators.
 - Schedules; Slack/email alerts on new/regressed only. **(built early 2026-10-29)**
 - Jira / Linear / GitHub issue export; JSON/CSV export; Playwright project download (**built 2026-10-30**). **(Markdown issue, JSON, JUnit, fix prompts, evidence zip, CSV and direct GitHub / Jira / Linear push built early 2026-10-29; Playwright download built 2026-10-30)**
-- Billing + plans with hard budgets.
+- Billing + plans with hard budgets: the per-scan cap (built in `packages/ai-gateway`) plus a **per-subscriber monthly AI allowance** tied to the plan price, with a ledger per account and period, a warning at 80% and AI steps stopped at 100% ([01 § Pricing rules](01-product.md)). Wired with the first real model calls (the Claude key), before any paid plan opens.
 
 ## Phase 4 — CI gate and depth (months 6–9)
 
@@ -401,3 +401,4 @@ Any change to prompts, rulebook, detectors or models runs the bug zoo and mutati
 | 2026-10-30 | Browser test files run one at a time (as pipeline's do): each launches Chromium, and a dozen at once overran hook limits in the full gate | **Decided** |
 | 2026-10-30 | `@playwright/test` and `@axe-core/playwright` are pipeline **dev** dependencies only — to run the generated project in a test and prove its bug tests fail and then pass; Proov itself still drives `playwright` directly | **Decided** |
 | 2026-10-30 | Recorded flows: recorded by the owner in a server-side browser shown in the dashboard (no extension, no AI); replayed with the scan's write rules (writes with the owner's permission or on a test site); passwords never stored — flows start logged in as a saved test account; delete / cancel / log-out steps never replayed; a replay started from the dashboard writes nothing | **Decided** |
+| 2026-10-30 | Per-subscriber AI allowance: what a subscriber's account spends on AI per billing period can never pass the allowance their plan price sets ("he can't pay $20 and use $50"); enforced before every model call, warning at 80%, AI steps stop at 100%, no overage without the owner's choice | **Approved** (founder) |
