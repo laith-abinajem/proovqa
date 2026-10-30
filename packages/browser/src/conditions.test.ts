@@ -85,10 +85,12 @@ describe('checkConditions', () => {
 
   it('main content late on a phone on 4G, measured twice', async () => {
     const r = await checkConditions(session, `${base}/heavy`, { allowPrivate: true });
+    // A step that failed is set aside in checkErrors; shown first, so a failure says why.
+    expect(r.checkErrors).toEqual([]);
+    expect(r.slowLcp).toBeGreaterThan(4000);
     const slow = r.candidates.find((c) => c.ruleId === 'perf-lcp-slow-4g');
     expect(slow).toMatchObject({ reproductions: 2, viewport: 'mobile', category: 'performance' });
     expect(slow!.needsReview).toBeUndefined();
-    expect(r.slowLcp).toBeGreaterThan(4000);
   }, 180_000);
 
   it('a page that breaks only with Saudi settings: NaN price, a script error, Hijri dates', async () => {
