@@ -220,11 +220,11 @@ const ENTRIES: Entry[] = [
   {
     rule: 'i18n-broken-text-locale',
     re: new RegExp(
-      `^"(.+?)" appears (\\d+) time\\(s\\) for ${WHO} and (\\d+) time\\(s\\) with English settings — first in (.+?)\\. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits \\(١٬٢٣٤٫٥\\), which parseFloat\\(\\) reads as NaN, and dates in the Hijri calendar\\.$`,
+      `^"(.+?)" appears (\\d+) time\\(s\\) for ${WHO} and (\\d+) time\\(s\\) with English settings — first in (.+?)\\. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits \\(١٬٢٣٤٫٥\\), which parseFloat\\(\\) reads as NaN, and (?:in some browsers )?dates in the Hijri calendar\\.$`,
       's',
     ),
     ar: (label, n, english, where) =>
-      `يظهر "${label}" ${times(n)} لـ${WHO_AR}، ${english === '0' ? 'ولا يظهر' : `و${times(english)}`} بالإعدادات الإنجليزية — أول ظهور في ${where}. أحد السكربتات ينسّق تاريخاً أو رقماً أو يقرؤه بإعدادات الزائر: مع "ar-SA" تُكتب الأرقام بالأرقام الهندية (١٬٢٣٤٫٥) فتقرؤها parseFloat() على أنها NaN، وتُكتب التواريخ بالتقويم الهجري.`,
+      `يظهر "${label}" ${times(n)} لـ${WHO_AR}، ${english === '0' ? 'ولا يظهر' : `و${times(english)}`} بالإعدادات الإنجليزية — أول ظهور في ${where}. أحد السكربتات ينسّق تاريخاً أو رقماً أو يقرؤه بإعدادات الزائر: مع "ar-SA" تُكتب الأرقام بالأرقام الهندية (١٬٢٣٤٫٥) فتقرؤها parseFloat() على أنها NaN، وفي بعض المتصفحات تُكتب التواريخ بالتقويم الهجري.`,
   },
   {
     rule: 'i18n-script-error-locale',
@@ -234,11 +234,11 @@ const ENTRIES: Entry[] = [
   {
     rule: 'i18n-hijri-dates-locale',
     re: new RegExp(
-      `^(\\d+) date\\(s\\) show in the Hijri calendar \\(e\\.g\\. (.+?) for 30 Oct 2026\\) for ${WHO}, and not with English settings: the page formats dates with the visitor's own settings, and "ar-SA" means Hijri\\. If that is not what the site means to show, format with a fixed locale and calendar — (.+) gives 30/10/2026\\.$`,
+      `^(\\d+) date\\(s\\) show in the Hijri calendar \\(e\\.g\\. (.+?) for 30 Oct 2026\\) for ${WHO}, and not with English settings: (?:the page formats dates in the Hijri calendar for these settings — some browsers do so by default for "ar-SA" \\(Chrome 130 did; Chrome 151 shows Gregorian\\), and a site can ask for it|the page formats dates with the visitor's own settings, and "ar-SA" means Hijri)\\. If that is not what the site means to show, format with a fixed locale and calendar — (.+) gives 30/10/2026\\.$`,
       's',
     ),
     ar: (n, example, call) =>
-      `عدد التواريخ الظاهرة بالتقويم الهجري: ${n} (مثل ${example} بدلاً من 30 أكتوبر 2026) لـ${WHO_AR}، ولا تظهر كذلك بالإعدادات الإنجليزية: الصفحة تنسّق التواريخ بإعدادات الزائر نفسه، و"ar-SA" تعني التقويم الهجري. إن لم يكن هذا ما يقصد الموقع عرضه، فنسّق بلغة وتقويم ثابتين — ${call} تعطي 30/10/2026.`,
+      `عدد التواريخ الظاهرة بالتقويم الهجري: ${n} (مثل ${example} بدلاً من 30 أكتوبر 2026) لـ${WHO_AR}، ولا تظهر كذلك بالإعدادات الإنجليزية: الصفحة تنسّق التواريخ بالتقويم الهجري لهذه الإعدادات — بعض المتصفحات تفعل ذلك افتراضياً مع "ar-SA" (كروم 130 كان يفعل، وكروم 151 يعرض التقويم الميلادي)، ويمكن للموقع أن يطلبه. إن لم يكن هذا ما يقصد الموقع عرضه، فنسّق بلغة وتقويم ثابتين — ${call} تعطي 30/10/2026.`,
   },
   {
     rule: 'perf-lcp-slow-4g',

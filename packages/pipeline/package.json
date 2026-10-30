@@ -33,7 +33,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.10.0",
-    "@playwright/test": "1.48.0",
+    "@playwright/test": "1.62.1",
+    "playwright-core": "1.62.1",
     "@types/pixelmatch": "5.2.6"
   }
 }

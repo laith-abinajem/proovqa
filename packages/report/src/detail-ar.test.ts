@@ -43,13 +43,19 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ],
   [
     'i18n-broken-text-locale',
+    `"NaN" appears 1 time(s) for ${WHO} and 0 time(s) with English settings — first in span#total. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits (١٬٢٣٤٫٥), which parseFloat() reads as NaN, and in some browsers dates in the Hijri calendar.`,
+    ['"NaN"', 'span#total', 'parseFloat()', '"ar-SA"'],
+  ],
+  // The wording before Chromium 151 (stored findings keep it) still reads in Arabic.
+  [
+    'i18n-broken-text-locale',
     `"NaN" appears 1 time(s) for ${WHO} and 0 time(s) with English settings — first in span#total. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits (١٬٢٣٤٫٥), which parseFloat() reads as NaN, and dates in the Hijri calendar.`,
     ['"NaN"', 'span#total', 'parseFloat()', '"ar-SA"'],
   ],
   ['i18n-script-error-locale', `On two visits as ${WHO}, and on neither of two with English settings: RangeError: Invalid time value · TypeError: x is undefined.`, ['RangeError: Invalid time value · TypeError: x is undefined']],
   [
     'i18n-hijri-dates-locale',
-    `2 date(s) show in the Hijri calendar (e.g. ١٩/٥/١٤٤٨ هـ for 30 Oct 2026) for ${WHO}, and not with English settings: the page formats dates with the visitor's own settings, and "ar-SA" means Hijri. If that is not what the site means to show, format with a fixed locale and calendar — toLocaleDateString('ar-SA-u-ca-gregory-nu-latn') gives 30/10/2026.`,
+    `2 date(s) show in the Hijri calendar (e.g. ١٩/٥/١٤٤٨ هـ for 30 Oct 2026) for ${WHO}, and not with English settings: the page formats dates in the Hijri calendar for these settings — some browsers do so by default for "ar-SA" (Chrome 130 did; Chrome 151 shows Gregorian), and a site can ask for it. If that is not what the site means to show, format with a fixed locale and calendar — toLocaleDateString('ar-SA-u-ca-gregory-nu-latn') gives 30/10/2026.`,
     ['2', '١٩/٥/١٤٤٨ هـ', "toLocaleDateString('ar-SA-u-ca-gregory-nu-latn')", '30/10/2026'],
   ],
   ['perf-lcp-slow-4g', 'Largest contentful paint 5.2 s and 4.9 s (lab, mid-range phone on 4G: 150 ms latency, 1.6 Mbps down, 4× slower CPU; good ≤ 2.5 s, poor > 4 s).', ['5.2', '4.9', 'LCP', '4G']],

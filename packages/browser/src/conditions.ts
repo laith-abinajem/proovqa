@@ -273,7 +273,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
         reproductions: 2,
         title: `Shows "${label}" to visitors with Saudi Arabic settings`,
         locator: b.where,
-        detail: `"${label}" appears ${b.count} time(s) for ${who} and ${inEnglish(label)} time(s) with English settings — first in ${b.where}. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits (١٬٢٣٤٫٥), which parseFloat() reads as NaN, and dates in the Hijri calendar.`,
+        detail: `"${label}" appears ${b.count} time(s) for ${who} and ${inEnglish(label)} time(s) with English settings — first in ${b.where}. A script formats or reads a date or number with the visitor's settings: with "ar-SA", numbers come out in Arabic-Indic digits (١٬٢٣٤٫٥), which parseFloat() reads as NaN, and in some browsers dates in the Hijri calendar.`,
         ...(shot && shotOf === b.where ? { shot } : {}),
       });
     }
@@ -306,7 +306,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
         observation: true,
         title: 'Dates change to the Hijri calendar for visitors with Saudi Arabic settings',
         locator: 'page',
-        detail: `${first.text.hijri} date(s) show in the Hijri calendar (e.g. ١٩/٥/١٤٤٨ هـ for 30 Oct 2026) for ${who}, and not with English settings: the page formats dates with the visitor's own settings, and "ar-SA" means Hijri. If that is not what the site means to show, format with a fixed locale and calendar — toLocaleDateString('ar-SA-u-ca-gregory-nu-latn') gives 30/10/2026.`,
+        detail: `${first.text.hijri} date(s) show in the Hijri calendar (e.g. ١٩/٥/١٤٤٨ هـ for 30 Oct 2026) for ${who}, and not with English settings: the page formats dates in the Hijri calendar for these settings — some browsers do so by default for "ar-SA" (Chrome 130 did; Chrome 151 shows Gregorian), and a site can ask for it. If that is not what the site means to show, format with a fixed locale and calendar — toLocaleDateString('ar-SA-u-ca-gregory-nu-latn') gives 30/10/2026.`,
       });
     }
   });

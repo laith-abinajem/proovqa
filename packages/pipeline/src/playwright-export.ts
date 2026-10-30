@@ -10,8 +10,8 @@ import { neverReplayed, type Flow, type FlowStep, type Target } from '@proov/rep
 import type { ReportData, ReportFinding } from '@proov/report';
 import { strToU8, zipSync } from 'fflate';
 
-/** Pinned like Proov's own (Playwright 1.48, axe-core 4.10). */
-const VERSIONS = { playwright: '1.48.0', axe: '4.10.0' };
+/** Pinned like Proov's own (Playwright 1.62, axe-core 4.10). */
+const VERSIONS = { playwright: '1.62.1', axe: '4.10.0' };
 
 const q = (s: string) => JSON.stringify(s);
 

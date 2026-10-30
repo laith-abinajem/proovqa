@@ -31,13 +31,14 @@ beforeAll(async () => {
         return res.writeHead(200, { 'content-type': 'text/javascript' }).end(BIG);
       case '/basket':
         // Reads its own formatted price back (NaN once digits are Arabic-Indic), keeps settings
-        // only for English, and formats a date with the visitor's settings (Hijri for ar-SA).
+        // only for English, and shows a date in the Hijri calendar to ar-SA visitors (asked for here:
+        // Chromium 130 did that by default for ar-SA, Chromium 151 shows Gregorian).
         return html(
           page(
             '',
             `<h1>Basket</h1><p>Total: <span id="total"></span></p><p>Ordered <time id="on"></time></p><p id="ship"></p>
             <script>const shown = (1234.5).toLocaleString(); document.getElementById('total').textContent = parseFloat(shown.replace(',', '')).toFixed(2) + ' SAR';
-            document.getElementById('on').textContent = new Date(Date.UTC(2026, 9, 30, 9)).toLocaleDateString();
+            document.getElementById('on').textContent = new Date(Date.UTC(2026, 9, 30, 9)).toLocaleDateString(undefined, navigator.language === 'ar-SA' ? { calendar: 'islamic-umalqura' } : {});
             const ship = { en: { days: 3 } }[navigator.language.split('-')[0]]; document.getElementById('ship').textContent = 'Arrives in ' + ship.days + ' days';</script>`,
           ),
         );

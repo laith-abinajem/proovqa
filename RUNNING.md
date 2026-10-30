@@ -4,7 +4,8 @@ Everything runs on your machine — no cloud needed.
 
 ## Prerequisites
 
-- Node 20+ (CI uses 22) and pnpm 9 (`corepack enable`)
+- Node 20+ (CI uses 22; Playwright 1.62 needs 20+) and pnpm 9 (`corepack enable`)
+- Playwright 1.62.1 everywhere: the last release with browsers for Ubuntu 20.04 (1.63 dropped it). Move to the newest once the machine is on a newer Ubuntu; CI and the servers already are
 - Docker + Docker Compose
 
 ## One command
@@ -14,7 +15,7 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs the browsers the first time (Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1`), builds the dashboard (`apps/web`) and starts the API with the dashboard, the scan worker and the monitor scheduler.
+`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, installs the browsers the first time (Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1` and `gstreamer1.0-libav`), builds the dashboard (`apps/web`) and starts the API with the dashboard, the scan worker and the monitor scheduler.
 
 Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with hot reload on http://localhost:5173 (API calls go to the running API on 3001).
 

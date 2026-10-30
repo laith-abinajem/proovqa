@@ -189,7 +189,7 @@ How we check: geometry checks in code first (element x-positions mirrored betwee
 - `i18n-page-fails-locale` (S2, bug): the page opens with English settings and not with Saudi ones (status 400+ or a navigation error, e.g. a language redirect to a missing page).
 - `i18n-broken-text-locale` (S2, bug): visible "Invalid Date", "NaN", "ليس رقم" (how Arabic formatting writes NaN), "[object Object]" or "undefined" that is not there with English settings — typically a script that reads back a number it formatted for the visitor (with `ar-SA`, `toLocaleString()` writes Arabic-Indic digits and `parseFloat()` reads them as NaN).
 - `i18n-script-error-locale` (S3, bug): an uncaught script error with Saudi settings on both visits and not with English settings.
-- `i18n-hijri-dates-locale` (S4, observation): dates the page formats with the visitor's settings switch to the Hijri calendar (`ar-SA` defaults to it). It is reported, not judged: some sites mean it.
+- `i18n-hijri-dates-locale` (S4, observation): dates the page formats with the visitor's settings switch to the Hijri calendar (some browsers default `ar-SA` to it — Chromium 130 did, 151 shows Gregorian — and a site can ask for it). It is reported, not judged: some sites mean it.
 
 ## 9. Profile packs
 
