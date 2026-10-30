@@ -107,6 +107,7 @@ export async function checkPrivacy(session: BrowserSession, url: string, opts: C
       candidates.push({
         detector: 'privacy',
         ruleId: 'privacy-tracking-before-consent',
+        setup: 'Open the page in a new private window (no cookies yet) and click nothing',
         category: 'privacy',
         severity: 'S3',
         oracle: 'claims',
@@ -119,6 +120,7 @@ export async function checkPrivacy(session: BrowserSession, url: string, opts: C
       candidates.push({
         detector: 'privacy',
         ruleId: 'privacy-tracking-without-consent',
+        setup: 'Open the page in a new private window (no cookies yet) and click nothing',
         category: 'privacy',
         severity: 'S4',
         oracle: 'world',

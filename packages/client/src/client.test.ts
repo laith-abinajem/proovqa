@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ciGate, ProovApiError, ProovClient, type ScanDetail } from './index.js';
+import { ciGate, PR_SUMMARY_MARK, prSummary, ProovApiError, ProovClient, type ScanDetail } from './index.js';
 
 const detail = (verdict: ScanDetail['scan']['verdict'], findings: Partial<ScanDetail['findings'][number]>[]): ScanDetail => ({
   scan: { id: 's', status: 'done', verdict, verdictReasons: ['Blocking check failed: https.'], target: 'x', error: null, progress: null, scores: null, coverage: null },
@@ -42,5 +42,15 @@ describe('ProovClient', () => {
       new Response(JSON.stringify({ scan: { status: 'running', progress: { message: 'Checking 3/9' } }, findings: [], pages: [] }), { status: 200 })) as unknown as typeof fetch;
     const c = new ProovClient('http://x', fake);
     await expect(c.waitForScan('s', { timeoutMs: 1, pollMs: 1 })).rejects.toThrow('Checking 3/9');
+  });
+});
+
+describe('prSummary', () => {
+  it('starts with its mark, and what the page wrote cannot mention people or link issues', () => {
+    const d = detail('not-ready', [{ severity: 'S2', title: 'Control does nothing when clicked: "Ask @octocat about #1"', type: 'bug' }]);
+    const md = prSummary(d, { reportUrl: 'http://proov.local/r', gate: ciGate(d, 'S2') });
+    expect(md.split('\n')[0]).toBe(PR_SUMMARY_MARK);
+    expect(md).not.toMatch(/@octocat|#1\b/);
+    expect(md).toContain('Ask @\u2060octocat about #\u20601');
   });
 });

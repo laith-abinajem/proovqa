@@ -82,6 +82,7 @@ export async function checkResilience(session: BrowserSession, url: string, opts
     out.candidates.push({
       detector: 'resilience',
       ruleId: 'functional-breaks-without-third-party',
+      setup: `Block requests to ${host} (Chrome DevTools → Network → right-click a request → Block request domain), as in an outage of that service`,
       category: 'functional',
       severity: 'S3',
       oracle: 'purpose',

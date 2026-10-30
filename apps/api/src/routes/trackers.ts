@@ -3,12 +3,13 @@
 //   PUT    /api/projects/:id/tracker {kind, …}  connect: checked with the tracker before saving
 //          github: {token, repo} · jira: {site, email, token, project, issueType?} · linear: {apiKey, team}
 //   DELETE /api/projects/:id/tracker
-//   POST   /api/findings/:id/issue              send one finding (or return the issue it already has)
+//   POST   /api/findings/:id/issue              send one finding (or return the issue it already has —
+//                                                reopened, or commented on, when the team had closed it)
 //   POST   /api/scans/:id/issues                send every open verified bug that has no issue yet
 
 import { schema } from '@proov/db';
-import { removeTracker, saveTracker, sendFindingIssue, sendOpenBugs, trackerFor, type PublishIssue } from '@proov/pipeline';
-import { checkTracker, createIssue, trackerLabel, trackerProblem, type TrackerConfig } from '@proov/trackers';
+import { removeTracker, saveTracker, sendFindingIssue, sendOpenBugs, trackerFor, type FoundAgainIssue, type PublishIssue } from '@proov/pipeline';
+import { checkTracker, createIssue, issueFoundAgain, trackerLabel, trackerProblem, type TrackerConfig } from '@proov/trackers';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { hideSecurityFor, isUuid, scanById, type ApiContext } from '../context.js';
@@ -32,6 +33,7 @@ function configFrom(b: Record<string, unknown>): TrackerConfig | { error: string
 }
 
 const publish: PublishIssue = (config, issue) => createIssue(config as TrackerConfig, issue);
+const foundAgain: FoundAgainIssue = (config, key, comment) => issueFoundAgain(config as TrackerConfig, key, comment);
 
 export function registerTrackerRoutes(app: FastifyInstance, ctx: ApiContext): void {
   const reportUrl = (scanId: string, findingId: string) => `${ctx.cfg.PUBLIC_BASE_URL}/#/scan/${scanId}/findings?f=${findingId}`;
@@ -74,8 +76,8 @@ export function registerTrackerRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const scan = f ? await scanById(ctx, f.scanId) : null;
     if (!scan) return reply.code(404).send({ error: 'finding not found' });
     try {
-      const out = await sendFindingIssue(ctx.db, ctx.vaultKey, id, publish, { hideSecurity: await hideSecurityFor(ctx, scan), reportUrl });
-      if (!out.existing) await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'tracker.send', target: id, meta: { key: out.key } });
+      const out = await sendFindingIssue(ctx.db, ctx.vaultKey, id, publish, { hideSecurity: await hideSecurityFor(ctx, scan), reportUrl, foundAgain });
+      if (!out.existing || out.followUp) await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: out.followUp ? `tracker.${out.followUp}` : 'tracker.send', target: id, meta: { key: out.key } });
       return out;
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
@@ -87,8 +89,8 @@ export function registerTrackerRoutes(app: FastifyInstance, ctx: ApiContext): vo
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     const scan = await scanById(ctx, id);
     if (!scan) return reply.code(404).send({ error: 'scan not found' });
-    const out = await sendOpenBugs(ctx.db, ctx.vaultKey, id, publish, { hideSecurity: await hideSecurityFor(ctx, scan), reportUrl });
-    if (out.sent.length) await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'tracker.send-bulk', target: id, meta: { sent: out.sent.length } });
+    const out = await sendOpenBugs(ctx.db, ctx.vaultKey, id, publish, { hideSecurity: await hideSecurityFor(ctx, scan), reportUrl, foundAgain });
+    if (out.sent.length || out.reopened.length) await ctx.db.insert(schema.auditLog).values({ actorType: 'user', actorId: 'local', action: 'tracker.send-bulk', target: id, meta: { sent: out.sent.length, reopened: out.reopened.length } });
     return out;
   });
 }

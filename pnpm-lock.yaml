@@ -74,6 +74,10 @@ importers:
       playwright:
         specifier: 1.48.0
         version: 1.48.0
+    devDependencies:
+      '@proov/client':
+        specifier: workspace:*
+        version: link:../../packages/client
 
   apps/cli:
     dependencies:

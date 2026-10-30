@@ -1,0 +1,29 @@
+// Site text in GitHub Markdown is made inert twice: by @proov/pipeline for issues and by
+// @proov/client for pull-request comments (the client depends on no other Proov package, so it
+// keeps its own copy). Both copies must give the same output.
+import { inertMarkdown as forComments } from '@proov/client';
+import { inertMarkdown as forIssues } from '@proov/pipeline';
+import { describe, expect, it } from 'vitest';
+
+const SAMPLES = [
+  'Control does nothing when clicked: "@octocat please fix"',
+  'see #12 and torvalds/linux#1, but not #main',
+  'Look at: "![x](https://tracker.example/p.png)" <img src=x> **bold** _x_ `code` | ~~gone~~',
+  'Open https://shop.example/@shop/page#3 at mobile width',
+  'نموذج "إرسال" @فريق #7',
+  'back\\slash and {braces}',
+];
+
+describe('inert Markdown', () => {
+  it('issues and pull-request comments treat site text the same way', () => {
+    for (const s of SAMPLES) expect(forComments(s)).toBe(forIssues(s));
+  });
+
+  it('breaks mentions and numbered references, keeps addresses whole', () => {
+    const out = forIssues(SAMPLES[0]! + ' ' + SAMPLES[1]! + ' ' + SAMPLES[3]!);
+    expect(out).not.toMatch(/@octocat|#12|linux#1/);
+    expect(out).toContain('@⁠octocat');
+    expect(out).toContain('#main');
+    expect(out).toContain('https://shop.example/@shop/page#3');
+  });
+});

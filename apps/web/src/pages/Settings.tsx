@@ -17,14 +17,25 @@ jobs:
     if: github.event.deployment_status.state == 'success'
     runs-on: ubuntu-latest
     steps:
-      - run: npx proov ci "\${{ github.event.deployment_status.target_url }}" \\
-          --api "\${{ secrets.PROOV_API_URL }}" --baseline "\${{ vars.PRODUCTION_URL }}" \\
-          --new-only --fail-on S2 --junit proov.xml --summary proov.md
+      # Event values reach the scripts as environment variables, never pasted into them.
+      - env:
+          PREVIEW_URL: \${{ github.event.deployment_status.target_url }}
+          PRODUCTION_URL: \${{ vars.PRODUCTION_URL }}
+          PROOV_API_URL: \${{ secrets.PROOV_API_URL }}
+        run: npx proov ci "$PREVIEW_URL" --baseline "$PRODUCTION_URL" --new-only --fail-on S2 --junit proov.xml --summary proov.md
+      # One Proov comment per pull request, found by its hidden mark — never another tool's comment.
+      # A deployment without an open pull request (production) has nothing to comment on.
       - if: always()
-        env: { GH_TOKEN: "\${{ github.token }}" }
+        env:
+          GH_TOKEN: \${{ github.token }}
+          SHA: \${{ github.event.deployment.sha }}
         run: |
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --search "\${{ github.event.deployment.sha }}" --json number -q '.[0].number')
-          [ -n "$pr" ] && [ -f proov.md ] && { gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file proov.md --edit-last || gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file proov.md; }
+          [ -f proov.md ] || exit 0
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --search "$SHA" --json number -q '.[0].number')
+          if [ -z "$pr" ]; then echo "No open pull request for $SHA, so no comment."; exit 0; fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate -q '.[] | select(.body | contains("<!-- proov-pr-summary -->")) | .id' | tail -n 1)
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@proov.md > /dev/null
+          else gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file proov.md; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,7 +66,7 @@ export function SettingsPage() {
           <Block icon={<GitBranch size={16} />} title="GitHub Actions" text={tr('Test every preview deployment and attach the JUnit report to the run. Ready for when Proov is hosted and the CLI is published to npm — today the same command runs from this repo (above).', 'اختبر كل نشر تجريبي وأرفق تقرير JUnit بالتشغيل. جاهز لحين استضافة Proov ونشر CLI على npm — أما اليوم فيعمل الأمر نفسه من هذا المستودع (أعلاه).')}>
             <Snippet text={CI_YAML} onCopy={() => void copy(tr('Workflow', 'سير العمل'), CI_YAML)} />
           </Block>
-          <Block icon={<Plug size={16} />} title={tr('Coding agents (MCP)', 'وكلاء البرمجة (MCP)')} text={tr('Claude Code, Cursor and other MCP clients can start scans, read verified bugs and fetch fix prompts. Tools: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan.', 'يمكن لـ Claude Code وCursor وغيرهما من عملاء MCP بدء الفحوصات وقراءة الأخطاء المؤكدة وجلب أوامر الإصلاح. الأدوات: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan.')}>
+          <Block icon={<Plug size={16} />} title={tr('Coding agents (MCP)', 'وكلاء البرمجة (MCP)')} text={tr('Claude Code, Cursor and other MCP clients can start scans, read verified bugs, see their screenshots, fetch fix prompts and send bugs to your issue tracker. Tools: start_scan, wait_for_scan, get_scan, list_findings, get_evidence, get_fix_prompt, send_to_tracker, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow.', 'يمكن لـ Claude Code وCursor وغيرهما من عملاء MCP بدء الفحوصات وقراءة الأخطاء المؤكدة ورؤية لقطاتها وجلب أوامر الإصلاح وإرسال الأخطاء إلى نظام التذاكر لديك. الأدوات: start_scan, wait_for_scan, get_scan, list_findings, get_evidence, get_fix_prompt, send_to_tracker, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow.')}>
             <Snippet text={mcp} onCopy={() => void copy(tr('Command', 'الأمر'), mcp)} />
           </Block>
           <Block icon={<Bot size={16} />} title="ProovBot" text={tr('Send this page to site owners and IT: what our bot does, its user agent, robots.txt rules and how to allow it through a firewall.', 'أرسل هذه الصفحة إلى أصحاب المواقع وفرق تقنية المعلومات: ما يفعله الروبوت، ووكيل المستخدم الخاص به، وقواعد robots.txt، وكيفية السماح له عبر جدار الحماية.')}>

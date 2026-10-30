@@ -52,7 +52,15 @@ export function FindingDetail({
       const r = await api.sendIssue(finding.id);
       onChanged({ ...finding, issue: { tracker: r.tracker, key: r.key, url: r.url } });
       const name = TRACKER_NAME[r.tracker as Tracker['kind']] ?? r.tracker;
-      toast(r.existing ? tr(`Already in ${name} as ${r.key}`, `موجودة مسبقًا في ${name} برقم ${r.key}`) : tr(`Created ${r.key}`, `تم إنشاء ${r.key}`));
+      toast(
+        r.followUp === 'reopened'
+          ? tr(`Reopened ${r.key} in ${name} — it was closed, but Proov still finds it`, `أُعيد فتح ${r.key} في ${name} — كانت مغلقة لكن Proov ما زال يرصدها`)
+          : r.followUp === 'commented'
+            ? tr(`Commented on ${r.key} in ${name} — it is closed, but Proov still finds it`, `أُضيف تعليق على ${r.key} في ${name} — مغلقة لكن Proov ما زال يرصدها`)
+            : r.existing
+              ? tr(`Already in ${name} as ${r.key}`, `موجودة مسبقًا في ${name} برقم ${r.key}`)
+              : tr(`Created ${r.key}`, `تم إنشاء ${r.key}`),
+      );
     } catch (e) {
       toast((e as Error).message, true);
     } finally {

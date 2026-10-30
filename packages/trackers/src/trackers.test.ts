@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkTracker, createIssue, toJiraDoc, trackerLabel, trackerProblem, type TrackerConfig } from './index.js';
+import { checkTracker, createIssue, issueFoundAgain, toJiraDoc, trackerLabel, trackerProblem, type TrackerConfig } from './index.js';
 
 interface Call {
   url: string;
@@ -8,13 +8,13 @@ interface Call {
   body: unknown;
 }
 
-/** A fake tracker API: records each request and answers with the given (status, body) in turn. */
-function fake(...answers: [number, unknown][]) {
+/** A fake tracker API: records each request and answers with the given (status, body, headers) in turn. */
+function fake(...answers: [number, unknown, Record<string, string>?][]) {
   const calls: Call[] = [];
   const f = (async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? 'GET', headers: Object.fromEntries(new Headers(init?.headers).entries()), body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const [status, body] = answers.shift() ?? [500, { message: 'no answer scripted' }];
-    return new Response(JSON.stringify(body), { status });
+    const [status, body, headers] = answers.shift() ?? [500, { message: 'no answer scripted' }];
+    return new Response(JSON.stringify(body), { status, ...(headers ? { headers } : {}) });
   }) as unknown as typeof fetch;
   return { f, calls };
 }
@@ -88,5 +88,48 @@ describe('settings checks', () => {
     expect(trackerProblem({ ...jr, project: 'web' } as TrackerConfig)).toMatch(/capital/);
     expect(trackerProblem(gh)).toBeNull();
     expect(trackerLabel(jr)).toBe('Jira · WEB on acme.atlassian.net');
+  });
+});
+
+describe('rate limits are not permission problems', () => {
+  it('a 403 with no requests left, a retry-after or a 429 says to wait, with how long', async () => {
+    const soon = String(Math.floor(Date.now() / 1000) + 170);
+    await expect(createIssue(gh, issue, fake([403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': soon }]).f)).rejects.toThrow(
+      'GitHub is limiting how fast requests can be made — try again in 3 minute(s)',
+    );
+    await expect(createIssue(gh, issue, fake([403, { message: 'You have exceeded a secondary rate limit' }, { 'retry-after': '60' }]).f)).rejects.toThrow('try again in 1 minute(s)');
+    await expect(createIssue(gh, issue, fake([429, {}]).f)).rejects.toThrow('GitHub is limiting how fast requests can be made');
+    // A plain 403 is still a permission problem.
+    await expect(createIssue(gh, issue, fake([403, { message: 'Resource not accessible' }]).f)).rejects.toThrow('give it permission to create issues');
+  });
+});
+
+describe('a problem found again whose issue the team closed', () => {
+  it('GitHub: an open issue is left alone; a closed one is reopened, with a comment saying why', async () => {
+    expect(await issueFoundAgain(gh, '#12', 'found again', fake([200, { state: 'open' }]).f)).toBe('open');
+    const { f, calls } = fake([200, { state: 'closed' }], [200, { state: 'open' }], [201, { id: 1 }]);
+    expect(await issueFoundAgain(gh, '#12', 'Proov found this again', f)).toBe('reopened');
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET https://api.github.com/repos/acme/shop/issues/12',
+      'PATCH https://api.github.com/repos/acme/shop/issues/12',
+      'POST https://api.github.com/repos/acme/shop/issues/12/comments',
+    ]);
+    expect(calls[1]!.body).toEqual({ state: 'open', state_reason: 'reopened' });
+    expect(calls[2]!.body).toEqual({ body: 'Proov found this again' });
+  });
+
+  it('Jira and Linear: a done issue gets a comment (reopening follows the team’s workflow)', async () => {
+    expect(await issueFoundAgain(jr, 'WEB-7', 'x', fake([200, { fields: { status: { statusCategory: { key: 'indeterminate' } } } }]).f)).toBe('open');
+    const j = fake([200, { fields: { status: { statusCategory: { key: 'done' } } } }], [201, { id: '1' }]);
+    expect(await issueFoundAgain(jr, 'WEB-7', 'Proov found this again', j.f)).toBe('commented');
+    expect(j.calls[1]).toMatchObject({ method: 'POST', url: 'https://acme.atlassian.net/rest/api/3/issue/WEB-7/comment', body: { body: { type: 'doc' } } });
+    const l = fake([200, { data: { issue: { id: 'uuid-1', state: { type: 'completed' } } } }], [200, { data: { commentCreate: { success: true } } }]);
+    expect(await issueFoundAgain(ln, 'ENG-4', 'Proov found this again', l.f)).toBe('commented');
+    expect(l.calls[1]!.body).toMatchObject({ variables: { input: { issueId: 'uuid-1', body: 'Proov found this again' } } });
+    expect(await issueFoundAgain(ln, 'ENG-4', 'x', fake([200, { data: { issue: { id: 'uuid-1', state: { type: 'started' } } } }]).f)).toBe('open');
+  });
+
+  it('Jira gets the issue text without the backslashes that keep site text inert in Markdown', () => {
+    expect(JSON.stringify(toJiraDoc('Look at: \\*\\*bold\\*\\* \\<b\\>'))).toContain('Look at: **bold** <b>');
   });
 });

@@ -19,6 +19,12 @@ export interface DetectorCandidate {
   observation?: boolean;
   /** Screen the issue shows on (mobile / tablet / desktop), when it is size-specific. */
   viewport?: string;
+  /** What the visitor's browser must be set to for the problem to show (Arabic settings, dark
+   *  mode, a slow phone…): the finding's first step, so a person can reproduce it. */
+  setup?: string;
+  /** The browser's language and time zone when it was seen, when not the scan's own. */
+  locale?: string;
+  timezone?: string;
   /** Highlighted element screenshot (JPEG) — stored as evidence by the pipeline. */
   shot?: Uint8Array;
 }

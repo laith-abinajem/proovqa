@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts"
   },
@@ -26,5 +27,8 @@
     "drizzle-orm": "0.36.0",
     "fastify": "4.28.1",
     "playwright": "1.48.0"
+  },
+  "devDependencies": {
+    "@proov/client": "workspace:*"
   }
 }

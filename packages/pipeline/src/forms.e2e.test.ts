@@ -46,6 +46,11 @@ beforeAll(async () => {
       return;
     }
     switch (req.url) {
+      // A script that never ends freezes the page: at once, or a moment after it shows its form.
+      case '/frozen-now':
+        return send(200, doc('Frozen', '<form><label>Email <input name="email" type="email" required></label><button>Send</button></form><script>for (;;) {}</script>'));
+      case '/frozen-later':
+        return send(200, doc('Frozen later', '<form><label>Email <input name="email" type="email" required></label><button>Send</button></form><script>setTimeout(() => { for (;;) {} }, 1500)</script>'));
       case '/':
         return send(200, doc('Home', '<h1>Forms test</h1>'));
       case '/contact':
@@ -212,4 +217,30 @@ describe('form testing (end to end)', () => {
       await browser.close();
     }
   }, 300_000);
+
+  it('a page that stops responding ends with a note — it never holds the scan', async () => {
+    const browser = new BrowserSession();
+    await browser.open();
+    try {
+      const t0 = Date.now();
+      const r = await testForms([{ url: `${base}/frozen-now` }, { url: `${base}/frozen-later` }], {
+        submit: false,
+        email: 'qa@proovqa.com',
+        maxForms: 5,
+        pageLimitMs: 8000,
+        caseLimitMs: 8000,
+        contextFor: () => browser.newContext({ allowPrivate: true }),
+        saveShot: async () => null,
+      });
+      expect(Date.now() - t0).toBeLessThan(60_000);
+      // Frozen before its form could be read: not tested, and the notes say why.
+      expect(r.notes).toEqual([expect.stringMatching(/^Forms on .*\/frozen-now were not tested: the page stopped responding: looking for its forms did not finish within 8 s\.$/)]);
+      // Frozen during the first case: that case says so, and the later ones are not run.
+      expect(r.reports).toHaveLength(1);
+      expect(r.reports[0]!.cases).toEqual([expect.objectContaining({ result: 'review', detail: expect.stringContaining('The case could not run: the page stopped responding') })]);
+      expect(r.reports[0]!.note).toContain('The page stopped responding during "Empty form", so the later cases were not run.');
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
 });

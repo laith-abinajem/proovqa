@@ -36,6 +36,24 @@ describe('groupCandidates', () => {
     expect(g[0]!.finding.type).toBe('bug');
   });
 
+  it('a problem that needs a visitor setting says so first, and records that language and time zone', () => {
+    const g = groupCandidates([
+      base({
+        ruleId: 'i18n-broken-text-locale',
+        category: 'rtl-i18n',
+        oracle: 'product',
+        title: 'Shows "NaN" to visitors with Saudi Arabic settings',
+        locator: 'span#total',
+        setup: 'Set the browser language to Arabic (Saudi Arabia), ar-SA, and the time zone to Asia/Riyadh',
+        locale: 'ar-SA',
+        timezone: 'Asia/Riyadh',
+      }),
+    ]);
+    expect(g[0]!.finding.steps).toEqual(['Set the browser language to Arabic (Saudi Arabia), ar-SA, and the time zone to Asia/Riyadh', 'Open https://x.com/', 'Look at: span#total']);
+    expect(g[0]!.finding.env).toMatchObject({ locale: 'ar-SA', timezone: 'Asia/Riyadh' });
+    expect(groupCandidates([base({})])[0]!.finding.env).toMatchObject({ locale: 'en', timezone: 'UTC' });
+  });
+
   it('merges the same problem on different elements into one finding that lists the places', () => {
     const t = 'Images must have alternate text';
     const g = groupCandidates([

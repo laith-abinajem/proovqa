@@ -46,6 +46,8 @@ export interface SentIssue {
   url: string;
   /** It was sent before: nothing new was created. */
   existing: boolean;
+  /** The team had closed it and Proov still finds the problem: reopened (GitHub) or commented on. */
+  followUp?: 'reopened' | 'commented';
 }
 
 export interface ScanDetail {
@@ -264,11 +266,33 @@ export function compareScans(current: ScanDetail, baseline: ScanDetail): { added
 }
 
 /** A Markdown comment for a pull request: the verdict, what the change introduced and fixed. */
+/** Marks Proov's own pull-request comment, so a workflow updates that comment and no other. */
+export const PR_SUMMARY_MARK = '<!-- proov-pr-summary -->';
+
+/** Text from the scanned site made inert in GitHub Markdown: no formatting, links, images or HTML
+ *  of its own, and no @mention or #123 reference (GitHub ignores a backslash before those; an
+ *  invisible word joiner stops them). Web addresses stay whole, so they are still links. The same
+ *  rule as @proov/pipeline's inertMarkdown, kept here because this package depends on no other
+ *  Proov package; apps/api/src/inert-markdown.test.ts holds the two to the same output. */
+export function inertMarkdown(text: string): string {
+  return text
+    .split(/(https?:\/\/[^\s<>"'`]+)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/[\\`*_{}[\]<>!|~]/g, (c) => `\\${c}`)
+            .replace(/@(?=[\w-])/g, '@\u2060')
+            .replace(/#(?=\d)/g, '#\u2060'),
+    )
+    .join('');
+}
+
 export function prSummary(d: ScanDetail, o: { reportUrl: string; gate: { failed: boolean; reason: string }; compare?: ReturnType<typeof compareScans> | null; baseline?: string }): string {
-  const line = (f: FindingSummary) => `- **${f.severity}** ${f.title.replace(/\|/g, '\\|')} — ${f.url}`;
+  const line = (f: FindingSummary) => `- **${f.severity}** ${inertMarkdown(f.title)} — ${f.url}`;
   const bugs = openBugs(d);
   const head = `### Proov: ${o.gate.failed ? '❌ failed' : '✅ passed'} — verdict \`${d.scan.verdict ?? d.scan.status}\``;
-  const parts = [head, '', `${o.gate.reason}. [Full report](${o.reportUrl})`, ''];
+  const parts = [PR_SUMMARY_MARK, head, '', `${inertMarkdown(o.gate.reason)}. [Full report](${o.reportUrl})`, ''];
   if (o.compare) {
     parts.push(`Compared with the latest scan of ${o.baseline ?? 'the baseline'}: **${o.compare.added.length} new**, ${o.compare.fixed.length} fixed, ${o.compare.kept.length} already there.`, '');
     if (o.compare.added.length) parts.push('**New in this change**', ...o.compare.added.slice(0, 15).map(line), '');

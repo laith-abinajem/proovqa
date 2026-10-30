@@ -89,6 +89,14 @@ async function call(f: typeof fetch, url: string, init: RequestInit, what: strin
     throw new TrackerError(`${what} could not be reached (${(e as Error).message})`);
   }
   const text = await res.text();
+  // A rate limit comes as 429, or as 403 with no requests left or a retry-after header (GitHub's
+  // documented signals) — not a permission problem, so it must not read like one.
+  if (res.status === 429 || (res.status === 403 && (res.headers.get('retry-after') !== null || res.headers.get('x-ratelimit-remaining') === '0'))) {
+    const after = Number(res.headers.get('retry-after'));
+    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    const wait = after > 0 ? after : reset > 0 ? reset - Math.floor(Date.now() / 1000) : 60;
+    throw new TrackerError(`${what} is limiting how fast requests can be made — try again in ${Math.max(1, Math.ceil(wait / 60))} minute(s)`);
+  }
   if (res.status === 401) throw new TrackerError(`${what} refused the token — check it has not expired`);
   if (res.status === 403) throw new TrackerError(`${what} says the token may not do this — give it permission to create issues`);
   if (res.status === 404) throw new TrackerError(`${what} could not find it — check the name, or that the token can see it`);
@@ -144,7 +152,11 @@ export function toJiraDoc(markdown: string): Record<string, unknown> {
       return;
     }
     for (const line of block.split('\n')) {
-      const text = line.replace(/^#+\s*/, '').replace(/\*\*/g, '').trim();
+      const text = line
+        .replace(/^#+\s*/, '')
+        .replace(/\*\*/g, '')
+        .replace(/\\([\\`*_{}[\]<>!|~])/g, '$1')
+        .trim();
       if (text) content.push({ type: 'paragraph', content: [{ type: 'text', text }] });
     }
   });
@@ -203,4 +215,32 @@ export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof f
   const created = data['issueCreate'] as { success?: boolean; issue?: { identifier: string; url: string } } | undefined;
   if (!created?.success || !created.issue) throw new TrackerError('Linear did not create the issue');
   return { key: created.issue.identifier, url: created.issue.url };
+}
+
+/** What happened to an issue when Proov found its problem again. */
+export type FoundAgain = 'open' | 'reopened' | 'commented';
+
+/** Proov found a problem again whose issue the team had closed: GitHub reopens the issue; Jira
+ *  and Linear get a comment (reopening there goes through each team's own workflow). An issue
+ *  that is still open is left as it is. */
+export async function issueFoundAgain(t: TrackerConfig, key: string, comment: string, f: typeof fetch = fetch): Promise<FoundAgain> {
+  if (t.kind === 'github') {
+    const n = key.replace(/^#/, '');
+    const issue = (await github(t, `/issues/${n}`, f)) as { state?: string };
+    if (issue.state !== 'closed') return 'open';
+    await github(t, `/issues/${n}`, f, { method: 'PATCH', body: JSON.stringify({ state: 'open', state_reason: 'reopened' }) });
+    await github(t, `/issues/${n}/comments`, f, { method: 'POST', body: JSON.stringify({ body: comment }) });
+    return 'reopened';
+  }
+  if (t.kind === 'jira') {
+    const issue = (await jira(t, `/issue/${encodeURIComponent(key)}?fields=status`, f)) as { fields?: { status?: { statusCategory?: { key?: string } } } };
+    if (issue.fields?.status?.statusCategory?.key !== 'done') return 'open';
+    await jira(t, `/issue/${encodeURIComponent(key)}/comment`, f, { method: 'POST', body: JSON.stringify({ body: toJiraDoc(comment) }) });
+    return 'commented';
+  }
+  const data = await linear(t, 'query Issue($id: String!) { issue(id: $id) { id state { type } } }', { id: key }, f);
+  const issue = data['issue'] as { id?: string; state?: { type?: string } } | undefined;
+  if (!issue?.id || !['completed', 'canceled'].includes(issue.state?.type ?? '')) return 'open';
+  await linear(t, 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: issue.id, body: comment } }, f);
+  return 'commented';
 }

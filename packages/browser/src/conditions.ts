@@ -33,6 +33,15 @@ const SLOW_LCP_MS = 4000;
  *  numbers with Arabic-Indic digits — which parseFloat() reads as NaN (verified in ICU 72). */
 export const SAUDI_VISITOR = { locale: 'ar-SA', timezoneId: 'Asia/Riyadh' } as const;
 
+/** The first step a person takes to see what a visitor setting shows (a finding's setup). */
+const SETUP = {
+  dark: 'Set the device to dark mode (prefers-color-scheme: dark)',
+  motion: 'Turn on "reduce motion" in the device settings (prefers-reduced-motion: reduce)',
+  saudi: 'Set the browser language to Arabic (Saudi Arabia), ar-SA, and the time zone to Asia/Riyadh',
+  slow4g: 'Use a mid-range phone on 4G (Chrome DevTools: 150 ms latency, 1.6 Mbps down, 4× CPU slowdown)',
+};
+const SAUDI_SETUP = { setup: SETUP.saudi, locale: SAUDI_VISITOR.locale, timezone: SAUDI_VISITOR.timezoneId };
+
 /** Text a page shows when a script formatted or read a value wrongly. Arabic number formatting
  *  writes NaN as "ليس رقم" (ar-SA) or "ليس رقمًا" (ar-AE). */
 const BROKEN_TEXT: [label: string, source: string][] = [
@@ -159,6 +168,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       const c: DetectorCandidate = {
         detector: 'conditions',
         ruleId: 'a11y-color-contrast-dark',
+        setup: SETUP.dark,
         category: 'accessibility',
         severity: 'S3',
         oracle: 'standards',
@@ -185,6 +195,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
         out.candidates.push({
           detector: 'conditions',
           ruleId: 'a11y-motion-ignores-reduce',
+          setup: SETUP.motion,
           category: 'accessibility',
           severity: 'S4',
           oracle: 'standards',
@@ -213,6 +224,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       out.candidates.push({
         detector: 'conditions',
         ruleId: 'i18n-page-fails-locale',
+        ...SAUDI_SETUP,
         category: 'rtl-i18n',
         severity: 'S2',
         oracle: 'product',
@@ -253,6 +265,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       out.candidates.push({
         detector: 'conditions',
         ruleId: 'i18n-broken-text-locale',
+        ...SAUDI_SETUP,
         category: 'rtl-i18n',
         severity: 'S2',
         oracle: 'product',
@@ -269,6 +282,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       out.candidates.push({
         detector: 'conditions',
         ruleId: 'i18n-script-error-locale',
+        ...SAUDI_SETUP,
         category: 'rtl-i18n',
         severity: 'S3',
         oracle: 'product',
@@ -284,6 +298,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       out.candidates.push({
         detector: 'conditions',
         ruleId: 'i18n-hijri-dates-locale',
+        ...SAUDI_SETUP,
         category: 'rtl-i18n',
         severity: 'S4',
         oracle: 'users-desires',
@@ -321,6 +336,7 @@ export async function checkConditions(session: BrowserSession, url: string, opts
       out.candidates.push({
         detector: 'conditions',
         ruleId: 'perf-lcp-slow-4g',
+        setup: SETUP.slow4g,
         category: 'performance',
         severity: 'S3',
         oracle: 'standards',

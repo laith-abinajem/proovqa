@@ -439,11 +439,14 @@ export const sentIssues = pgTable(
       .references(() => projects.id, { onDelete: 'cascade' }),
     fingerprint: text('fingerprint').notNull(),
     tracker: text('tracker').notNull(),
+    /** Where it was sent: the tracker's label ("GitHub · owner/repo"), so an issue in one
+     *  repository or project never stands in for another after the site switches tracker. */
+    target: text('target').notNull().default(''),
     key: text('key').notNull(),
     url: text('url').notNull(),
     createdAt: createdAt(),
   },
-  (t) => ({ once: uniqueIndex('sent_issues_once').on(t.projectId, t.fingerprint, t.tracker) }),
+  (t) => ({ once: uniqueIndex('sent_issues_once').on(t.projectId, t.fingerprint, t.target) }),
 );
 
 // ---- audit log ----

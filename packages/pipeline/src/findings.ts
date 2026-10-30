@@ -81,6 +81,7 @@ export function groupCandidates(cands: ScopedCandidate[], now = new Date()): Gro
     const reproductions = Math.max(...list.map((c) => c.reproductions ?? 1), rep.deterministic ? 1 : 0);
     const locators = [...new Set(list.map((c) => c.locator).filter((l) => l && l !== 'page'))];
     const steps = [
+      ...(rep.setup ? [rep.setup] : []),
       ...(rep.role ? [`Log in as the "${rep.role}" test account`] : []),
       `Open ${rep.pageUrl}${rep.viewport && rep.viewport !== 'desktop' ? ` at ${rep.viewport} width` : ''}`,
       rep.locator && rep.locator !== 'page' ? `Look at: ${rep.locator}` : 'Inspect the page',
@@ -107,7 +108,7 @@ export function groupCandidates(cands: ScopedCandidate[], now = new Date()): Gro
         browserVersion: rep.browser === 'chromium' ? 'headless' : 'n/a',
         viewport: rep.viewport || 'n/a',
         locale: rep.locale,
-        timezone: 'UTC',
+        timezone: rep.timezone ?? 'UTC',
         egressCountry: 'local',
         timestamp: now.toISOString(),
       },

@@ -32,20 +32,53 @@ export function fixPrompt(f: ReportFinding, target: string): string {
   return sections.filter(Boolean).join('\n\n');
 }
 
-/** Markdown issue for GitHub / Jira / Linear. */
-export function markdownIssue(f: ReportFinding, target: string): string {
-  const steps = (f.steps ?? []).map((s, i) => `${i + 1}. ${s}`).join('\n');
-  return `## ${f.title}
+/** Text from the scanned site with every @mention and #123 reference broken by an invisible
+ *  word joiner: GitHub ignores a backslash before those, and an issue must never notify people
+ *  or link other issues because a page said so. For issue titles, which are not Markdown. */
+export function noRefs(text: string): string {
+  return text.replace(/@(?=[\w-])/g, '@⁠').replace(/#(?=\d)/g, '#⁠');
+}
 
-**Severity:** ${f.severity} (${sevName[f.severity] ?? ''}) · **Category:** ${f.category} · **Oracle:** ${f.oracle}${
+/** Text from the scanned site made inert in an issue's Markdown: no formatting, links, images or
+ *  HTML of its own, and no mentions or references (noRefs). Web addresses stay whole, so they
+ *  are still links. */
+export function inertMarkdown(text: string): string {
+  return text
+    .split(/(https?:\/\/[^\s<>"'`]+)/)
+    .map((part, i) => (i % 2 === 1 ? part : noRefs(part.replace(/[\\`*_{}[\]<>!|~]/g, (c) => `\\${c}`))))
+    .join('');
+}
+
+/** How an issue for a finding that is not a proven bug says so, at the top and at the end. */
+const NOT_PROVEN: Partial<Record<NonNullable<ReportFinding['type']>, { top: string; foot: string }>> = {
+  'needs-review': {
+    top: '> **Needs review — not proven.** Proov saw this, but a single sighting or a check that can be wrong is not proof. Look at it before you fix it.\n\n',
+    foot: '_Found by [Proov](https://proovqa.com) — not proven yet; check it before fixing._',
+  },
+  observation: { top: '> **Note — not a bug.** A minor or best-practice point.\n\n', foot: '_Noted by [Proov](https://proovqa.com) — a minor point, not a bug._' },
+  suggestion: { top: '> **Suggestion — not a bug.**\n\n', foot: '_Suggested by [Proov](https://proovqa.com) — not a bug._' },
+};
+
+/** Markdown issue for GitHub / Jira / Linear. Everything the site wrote is made inert. */
+export function markdownIssue(f: ReportFinding, target: string): string {
+  const all = (f.steps ?? []).find((s) => s.startsWith('All affected pages: '));
+  const steps = (f.steps ?? [])
+    .filter((s) => s !== all)
+    .map((s, i) => `${i + 1}. ${inertMarkdown(s)}`)
+    .join('\n');
+  const pages = all ? all.slice('All affected pages: '.length).split(' , ') : [];
+  const status = NOT_PROVEN[f.type ?? 'bug'];
+  return `## ${inertMarkdown(f.title)}
+
+${status?.top ?? ''}**Severity:** ${f.severity} (${sevName[f.severity] ?? ''}) · **Category:** ${f.category} · **Oracle:** ${f.oracle}${
     f.affectedPages && f.affectedPages > 1 ? ` · **Pages affected:** ${f.affectedPages}` : ''
   }
 **Page:** ${f.url}
-**Site:** ${target}
+**Site:** ${inertMarkdown(target)}
 
 ### Steps to reproduce
 ${steps || '1. Open the page above'}
-
+${pages.length ? `\n### All affected pages\n${pages.map((u) => `- ${inertMarkdown(u)}`).join('\n')}\n` : ''}
 ### Actual
 \`\`\`
 ${(f.actual ?? f.title).replace(/```/g, "'''")}
@@ -55,9 +88,9 @@ ${(f.actual ?? f.title).replace(/```/g, "'''")}
 ${f.fixHint}
 
 ### Why this might not be a bug
-${doubtFor(f.ruleId ?? '').en}
+${doubtFor(f.ruleId ?? '', f.type).en}
 
-_Found by [Proov](https://proovqa.com) — reproduced in a fresh browser before reporting._
+${status?.foot ?? '_Found by [Proov](https://proovqa.com) — reproduced in a fresh browser before reporting._'}
 `;
 }
 
@@ -89,7 +122,7 @@ export function exportJson(data: ReportData, scanId: string): string {
         steps: f.steps,
         actual: f.actual,
         fixHint: f.fixHint,
-        whyMaybeNotABug: doubtFor(f.ruleId ?? ''),
+        whyMaybeNotABug: doubtFor(f.ruleId ?? '', f.type),
       })),
       pages: (data.pages ?? []).map((p) => ({ url: p.url, status: p.status, depth: p.depth, httpStatus: p.httpStatus, findings: p.findings, metrics: p.metrics })),
     },
@@ -126,7 +159,7 @@ export function exportCsv(data: ReportData): string {
     (f.steps ?? []).map((s, i) => `${i + 1}. ${s}`).join('\n'),
     f.actual ?? '',
     f.fixHint,
-    doubtFor(f.ruleId ?? '').en,
+    doubtFor(f.ruleId ?? '', f.type).en,
     f.ruleId ?? '',
   ]);
   return '\uFEFF' + [CSV_HEAD, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';

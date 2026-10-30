@@ -222,6 +222,16 @@ export function dateTimeText(d: string | number | Date): string {
 
 /** Proov's step lines (packages/pipeline/src/findings.ts) in Arabic; null for any other line. */
 const STEP_AR: [RegExp, (...m: string[]) => string][] = [
+  // the visitor settings a finding needs (browser/src/conditions.ts, privacy.ts, resilience.ts)
+  [/^Set the device to dark mode \(prefers-color-scheme: dark\)$/, () => 'اضبط الجهاز على الوضع الداكن (prefers-color-scheme: dark)'],
+  [/^Turn on "reduce motion" in the device settings \(prefers-reduced-motion: reduce\)$/, () => 'فعّل "تقليل الحركة" في إعدادات الجهاز (prefers-reduced-motion: reduce)'],
+  [/^Set the browser language to Arabic \(Saudi Arabia\), ar-SA, and the time zone to Asia\/Riyadh$/, () => 'اضبط لغة المتصفح على العربية (السعودية) ar-SA، والمنطقة الزمنية على Asia/Riyadh'],
+  [/^Use a mid-range phone on 4G \(Chrome DevTools: 150 ms latency, 1\.6 Mbps down, 4× CPU slowdown\)$/, () => 'استخدم هاتفاً متوسطاً على شبكة 4G (أدوات المطوّر في Chrome: تأخير 150 ms، وتنزيل 1.6 Mbps، وإبطاء المعالج 4 مرات)'],
+  [/^Open the page in a new private window \(no cookies yet\) and click nothing$/, () => 'افتح الصفحة في نافذة خاصة جديدة (دون ملفات تعريف ارتباط) ولا تنقر على أي شيء'],
+  [
+    /^Block requests to (\S+) \(Chrome DevTools → Network → right-click a request → Block request domain\), as in an outage of that service$/,
+    (h) => `احظر الطلبات إلى ${h} (أدوات المطوّر في Chrome ← الشبكة ← انقر بزر الفأرة الأيمن على طلب ← Block request domain)، كما يحدث عند تعطّل تلك الخدمة`,
+  ],
   [/^Log in as the "(.+)" test account$/, (r) => `سجّل الدخول بحساب الاختبار "${r}"`],
   [/^Open (\S+) at (\S+) width$/, (u, w) => `افتح ${u} بعرض ${w}`],
   [/^Open (\S+)$/, (u) => `افتح ${u}`],

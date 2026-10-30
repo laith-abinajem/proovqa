@@ -115,7 +115,14 @@ const FALLBACK: Doubt = {
   ar: 'أعاد Proov إنتاجه في متصفح جديد. إن رأى فريقك أنه مقصود فعلّمه "ليس خطأ" وسيتعلّم Proov من ذلك.',
 };
 
-export function doubtFor(ruleId: string): Doubt {
+/** For a finding Proov did not prove: the fallback would say it was reproduced. */
+const NOT_PROVEN: Doubt = {
+  en: 'Proov saw this once, or with a check that can be wrong — it is not proven. Look at it before you fix it, and mark it "Not a bug" if it is intended.',
+  ar: 'رصد Proov هذا مرة واحدة، أو بفحص قد يخطئ — فهو غير مُثبَت. انظر فيه قبل إصلاحه، وعلّمه "ليس خطأ" إن كان مقصوداً.',
+};
+
+/** The honest counter-argument for a finding; `type` is the finding's type (bug, needs-review…). */
+export function doubtFor(ruleId: string, type?: string): Doubt {
   for (const [re, d] of DOUBTS) if (re.test(ruleId)) return d;
-  return FALLBACK;
+  return type === 'needs-review' ? NOT_PROVEN : FALLBACK;
 }

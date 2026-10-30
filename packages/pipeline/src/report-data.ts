@@ -52,13 +52,15 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     for (const h of hist) life.set(h.fp, { firstSeen: new Date(h.first).toISOString(), scans: h.n });
   }
 
-  // Issues already opened in the site's tracker for these problems (any earlier scan).
+  // Issues already opened for these problems (any earlier scan) — in the tracker connected now,
+  // when there is one, so a repository the site has moved away from is not shown.
   const sent = new Map<string, { tracker: string; key: string; url: string }>();
   if (fps.length) {
+    const [current] = await db.select({ label: schema.issueTrackers.label }).from(schema.issueTrackers).where(eq(schema.issueTrackers.projectId, scan.projectId));
     const rowsSent = await db
       .select()
       .from(schema.sentIssues)
-      .where(and(eq(schema.sentIssues.projectId, scan.projectId), inArray(schema.sentIssues.fingerprint, fps)));
+      .where(and(eq(schema.sentIssues.projectId, scan.projectId), inArray(schema.sentIssues.fingerprint, fps), ...(current ? [eq(schema.sentIssues.target, current.label)] : [])));
     for (const s of rowsSent) sent.set(s.fingerprint, { tracker: s.tracker, key: s.key, url: s.url });
   }
 
@@ -95,7 +97,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       ...(traceOf.get(r.id) ? { traceSrc: await opts.assetSrc(traceOf.get(r.id)!) } : {}),
       steps: r.steps as string[],
       actual: r.actual,
-      whyNotBug: doubtFor(r.ruleId ?? ''),
+      whyNotBug: doubtFor(r.ruleId ?? '', r.type),
       ...(sent.get(r.fingerprint) ? { issue: sent.get(r.fingerprint)! } : {}),
       reproductions: r.reproductions,
       deterministic: r.deterministic,

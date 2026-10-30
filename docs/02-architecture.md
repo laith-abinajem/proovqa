@@ -659,7 +659,7 @@ ai-qa/
 │  ├─ verify/         Domain-ownership rules (token, methods, scope, HTTPS gate)
 │  ├─ pipeline/       The scan: gatekeeper → crawl → profile → site checks → page pass → group → verdict → store; plan preview, exports, monitors, share links
 │  ├─ notify/         Email (SMTP) + Slack and Teams webhook senders
-│  ├─ trackers/       GitHub Issues, Jira, Linear clients (send verified findings; no stored state)
+│  ├─ trackers/       GitHub Issues, Jira, Linear clients (send verified findings, reopen closed ones found again; no stored state)
 │  ├─ client/         Zero-dependency API client shared by apps/cli and apps/mcp (presets, CI gate)
 │  ├─ browser/        Playwright session factory, capture (video/trace/HAR), action executor
 │  ├─ safety/         Action guard, network guard (default-deny writes on prod), denylist, caps, rate limiter

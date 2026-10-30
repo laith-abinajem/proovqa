@@ -118,6 +118,9 @@ export interface FormTestOptions {
   maxForms: number;
   /** Time budget for one form, all its cases included. */
   formBudgetMs?: number;
+  /** Longest wait to find one page's forms, and to run one case (a page that stops responding). */
+  pageLimitMs?: number;
+  caseLimitMs?: number;
   saveShot: (name: string, body: Uint8Array) => Promise<string | null>;
   onProgress?: (done: number, total: number) => void;
 }
@@ -610,6 +613,25 @@ async function reopen(loc: Located, opts: FormTestOptions, block: boolean, ctxs:
 }
 
 /** Find the distinct forms on the pages (including dialogs behind "Add …" buttons). */
+/** Longest Proov waits to find a page's forms, and to run one case (FormTestOptions can lower them). */
+const PAGE_LIMIT_MS = 60_000;
+const CASE_LIMIT_MS = 45_000;
+
+/** A page whose script never ends answers no call, and a call Playwright makes into the page has
+ *  no time limit of its own. The work races a timer; the caller's \`finally\` then closes the
+ *  page's contexts, which ends the stuck call (its late rejection is handled by the race). */
+async function within<T>(ms: number, what: string, work: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the page stopped responding: ${what} did not finish within ${Math.round(ms / 1000)} s`)), ms);
+  });
+  try {
+    return await Promise.race([work(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function discover(targets: FormTarget[], opts: FormTestOptions, notes: string[]): Promise<(Located & { form: FoundForm })[]> {
   const seen = new Set<string>();
   const out: (Located & { form: FoundForm })[] = [];
@@ -617,35 +639,38 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
     if (out.length >= opts.maxForms) break;
     const ctxs: BrowserContext[] = [];
     try {
-      const { page, ended } = await load(t, opts, ctxs);
-      if (ended) {
-        notes.push(`Forms on ${t.url} were not tested: the site logged the "${t.role}" test account out and Proov could not log in again.`);
-        continue;
-      }
-      for (const form of await findForms(page)) {
-        if (!seen.has(form.signature)) {
-          seen.add(form.signature);
-          out.push({ target: t, signature: form.signature, form });
+      // Forms are collected here and kept only when the whole page was searched in time.
+      const pageForms = await within(opts.pageLimitMs ?? PAGE_LIMIT_MS, 'looking for its forms', async () => {
+        const found: (Located & { form: FoundForm })[] = [];
+        const { page, ended } = await load(t, opts, ctxs);
+        if (ended) {
+          notes.push(`Forms on ${t.url} were not tested: the site logged the "${t.role}" test account out and Proov could not log in again.`);
+          return found;
         }
-      }
-      // Forms that only open in a dialog: "Add customer", "New quote", "إضافة".
-      const openers = await page.getByRole('button', { name: OPENS_FORM }).all();
-      for (const b of openers.slice(0, 2)) {
-        const label = ((await b.textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim();
-        if (!label || isDestructive(label) || endsSession(label)) continue;
-        const loc: Located = { target: t, signature: '', openedWith: label };
-        const before = new Set((await findForms(page)).map((f) => f.signature));
-        const fresh = await load(t, opts, ctxs);
-        if (fresh.ended) continue;
-        await openDialog(fresh.page, label, !opts.submit);
-        for (const form of await findForms(fresh.page)) {
-          if (before.has(form.signature) || seen.has(form.signature)) continue;
-          seen.add(form.signature);
-          out.push({ ...loc, signature: form.signature, form });
+        for (const form of await findForms(page)) found.push({ target: t, signature: form.signature, form });
+        // Forms that only open in a dialog: "Add customer", "New quote", "إضافة".
+        const openers = await page.getByRole('button', { name: OPENS_FORM }).all();
+        for (const b of openers.slice(0, 2)) {
+          const label = ((await b.textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim();
+          if (!label || isDestructive(label) || endsSession(label)) continue;
+          const loc: Located = { target: t, signature: '', openedWith: label };
+          const before = new Set((await findForms(page)).map((f) => f.signature));
+          const fresh = await load(t, opts, ctxs);
+          if (fresh.ended) continue;
+          await openDialog(fresh.page, label, !opts.submit);
+          for (const form of await findForms(fresh.page)) if (!before.has(form.signature)) found.push({ ...loc, signature: form.signature, form });
         }
+        return found;
+      });
+      for (const f of pageForms) {
+        if (seen.has(f.signature)) continue;
+        seen.add(f.signature);
+        out.push(f);
       }
     } catch (e) {
-      console.warn(`[forms] could not look for forms on ${t.url}: ${(e as Error).message.split('\n')[0]}`);
+      const why = (e as Error).message.split('\n')[0];
+      if (why?.startsWith('the page stopped responding')) notes.push(`Forms on ${t.url} were not tested: ${why}.`);
+      console.warn(`[forms] could not look for forms on ${t.url}: ${why}`);
     } finally {
       for (const c of ctxs) await c.close().catch(() => {});
     }
@@ -707,6 +732,7 @@ export async function testForms(
     }
     const stopAt = Date.now() + (opts.formBudgetMs ?? 90_000);
     let probes = 0;
+    let frozen = false;
     for (const c of casesFor(form, opts.email)) {
       if (Date.now() > stopAt) {
         report.note = `${report.note ? `${report.note} ` : ''}The time for this form ran out; ${c.name} and later cases were not run.`;
@@ -719,51 +745,60 @@ export async function testForms(
       const t0 = Date.now();
       const ctxs: BrowserContext[] = [];
       try {
-        const opened = await reopen(loc, opts, !opts.submit, ctxs);
-        if ('missing' in opened) {
-          report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: opened.missing, sent: false, ms: Date.now() - t0 });
-          continue;
-        }
-        let o = await runFormCase(opened.page, opened.form, c.values, { send: sendFirst, shot: isLast, ...UPLOADS });
-        let sent = sendFirst && o.attempted && !o.stopped;
-        if (c.probe && canSend && o.attempted && o.stopped && probes < 2) {
-          // The page let a wrong entry out: send it once to see what the server does with it.
-          probes++;
-          await opened.page.close().catch(() => {});
-          const again = await reopen(loc, opts, false, ctxs);
-          if ('page' in again) {
-            o = await runFormCase(again.page, again.form, c.values, { send: true, ...UPLOADS });
-            sent = o.attempted && !o.stopped;
+        await within(opts.caseLimitMs ?? CASE_LIMIT_MS, `the case "${c.name}"`, async () => {
+          const opened = await reopen(loc, opts, !opts.submit, ctxs);
+          if ('missing' in opened) {
+            report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: opened.missing, sent: false, ms: Date.now() - t0 });
+            return;
           }
-        }
-        const whyNotSent = !opts.submit ? 'sending was off — turn on "Submit forms with test data" to check' : mayNotSend ? 'this kind of form is never sent' : 'two wrong entries were already sent for this form';
-        let j = judge(c, o, opened.form, formName, whyNotSent);
-        // Client-side failures are confirmed once more before they are reported.
-        if (j.result === 'bug' && !sent && j.candidate && !j.candidate.deterministic) {
-          const retry = await reopen(loc, opts, !opts.submit, ctxs);
-          if ('page' in retry) {
-            const o2 = await runFormCase(retry.page, retry.form, c.values, { send: false, ...UPLOADS });
-            const j2 = judge(c, o2, retry.form, formName, whyNotSent);
-            if (j2.result !== 'bug') j = { result: 'review', detail: `${j.detail} (Not repeated on a second try.)` };
+          let o = await runFormCase(opened.page, opened.form, c.values, { send: sendFirst, shot: isLast, ...UPLOADS });
+          let sent = sendFirst && o.attempted && !o.stopped;
+          if (c.probe && canSend && o.attempted && o.stopped && probes < 2) {
+            // The page let a wrong entry out: send it once to see what the server does with it.
+            probes++;
+            await opened.page.close().catch(() => {});
+            const again = await reopen(loc, opts, false, ctxs);
+            if ('page' in again) {
+              o = await runFormCase(again.page, again.form, c.values, { send: true, ...UPLOADS });
+              sent = o.attempted && !o.stopped;
+            }
           }
-        }
-        report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0 });
-        const saved = sent && o.status !== undefined && o.status < 400 && (c.expected === 'accepted' || j.result !== 'ok');
-        if (saved) {
-          report.created++;
-          const r = o.record;
-          const resource = r ? resourceOf(r) : undefined;
-          report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(c.values) });
-        }
-        if (isLast && o.shot) {
-          const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
-          if (key) report.shotKey = key;
-        }
-        if (j.candidate) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${c.name}`, ...j.candidate } as DetectorCandidate });
+          const whyNotSent = !opts.submit ? 'sending was off — turn on "Submit forms with test data" to check' : mayNotSend ? 'this kind of form is never sent' : 'two wrong entries were already sent for this form';
+          let j = judge(c, o, opened.form, formName, whyNotSent);
+          // Client-side failures are confirmed once more before they are reported.
+          if (j.result === 'bug' && !sent && j.candidate && !j.candidate.deterministic) {
+            const retry = await reopen(loc, opts, !opts.submit, ctxs);
+            if ('page' in retry) {
+              const o2 = await runFormCase(retry.page, retry.form, c.values, { send: false, ...UPLOADS });
+              const j2 = judge(c, o2, retry.form, formName, whyNotSent);
+              if (j2.result !== 'bug') j = { result: 'review', detail: `${j.detail} (Not repeated on a second try.)` };
+            }
+          }
+          report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0 });
+          const saved = sent && o.status !== undefined && o.status < 400 && (c.expected === 'accepted' || j.result !== 'ok');
+          if (saved) {
+            report.created++;
+            const r = o.record;
+            const resource = r ? resourceOf(r) : undefined;
+            report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(c.values) });
+          }
+          if (isLast && o.shot) {
+            const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
+            if (key) report.shotKey = key;
+          }
+          if (j.candidate) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${c.name}`, ...j.candidate } as DetectorCandidate });
+        });
       } catch (e) {
-        report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: `The case could not run: ${(e as Error).message.split('\n')[0]}`, sent: false, ms: Date.now() - t0 });
+        const why = (e as Error).message.split('\n')[0] ?? '';
+        report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: `The case could not run: ${why}`, sent: false, ms: Date.now() - t0 });
+        // A page that stopped responding does so for every case: the rest of this form waits for nothing.
+        if (why.startsWith('the page stopped responding')) frozen = true;
       } finally {
         for (const x of ctxs) await x.close().catch(() => {});
+      }
+      if (frozen) {
+        report.note = `${report.note ? `${report.note} ` : ''}The page stopped responding during "${c.name}", so the later cases were not run.`;
+        break;
       }
     }
     opts.onProgress?.(++done, found.length);

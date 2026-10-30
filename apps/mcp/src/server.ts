@@ -239,7 +239,7 @@ export async function callTool(client: ProovClient, name: string, args: ToolArgs
       return evidence(client, str(args, 'scanId'), str(args, 'findingId'));
     case 'send_to_tracker': {
       const r = await client.sendIssue(str(args, 'findingId'));
-      return `${r.existing ? 'Already sent' : 'Sent'} to ${r.tracker}: ${r.key} ${r.url}`;
+      return `${r.followUp === 'reopened' ? 'Reopened (closed, but Proov still finds it)' : r.followUp === 'commented' ? 'Commented on the closed issue (Proov still finds it)' : r.existing ? 'Already sent' : 'Sent'} to ${r.tracker}: ${r.key} ${r.url}`;
     }
     case 'preview_plan': {
       const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;

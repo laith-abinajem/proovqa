@@ -290,7 +290,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       critical: p.critical,
       viewport,
       browser,
-      locale: p.locale,
+      locale: c.locale ?? p.locale,
       ...(p.role ? { role: p.role } : {}),
     });
 

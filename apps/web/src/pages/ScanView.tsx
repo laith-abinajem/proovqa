@@ -314,7 +314,9 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       toast(
         r.error
           ? `${TRACKER_NAME[t.kind]}: ${r.error}${made ? tr(` (${made} sent before it stopped)`, ` (أُرسل ${made} قبل التوقف)`) : ''}`
-          : `${made ? tr(`${plural(made, 'issue')} created in ${t.label}`, `تم إنشاء ${made} تذكرة في ${t.label}`) : tr('Nothing new to send', 'لا جديد لإرساله')}${r.alreadySent ? tr(` · ${r.alreadySent} already had one`, ` · ${r.alreadySent} لها تذكرة مسبقًا`) : ''}`,
+          : `${made ? tr(`${plural(made, 'issue')} created in ${t.label}`, `تم إنشاء ${made} تذكرة في ${t.label}`) : tr('Nothing new to send', 'لا جديد لإرساله')}${
+              r.reopened.length ? tr(` · ${r.reopened.length} closed but still found: reopened or commented on`, ` · ${r.reopened.length} مغلقة لكنها ما زالت موجودة: أُعيد فتحها أو أُضيف تعليق`) : ''
+            }${r.alreadySent ? tr(` · ${r.alreadySent} already had one`, ` · ${r.alreadySent} لها تذكرة مسبقًا`) : ''}`,
         !!r.error,
       );
     } catch (e) {
