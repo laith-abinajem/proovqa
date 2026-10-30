@@ -24,7 +24,7 @@ import { gatekeeperCheck } from '@proov/gatekeeper';
 import { profileSite } from '@proov/profiler';
 import { isPrivateOrReservedHost } from '@proov/safety';
 import type { Storage } from '@proov/storage';
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { classify, fixedSince, loadHistory } from './history.js';
@@ -144,11 +144,13 @@ const viewportOf = (c: DetectorCandidate) => c.viewport ?? (/at mobile/.test(c.t
 
 /** A scan that cannot finish: failed with the reason the dashboard shows, and never charged. */
 export async function failScan(db: Db, scanId: string, msg: string): Promise<void> {
-  await db
+  const [failed] = await db
     .update(schema.scans)
     .set({ status: 'failed', error: msg, finishedAt: new Date(), progress: { stage: 'failed', percent: 100, message: msg } })
-    .where(eq(schema.scans.id, scanId));
-  await giveScanBack(db, scanId);
+    // A scan already done or failed keeps its result and its reason.
+    .where(and(eq(schema.scans.id, scanId), notInArray(schema.scans.status, ['done', 'failed'])))
+    .returning({ id: schema.scans.id });
+  if (failed) await giveScanBack(db, scanId);
 }
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
@@ -184,7 +186,13 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: msg };
   };
 
-  await db.update(schema.scans).set({ status: 'running', startedAt: new Date(), error: null }).where(eq(schema.scans.id, scanId));
+  // Not a scan already stopped (past its time limit) or finished: that one stays as it is.
+  const [started] = await db
+    .update(schema.scans)
+    .set({ status: 'running', startedAt: new Date(), error: null })
+    .where(and(eq(schema.scans.id, scanId), notInArray(schema.scans.status, ['done', 'failed'])))
+    .returning({ id: schema.scans.id });
+  if (!started) return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: 'the scan was stopped or finished before this run began' };
 
   const sessions: BrowserSession[] = [];
   let browserLaunchError: string | null = null;
@@ -1262,7 +1270,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         coverage: coverage as unknown as Record<string, unknown>,
         progress: { stage: 'done', percent: 100, message: 'Done' },
       })
-      .where(eq(schema.scans.id, scanId));
+      // Still running: a scan stopped for running past its time limit stays failed.
+      .where(and(eq(schema.scans.id, scanId), eq(schema.scans.status, 'running')));
 
     return { scanId, status: 'done', verdict, findingCount: groups.length, pagesTested: tested.length };
   } catch (e) {

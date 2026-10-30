@@ -81,6 +81,8 @@ const Schema = z
     /** Behind the hosting's load balancer: take the visitor's address from X-Forwarded-For, so
      *  the sign-in limits count each visitor, not the proxy. Off when nothing sits in front. */
     TRUST_PROXY: bool.default(false),
+    /** The longest one scan may run before the worker stops it and frees its browsers. */
+    SCAN_MAX_MINUTES: z.coerce.number().int().positive().default(120),
     /** Local development only: treat every target as owner-verified so active checks
      *  (element exercise) run and security details are shown. Refused in production. */
     LOCAL_DEV_TRUST_TARGETS: bool.default(false),

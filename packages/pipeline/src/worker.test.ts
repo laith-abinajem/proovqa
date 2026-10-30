@@ -3,6 +3,8 @@
 // ends failed with the reason and is never charged; a scan whose run throws on its last attempt
 // never stays "running".
 
+import { createServer } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -83,4 +85,47 @@ describe('worker after a crash', () => {
     expect(usage!.scans).toBe(0);
     expect(logs.some((l) => l.includes(`crashed (run ${MAX_ATTEMPTS} of ${MAX_ATTEMPTS})`))).toBe(true);
   });
+});
+
+describe('worker time limit', () => {
+  it('stops a scan that runs past its limit: failed with the reason, not retried, the worker carries on', async () => {
+    // A site that takes the connection and never answers.
+    const sockets = new Set<Socket>();
+    const silent = createServer(() => {});
+    silent.on('connection', (c) => sockets.add(c));
+    await new Promise<void>((r) => silent.listen(0, '127.0.0.1', r));
+    const origin = `http://127.0.0.1:${(silent.address() as AddressInfo).port}`;
+    await db.delete(schema.jobs).where(eq(schema.jobs.type, 'scan'));
+    const [org] = await db.insert(schema.organizations).values({ name: 'Slow test', plan: 'internal' }).returning({ id: schema.organizations.id });
+    const [project] = await db
+      .insert(schema.projects)
+      .values({ orgId: org!.id, name: 'slow.test', origin, baseUrls: [], allowedHosts: [] })
+      .returning({ id: schema.projects.id });
+    const [scan] = await db.insert(schema.scans).values({ projectId: project!.id, type: 'audit', status: 'queued', target: `${origin}/` }).returning({ id: schema.scans.id });
+    const jobId = await enqueue(db, 'scan', { scanId: scan!.id });
+    let stuck = 0;
+    const logs: string[] = [];
+    const worker = startWorker({
+      db,
+      storage: createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(), 'proov-worker-')), s3: { endpoint: 'http://unused', accessKey: '', secretKey: '', bucket: '' } }),
+      trustTargets: true,
+      userAgent: 'test',
+      defaults: { maxPages: 1, maxFullPages: 1 },
+      pollMs: 50,
+      scanMaxMs: 1,
+      onStuck: () => stuck++,
+      log: (m) => logs.push(m),
+    });
+    const statusOf = async () => (await db.select({ status: schema.scans.status }).from(schema.scans).where(eq(schema.scans.id, scan!.id)))[0]?.status;
+    for (let i = 0; i < 400 && (await statusOf()) !== 'failed'; i++) await new Promise((r) => setTimeout(r, 50));
+    const [row] = await db.select({ status: schema.scans.status, error: schema.scans.error }).from(schema.scans).where(eq(schema.scans.id, scan!.id));
+    expect(row).toMatchObject({ status: 'failed', error: expect.stringContaining('The scan ran longer than') });
+    const [job] = await db.select({ status: schema.jobs.status }).from(schema.jobs).where(eq(schema.jobs.id, jobId));
+    expect(job!.status).toBe('failed');
+    // The site answers at last (its connections close): the stopped scan lets go, nothing is stuck.
+    for (const c of sockets) c.destroy();
+    silent.close();
+    await worker.stop();
+    expect(stuck).toBe(0);
+  }, 120_000);
 });

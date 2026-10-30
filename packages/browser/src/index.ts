@@ -210,4 +210,5 @@ export { advisoriesFor, compareVersions, librariesFromUrls, vulnerableLibraryCan
 export { checkResilience, type ResilienceResult } from './resilience.js';
 export { inPage } from './in-page.js';
 export { safeRoute } from './safe-route.js';
+export { closeBrowsers, inBrowserScope } from './session.js';
 export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';

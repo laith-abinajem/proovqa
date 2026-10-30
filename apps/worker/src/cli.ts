@@ -39,7 +39,7 @@ function flag(name: string): number | undefined {
 
 if (cmd === 'start') {
   console.log(`\n  Proov worker started (storage: ${cfg.STORAGE_DRIVER}) — waiting for scans…\n`);
-  const w = startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY });
+  const w = startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, scanMaxMs: cfg.SCAN_MAX_MINUTES * 60_000 });
   const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
   const monitors = startMonitorScheduler({ db, storage, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) });
   const stop = async () => {

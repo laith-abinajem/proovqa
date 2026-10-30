@@ -46,7 +46,7 @@ try {
   console.error(`  Proov could not listen on port ${port}: ${(e as Error).message}`);
   process.exit(1);
 }
-const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;
+const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, scanMaxMs: cfg.SCAN_MAX_MINUTES * 60_000, log: (m) => console.log(m) }) : null;
 const monitors = cfg.EMBEDDED_WORKER ? startMonitorScheduler({ db, storage, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) }) : null;
 console.log(`\n  Proov dashboard → http://localhost:${port}`);
 console.log(

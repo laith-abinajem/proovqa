@@ -3,6 +3,7 @@
 // context per page. Dialogs are dismissed, popups closed, and requests to private/reserved
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
 import { apiCallOf, type ApiCall } from './api-capture.js';
@@ -128,13 +129,44 @@ export interface ContextOptions {
   timezoneId?: string;
 }
 
+/** The browsers opened by one scan (inBrowserScope): when the scan runs past its time limit the
+ *  worker closes them all (closeBrowsers), so a page stuck in a script that never ends cannot hold
+ *  a worker for ever. Every browser opened inside the scan joins it, however deep the call. */
+const scanBrowsers = new AsyncLocalStorage<Set<BrowserSession>>();
+
+export function inBrowserScope<T>(browsers: Set<BrowserSession>, work: () => Promise<T>): Promise<T> {
+  return scanBrowsers.run(browsers, work);
+}
+
+/** Closes every browser in `browsers`, each given `ms`; returns how many did not close in time. */
+export async function closeBrowsers(browsers: Set<BrowserSession>, ms = 15_000): Promise<number> {
+  const closed = await Promise.all(
+    [...browsers].map((b) =>
+      Promise.race([
+        b.close().then(
+          () => true,
+          (e: unknown) => {
+            console.error(`[browser] closing a ${b.engine} browser failed: ${(e as Error).message}`);
+            return false;
+          },
+        ),
+        new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref()),
+      ]),
+    ),
+  );
+  return closed.filter((ok) => !ok).length;
+}
+
 export class BrowserSession {
   private browser: Browser | null = null;
+  private scope: Set<BrowserSession> | undefined;
 
   constructor(readonly engine: Engine = 'chromium') {}
 
   async open(): Promise<void> {
     this.browser = await LAUNCHER[this.engine].launch({ headless: true });
+    this.scope = scanBrowsers.getStore();
+    this.scope?.add(this);
   }
 
   get isOpen(): boolean {
@@ -285,8 +317,10 @@ export class BrowserSession {
   }
 
   async close(): Promise<void> {
-    await this.browser?.close();
+    this.scope?.delete(this);
+    const b = this.browser;
     this.browser = null;
+    await b?.close();
   }
 
   /** Replace a wedged browser with a fresh one. The old one gets 15 s to close; the new one
