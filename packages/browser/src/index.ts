@@ -209,4 +209,5 @@ export { checkPrivacy, type PrivacyResult } from './privacy.js';
 export { advisoriesFor, compareVersions, librariesFromUrls, vulnerableLibraryCandidates, type LibrarySeen } from './libraries.js';
 export { checkResilience, type ResilienceResult } from './resilience.js';
 export { inPage } from './in-page.js';
+export { safeRoute } from './safe-route.js';
 export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';

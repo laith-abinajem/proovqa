@@ -10,6 +10,7 @@
 
 import type { Frame, Page, Request, Response, Route } from 'playwright';
 import { inPage } from './in-page.js';
+import { safeRoute } from './safe-route.js';
 
 export interface FormField {
   /** Stable id within the page load: data-proov-field="<form>-<n>". */
@@ -419,7 +420,7 @@ export async function runFormCase(
     if (sentRequests.has(res.request())) out.statuses.push(res.status());
   };
   // Installed before the first key: a page that saves while you type is stopped too.
-  await page.route('**/*', handler);
+  await page.route('**/*', safeRoute(handler));
   page.on('pageerror', onError);
   page.on('response', onResponse);
   try {

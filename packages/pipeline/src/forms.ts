@@ -14,7 +14,7 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { findForms, OPENS_FORM, runFormCase, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { findForms, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
 import { buildInputs } from '@proov/inputs';
 import { endsSession, isDestructive } from '@proov/safety';
@@ -603,7 +603,7 @@ async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]
 async function openDialog(page: Page, label: string, block: boolean): Promise<void> {
   const guard = async (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
     block && !['GET', 'HEAD', 'OPTIONS'].includes(route.request().method()) ? route.abort('blockedbyclient') : route.fallback();
-  await page.route('**/*', guard);
+  await page.route('**/*', safeRoute(guard));
   await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(800);
   await page.unroute('**/*', guard).catch(() => {});

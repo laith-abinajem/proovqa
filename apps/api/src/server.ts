@@ -6,7 +6,7 @@ import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
-import { startMonitorScheduler, startWorker } from '@proov/pipeline';
+import { shutDownWithin, startMonitorScheduler, startWorker } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
 import { buildApp } from './app.js';
 import type { ApiContext } from './context.js';
@@ -39,21 +39,24 @@ const runOpts = {
 const { app, close } = await buildApp(ctx, alerts);
 
 // ---- start ------------------------------------------------------------------------------------
+// The port first: a scan is taken from the queue only by a process that is serving.
+try {
+  await app.listen({ port, host: '0.0.0.0' });
+} catch (e) {
+  console.error(`  Proov could not listen on port ${port}: ${(e as Error).message}`);
+  process.exit(1);
+}
 const worker = cfg.EMBEDDED_WORKER ? startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, log: (m) => console.log(m) }) : null;
 const monitors = cfg.EMBEDDED_WORKER ? startMonitorScheduler({ db, storage, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) }) : null;
-
-app.listen({ port, host: '0.0.0.0' }).then(() => {
-  console.log(`\n  Proov dashboard → http://localhost:${port}`);
-  console.log(
-    `  worker: ${worker ? `embedded (${cfg.WORKER_CONCURRENCY} scans × ${cfg.SCAN_PAGE_CONCURRENCY} pages at a time)` : 'external (run pnpm worker)'} · storage: ${cfg.STORAGE_DRIVER} · dev trust: ${cfg.LOCAL_DEV_TRUST_TARGETS}\n`,
-  );
-});
+console.log(`\n  Proov dashboard → http://localhost:${port}`);
+console.log(
+  `  worker: ${worker ? `embedded (${cfg.WORKER_CONCURRENCY} scans × ${cfg.SCAN_PAGE_CONCURRENCY} pages at a time)` : 'external (run pnpm worker)'} · storage: ${cfg.STORAGE_DRIVER} · dev trust: ${cfg.LOCAL_DEV_TRUST_TARGETS}\n`,
+);
 
 const shutdown = async () => {
   monitors?.stop();
   await worker?.stop();
   await close();
-  process.exit(0);
 };
-process.on('SIGINT', () => void shutdown());
-process.on('SIGTERM', () => void shutdown());
+process.on('SIGINT', () => shutDownWithin(shutdown));
+process.on('SIGTERM', () => shutDownWithin(shutdown));

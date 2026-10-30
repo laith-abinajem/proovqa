@@ -98,3 +98,20 @@ export function startWorker(opts: RunOptions & { pollMs?: number; log?: (m: stri
     },
   };
 }
+
+/** Ends the process after `stop`: cleanly when it can, but a scan stuck on a page that never
+ *  answers cannot hold the process for ever — after `ms` it exits anyway (its job goes back to
+ *  the queue once its lock is stale, and the supervisor starts the process again). */
+export function shutDownWithin(stop: () => Promise<void>, ms = 30_000): void {
+  setTimeout(() => {
+    console.error(`  stopping took longer than ${ms / 1000} s — exiting now`);
+    process.exit(1);
+  }, ms).unref();
+  stop().then(
+    () => process.exit(0),
+    (e: unknown) => {
+      console.error(`  stopping failed: ${(e as Error).message}`);
+      process.exit(1);
+    },
+  );
+}

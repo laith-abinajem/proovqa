@@ -9,6 +9,7 @@ import type { Page, Route } from 'playwright';
 import { guardAction, guardRequest, type ActionContext } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
+import { safeRoute } from './safe-route.js';
 
 export interface ExerciseOptions {
   envType: 'production' | 'test';
@@ -126,7 +127,7 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
     );
     return d.allow ? route.fallback() : route.abort('blockedbyclient');
   };
-  await page.route('**/*', handler);
+  await page.route('**/*', safeRoute(handler));
 
   const result: ExerciseResult = { total: 0, tested: 0, skipped: [], candidates: [] };
   try {

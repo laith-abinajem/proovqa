@@ -4,6 +4,7 @@
 // "stopped", not failed — sending was off), and a step that deletes, cancels or logs out is
 // never pressed in a replay.
 
+import { safeRoute } from '@proov/browser';
 import { endsSession, isDestructive, isOnSite } from '@proov/safety';
 import type { BrowserContext, Page, Route } from 'playwright';
 import { describeStep, type Flow, type FlowStep } from './flow.js';
@@ -104,14 +105,14 @@ export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptio
   page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   let blockedWrites = 0;
   if (!o.allowWrites) {
-    await page.route('**/*', (route: Route) => {
+    await page.route('**/*', safeRoute((route: Route) => {
       const r = route.request();
       if (!isWrite(r.method())) return route.fallback();
       // Every write is stopped; only the site's own (not an analytics beacon) can explain a
       // step that then fails.
       if (isOnSite(r.url(), flow.startUrl) && r.resourceType() !== 'ping') blockedWrites++;
       return route.abort('blockedbyclient');
-    });
+    }));
   }
   const result: ReplayResult = { outcome: 'passed', steps: [], blockedWrites: 0, finalUrl: flow.startUrl };
   const end = async (outcome: ReplayResult['outcome'], at?: number, message?: string) => {

@@ -4,7 +4,7 @@
 // into a text field are not steps (the typing is). Passwords are never recorded (start the flow
 // logged in as a saved test account instead), and the browser stays on the site.
 
-import { inPage, type BrowserSession, type ContextOptions } from '@proov/browser';
+import { inPage, safeRoute, type BrowserSession, type ContextOptions } from '@proov/browser';
 import { isOnSite } from '@proov/safety';
 import type { Page } from 'playwright';
 import { describeStep, type FlowStep, type Target } from './flow.js';
@@ -47,11 +47,11 @@ export class Recorder {
     const page = await ctx.newPage();
     page.on('dialog', (d) => void d.dismiss().catch(() => {}));
     // The recording stays on the site: leaving it is stopped.
-    await page.route('**/*', (route) => {
+    await page.route('**/*', safeRoute((route) => {
       const r = route.request();
       if (r.isNavigationRequest() && r.frame() === page.mainFrame() && !isOnSite(r.url(), startUrl)) return route.abort('blockedbyclient');
       return route.fallback();
-    });
+    }));
     await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     return new Recorder(ctx, page, startUrl);

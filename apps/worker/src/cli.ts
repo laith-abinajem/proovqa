@@ -8,7 +8,7 @@ import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
-import { buildReportData, createScan, runScan, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, createScan, runScan, shutDownWithin, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml } from '@proov/report';
 import { createStorage } from '@proov/storage';
 
@@ -45,10 +45,9 @@ if (cmd === 'start') {
   const stop = async () => {
     monitors.stop();
     await w.stop();
-    process.exit(0);
   };
-  process.on('SIGINT', () => void stop());
-  process.on('SIGTERM', () => void stop());
+  process.on('SIGINT', () => shutDownWithin(stop));
+  process.on('SIGTERM', () => shutDownWithin(stop));
 } else if (cmd === 'scan' && rest[0]) {
   const target = rest[0];
   const options: ScanOptions = {};

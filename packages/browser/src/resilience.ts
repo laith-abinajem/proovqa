@@ -9,6 +9,7 @@ import { isOnSite } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
 import type { BrowserSession, ContextOptions } from './session.js';
+import { safeRoute } from './safe-route.js';
 
 export interface ResilienceResult {
   candidates: DetectorCandidate[];
@@ -35,7 +36,7 @@ const pageShape = inPage(() => {
 async function load(session: BrowserSession, url: string, opts: ContextOptions, block?: string) {
   const ctx = await session.newContext(opts);
   try {
-    if (block) await ctx.route((u) => u.hostname === block, (r) => r.abort('connectionrefused'));
+    if (block) await ctx.route((u) => u.hostname === block, safeRoute((r) => r.abort('connectionrefused')));
     const page = await ctx.newPage();
     const scripts: string[] = [];
     page.on('request', (r) => {

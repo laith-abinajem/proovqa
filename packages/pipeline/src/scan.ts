@@ -173,7 +173,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const now = Date.now();
     if (!force && now - lastWrite < 600) return;
     lastWrite = now;
-    await db.update(schema.scans).set({ progress: p as unknown as Record<string, unknown> }).where(eq(schema.scans.id, scanId));
+    const write = db.update(schema.scans).set({ progress: p as unknown as Record<string, unknown> }).where(eq(schema.scans.id, scanId));
+    if (force) return void (await write);
+    // A passing update (fired from the crawler, logins and forms without waiting): if the database
+    // is briefly unreachable the dashboard just shows an older step; the scan carries on.
+    await write.catch((e: unknown) => console.error(`[scan] progress of ${scanId} not saved: ${(e as Error).message}`));
   };
   const fail = async (msg: string): Promise<ScanSummary> => {
     await failScan(db, scanId, msg);

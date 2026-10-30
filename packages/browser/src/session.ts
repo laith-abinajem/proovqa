@@ -6,6 +6,7 @@
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
 import { apiCallOf, type ApiCall } from './api-capture.js';
+import { safeRoute } from './safe-route.js';
 
 /** A logged-in session (cookies + local storage) to start a context with. */
 export type SessionState = Exclude<NonNullable<Parameters<Browser['newContext']>[0]>['storageState'], string | undefined>;
@@ -172,7 +173,7 @@ export class BrowserSession {
     const loggedIn = !!opts.storageState;
     const site = opts.siteHeaders && Object.keys(opts.siteHeaders.headers).length ? opts.siteHeaders : null;
     if (!opts.allowPrivate || loggedIn || site) {
-      await ctx.route('**/*', (route) => {
+      await ctx.route('**/*', safeRoute((route) => {
         const req = route.request();
         const u = req.url();
         if (!/^https?:/i.test(u)) return route.continue();
@@ -187,7 +188,7 @@ export class BrowserSession {
         }
         if (site && isOnSite(u, site.site)) return route.continue({ headers: { ...req.headers(), ...site.headers } });
         return route.continue();
-      });
+      }));
     }
     return ctx;
   }
