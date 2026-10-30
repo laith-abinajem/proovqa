@@ -1,6 +1,6 @@
 import { Loader2 } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { api } from '../api.js';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { api, type InviteInfo } from '../api.js';
 import { tr } from '../i18n.js';
 import { href, type Route } from '../router.js';
 
@@ -13,6 +13,8 @@ export function AccountPage({ route, onSignedIn }: { route: Route; onSignedIn: (
       return <Forgot />;
     case 'reset':
       return <Reset onSignedIn={onSignedIn} />;
+    case 'join':
+      return <Join onSignedIn={onSignedIn} />;
     default:
       return <SignIn onSignedIn={onSignedIn} />;
   }
@@ -171,6 +173,53 @@ function Reset({ onSignedIn }: { onSignedIn: () => void }) {
         </Field>
         <Problem error={error} />
         <Submit busy={busy}>{tr('Save and sign in', 'حفظ وتسجيل الدخول')}</Submit>
+      </form>
+    </Card>
+  );
+}
+
+/** An invitation link opened while signed out: a new address chooses a password and is in;
+ *  an address with an account signs in, then accepts on the next screen. */
+function Join({ onSignedIn }: { onSignedIn: () => void }) {
+  const token = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('token') ?? '';
+  const [info, setInfo] = useState<InviteInfo | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [password, setPassword] = useState('');
+  useEffect(() => {
+    api.inviteInfo(token).then(setInfo, (e: Error) => setProblem(e.message));
+  }, [token]);
+  const { busy, error, submit } = useSubmit(async () => {
+    if (info?.account) await api.signIn(info.email, password);
+    else {
+      await api.joinWithInvite(token, password);
+      window.location.hash = '#/';
+    }
+    onSignedIn();
+  });
+  if (problem) {
+    return (
+      <Card title={tr('Invitation', 'دعوة')} foot={<a href={href({ name: 'signin' })}>{tr('Sign in', 'تسجيل الدخول')}</a>}>
+        <div className="callout info">{problem}</div>
+      </Card>
+    );
+  }
+  if (!info) return null;
+  return (
+    <Card title={tr(`Join ${info.org} on Proov`, `انضم إلى ${info.org} في Proov`)}>
+      <div className="muted" style={{ fontSize: 13 }}>
+        {info.account
+          ? tr(`${info.email} already has a Proov account: sign in, then accept.`, `للعنوان ${info.email} حساب في Proov: سجّل الدخول ثم اقبل الدعوة.`)
+          : tr(`Choose a password for ${info.email} — opening this link confirmed the address.`, `اختر كلمة مرور للعنوان ${info.email} — فتح هذا الرابط أكّد العنوان.`)}
+      </div>
+      <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        <Field label={tr('Email', 'البريد الإلكتروني')}>
+          <input className="input" type="email" value={info.email} readOnly dir="ltr" />
+        </Field>
+        <Field label={info.account ? tr('Password', 'كلمة المرور') : tr('Password (at least 10 characters)', 'كلمة المرور (10 أحرف على الأقل)')}>
+          <input className="input" type="password" autoComplete={info.account ? 'current-password' : 'new-password'} required minLength={info.account ? 1 : 10} value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+        </Field>
+        <Problem error={error} />
+        <Submit busy={busy}>{info.account ? tr('Sign in', 'تسجيل الدخول') : tr(`Join ${info.org}`, `الانضمام إلى ${info.org}`)}</Submit>
       </form>
     </Card>
   );

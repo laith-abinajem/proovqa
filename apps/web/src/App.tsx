@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, LogOut, Plus, Radar, Settings, Sparkles } from 'lucide-react';
+import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, LogOut, Plus, Radar, Settings, Sparkles, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, SIGNED_OUT, type Health, type Me, type Usage } from './api.js';
 import { CommandPalette } from './components/CommandPalette.js';
@@ -13,6 +13,7 @@ import { ScanView } from './pages/ScanView.js';
 import { Scans } from './pages/Scans.js';
 import { SettingsPage } from './pages/Settings.js';
 import { Sites } from './pages/Sites.js';
+import { JoinTeam, Team } from './pages/Team.js';
 import { tr, useLang } from './i18n.js';
 import { useAsync, usePoll } from './ui.js';
 
@@ -25,6 +26,7 @@ const NAV: { route: Route; label: () => string; icon: ReactNode; group?: () => s
   { route: { name: 'monitors' }, label: () => tr('Monitors', 'المراقبة'), icon: <Radar size={16} />, group: () => tr('Automation', 'الأتمتة') },
   { route: { name: 'learning' }, label: () => tr('Learning', 'التعلّم'), icon: <Sparkles size={16} /> },
   { route: { name: 'settings' }, label: () => tr('Integrations', 'التكاملات'), icon: <Settings size={16} />, group: () => tr('Workspace', 'مساحة العمل') },
+  { route: { name: 'team' }, label: () => tr('Team', 'الفريق'), icon: <Users size={16} /> },
 ];
 
 const section = (r: Route): string => (r.name === 'scan' ? 'scans' : r.name);
@@ -54,7 +56,7 @@ export function App() {
   }, [check]);
   if (me === undefined) return null;
   if (!me) return <AccountPage route={route} onSignedIn={check} />;
-  return <Shell route={route} me={me} onSignedOut={() => setMe(null)} />;
+  return <Shell route={route} me={me} onChanged={check} onSignedOut={() => setMe(null)} />;
 }
 
 /** "Free plan · 3 / 10 scans this month" — the plan's limits are checked before each scan. */
@@ -75,7 +77,29 @@ function UsageLine() {
   );
 }
 
-function Shell({ route, me, onSignedOut }: { route: Route; me: Me; onSignedOut: () => void }) {
+/** The organization being worked in; a choice when the person belongs to more than one. */
+function OrgSwitch({ me }: { me: Me }) {
+  if (me.orgs.length < 2) return null;
+  const pick = async (orgId: string) => {
+    await api.switchOrg(orgId);
+    // Every screen reads its organization's data afresh.
+    window.location.hash = '#/';
+    window.location.reload();
+  };
+  return (
+    <div style={{ padding: '0 10px 6px' }}>
+      <select className="select" style={{ width: '100%' }} value={me.org.id} onChange={(e) => void pick(e.target.value)} aria-label={tr('Organization', 'المؤسسة')}>
+        {me.orgs.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function Shell({ route, me, onChanged, onSignedOut }: { route: Route; me: Me; onChanged: () => void; onSignedOut: () => void }) {
   const health = useAsync<Health>(() => api.health(), []);
   usePoll(health.reload, 30_000, true);
 
@@ -99,6 +123,7 @@ function Shell({ route, me, onSignedOut }: { route: Route; me: Me; onSignedOut: 
           <div className="faint" style={{ padding: '6px 10px', fontSize: 12, wordBreak: 'break-all' }} dir="ltr" title={me.org.name}>
             {me.user.email}
           </div>
+          <OrgSwitch me={me} />
           <UsageLine />
           <button className="nav-item" onClick={() => void api.signOut().finally(onSignedOut)} style={{ border: 0, background: 'transparent', width: '100%', cursor: 'pointer', textAlign: 'start' }}>
             <LogOut size={16} />
@@ -113,7 +138,7 @@ function Shell({ route, me, onSignedOut }: { route: Route; me: Me; onSignedOut: 
         </div>
       </nav>
       <div className="main">
-        <Page route={route} />
+        <Page route={route} me={me} onChanged={onChanged} />
       </div>
       <CommandPalette />
     </div>
@@ -143,7 +168,7 @@ function HealthLine({ health }: { health: Health | null }) {
   );
 }
 
-function Page({ route }: { route: Route }) {
+function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () => void }) {
   switch (route.name) {
     case 'home':
       return <Home />;
@@ -163,6 +188,10 @@ function Page({ route }: { route: Route }) {
       return <Learning />;
     case 'settings':
       return <SettingsPage />;
+    case 'team':
+      return <Team me={me} onChanged={onChanged} />;
+    case 'join':
+      return <JoinTeam onChanged={onChanged} />;
     case 'signin':
     case 'signup':
     case 'forgot':

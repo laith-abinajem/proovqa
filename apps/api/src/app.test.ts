@@ -303,3 +303,84 @@ describe('plans', () => {
     expect(last.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 });
+
+describe('team', () => {
+  const tokenSentTo = (to: string) => new URL(lastLink(to).replace('#/join?', 'join?')).searchParams.get('token')!;
+  type TeamView = { members: { userId: string; email: string; role: string }[]; invites: { id: string; email: string }[] };
+
+  it('an owner invites someone new; the link makes their account, once, and they work in the team', async () => {
+    const o = await account('olga@iota.test');
+    expect((await call('POST', '/api/team/invites', { cookie: o, body: { email: 'Mo@Iota.test', role: 'member' } })).statusCode).toBe(200);
+    expect(mail.at(-1)).toMatchObject({ to: 'mo@iota.test', subject: 'Join iota.test on Proov' });
+    const token = tokenSentTo('mo@iota.test');
+    expect((await call('GET', `/api/auth/invite?token=${token}`)).json()).toEqual({ org: 'iota.test', email: 'mo@iota.test', role: 'member', account: false });
+    const join = await call('POST', '/api/auth/join', { body: { token, password: 'mo has a long password' } });
+    expect(join.statusCode).toBe(200);
+    const mo = cookieOf(join);
+    expect((await call('GET', '/api/auth/me', { cookie: mo })).json()).toMatchObject({ org: { name: 'iota.test' }, role: 'member', orgs: [{ name: 'iota.test', role: 'member' }] });
+    expect((await call('POST', '/api/sites', { cookie: mo, body: { target: 'https://shop.iota.test/' } })).statusCode).toBe(200);
+    // Once only, and a member does not manage the team.
+    expect((await call('POST', '/api/auth/join', { body: { token, password: 'another long password' } })).statusCode).toBe(400);
+    expect((await call('POST', '/api/team/invites', { cookie: mo, body: { email: 'x@iota.test', role: 'viewer' } })).json()).toEqual({ error: 'only an owner or admin manages the team' });
+    // A cancelled invitation no longer opens.
+    const extra = (await call('POST', '/api/team/invites', { cookie: o, body: { email: 'late@iota.test', role: 'viewer' } })).json() as { id: string };
+    expect((await call('DELETE', `/api/team/invites/${extra.id}`, { cookie: o })).statusCode).toBe(200);
+    expect((await call('GET', `/api/auth/invite?token=${tokenSentTo('late@iota.test')}`)).statusCode).toBe(404);
+    const team = (await call('GET', '/api/team', { cookie: o })).json() as TeamView;
+    expect(team.members.map((m) => [m.email, m.role])).toEqual([['olga@iota.test', 'owner'], ['mo@iota.test', 'member']]);
+    expect(team.invites).toEqual([]);
+  });
+
+  it('admins manage everyone but owners; the team always keeps an owner; removal ends the session', async () => {
+    const o = await account('pia@kappa.test');
+    await call('POST', '/api/team/invites', { cookie: o, body: { email: 'al@kappa.test', role: 'admin' } });
+    const al = cookieOf(await call('POST', '/api/auth/join', { body: { token: tokenSentTo('al@kappa.test'), password: 'al has a long password' } }));
+    const team = (await call('GET', '/api/team', { cookie: o })).json() as TeamView;
+    const id = (email: string) => team.members.find((m) => m.email === email)!.userId;
+
+    expect((await call('POST', '/api/team/invites', { cookie: al, body: { email: 'boss@kappa.test', role: 'owner' } })).json()).toEqual({ error: 'only an owner can make someone an owner' });
+    expect((await call('POST', '/api/team/invites', { cookie: al, body: { email: 'vi@kappa.test', role: 'viewer' } })).statusCode).toBe(200);
+    expect((await call('PATCH', `/api/team/members/${id('pia@kappa.test')}`, { cookie: al, body: { role: 'viewer' } })).json()).toEqual({ error: 'only an owner can change or remove an owner' });
+    expect((await call('DELETE', `/api/team/members/${id('pia@kappa.test')}`, { cookie: al })).statusCode).toBe(403);
+    // The only owner can neither step down nor leave.
+    expect((await call('PATCH', `/api/team/members/${id('pia@kappa.test')}`, { cookie: o, body: { role: 'admin' } })).statusCode).toBe(409);
+    expect((await call('POST', '/api/auth/leave', { cookie: o })).statusCode).toBe(409);
+    // An API key cannot manage the team.
+    const { key } = (await call('POST', '/api/keys', { cookie: o, body: { name: 'ci' } })).json() as { key: string };
+    expect((await call('POST', '/api/team/invites', { key, body: { email: 'z@kappa.test', role: 'member' } })).statusCode).toBe(403);
+    // Removed: their session here ends at once; signing in again gives them a workspace of their own.
+    expect((await call('DELETE', `/api/team/members/${id('al@kappa.test')}`, { cookie: o })).statusCode).toBe(200);
+    expect((await call('GET', '/api/projects', { cookie: al })).statusCode).toBe(401);
+    const again = cookieOf(await call('POST', '/api/auth/signin', { body: { email: 'al@kappa.test', password: 'al has a long password' } }));
+    const alMe = (await call('GET', '/api/auth/me', { cookie: again })).json() as { org: { id: string }; role: string };
+    const piaMe = (await call('GET', '/api/auth/me', { cookie: o })).json() as { org: { id: string } };
+    expect(alMe.org.id).not.toBe(piaMe.org.id);
+    expect(alMe.role).toBe('owner');
+  });
+
+  it('someone with an account accepts with that address only, switches between teams, and a viewer can still leave', async () => {
+    const o = await account('quin@lambda.test');
+    const v = await account('val@mu.test');
+    await call('POST', '/api/team/invites', { cookie: o, body: { email: 'val@mu.test', role: 'viewer' } });
+    const token = tokenSentTo('val@mu.test');
+    expect((await call('GET', `/api/auth/invite?token=${token}`)).json()).toMatchObject({ account: true });
+    expect((await call('POST', '/api/auth/join', { body: { token, password: 'a long enough password' } })).statusCode).toBe(409);
+    const other = await account('xen@nu.test');
+    expect((await call('POST', '/api/auth/accept', { cookie: other, body: { token } })).json()).toEqual({ error: 'this invitation was sent to val@mu.test — sign in with that address to accept it' });
+    expect((await call('POST', '/api/auth/accept', { cookie: v, body: { token } })).json()).toEqual({ ok: true, org: 'lambda.test' });
+
+    const me = (await call('GET', '/api/auth/me', { cookie: v })).json() as { org: { name: string }; role: string; orgs: { id: string; name: string }[] };
+    expect([me.org.name, me.role, me.orgs.map((x) => x.name)]).toEqual(['lambda.test', 'viewer', ['mu.test', 'lambda.test']]);
+    expect((await call('POST', '/api/sites', { cookie: v, body: { target: 'https://x.lambda.test/' } })).statusCode).toBe(403);
+    const [own, lambda] = [me.orgs[0]!.id, me.orgs[1]!.id];
+    expect((await call('POST', '/api/auth/switch', { cookie: v, body: { orgId: own } })).statusCode).toBe(200);
+    expect((await call('POST', '/api/sites', { cookie: v, body: { target: 'https://x.mu.test/' } })).statusCode).toBe(200);
+    expect((await call('POST', '/api/auth/switch', { cookie: other, body: { orgId: lambda } })).statusCode).toBe(404);
+
+    // Back in the team as a viewer: leaving is the viewer's own change.
+    await call('POST', '/api/auth/switch', { cookie: v, body: { orgId: lambda } });
+    const left = await call('POST', '/api/auth/leave', { cookie: v });
+    expect(left.statusCode).toBe(200);
+    expect((await call('GET', '/api/auth/me', { cookie: cookieOf(left) })).json()).toMatchObject({ org: { name: 'mu.test' }, orgs: [{ name: 'mu.test' }] });
+  });
+});

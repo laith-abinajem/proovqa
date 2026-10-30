@@ -163,7 +163,7 @@ Founder: "build what you can without me." Everything here runs on one machine an
 | **B. Each customer sees only their own** — ✅ built 2026-10-30 | Every route resolves the organization from the session; sites, scans, findings, monitors, flows, logins, trackers and exports are read and written only inside it. A site's address is unique per organization (two customers can test the same site). The local workspace keeps working as one organization for development | Tests prove one organization can neither read nor change another's site, scan, finding or setting (a 404, never a 403 that confirms it exists) |
 | **C. API keys** — ✅ built 2026-10-30 | Keys per organization for the CLI, CI and MCP: shown once, stored as a hash, named, last use shown, revocable; `PROOV_API_KEY` in the CLI and MCP | The CLI and MCP work with a key and stop the moment it is revoked |
 | **D. Plans and limits** — ✅ built 2026-10-30 (the numbers are pilot hypotheses) | Plans with scans per month, pages per scan and monitors, enforced before a scan starts; usage shown; the monthly AI allowance ledger (01 § Pricing rules) ready for the first model calls | A scan over the plan is refused in plain words; usage matches what ran |
-| **E. Team** — next | Invite by email, roles (owner, admin, member, viewer), leave and remove | A viewer cannot change anything; an owner cannot be removed by an admin |
+| **E. Team** — ✅ built 2026-10-30 | Invite by email, roles (owner, admin, member, viewer), leave and remove | A viewer cannot change anything; an owner cannot be removed by an admin |
 
 **A–C as built** (`apps/api/src/auth.ts`, `routes/auth.ts`, `routes/keys.ts`, `context.ts`; tests in `apps/api/src/app.test.ts` on their own `proov_api_test` database):
 
@@ -180,6 +180,12 @@ Founder: "build what you can without me." Everything here runs on one machine an
 - The AI allowance (01 § Pricing rules) is a required part of the AI gateway: every model call reserves its estimated cost against the month first (one conditional update, so two calls cannot both take the last of it), settles the real cost after, and gives the reservation back when the call fails; the owners get one email at 80%; at 100% the call is refused with `AllowanceExceededError`. Free has no AI (it earns nothing). It is ready for the first model calls; none exist yet.
 - The dashboard shows the plan and the month's scans (and AI, on plans that have it) under the signed-in email; `GET /api/usage` returns the same.
 - A site's address is unique within an organization in the database now (unique index), and the first two scans of a new site at once share one site record.
+
+**E as built** (`apps/api/src/routes/team.ts`, the invitation and organization routes in `routes/auth.ts`, the Team page; tests in `apps/api/src/app.test.ts` § team):
+
+- Owners and admins invite by email with a role; the link works once, for 7 days, for the address it was sent to (a signed-in person with another address is refused); a new invitation for the same address replaces the open one; at most 20 a day per organization. A new address chooses a password on the link and is in (the link confirmed the email); an address with an account signs in and accepts.
+- Owners manage everyone; admins manage admins, members and viewers but never an owner and never make one; members and viewers manage no one; an API key never manages the team. The team always keeps an owner: the last one can neither step down nor leave.
+- Removing someone ends their sessions in that organization at once. Accepting, switching organization and leaving are the person's own, so a viewer may do them; everything else a viewer sends is refused. Someone in several organizations switches under their email; someone who left every team gets a new organization of their own at the next sign-in.
 
 Not yet, and why: Postgres row-level security under the application checks (06 § C5 — every query would run with the organization set; the worker and scheduler need it too, so it lands as its own step before hosting); per-project key scopes (keys are per organization until teams use several sites with different owners); CAPTCHA on sign-up and reset (needs a Turnstile key on the hosted domain); the breached-password check, an email on sign-in from a new device and a list of open sessions (with hosting, before the first customer — 06 § C10).
 

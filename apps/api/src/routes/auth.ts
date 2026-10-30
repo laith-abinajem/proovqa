@@ -6,7 +6,13 @@
 //   GET  /api/auth/me                                         who is signed in, in which organization
 //   POST /api/auth/forgot {email}                             a link to set a new password (always answers the same)
 //   POST /api/auth/reset {token, password}                    new password; every other session ends
-// Answers never say whether an address has an account.
+//   GET  /api/auth/invite?token=                              an invitation: organization, address, role
+//   POST /api/auth/join {token, password, name?}              a new account through an invitation
+//   POST /api/auth/accept {token}                             a signed-in person joins (same address only)
+//   POST /api/auth/switch {orgId}                             work in another of one's organizations
+//   POST /api/auth/leave                                      leave the current organization
+// Answers never say whether an address has an account (an invitation's own link may: it went to it).
+// accept, switch and leave are the person's own, so a viewer may use them (app.ts PERSONAL_ROUTES).
 
 import { schema } from '@proov/db';
 import type { Notifier } from '@proov/notify';
@@ -26,7 +32,7 @@ import {
   SIGN_IN_FAILURES,
   SIGN_IN_LOCK_MINUTES,
 } from '../auth.js';
-import { sessionMember, type ApiContext } from '../context.js';
+import { isUuid, memberOf, sessionMember, type ApiContext } from '../context.js';
 
 const LINK_HOURS = { verify: 24, reset: 1 } as const;
 /** Sign-in attempts per address of the requester in ten minutes, whatever the email. */
@@ -62,13 +68,44 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     );
   }
 
-  async function startSession(reply: FastifyReply, userId: string): Promise<void> {
-    const [m] = await db.select({ orgId: schema.memberships.orgId }).from(schema.memberships).where(eq(schema.memberships.userId, userId)).orderBy(schema.memberships.createdAt).limit(1);
-    if (!m) throw new Error('this account belongs to no organization');
+  /** A session in `orgId`, or in the person's first organization. Someone who left every team
+   *  gets a new organization of their own, as at sign-up. */
+  async function startSession(reply: FastifyReply, userId: string, orgId?: string): Promise<void> {
+    let org = orgId;
+    if (!org) {
+      const [m] = await db.select({ orgId: schema.memberships.orgId }).from(schema.memberships).where(eq(schema.memberships.userId, userId)).orderBy(schema.memberships.createdAt).limit(1);
+      org = m?.orgId;
+    }
+    if (!org) {
+      const [u] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId));
+      org = (await db.insert(schema.organizations).values({ name: u!.email.split('@')[1]! }).returning({ id: schema.organizations.id }))[0]!.id;
+      await db.insert(schema.memberships).values({ orgId: org, userId, role: 'owner' });
+    }
     const token = newToken();
-    await db.insert(schema.sessions).values({ userId, orgId: m.orgId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000) });
+    await db.insert(schema.sessions).values({ userId, orgId: org, tokenHash: sha256(token), expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000) });
     reply.header('set-cookie', sessionCookie(token, secure));
   }
+
+  /** An open invitation (not used, cancelled or expired) by its link's token. */
+  async function openInvite(token: string) {
+    if (!token) return null;
+    const [row] = await db
+      .select({ id: schema.invites.id, orgId: schema.invites.orgId, email: schema.invites.email, role: schema.invites.role, org: schema.organizations.name })
+      .from(schema.invites)
+      .innerJoin(schema.organizations, eq(schema.organizations.id, schema.invites.orgId))
+      .where(and(eq(schema.invites.tokenHash, sha256(token)), isNull(schema.invites.acceptedAt), isNull(schema.invites.cancelledAt), gt(schema.invites.expiresAt, new Date())));
+    return row ?? null;
+  }
+
+  /** Uses the invitation up (once, even with two tries at the same moment) and adds the person. */
+  async function acceptInvite(inv: { id: string; orgId: string; role: 'owner' | 'admin' | 'member' | 'viewer' }, userId: string): Promise<boolean> {
+    const [used] = await db.update(schema.invites).set({ acceptedAt: new Date() }).where(and(eq(schema.invites.id, inv.id), isNull(schema.invites.acceptedAt))).returning({ id: schema.invites.id });
+    if (!used) return false;
+    await db.insert(schema.memberships).values({ orgId: inv.orgId, userId, role: inv.role }).onConflictDoNothing();
+    await db.insert(schema.auditLog).values({ orgId: inv.orgId, actorType: 'user', actorId: userId, action: 'team.join', target: inv.id, meta: { role: inv.role } });
+    return true;
+  }
+  const EXPIRED_INVITE = 'this invitation has expired, was cancelled or was already used — ask for a new one';
 
   /** A one-time link's user, or null (unknown, used or expired); the link is used up here. */
   async function useLink(token: string, purpose: 'verify' | 'reset'): Promise<string | null> {
@@ -169,7 +206,79 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     if (!m) return reply.code(401).send({ error: 'not signed in' });
     const [user] = await db.select({ id: schema.users.id, email: schema.users.email, name: schema.users.name }).from(schema.users).where(eq(schema.users.id, m.userId!));
     const [org] = await db.select({ id: schema.organizations.id, name: schema.organizations.name, plan: schema.organizations.plan }).from(schema.organizations).where(eq(schema.organizations.id, m.orgId));
-    return { user, org, role: m.role };
+    const orgs = await db
+      .select({ id: schema.organizations.id, name: schema.organizations.name, role: schema.memberships.role })
+      .from(schema.memberships)
+      .innerJoin(schema.organizations, eq(schema.organizations.id, schema.memberships.orgId))
+      .where(eq(schema.memberships.userId, m.userId!))
+      .orderBy(schema.memberships.createdAt);
+    return { user, org, role: m.role, orgs };
+  });
+
+  app.get('/api/auth/invite', async (req, reply) => {
+    const inv = await openInvite(str((req.query as { token?: unknown }).token));
+    if (!inv) return reply.code(404).send({ error: EXPIRED_INVITE });
+    const [account] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, inv.email));
+    return { org: inv.org, email: inv.email, role: inv.role, account: Boolean(account) };
+  });
+
+  app.post('/api/auth/join', async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const password = typeof b['password'] === 'string' ? b['password'] : '';
+    if (password.length < PASSWORD_MIN || password.length > 200) return reply.code(400).send({ error: `choose a password of at least ${PASSWORD_MIN} characters` });
+    if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
+    const inv = await openInvite(str(b['token']));
+    if (!inv) return reply.code(400).send({ error: EXPIRED_INVITE });
+    const [existing] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, inv.email));
+    if (existing) return reply.code(409).send({ error: `${inv.email} already has a Proov account — sign in, then open the link again`, next: 'signin' });
+    // The invitation went to this address, so opening it confirms the email.
+    const [user] = await db
+      .insert(schema.users)
+      .values({ email: inv.email, name: str(b['name']).slice(0, 120) || null, passwordHash: await hashPassword(password), emailVerifiedAt: new Date() })
+      .onConflictDoNothing()
+      .returning({ id: schema.users.id });
+    if (!user || !(await acceptInvite(inv, user.id))) return reply.code(400).send({ error: EXPIRED_INVITE });
+    await startSession(reply, user.id, inv.orgId);
+    return { ok: true };
+  });
+
+  app.post('/api/auth/accept', async (req, reply) => {
+    const m = memberOf(req);
+    if (m.via !== 'session' || !m.userId) return reply.code(403).send({ error: 'invitations are accepted from the dashboard' });
+    const inv = await openInvite(str(((req.body ?? {}) as Record<string, unknown>)['token']));
+    if (!inv) return reply.code(400).send({ error: EXPIRED_INVITE });
+    const [me] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, m.userId));
+    if (me?.email !== inv.email) return reply.code(403).send({ error: `this invitation was sent to ${inv.email} — sign in with that address to accept it` });
+    if (!(await acceptInvite(inv, m.userId))) return reply.code(400).send({ error: EXPIRED_INVITE });
+    await db.update(schema.sessions).set({ orgId: inv.orgId }).where(eq(schema.sessions.tokenHash, sha256(readCookie(req.headers.cookie, SESSION_COOKIE) ?? '')));
+    return { ok: true, org: inv.org };
+  });
+
+  app.post('/api/auth/switch', async (req, reply) => {
+    const m = memberOf(req);
+    if (m.via !== 'session' || !m.userId) return reply.code(403).send({ error: 'organizations are switched in the dashboard' });
+    const orgId = str(((req.body ?? {}) as Record<string, unknown>)['orgId']);
+    const [member] = isUuid(orgId)
+      ? await db.select({ id: schema.memberships.id }).from(schema.memberships).where(and(eq(schema.memberships.userId, m.userId), eq(schema.memberships.orgId, orgId)))
+      : [];
+    if (!member) return reply.code(404).send({ error: 'not one of your organizations' });
+    await db.update(schema.sessions).set({ orgId }).where(eq(schema.sessions.tokenHash, sha256(readCookie(req.headers.cookie, SESSION_COOKIE) ?? '')));
+    return { ok: true };
+  });
+
+  app.post('/api/auth/leave', async (req, reply) => {
+    const m = memberOf(req);
+    if (m.via !== 'session' || !m.userId) return reply.code(403).send({ error: 'a team is left from the dashboard' });
+    if (m.role === 'owner') {
+      const [o] = await db.select({ n: count() }).from(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.role, 'owner')));
+      if ((o?.n ?? 0) <= 1) return reply.code(409).send({ error: 'the team needs an owner — make someone else owner first' });
+    }
+    await db.delete(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, m.userId)));
+    await db.delete(schema.sessions).where(and(eq(schema.sessions.orgId, m.orgId), eq(schema.sessions.userId, m.userId)));
+    await db.insert(schema.auditLog).values({ orgId: m.orgId, actorType: 'user', actorId: m.userId, action: 'team.leave', target: m.userId });
+    // Carry on in another of their organizations (a new one of their own if this was the last).
+    await startSession(reply, m.userId);
+    return { ok: true };
   });
 
   app.post('/api/auth/forgot', async (req, reply) => {

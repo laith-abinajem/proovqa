@@ -61,26 +61,33 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
+// The 4G timing is a lab measurement: on a busy machine one run can be slow and the next fast,
+// which the rulebook makes a doubt to review (03 § oracles, Explainability), never a finding. The
+// tests of other rules leave that doubt out; a slow page measured twice still fails them.
+type Result = Awaited<ReturnType<typeof checkConditions>>;
+const steady = (r: Result) => r.candidates.filter((c) => !(c.ruleId === 'perf-lcp-slow-4g' && c.needsReview));
+
 describe('checkConditions', () => {
   it('a plain page: no dark mode, nothing moving, fast on 4G — no findings', async () => {
     const r = await checkConditions(session, `${base}/plain`, { allowPrivate: true });
-    expect(r).toMatchObject({ candidates: [], darkMode: false, saudi: { lang: 'en', sameAsEnglish: true }, checkErrors: [] });
+    expect({ ...r, candidates: steady(r) }).toMatchObject({ candidates: [], darkMode: false, saudi: { lang: 'en', sameAsEnglish: true }, checkErrors: [] });
     expect(r.slowLcp).toBeLessThan(4000);
   }, 120_000);
 
   it('low contrast only in dark mode', async () => {
     const r = await checkConditions(session, `${base}/dark`, { allowPrivate: true });
     expect(r.darkMode).toBe(true);
-    expect(r.candidates.map((c) => c.ruleId)).toEqual(['a11y-color-contrast-dark']);
+    const [dark, ...rest] = steady(r);
+    expect(rest).toEqual([]);
     // axe names the element by its shortest unique selector: the page's only paragraph.
-    expect(r.candidates[0]).toMatchObject({ locator: 'p', severity: 'S3' });
-    expect(r.candidates[0]!.detail).toMatch(/^1 element\(s\) pass WCAG contrast in light mode/);
-    expect(r.candidates[0]!.shot?.length).toBeGreaterThan(100);
+    expect(dark).toMatchObject({ ruleId: 'a11y-color-contrast-dark', locator: 'p', severity: 'S3' });
+    expect(dark!.detail).toMatch(/^1 element\(s\) pass WCAG contrast in light mode/);
+    expect(dark!.shot?.length).toBeGreaterThan(100);
   }, 120_000);
 
   it('an animation that ignores "reduce motion"', async () => {
     const r = await checkConditions(session, `${base}/motion`, { allowPrivate: true });
-    expect(r.candidates).toEqual([expect.objectContaining({ ruleId: 'a11y-motion-ignores-reduce', observation: true, locator: 'div.spinner' })]);
+    expect(steady(r)).toEqual([expect.objectContaining({ ruleId: 'a11y-motion-ignores-reduce', observation: true, locator: 'div.spinner' })]);
   }, 120_000);
 
   it('main content late on a phone on 4G, measured twice', async () => {
@@ -101,7 +108,7 @@ describe('checkConditions', () => {
     expect(nan!.shot?.length).toBeGreaterThan(100);
     expect(r.candidates.find((c) => c.ruleId === 'i18n-script-error-locale')).toMatchObject({ severity: 'S3', reproductions: 2, detail: expect.stringContaining("reading 'days'") });
     expect(r.candidates.find((c) => c.ruleId === 'i18n-hijri-dates-locale')).toMatchObject({ observation: true, severity: 'S4', detail: expect.stringMatching(/^1 date\(s\) show in the Hijri calendar/) });
-    expect(r.candidates.map((c) => c.ruleId).sort()).toEqual(['i18n-broken-text-locale', 'i18n-hijri-dates-locale', 'i18n-script-error-locale']);
+    expect(steady(r).map((c) => c.ruleId).sort()).toEqual(['i18n-broken-text-locale', 'i18n-hijri-dates-locale', 'i18n-script-error-locale']);
   }, 120_000);
 
   it('a page that does not open for Arabic browsers (a language redirect to a missing page), checked twice', async () => {

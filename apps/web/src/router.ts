@@ -12,6 +12,8 @@ export type Route =
   | { name: 'monitors' }
   | { name: 'learning' }
   | { name: 'settings' }
+  | { name: 'team' }
+  | { name: 'join' }
   | { name: 'signin' }
   | { name: 'signup' }
   | { name: 'forgot' }
@@ -45,6 +47,10 @@ export function parseRoute(hash: string): Route {
       return { name: 'learning' };
     case 'settings':
       return { name: 'settings' };
+    case 'team':
+      return { name: 'team' };
+    case 'join':
+      return { name: 'join' };
     case 'signin':
     case 'signup':
     case 'forgot':

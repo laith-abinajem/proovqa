@@ -34,6 +34,8 @@ The first time, open the dashboard and **Create account**: the confirmation link
 
 Plans: the sites and scans from before accounts (*Local workspace*) have no limits; a new account starts on **Free** (10 scans a month, 25 pages per scan, 1 monitor, no AI) — the line under your email shows the month's use. Until billing exists, change a plan in Postgres: `update organizations set plan = 'pro' where name = '…';` (plans: `packages/core/src/plans.ts`).
 
+**Team** (sidebar): invite by email with a role — the invitation lands in Mailpit too; the link lets a new address choose a password, or an existing account sign in and accept. Someone in several organizations picks one under their email.
+
 For the CLI, CI and MCP: Integrations → **API keys** → name it → *Create key*, copy it (it is shown once) and set `PROOV_API_KEY`. *Revoke* stops it at once.
 
 ## Using it

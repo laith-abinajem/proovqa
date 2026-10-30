@@ -43,11 +43,16 @@ import { registerLoginRoutes } from './routes/logins.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
 import { registerShareRoutes } from './routes/share.js';
+import { registerTeamRoutes } from './routes/team.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
 
 /** Routes open without signing in: health, sign-in itself, the README badge (a verdict and a grade,
  *  nothing else) and the page a share link opens (outside /api). */
-export const PUBLIC_ROUTES = [/^\/api\/health$/, /^\/api\/auth\/(signup|verify|signin|signout|forgot|reset|me)$/, /^\/api\/projects\/[0-9a-f-]{36}\/badge\.svg$/i];
+export const PUBLIC_ROUTES = [/^\/api\/health$/, /^\/api\/auth\/(signup|verify|signin|signout|forgot|reset|me|invite|join)$/, /^\/api\/projects\/[0-9a-f-]{36}\/badge\.svg$/i];
+
+/** A person's own changes — joining a team, switching organization, leaving — which a viewer may
+ *  make too: the viewer rule is about the organization's data, not about the person. */
+export const PERSONAL_ROUTES = [/^\/api\/auth\/(accept|switch|leave)$/];
 
 /** The app, every route it registered (app.test.ts checks each one needs a sign-in), and what it
  *  holds open (the PDF browser), to close on shutdown. */
@@ -85,7 +90,7 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
       // A cookie goes with any request the browser sends; a change must come from the dashboard itself.
       const from = req.headers.origin;
       if (from && from !== origin) return reply.code(403).send({ error: 'this request did not come from the Proov dashboard' });
-      if (member.role === 'viewer') return reply.code(403).send({ error: 'viewers can look, not change' });
+      if (member.role === 'viewer' && !PERSONAL_ROUTES.some((re) => re.test(path))) return reply.code(403).send({ error: 'viewers can look, not change' });
     }
     req.member = member;
   });
@@ -490,6 +495,7 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
   registerAuthRoutes(app, ctx, alerts);
   registerExportRoutes(app, ctx);
   registerKeyRoutes(app, ctx);
+  registerTeamRoutes(app, ctx, alerts);
   registerShareRoutes(app, ctx);
   registerMonitorRoutes(app, ctx, alerts);
   registerPreviewRoutes(app, ctx);

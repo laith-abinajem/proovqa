@@ -116,6 +116,25 @@ export const apiKeys = pgTable(
   (t) => ({ byOrg: index('api_keys_org').on(t.orgId) }),
 );
 
+/** An invitation to join an organization, sent by email; only the link's SHA-256 is stored. It
+ *  works once, for the address it was sent to, until it expires or is cancelled. */
+export const invites = pgTable(
+  'invites',
+  {
+    id: pk(),
+    orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: orgRole('role').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byOrg: index('invites_org').on(t.orgId) }),
+);
+
 /** What an organization used in a month (packages/core/src/plans.ts periodStart): the ledger the
  *  plan's limits are checked against. Each scan start and each model call's cost is counted
  *  here with one conditional UPDATE, so two at once can never both take the last of a limit. */

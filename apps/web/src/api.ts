@@ -367,10 +367,27 @@ export interface ApiKey {
 }
 
 /** Who is signed in (GET /api/auth/me). */
+export type Role = 'owner' | 'admin' | 'member' | 'viewer';
+
 export interface Me {
   user: { id: string; email: string; name: string | null };
   org: { id: string; name: string; plan: string };
-  role: 'owner' | 'admin' | 'member' | 'viewer';
+  role: Role;
+  /** Every organization the person belongs to (switch with api.switchOrg). */
+  orgs: { id: string; name: string; role: Role }[];
+}
+
+export interface TeamView {
+  members: { userId: string; email: string; name: string | null; role: Role; joinedAt: string }[];
+  invites: { id: string; email: string; role: Role; expiresAt: string; createdAt: string }[];
+}
+
+export interface InviteInfo {
+  org: string;
+  email: string;
+  role: Role;
+  /** The invited address already has a Proov account (sign in, then accept). */
+  account: boolean;
 }
 
 /** This month's use against the organization's plan (GET /api/usage). */
@@ -499,6 +516,16 @@ export interface ScanRequest {
 
 export const api = {
   me: () => request<Me>('/api/auth/me'),
+  team: () => request<TeamView>('/api/team'),
+  invite: (email: string, role: Role) => request<TeamView['invites'][number]>('/api/team/invites', json('POST', { email, role })),
+  cancelInvite: (id: string) => request<{ ok: true }>(`/api/team/invites/${id}`, json('DELETE')),
+  setRole: (userId: string, role: Role) => request<{ ok: true }>(`/api/team/members/${userId}`, json('PATCH', { role })),
+  removeMember: (userId: string) => request<{ ok: true }>(`/api/team/members/${userId}`, json('DELETE')),
+  inviteInfo: (token: string) => request<InviteInfo>(`/api/auth/invite?token=${encodeURIComponent(token)}`),
+  joinWithInvite: (token: string, password: string) => request<{ ok: true }>('/api/auth/join', json('POST', { token, password })),
+  acceptInvite: (token: string) => request<{ ok: true; org: string }>('/api/auth/accept', json('POST', { token })),
+  switchOrg: (orgId: string) => request<{ ok: true }>('/api/auth/switch', json('POST', { orgId })),
+  leave: () => request<{ ok: true }>('/api/auth/leave', json('POST', {})),
   usage: () => request<Usage>('/api/usage'),
   keys: () => request<ApiKey[]>('/api/keys'),
   createKey: (name: string) => request<ApiKey & { key: string }>('/api/keys', json('POST', { name })),
