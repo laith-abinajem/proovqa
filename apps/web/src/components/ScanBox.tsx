@@ -1,6 +1,6 @@
 import { ArrowRight, Eye, Loader2, Lock, Users } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project } from '../api.js';
+import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project, type Usage } from '../api.js';
 import { shortUrl, siteFor } from '../format.js';
 import { LoginsDialog } from './Logins.js';
 import { VerifyDialog } from './VerifyDialog.js';
@@ -29,6 +29,9 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   };
   const toggleEngine = (e: Engine) => setEngines((list) => (list.includes(e) ? list.filter((x) => x !== e) : [...list, e]));
   const sites = useAsync<Project[]>(() => api.projects(), []);
+  // The plan's pages per scan, shown beside a size that asks for more (the scan is brought down to it).
+  const usage = useAsync<Usage>(() => api.usage(), []);
+  const planPages = usage.data?.plan.pagesPerScan ?? null;
   const site = useMemo(() => siteFor(target, sites.data ?? []), [target, sites.data]);
   const roles = site?.logins.map((l) => l.role) ?? [];
   // A site that opens with a login page and has no test login yet: offer to add one first.
@@ -146,6 +149,11 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             ))}
           </span>
           <span className="faint">{PRESETS[preset].note}</span>
+          {planPages !== null && PRESETS[preset].maxPages > planPages ? (
+            <a className="faint" href="#/plan" style={{ color: 'var(--verdict-risks)' }}>
+              {tr(`${usage.data!.plan.name} plan: up to ${planPages} pages`, `خطة ${usage.data!.plan.nameAr}: حتى ${planPages} صفحة`)}
+            </a>
+          ) : null}
           <span className="row" style={{ gap: 4 }} title={tr("Also check the key pages in Safari's engine (as an iPhone) and Firefox", 'افحص الصفحات الأساسية أيضًا بمحرك Safari (كجهاز iPhone) وفي Firefox')}>
             <span className="faint">{tr('Also in', 'أيضًا في')}</span>
             {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
