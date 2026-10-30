@@ -254,6 +254,18 @@ export interface CaseOutcome {
   /** What a sent, accepted entry created, as far as the answer says: the request, and the new
    *  record's address (Location header) or id (JSON answer). For the cleanup ledger. */
   record?: { method: string; url: string; status: number; location?: string; id?: string };
+  /** Every answer to the form's requests that left the browser, in order (two for a double
+   *  submit the page did not stop). */
+  statuses: number[];
+  /** From pressing submit to the first answer. */
+  answerMs?: number;
+}
+
+/** Lets several sessions send a form at the same moment: each calls `arrived` when its form's
+ *  request is ready to leave, and the request waits for `release`. */
+export interface HoldUntil {
+  arrived: () => void;
+  release: Promise<void>;
 }
 
 const markInvalid = inPage((keys: string[]): { invalid: string[]; messages: string[] } => {
@@ -336,8 +348,22 @@ async function recordOf(req: Request, res: Response): Promise<NonNullable<CaseOu
  *  nothing Proov types and no write leaves the browser: every write from the page (to any host,
  *  analytics included) and every request that carries the entry are stopped, from the first key
  *  typed to the end of the case. A search box keeps its GET requests: a search only reads. */
-export async function runFormCase(page: Page, form: FoundForm, values: FormValues, opts: { send: boolean; shot?: boolean; file?: SampleFile; files?: Record<string, SampleFile> }): Promise<CaseOutcome> {
-  const out: CaseOutcome = { attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [] };
+export async function runFormCase(
+  page: Page,
+  form: FoundForm,
+  values: FormValues,
+  opts: {
+    send: boolean;
+    shot?: boolean;
+    file?: SampleFile;
+    files?: Record<string, SampleFile>;
+    /** Hold the form's first request until the others are ready too (several users at once). */
+    hold?: HoldUntil;
+    /** Press submit twice in quick succession (a double click). */
+    twice?: boolean;
+  },
+): Promise<CaseOutcome> {
+  const out: CaseOutcome = { attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [], statuses: [] };
   const box = page.locator(`[data-proov-form="${form.index}"]`).first();
   // What was typed into free-text fields, long enough to recognise in an address (a GET
   // subscribe call, a JSONP script, a lookup while typing).
@@ -358,18 +384,27 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
   };
   let submitted = false;
   let formRequest: Request | null = null;
+  const sentRequests = new Set<Request>();
   let blockedOther = false;
   // The form's own request, once submit is pressed: a page load in this tab, a write
   // (POST/PUT/PATCH/DELETE) or a request carrying the entry — to any host but analytics (the
   // site, or the form service it posts to: Formspree, HubSpot, Mailchimp …).
   const isFormRequest = (r: Request) => (r.isNavigationRequest() ? r.frame() === page.mainFrame() : (isWrite(r) || carriesEntry(r)) && !isTelemetry(r));
-  const handler = (route: Route) => {
+  const handler = async (route: Route) => {
     const r = route.request();
     const search = form.kind === 'search' && r.method() === 'GET';
     if (submitted && isFormRequest(r)) {
       out.attempted = true;
+      const first = !formRequest;
       formRequest ??= r;
-      if (opts.send || search) return route.fallback();
+      if (opts.send || search) {
+        sentRequests.add(r);
+        if (first && opts.hold) {
+          opts.hold.arrived();
+          await opts.hold.release;
+        }
+        return route.fallback();
+      }
       out.stopped = true;
       return route.abort('blockedbyclient');
     }
@@ -380,9 +415,13 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
     return route.fallback();
   };
   const onError = (e: Error) => out.scriptErrors.push(e.message.slice(0, 300));
+  const onResponse = (res: Response) => {
+    if (sentRequests.has(res.request())) out.statuses.push(res.status());
+  };
   // Installed before the first key: a page that saves while you type is stopped too.
   await page.route('**/*', handler);
   page.on('pageerror', onError);
+  page.on('response', onResponse);
   try {
     for (const f of form.fields) {
       const v = values[f.key];
@@ -424,8 +463,12 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
     };
     page.on('framenavigated', onFrame);
     submitted = true;
-    if ((await submit.count()) > 0) await submit.click({ timeout: 3000 }).catch(() => {});
-    else {
+    const pressed = Date.now();
+    if ((await submit.count()) > 0) {
+      // Twice: the second press comes right after the first, as a double click does.
+      if (opts.twice) await submit.dblclick({ timeout: 3000 }).catch(() => {});
+      else await submit.click({ timeout: 3000 }).catch(() => {});
+    } else {
       const last = form.fields.filter((f) => !['checkbox', 'radio', 'select', 'file'].includes(f.type)).at(-1);
       if (last) await page.locator(`[data-proov-field="${last.key}"]`).press('Enter').catch(() => {});
     }
@@ -434,6 +477,7 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
     if (sentRequest && !out.stopped) {
       const res = await responded;
       if (res) {
+        out.answerMs = Date.now() - pressed;
         out.status = res.status();
         if (res.status() < 400) out.record = await recordOf(sentRequest, res);
       }
@@ -467,6 +511,7 @@ export async function runFormCase(page: Page, form: FoundForm, values: FormValue
     }
   } finally {
     page.off('pageerror', onError);
+    page.off('response', onResponse);
     await page.unroute('**/*', handler).catch(() => {});
   }
   // When Proov stopped the request, the page's own code sees a failed network call ("Failed to

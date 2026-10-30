@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserSession } from '@proov/browser';
+import { arabicDetail, arabicTitle } from '@proov/report';
 import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
@@ -244,3 +245,128 @@ describe('form testing (end to end)', () => {
     }
   }, 120_000);
 });
+
+// Several users saving at once, and rate limits: a site whose members list refuses a repeated
+// email but checks before it saves (so entries sent together all pass), an orders list that fails
+// when two saves overlap, a login with no limit and one that answers 429 after five tries, and a
+// password-reset form with no limit.
+describe('several users saving at once, and rate limits (end to end)', () => {
+  let site: Server;
+  let url = '';
+  const members = new Set<string>();
+  let ordersInFlight = 0;
+  let limitedTries = 0;
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body><main>${body}</main></body></html>`;
+  // A form that saves with fetch and shows the answer.
+  const app = (title: string, api: string, fields: string, button: string) =>
+    page(
+      title,
+      `<h1>${title}</h1><form id="f">${fields}<button>${button}</button></form><p id="msg" role="status"></p>
+      <script>document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+        const r = await fetch('${api}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        document.getElementById('msg').textContent = r.status < 300 ? 'Saved' : r.status === 409 ? 'Already exists' : 'Something went wrong'; });</script>`,
+    );
+  const login = (action: string) => page('Log in', `<h1>Log in</h1><form method="post" action="${action}"><label>Email <input name="email" type="email" required></label><label>Password <input name="password" type="password" required></label><button>Log in</button></form>`);
+
+  beforeAll(async () => {
+    site = createServer((req, res) => {
+      const html = (status: number, body: string) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(body);
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', async () => {
+          if (req.url === '/api/members') {
+            const email = String((JSON.parse(body || '{}') as { email?: string }).email ?? '');
+            if (members.has(email)) return res.writeHead(409, { 'content-type': 'application/json' }).end('{"error":"already a member"}');
+            await wait(300); // checked, then saved: entries that arrive together all pass the check
+            members.add(email);
+            return res.writeHead(201, { 'content-type': 'application/json' }).end(`{"id":${members.size}}`);
+          }
+          if (req.url === '/api/orders') {
+            if (ordersInFlight > 0) return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"deadlock detected"}');
+            ordersInFlight++;
+            await wait(300);
+            ordersInFlight--;
+            return res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":1}');
+          }
+          if (req.url === '/signin') return html(200, page('Log in', '<p role="alert">Wrong email or password.</p>'));
+          if (req.url === '/signin-limited') return ++limitedTries > 5 ? html(429, page('Slow down', '<p role="alert">Too many attempts. Try again later.</p>')) : html(200, page('Log in', '<p role="alert">Wrong email or password.</p>'));
+          if (req.url === '/forgot') return html(200, page('Check your email', '<p role="status">If the address has an account, we sent a link.</p>'));
+          return html(404, page('Not found', 'Not found'));
+        });
+        return;
+      }
+      switch (req.url) {
+        case '/members':
+          return html(200, app('Members', '/api/members', '<label>Name <input name="name" required></label><label>Email <input name="email" type="email" required></label>', 'Add member'));
+        case '/orders':
+          return html(200, app('Orders', '/api/orders', '<label>Item <input name="item" required></label>', 'Place order'));
+        case '/signin':
+          return html(200, login('/signin'));
+        case '/signin-limited':
+          return html(200, login('/signin-limited'));
+        case '/forgot':
+          return html(200, page('Forgot password', '<h1>Forgot your password?</h1><form method="post" action="/forgot"><label>Email <input name="email" type="email" required></label><button>Send reset link</button></form>'));
+        default:
+          return html(404, page('Not found', 'Not found'));
+      }
+    });
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    url = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    site.closeAllConnections();
+    await new Promise<void>((r) => site.close(() => r()));
+  });
+
+  it('finds duplicates and failures under parallel saves, a double click that saves twice, and login and reset forms without limits', async () => {
+    const browser = new BrowserSession();
+    await browser.open();
+    try {
+      const r = await testForms(['/members', '/orders', '/signin', '/signin-limited', '/forgot'].map((p) => ({ url: `${url}${p}` })), {
+        submit: true,
+        together: 5,
+        rateLimits: true,
+        email: 'qa-forms@inbox.proovqa.com',
+        maxForms: 10,
+        contextFor: () => browser.newContext({ allowPrivate: true }),
+        saveShot: async () => null,
+      });
+      const found = r.candidates.map((c) => `${c.candidate.ruleId} ${new URL(c.target.url).pathname}`);
+      const report = (path: string) => r.reports.find((x) => new URL(x.pageUrl).pathname === path)!;
+
+      // Members: refused in a row, saved more than once when sent together — confirmed in two rounds.
+      expect(report('/members').together).toMatchObject({ sessions: 5, inARow: [201, 409] });
+      expect(found).toContain('conc-write-duplicates /members');
+      expect(r.candidates.find((c) => c.candidate.ruleId === 'conc-write-duplicates')!.candidate).toMatchObject({ severity: 'S2', reproductions: 2 });
+      expect(found).toContain('form-double-submit /members');
+      // Every saved entry is in the cleanup ledger.
+      expect(report('/members').records!.length).toBe(report('/members').created);
+
+      // Orders: fine alone, server errors when saves overlap.
+      expect(found).toContain('conc-write-errors /orders');
+      expect(found).not.toContain('conc-write-duplicates /orders');
+
+      // Logins: no limit on one, HTTP 429 after five tries on the other.
+      expect(found).toContain('sec-no-login-rate-limit /signin');
+      expect(report('/signin').rateLimit).toMatchObject({ kind: 'login', attempts: 15, protection: null });
+      expect(found).not.toContain('sec-no-login-rate-limit /signin-limited');
+      expect(report('/signin-limited').rateLimit!.protection).toMatch(/HTTP 429/);
+
+      // Reset: no limit.
+      expect(found).toContain('sec-no-reset-rate-limit /forgot');
+      expect(report('/forgot').rateLimit).toMatchObject({ kind: 'reset', attempts: 6, protection: null });
+
+      // Every new finding reads in Arabic too, title and detail.
+      for (const { candidate: c } of r.candidates.filter((x) => /^(conc-write|form-double|sec-no-)/.test(x.candidate.ruleId))) {
+        expect(arabicTitle(c.ruleId, c.title), c.title).not.toBeNull();
+        expect(arabicDetail(c.ruleId, c.detail ?? ''), c.detail).not.toBeNull();
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 400_000);
+});
+

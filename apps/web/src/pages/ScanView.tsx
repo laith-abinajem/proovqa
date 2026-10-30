@@ -95,6 +95,8 @@ function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
     envType: o['envType'] === 'test' ? 'test' : 'production',
     ...(o['logins'] === false ? { logins: false } : {}),
     ...(o['submitForms'] === true ? { submitForms: true } : {}),
+    ...(o['writeTogether'] === true ? { writeTogether: true } : {}),
+    ...(o['rateLimits'] === true ? { rateLimits: true } : {}),
     ...(typeof (o['concurrency'] as { sessions?: unknown } | undefined)?.sessions === 'number' ? { concurrency: { sessions: (o['concurrency'] as { sessions: number }).sessions } } : {}),
     ...(Array.isArray(o['engines']) ? { engines: (o['engines'] as unknown[]).filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox') } : {}),
   };

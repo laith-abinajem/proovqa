@@ -129,6 +129,8 @@ const langOf = (html: string | null, fallback: string) =>
 // A page that failed to load once (timeout, connection reset) gets one more try in a fresh
 // context before it is reported as not tested — the same "reproduce before you report" rule.
 const LOAD_FAILURE = /page\.goto|net::|timed out after \d+s during load/;
+/** Sessions that send each form together in the several-users-writing test (staging / test only). */
+export const WRITE_TOGETHER_SESSIONS = 5;
 type PageScanOpts = NonNullable<Parameters<typeof scanPageInBrowser>[2]>;
 async function scanWithRetry(session: BrowserSession, url: string, o: PageScanOpts): Promise<PageScanResult> {
   const first = await scanPageInBrowser(session, url, o);
@@ -686,6 +688,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const formNotes: string[] = [];
     const sendForms = so.submitForms === true && verified;
     if (so.submitForms && !verified) formNotes.push('Submitting forms was asked for, but it is only done on sites whose owner is verified — forms were checked without sending.');
+    // Several users writing at once: real parallel writes, so only on a staging / test scan.
+    const together = so.writeTogether === true && sendForms && envType === 'test' ? WRITE_TOGETHER_SESSIONS : 0;
+    if (so.writeTogether && !together)
+      formNotes.push(
+        `Several users writing at once was asked for, but it runs only ${!verified ? 'on sites whose owner is verified' : !sendForms ? 'with "Submit forms with test data"' : 'on scans set to Staging / test — on a live site each form gets one real entry per scan'}.`,
+      );
+    const rateLimits = so.rateLimits === true && verified;
+    if (so.rateLimits && !verified) formNotes.push('The rate-limit check was asked for, but it runs only on sites whose owner is verified.');
     // Pages with fields: the key pages first, then every other page that has an input on it.
     const formPages = pages
       .filter((p) => p.tested && !p.result?.error && /<(form|input|textarea|select)\b/i.test(p.result?.html || p.html || ''))
@@ -700,6 +710,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           formPages.map((p) => ({ url: p.url, ...(p.role ? { role: p.role } : {}) })),
           {
             submit: sendForms,
+            together,
+            rateLimits,
             email: opts.inbox ? inboxAddress(scan.projectId, 'forms', opts.inbox.domain) : 'proov-test@proovqa.com',
             maxForms: Math.max(5, Math.ceil(maxFull * 1.5)),
             contextFor: (t) => {

@@ -367,6 +367,10 @@ export interface FormReport {
   shotKey?: string;
   created: number;
   records?: CreatedRecord[];
+  /** Several users saving at once: the answers in a row, at the same moment (per round), and to a double click. */
+  together?: { sessions: number; inARow: (number | null)[]; atOnce: (number | null)[][]; doubleClick: number[] };
+  /** The rate-limit probe of a login or password-reset form. */
+  rateLimit?: { kind: 'login' | 'reset'; attempts: number; seconds: number; statuses: (number | null)[]; protection: string | null };
 }
 /** A test record a form created, and what cleanup did with it. */
 export interface CreatedRecord {
@@ -457,6 +461,8 @@ export interface ScanRequest {
   submitForms?: boolean;
   /** Many users at once: sessions per account (and for visitors). */
   concurrency?: { sessions: number };
+  writeTogether?: boolean;
+  rateLimits?: boolean;
 }
 
 export const api = {

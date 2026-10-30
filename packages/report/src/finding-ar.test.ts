@@ -112,6 +112,11 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['form-valid-refused', 'Form "Send" on /contact: the server refuses a correct entry ("Only the required fields")', ['"Send"', '/contact', 'الحقول الإلزامية فقط']],
   ['form-submit-does-nothing', 'Form "Subscribe" on /newsletter: pressing "Subscribe" does nothing', ['"Subscribe"', '/newsletter']],
   ['form-no-confirmation', 'Form "Send" on /contact: saved, but the page does not confirm it', ['"Send"', '/contact']],
+  ['conc-write-errors', 'Form "Place order" on /orders: saving fails when several users send it at once', ['"Place order"', '/orders']],
+  ['conc-write-duplicates', 'Form "Add member" on /members: the same entry is saved more than once when several users send it at once', ['"Add member"', '/members']],
+  ['form-double-submit', 'Form "Add member" on /members: pressing "Add member" twice quickly saves the entry twice', ['"Add member"', '/members']],
+  ['sec-no-login-rate-limit', 'Form "Log in" on /signin: no limit on wrong login attempts', ['"Log in"', '/signin']],
+  ['sec-no-reset-rate-limit', 'Form "Send reset link" on /forgot: no limit on password-reset requests', ['"Send reset link"', '/forgot']],
   // pipeline/src/speed-history.ts
   ['perf-slower-than-usual', 'Page is slower than in earlier scans', []],
   ['perf-heavier-than-usual', 'Page is much heavier than in earlier scans', []],
@@ -264,6 +269,7 @@ const RULE_IDS = [
   'browser-page-fails',
   'form-script-error', 'form-server-error', 'form-error-not-shown', 'form-validation-missing', 'form-invalid-accepted', 'form-optional-required',
   'form-valid-refused', 'form-submit-does-nothing', 'form-no-confirmation',
+  'conc-write-errors', 'conc-write-duplicates', 'form-double-submit', 'sec-no-login-rate-limit', 'sec-no-reset-rate-limit',
   'perf-slower-than-usual', 'perf-heavier-than-usual',
   'conc-login-fails', 'conc-single-session', 'conc-errors', 'conc-slow', 'conc-rate-limited', 'conc-sessions-ended', 'flow-failed',
   // api-testing

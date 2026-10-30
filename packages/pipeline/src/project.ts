@@ -28,6 +28,12 @@ export interface ScanOptions {
   /** Many users at once: this many sessions per account (and for visitors), capped by the
    *  environment's limits. Verified owners only. */
   concurrency?: { sessions: number };
+  /** Several users writing at once: each sendable form sent by several sessions at the same
+   *  moment, and twice by a double click. Verified owners, staging / test scans, with submitForms. */
+  writeTogether?: boolean;
+  /** Check that login and password-reset forms limit repeated attempts (made-up accounts only).
+   *  Verified owners; the owner's tick is their authorization. */
+  rateLimits?: boolean;
 }
 
 export function originOf(target: string): { origin: string; name: string; isFile: boolean } {

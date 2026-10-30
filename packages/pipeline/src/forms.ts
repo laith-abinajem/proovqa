@@ -14,7 +14,7 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { findForms, OPENS_FORM, runFormCase, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm } from '@proov/browser';
+import { findForms, OPENS_FORM, runFormCase, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
 import { buildInputs } from '@proov/inputs';
 import { endsSession, isDestructive } from '@proov/safety';
@@ -55,6 +55,11 @@ export interface FormReport {
   created: number;
   /** The ledger of those records, for cleanup. */
   records?: CreatedRecord[];
+  /** Several users writing at once: the answers to the same correct entry sent twice in a row,
+   *  by several sessions at the same moment (one list per round), and by a double click. */
+  together?: { sessions: number; inARow: (number | null)[]; atOnce: (number | null)[][]; doubleClick: number[] };
+  /** The rate-limit probe of a login or password-reset form: what stopped it, if anything. */
+  rateLimit?: { kind: 'login' | 'reset'; attempts: number; seconds: number; statuses: (number | null)[]; protection: string | null };
 }
 
 /** One test record a form created on the site. */
@@ -121,6 +126,11 @@ export interface FormTestOptions {
   /** Longest wait to find one page's forms, and to run one case (a page that stops responding). */
   pageLimitMs?: number;
   caseLimitMs?: number;
+  /** Several users writing at once: this many sessions send each sendable form at the same
+   *  moment (and one session presses send twice). Staging / test scans only; 0 = off. */
+  together?: number;
+  /** Check that login and password-reset forms limit repeated attempts (made-up accounts only). */
+  rateLimits?: boolean;
   saveShot: (name: string, body: Uint8Array) => Promise<string | null>;
   onProgress?: (done: number, total: number) => void;
 }
@@ -632,6 +642,244 @@ async function within<T>(ms: number, what: string, work: () => Promise<T>): Prom
   }
 }
 
+/** How many sessions send a form together and in how many rounds (the second only confirms
+ *  what the first found), and how many attempts the rate-limit probe makes. */
+export const TOGETHER_ROUNDS = 2;
+export const RATE_PROBE = { login: 15, reset: 6, budgetMs: 90_000 };
+
+/** A password-reset form: one address field, asking for a link or code. */
+const RESET = /forgot|reset|recover|lost.?password|نسيت|استعادة|إعادة تعيين|استرجاع/i;
+const isResetForm = (form: FoundForm, url: string) =>
+  form.kind === 'data' && form.fields.some((f) => f.type === 'email') && form.fields.length <= 2 && RESET.test(`${form.submitLabel} ${form.fields.map((f) => f.label).join(' ')} ${url}`);
+
+/** What a site says, or shows, when it limits attempts. */
+const TOO_MANY = /too many|try again (later|in)|temporarily (locked|blocked|disabled)|rate.?limit|slow down|محاولات كثيرة|عدد كبير من المحاولات|حاول (مرة أخرى )?لاحق|مؤقت/i;
+const CAPTCHA_ON_PAGE = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile';
+
+/** The requests of several sessions wait until all of them are ready (or a few seconds after
+ *  the first), then leave together. */
+function atOnce(sessions: number, waitMs = 6000): HoldUntil {
+  let arrivedCount = 0;
+  let open!: () => void;
+  const release = new Promise<void>((r) => (open = r));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    release,
+    arrived: () => {
+      arrivedCount++;
+      timer ??= setTimeout(open, waitMs);
+      if (arrivedCount >= sessions) {
+        clearTimeout(timer);
+        open();
+      }
+    },
+  };
+}
+
+const saved = (st: number | null | undefined): st is number => st !== null && st !== undefined && st < 400;
+
+/** The correct entry as one the site has not seen yet: a tag after "+" in the email and after
+ *  Proov's own test text. Everything else stays as it was, so the form's rules still pass. */
+export function freshEntry(values: FormValues, form: FoundForm, tag: string): FormValues {
+  const out: FormValues = { ...values };
+  for (const f of form.fields) {
+    const v = values[f.key];
+    if (typeof v !== 'string') continue;
+    if (f.type === 'email' && /^[^@\s+]+@[^@\s]+$/.test(v)) out[f.key] = v.replace('@', `+${tag}@`);
+    else if (v.includes('Proov Test')) out[f.key] = `${v} ${tag}`;
+  }
+  return out;
+}
+const list = (sts: (number | null)[]) => sts.map((x) => (x === null ? 'no answer' : `HTTP ${x}`)).join(', ');
+
+/** The record an accepted send created, for the cleanup ledger. */
+function ledger(report: FormReport, caseName: string, o: CaseOutcome, loc: Located, values: FormValues): void {
+  if (!saved(o.status)) return;
+  report.created++;
+  const r = o.record;
+  const resource = r ? resourceOf(r) : undefined;
+  report.records!.push({ case: caseName, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status, ...(resource ? { resource } : {}), marker: markerOf(values) });
+}
+
+type Judgement = Omit<DetectorCandidate, 'detector' | 'locator'>;
+
+/** Several users writing at once (opt-in, staging / test): the correct entry the site saved
+ *  (`sent`) is sent again in a row; then new variants of it (`c`) by several sessions at the same
+ *  moment and by a double click. The site's own answer to "the same entry twice in a row" is
+ *  the oracle. */
+async function writeTogether(
+  loc: Located & { form: FoundForm },
+  c: CaseSpec,
+  sent: FormValues,
+  formName: string,
+  firstStatus: number,
+  report: FormReport,
+  opts: FormTestOptions,
+): Promise<Judgement[]> {
+  const sessions = opts.together ?? 0;
+  const out: Judgement[] = [];
+  const summary: NonNullable<FormReport['together']> = { sessions, inARow: [firstStatus], atOnce: [], doubleClick: [] };
+  report.together = summary;
+  const caseLimit = opts.caseLimitMs ?? CASE_LIMIT_MS;
+  const run = async (values: FormValues, o: { hold?: HoldUntil; twice?: boolean }): Promise<CaseOutcome | null> => {
+    const ctxs: BrowserContext[] = [];
+    try {
+      return await within(caseLimit, `sending "${c.name}" together`, async () => {
+        const opened = await reopen(loc, opts, false, ctxs);
+        if ('missing' in opened) return null;
+        const r = await runFormCase(opened.page, opened.form, values, { send: true, ...UPLOADS, ...o });
+        ledger(report, o.twice ? 'Pressed twice' : o.hold ? 'Several users at once' : 'The same entry again', r, loc, values);
+        return r;
+      });
+    } catch {
+      return null;
+    } finally {
+      for (const x of ctxs) await x.close().catch(() => {});
+    }
+  };
+
+  // The same entry it saved, once more in a row: does the site refuse a second identical entry?
+  const again = await run(sent, {});
+  summary.inARow.push(again?.status ?? null);
+  const refusedInARow = !!again?.status && again.status >= 400 && again.status < 500;
+
+  // Several sessions at the same moment; a second round only to confirm what the first found.
+  let errorRounds = 0;
+  let duplicateRounds = 0;
+  for (let round = 0; round < TOGETHER_ROUNDS; round++) {
+    // A new entry each round, the same one in every session: only one of them should be saved.
+    const entry = freshEntry(c.values, loc.form, `t${round + 1}${Math.random().toString(36).slice(2, 6)}`);
+    const hold = atOnce(sessions);
+    const outcomes = await Promise.all(Array.from({ length: sessions }, () => run(entry, { hold })));
+    const sts = outcomes.map((o) => o?.status ?? null);
+    summary.atOnce.push(sts);
+    const errors = sts.filter((x) => x !== null && x >= 500).length;
+    const accepted = sts.filter(saved).length;
+    if (errors) errorRounds++;
+    if (refusedInARow && accepted >= 2) duplicateRounds++;
+    if (!errors && !(refusedInARow && accepted >= 2)) break;
+  }
+  const last = summary.atOnce.at(-1) ?? [];
+  if (errorRounds && firstStatus < 500) {
+    out.push({
+      ruleId: 'conc-write-errors',
+      category: 'functional',
+      severity: 'S2',
+      oracle: 'product',
+      deterministic: false,
+      reproductions: errorRounds,
+      ...(errorRounds < 2 ? { needsReview: true } : {}),
+      title: `${formName}: saving fails when several users send it at once`,
+      detail: `Alone the form saved (HTTP ${firstStatus}). Sent by ${sessions} sessions at the same moment, it answered ${list(last)}. Writes that fail only when they arrive together point to a lock, a deadlock or a shared resource that is not safe under parallel use.`,
+    });
+  }
+  if (duplicateRounds) {
+    out.push({
+      ruleId: 'conc-write-duplicates',
+      category: 'functional',
+      severity: 'S2',
+      oracle: 'product',
+      deterministic: false,
+      reproductions: duplicateRounds,
+      ...(duplicateRounds < 2 ? { needsReview: true } : {}),
+      title: `${formName}: the same entry is saved more than once when several users send it at once`,
+      detail: `Sent twice in a row, the site refused the same entry the second time (HTTP ${again?.status}). Sent by ${sessions} sessions at the same moment, it saved ${last.filter(saved).length} of them (${list(last)}). The check for an existing entry and the save are not one step, so entries that arrive together all pass the check — a unique constraint or a transaction closes the gap.`,
+    });
+  }
+
+  // One session pressing send twice quickly, with a new entry.
+  const twice = await run(freshEntry(c.values, loc.form, `d${Math.random().toString(36).slice(2, 6)}`), { twice: true });
+  summary.doubleClick = twice?.statuses ?? [];
+  const bothSaved = summary.doubleClick.filter((x) => x < 400).length >= 2;
+  if (bothSaved) {
+    const label = loc.form.submitLabel || 'submit';
+    out.push({
+      ruleId: 'form-double-submit',
+      category: 'functional',
+      severity: refusedInARow ? 'S2' : 'S3',
+      oracle: refusedInARow ? 'product' : 'users-desires',
+      deterministic: false,
+      reproductions: 1,
+      ...(refusedInARow ? { needsReview: true } : { observation: true }),
+      title: `${formName}: pressing "${label}" twice quickly saves the entry twice`,
+      detail: `A double click on "${label}" sent the form twice, and both were saved (${list(summary.doubleClick)}).${
+        refusedInARow ? ` The site refuses the same entry sent twice in a row (HTTP ${again?.status}), so the second save is a duplicate it does not mean to keep.` : ''
+      } Disable the button while the form is sending, or make saving the same entry twice harmless.`,
+    });
+  }
+  return out;
+}
+
+/** The rate-limit probe (opt-in, with the owner's permission): wrong logins with a made-up
+ *  account, or reset requests for Proov's own test address, each from a fresh browser, until
+ *  the site shows any limit — an HTTP 429, a "too many attempts" message, a CAPTCHA, the form
+ *  gone, or answers that slow down sharply. Never a real account, so none can be locked. */
+async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' | 'reset', formName: string, report: FormReport, opts: FormTestOptions): Promise<Judgement[]> {
+  const attempts = kind === 'login' ? RATE_PROBE.login : RATE_PROBE.reset;
+  const tag = Math.random().toString(36).slice(2, 8);
+  const values: FormValues = {};
+  for (const f of loc.form.fields) {
+    if (f.type === 'password') values[f.key] = `Proov-${tag}-not-a-password`;
+    else if (f.type === 'checkbox') values[f.key] = false;
+    else if (f.type === 'email' || /mail/i.test(`${f.name} ${f.label}`)) values[f.key] = kind === 'login' ? `proov-limit-${tag}@proovqa.com` : opts.email;
+    else if (['text', 'tel', ''].includes(f.type)) values[f.key] = `proov-limit-${tag}`;
+  }
+  const summary: NonNullable<FormReport['rateLimit']> = { kind, attempts: 0, seconds: 0, statuses: [], protection: null };
+  report.rateLimit = summary;
+  const t0 = Date.now();
+  const times: number[] = [];
+  for (let i = 0; i < attempts && Date.now() - t0 < RATE_PROBE.budgetMs && !summary.protection; i++) {
+    const ctxs: BrowserContext[] = [];
+    try {
+      await within(opts.caseLimitMs ?? CASE_LIMIT_MS, `attempt ${i + 1}`, async () => {
+        const opened = await reopen(loc, opts, false, ctxs);
+        if ('missing' in opened) {
+          summary.protection = `after ${i} attempt(s) the form was no longer shown (${opened.missing})`;
+          return;
+        }
+        if (opened.form.hasCaptcha || (await opened.page.locator(CAPTCHA_ON_PAGE).count()) > 0) {
+          summary.protection = `after ${i} attempt(s) a CAPTCHA appeared`;
+          return;
+        }
+        const o = await runFormCase(opened.page, opened.form, values, { send: true });
+        summary.attempts++;
+        summary.statuses.push(o.status ?? null);
+        if (o.answerMs !== undefined) times.push(o.answerMs);
+        const said = o.messages.find((m) => TOO_MANY.test(m));
+        if (o.status === 429) summary.protection = `attempt ${i + 1} was refused with HTTP 429`;
+        else if (said) summary.protection = `attempt ${i + 1} was answered "${said.slice(0, 120)}"`;
+        else if ((await opened.page.locator(CAPTCHA_ON_PAGE).count()) > 0) summary.protection = `a CAPTCHA appeared after attempt ${i + 1}`;
+        else if (times.length > 3 && o.answerMs !== undefined) {
+          const usual = [...times.slice(0, 3)].sort((a, b) => a - b)[1]!;
+          if (o.answerMs > Math.max(3000, usual * 3)) summary.protection = `answers slowed from ${(usual / 1000).toFixed(1)} s to ${(o.answerMs / 1000).toFixed(1)} s`;
+        }
+      });
+    } catch (e) {
+      report.note = `${report.note ? `${report.note} ` : ''}The rate-limit check stopped: ${(e as Error).message.split('\n')[0]}.`;
+      break;
+    } finally {
+      for (const x of ctxs) await x.close().catch(() => {});
+    }
+  }
+  summary.seconds = Math.round((Date.now() - t0) / 1000);
+  if (summary.protection || summary.attempts < attempts) return [];
+  const answered = summary.statuses.filter((x): x is number => x !== null);
+  const slowest = times.length ? Math.max(...times) / 1000 : 0;
+  return [
+    {
+      ruleId: kind === 'login' ? 'sec-no-login-rate-limit' : 'sec-no-reset-rate-limit',
+      category: 'security',
+      severity: 'S3',
+      oracle: 'standards',
+      deterministic: true,
+      title: kind === 'login' ? `${formName}: no limit on wrong login attempts` : `${formName}: no limit on password-reset requests`,
+      detail: `${attempts} ${kind === 'login' ? 'wrong logins with a made-up account' : 'reset requests for one address'} in ${summary.seconds} s, each from a fresh browser: every one was answered as usual (${[...new Set(answered)].map((x) => `HTTP ${x}`).join(', ') || 'no answer code'}; slowest ${slowest.toFixed(1)} s), with no "too many attempts" message, no CAPTCHA and no slowdown. ${
+        kind === 'login' ? 'Someone guessing passwords is not slowed down — limit attempts per account and per address (OWASP ASVS 2.2.1).' : 'Anyone can flood an inbox with reset emails — limit requests per address and per sender.'
+      }`,
+    },
+  ];
+}
+
 async function discover(targets: FormTarget[], opts: FormTestOptions, notes: string[]): Promise<(Located & { form: FoundForm })[]> {
   const seen = new Set<string>();
   const out: (Located & { form: FoundForm })[] = [];
@@ -698,6 +946,10 @@ export async function testForms(
   const reports: FormReport[] = [];
   const candidates: { candidate: DetectorCandidate; target: FormTarget }[] = [];
   let done = 0;
+  // At most three forms get the several-users test, two login forms and one reset form the rate-limit probe.
+  let together = 0;
+  let loginProbes = 0;
+  let resetProbes = 0;
   for (const loc of found) {
     const form = loc.form;
     const formName = titleOf(form, loc.target.url);
@@ -717,6 +969,12 @@ export async function testForms(
     const skip = skipReason(form);
     if (skip) {
       report.note = skip;
+      // A login form is never sent with a real account; the rate-limit probe uses a made-up one.
+      if (opts.rateLimits && form.kind === 'login' && loginProbes < 2) {
+        loginProbes++;
+        if (form.hasCaptcha) report.rateLimit = { kind: 'login', attempts: 0, seconds: 0, statuses: [], protection: 'the form has a CAPTCHA' };
+        else for (const j of await probeRateLimit(loc, 'login', formName, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — rate limit`, ...j } as DetectorCandidate });
+      }
       opts.onProgress?.(++done, found.length);
       continue;
     }
@@ -733,12 +991,19 @@ export async function testForms(
     const stopAt = Date.now() + (opts.formBudgetMs ?? 90_000);
     let probes = 0;
     let frozen = false;
+    let caseNo = 0;
+    let sentCorrect: FormValues | undefined;
     for (const c of casesFor(form, opts.email)) {
       if (Date.now() > stopAt) {
         report.note = `${report.note ? `${report.note} ` : ''}The time for this form ran out; ${c.name} and later cases were not run.`;
         break;
       }
       const isLast = c.name === 'Complete, correct entry';
+      // Sent cases each get an entry the site has not seen (a tag in the email and the test
+      // text): a form that refuses a repeated email would otherwise refuse every case after the
+      // first one it saved — and the correct entry would look refused.
+      const values = canSend ? freshEntry(c.values, form, `c${++caseNo}${Math.random().toString(36).slice(2, 5)}`) : c.values;
+      if (isLast) sentCorrect = values;
       // Correct entries go to the server with permission; wrong ones only as a probe, after the
       // page let them out, and at most twice per form.
       const sendFirst = canSend && c.expected === 'accepted';
@@ -751,7 +1016,7 @@ export async function testForms(
             report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: opened.missing, sent: false, ms: Date.now() - t0 });
             return;
           }
-          let o = await runFormCase(opened.page, opened.form, c.values, { send: sendFirst, shot: isLast, ...UPLOADS });
+          let o = await runFormCase(opened.page, opened.form, values, { send: sendFirst, shot: isLast, ...UPLOADS });
           let sent = sendFirst && o.attempted && !o.stopped;
           if (c.probe && canSend && o.attempted && o.stopped && probes < 2) {
             // The page let a wrong entry out: send it once to see what the server does with it.
@@ -759,7 +1024,7 @@ export async function testForms(
             await opened.page.close().catch(() => {});
             const again = await reopen(loc, opts, false, ctxs);
             if ('page' in again) {
-              o = await runFormCase(again.page, again.form, c.values, { send: true, ...UPLOADS });
+              o = await runFormCase(again.page, again.form, values, { send: true, ...UPLOADS });
               sent = o.attempted && !o.stopped;
             }
           }
@@ -769,7 +1034,7 @@ export async function testForms(
           if (j.result === 'bug' && !sent && j.candidate && !j.candidate.deterministic) {
             const retry = await reopen(loc, opts, !opts.submit, ctxs);
             if ('page' in retry) {
-              const o2 = await runFormCase(retry.page, retry.form, c.values, { send: false, ...UPLOADS });
+              const o2 = await runFormCase(retry.page, retry.form, values, { send: false, ...UPLOADS });
               const j2 = judge(c, o2, retry.form, formName, whyNotSent);
               if (j2.result !== 'bug') j = { result: 'review', detail: `${j.detail} (Not repeated on a second try.)` };
             }
@@ -780,7 +1045,7 @@ export async function testForms(
             report.created++;
             const r = o.record;
             const resource = r ? resourceOf(r) : undefined;
-            report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(c.values) });
+            report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(values) });
           }
           if (isLast && o.shot) {
             const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
@@ -800,6 +1065,18 @@ export async function testForms(
         report.note = `${report.note ? `${report.note} ` : ''}The page stopped responding during "${c.name}", so the later cases were not run.`;
         break;
       }
+    }
+    // After the cases: several users writing at once, and the reset form's rate limit (both opt-in).
+    const correct = report.cases.find((x) => x.name === 'Complete, correct entry');
+    const correctCase = casesFor(form, opts.email).find((x) => x.name === 'Complete, correct entry');
+    const reset = isResetForm(form, loc.target.url);
+    if ((opts.together ?? 0) > 1 && canSend && form.kind === 'data' && !reset && !frozen && together < 3 && correctCase && sentCorrect && correct?.sent && saved(correct.status)) {
+      together++;
+      for (const j of await writeTogether(loc, correctCase, sentCorrect, formName, correct.status, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — several users at once`, ...j } as DetectorCandidate });
+    }
+    if (opts.rateLimits && reset && !form.hasCaptcha && !frozen && resetProbes < 1) {
+      resetProbes++;
+      for (const j of await probeRateLimit(loc, 'reset', formName, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — rate limit`, ...j } as DetectorCandidate });
     }
     opts.onProgress?.(++done, found.length);
   }

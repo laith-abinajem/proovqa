@@ -18,7 +18,7 @@ const contact = form([
   field('message', 'textarea', 'Message', { required: true, maxLength: 500 }),
 ]);
 
-const outcome = (o: Partial<CaseOutcome>): CaseOutcome => ({ attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [], ...o });
+const outcome = (o: Partial<CaseOutcome>): CaseOutcome => ({ attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [], statuses: [], ...o });
 const caseNamed = (name: string) => casesFor(contact, EMAIL).find((c) => c.name === name || c.name.startsWith(name))!;
 
 describe('casesFor', () => {

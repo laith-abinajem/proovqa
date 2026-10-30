@@ -152,6 +152,33 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['form-valid-refused', 'Entered: Name: Proov. The page said: "Please choose a city".', ['Name: Proov', '"Please choose a city"']],
   ['form-submit-does-nothing', 'Entered: Email: proov+test@proovqa.com. Nothing was sent, no field was marked and no message appeared.', ['Email: proov+test@proovqa.com']],
   ['form-no-confirmation', 'The server accepted the entry, but no message, page change or update tells the person it worked.', []],
+  // pipeline/src/forms.ts: several users saving at once, and rate limits
+  [
+    'conc-write-errors',
+    'Alone the form saved (HTTP 201). Sent by 5 sessions at the same moment, it answered HTTP 201, HTTP 500, HTTP 500, HTTP 500, no answer. Writes that fail only when they arrive together point to a lock, a deadlock or a shared resource that is not safe under parallel use.',
+    ['HTTP 201', 'HTTP 500'],
+  ],
+  [
+    'conc-write-duplicates',
+    'Sent twice in a row, the site refused the same entry the second time (HTTP 409). Sent by 5 sessions at the same moment, it saved 5 of them (HTTP 201, HTTP 201, HTTP 201, HTTP 201, HTTP 201). The check for an existing entry and the save are not one step, so entries that arrive together all pass the check — a unique constraint or a transaction closes the gap.',
+    ['HTTP 409', 'HTTP 201'],
+  ],
+  [
+    'form-double-submit',
+    'A double click on "Add member" sent the form twice, and both were saved (HTTP 201, HTTP 201). The site refuses the same entry sent twice in a row (HTTP 409), so the second save is a duplicate it does not mean to keep. Disable the button while the form is sending, or make saving the same entry twice harmless.',
+    ['"Add member"', 'HTTP 201', 'HTTP 409'],
+  ],
+  ['form-double-submit', 'A double click on "Send" sent the form twice, and both were saved (HTTP 200, HTTP 200). Disable the button while the form is sending, or make saving the same entry twice harmless.', ['"Send"', 'HTTP 200']],
+  [
+    'sec-no-login-rate-limit',
+    '15 wrong logins with a made-up account in 31 s, each from a fresh browser: every one was answered as usual (HTTP 200; slowest 0.4 s), with no "too many attempts" message, no CAPTCHA and no slowdown. Someone guessing passwords is not slowed down — limit attempts per account and per address (OWASP ASVS 2.2.1).',
+    ['15', 'HTTP 200', 'CAPTCHA', 'OWASP ASVS 2.2.1'],
+  ],
+  [
+    'sec-no-reset-rate-limit',
+    '6 reset requests for one address in 12 s, each from a fresh browser: every one was answered as usual (no answer code; slowest 0.0 s), with no "too many attempts" message, no CAPTCHA and no slowdown. Anyone can flood an inbox with reset emails — limit requests per address and per sender.',
+    ['6', 'CAPTCHA'],
+  ],
   // pipeline/src/speed-history.ts
   ['perf-slower-than-usual', 'Largest contentful paint 4.1 s now; usually 1.9 s (median of the last 3 scan(s), lab). A one-off can be noise — if it shows again, look at what changed on this page.', ['4.1', '1.9', '3', 'LCP']],
   ['perf-heavier-than-usual', 'The page now downloads 3.2 MB; usually 850 KB (median of the last 2 scan(s)). New large images, videos or scripts are the usual cause.', ['3.2 MB', '850 KB']],

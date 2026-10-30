@@ -97,7 +97,7 @@ app.get('/api/health', async () => {
 
 // ---- scans ---------------------------------------------------------------------------------
 app.post('/api/scans', async (req, reply) => {
-  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown } };
+  const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean };
   const t = cleanTarget(b.target);
   if ('error' in t) return reply.code(400).send(t);
   const target = t.target;
@@ -111,6 +111,8 @@ app.post('/api/scans', async (req, reply) => {
   if (Array.isArray(b.roles)) options.roles = b.roles.filter((r): r is string => typeof r === 'string').slice(0, 20);
   if (b.forms === false) options.forms = false;
   if (b.submitForms === true) options.submitForms = true;
+  if (b.writeTogether === true) options.writeTogether = true;
+  if (b.rateLimits === true) options.rateLimits = true;
   if (typeof b.concurrency?.sessions === 'number' && Number.isFinite(b.concurrency.sessions)) options.concurrency = { sessions: Math.max(2, Math.min(25, Math.round(b.concurrency.sessions))) };
   if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
   const scanId = await queueScan(db, target, options);

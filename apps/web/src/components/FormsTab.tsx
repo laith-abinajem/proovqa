@@ -34,6 +34,9 @@ export function formCounts(f: FormsCoverage | undefined) {
 }
 
 /** Every form Proov found, and what each test case did. */
+/** Answer codes in a short list: "201, 201, 500" (— for none). */
+const answers = (sts: (number | null)[]) => (sts.length ? sts.map((x) => (x === null ? '—' : String(x))).join(', ') : '—');
+
 export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | undefined; scanId: string }) {
   const [forms, setForms] = useState(initial);
   const [cleaning, setCleaning] = useState(false);
@@ -148,6 +151,26 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
                 {r.note ? (
                   <div className="faint row" style={{ gap: 6, fontSize: 13 }}>
                     <AlertTriangle size={13} /> {r.note}
+                  </div>
+                ) : null}
+                {r.together ? (
+                  <div className="faint" style={{ fontSize: 13 }} dir="auto">
+                    <b>{tr('Several users saving at once', 'عدة مستخدمين يحفظون في وقت واحد')}:</b>{' '}
+                    {tr(
+                      `in a row ${answers(r.together.inARow)} · ${r.together.sessions} at the same moment ${r.together.atOnce.map(answers).join(' · then ')} · double click ${answers(r.together.doubleClick)}`,
+                      `بالتتابع ${answers(r.together.inARow)} · ${r.together.sessions} في اللحظة نفسها ${r.together.atOnce.map(answers).join(' · ثم ')} · نقر مزدوج ${answers(r.together.doubleClick)}`,
+                    )}
+                  </div>
+                ) : null}
+                {r.rateLimit ? (
+                  <div className="faint" style={{ fontSize: 13 }} dir="auto">
+                    <b>{tr('Rate limit', 'حد المحاولات')}:</b>{' '}
+                    {r.rateLimit.protection
+                      ? tr(`limited — ${r.rateLimit.protection}`, `محدودة — ${r.rateLimit.protection}`)
+                      : tr(
+                          `${r.rateLimit.attempts} ${r.rateLimit.kind === 'login' ? 'wrong logins' : 'reset requests'} in ${r.rateLimit.seconds} s, none limited`,
+                          `${r.rateLimit.attempts} ${r.rateLimit.kind === 'login' ? 'محاولة دخول خاطئة' : 'طلب استعادة'} خلال ${r.rateLimit.seconds} ثانية، دون أي حد`,
+                        )}
                   </div>
                 ) : null}
                 {r.cases.length ? (

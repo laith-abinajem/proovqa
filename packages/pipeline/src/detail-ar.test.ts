@@ -23,7 +23,7 @@ const contact: FoundForm = {
   hasCaptcha: false,
   fields: [field('name', 'text', 'Name *', { required: true }), field('email', 'email', 'Email', { required: true }), field('phone', 'tel', 'Phone'), field('message', 'textarea', 'Message', { required: true })],
 };
-const outcome = (o: Partial<CaseOutcome>): CaseOutcome => ({ attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [], ...o });
+const outcome = (o: Partial<CaseOutcome>): CaseOutcome => ({ attempted: false, stopped: false, invalid: [], messages: [], scriptErrors: [], navigated: false, notFilled: [], statuses: [], ...o });
 const cases = casesFor(contact, 'qa-forms@inbox.proovqa.com');
 const named = (name: string) => cases.find((c) => c.name.startsWith(name))!;
 const call = (url: string, more: Partial<ApiCall> = {}): ApiCall => ({ method: 'GET', url, status: 200, ms: 120, contentType: 'application/json', bytes: 100, withCookies: false, ...more });

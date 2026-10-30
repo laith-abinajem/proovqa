@@ -18,6 +18,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [plan, setPlan] = useState<PlanPreview | null>(null);
   const [loggedIn, setLoggedIn] = useState(true);
   const [submitForms, setSubmitForms] = useState(false);
+  const [writeTogether, setWriteTogether] = useState(false);
+  const [rateLimits, setRateLimits] = useState(false);
   // Many users at once: 0 = off; a live site allows up to 10, staging up to 25.
   const [users, setUsers] = useState(0);
   const [engines, setEngines] = useState<Engine[]>([...PRESETS.standard.engines]);
@@ -70,6 +72,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
       engines,
       envType: env,
       ...(submitForms ? { submitForms: true } : {}),
+      ...(writeTogether && env === 'test' && submitForms ? { writeTogether: true } : {}),
+      ...(rateLimits ? { rateLimits: true } : {}),
       ...(users ? { concurrency: { sessions: env === 'test' ? users : Math.min(users, 10) } } : {}),
       ...(roles.length && !loggedIn ? { logins: false } : {}),
     };
@@ -180,6 +184,26 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
               <option value={10}>10</option>
               {env === 'test' ? <option value={25}>25</option> : null}
             </select>
+          </label>
+          <label
+            className="row"
+            style={{ gap: 6, opacity: env === 'test' && submitForms ? 1 : 0.55 }}
+            title={tr(
+              'Staging / test scans with "Submit forms with test data", verified sites only. Each form whose correct entry is saved is sent again in a row, then by 5 sessions at the same moment, then by a double click: finds saves that fail only together, the same entry saved twice although the site refuses it in a row, and double clicks that save twice. The test records are listed for “Delete test records”.',
+              'لفحوصات البيئة التجريبية مع «إرسال النماذج ببيانات اختبار»، وللمواقع المُوثَّقة فقط. كل نموذج يُحفظ إدخاله الصحيح يُرسَل مرة أخرى بالتتابع، ثم من 5 جلسات في اللحظة نفسها، ثم بنقرتين سريعتين: يكشف الحفظ الذي يفشل عند التزامن فقط، وحفظ الإدخال نفسه مرتين رغم أن الموقع يرفضه بالتتابع، والنقر المزدوج الذي يحفظ مرتين. تُدرَج سجلات الاختبار في «حذف سجلات الاختبار».',
+            )}
+          >
+            <input type="checkbox" checked={writeTogether} disabled={env !== 'test' || !submitForms} onChange={(e) => setWriteTogether(e.target.checked)} /> {tr('Several users saving at once', 'عدة مستخدمين يحفظون في وقت واحد')}
+          </label>
+          <label
+            className="row"
+            style={{ gap: 6 }}
+            title={tr(
+              'Verified sites only — ticking it is your authorization. About 15 wrong logins with a made-up account (no real account can be locked) and a few password-reset requests for Proov’s own test address, each from a fresh browser: finds login and reset forms with no limit on repeated attempts.',
+              'للمواقع المُوثَّقة فقط — وتحديده هو تفويضك. نحو 15 محاولة دخول خاطئة بحساب مختلَق (لا يمكن قفل حساب حقيقي) وبضعة طلبات لاستعادة كلمة المرور لعنوان الاختبار الخاص بـ Proov، كلٌّ من متصفح جديد: يكشف نماذج الدخول والاستعادة التي لا تحدّ من تكرار المحاولات.',
+            )}
+          >
+            <input type="checkbox" checked={rateLimits} onChange={(e) => setRateLimits(e.target.checked)} /> {tr('Check rate limits', 'فحص حدود المحاولات')}
           </label>
           <span className="sp" />
           <label className="row" style={{ gap: 6 }}>

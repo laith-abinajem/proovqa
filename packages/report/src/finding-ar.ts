@@ -283,6 +283,16 @@ const ENTRIES: Entry[] = [
   },
   { rule: 'form-submit-does-nothing', re: form(/pressing "(.*)" does nothing/), ar: (l, p, b) => `${formAr(l, p)}: الضغط على "${b}" لا يفعل شيئاً` },
   { rule: 'form-no-confirmation', re: form(/saved, but the page does not confirm it/), ar: (l, p) => `${formAr(l, p)}: حُفظ الإدخال لكن الصفحة لا تؤكّد ذلك` },
+  // several users saving at once, and rate limits (pipeline/src/forms.ts)
+  { rule: 'conc-write-errors', re: form(/saving fails when several users send it at once/), ar: (l, p) => `${formAr(l, p)}: يفشل الحفظ عندما يرسله عدة مستخدمين في وقت واحد` },
+  {
+    rule: 'conc-write-duplicates',
+    re: form(/the same entry is saved more than once when several users send it at once/),
+    ar: (l, p) => `${formAr(l, p)}: يُحفظ الإدخال نفسه أكثر من مرة عندما يرسله عدة مستخدمين في وقت واحد`,
+  },
+  { rule: 'form-double-submit', re: form(/pressing "(.*)" twice quickly saves the entry twice/), ar: (l, p, b) => `${formAr(l, p)}: الضغط على "${b}" مرتين بسرعة يحفظ الإدخال مرتين` },
+  { rule: 'sec-no-login-rate-limit', re: form(/no limit on wrong login attempts/), ar: (l, p) => `${formAr(l, p)}: لا حدّ لمحاولات الدخول الخاطئة` },
+  { rule: 'sec-no-reset-rate-limit', re: form(/no limit on password-reset requests/), ar: (l, p) => `${formAr(l, p)}: لا حدّ لطلبات استعادة كلمة المرور` },
 
   // ---- pipeline: speed history ----
   { rule: 'perf-slower-than-usual', re: /^Page is slower than in earlier scans$/, ar: () => 'الصفحة أبطأ مما كانت في الفحوص السابقة' },

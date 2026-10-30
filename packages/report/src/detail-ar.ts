@@ -27,6 +27,9 @@ const WHO = 'a visitor with Arabic \\(Saudi Arabia\\) browser settings in Riyadh
 const WHO_AR = 'زائر بإعدادات متصفح عربية (السعودية) وبتوقيت الرياض';
 
 const sec = (s: string) => seconds(s.replace(/ s$/, ''));
+/** "HTTP 201, HTTP 500, no answer" (forms.ts) and "no answer code" in Arabic; the codes stay. */
+const answersAr = (s: string) => s.replace(/\bno answer\b/g, 'بلا إجابة');
+const codesAr = (s: string) => (s === 'no answer code' ? 'دون رمز إجابة' : s);
 const users = (n: string) => counted(n, 'مستخدمين', 'مستخدم');
 const scans = (n: string) => counted(n, 'فحوصات', 'فحص');
 
@@ -371,6 +374,39 @@ const ENTRIES: Entry[] = [
     rule: 'form-no-confirmation',
     re: /^The server accepted the entry, but no message, page change or update tells the person it worked\.$/,
     ar: () => 'قبِل الخادم الإدخال، لكن لا رسالة ولا تغيّر في الصفحة ولا تحديث يُخبر الشخص بأن العملية نجحت.',
+  },
+  // ---- pipeline/src/forms.ts: several users saving at once, and rate limits ----
+  {
+    rule: 'conc-write-errors',
+    re: /^Alone the form saved \(HTTP (\d+)\)\. Sent by (\d+) sessions at the same moment, it answered (.*?)\. Writes that fail only when they arrive together point to a lock, a deadlock or a shared resource that is not safe under parallel use\.$/s,
+    ar: (alone, n, got) =>
+      `منفرداً حُفظ النموذج (HTTP ${alone}). وعند إرساله من ${users(n)} في اللحظة نفسها أجاب: ${answersAr(got)}. الكتابة التي تفشل فقط عندما تصل معاً تشير إلى قفل أو حالة جمود أو مورد مشترك غير آمن للاستخدام المتوازي.`,
+  },
+  {
+    rule: 'conc-write-duplicates',
+    re: /^Sent twice in a row, the site refused the same entry the second time \(HTTP (\d+)\)\. Sent by (\d+) sessions at the same moment, it saved (\d+) of them \((.*?)\)\. The check for an existing entry and the save are not one step, so entries that arrive together all pass the check — a unique constraint or a transaction closes the gap\.$/s,
+    ar: (refused, n, kept, got) =>
+      `عند الإرسال مرتين بالتتابع رفض الموقع الإدخال نفسه في المرة الثانية (HTTP ${refused}). وعند إرساله من ${users(n)} في اللحظة نفسها حفظ ${kept} منها (${answersAr(got)}). التحقق من وجود الإدخال والحفظ ليسا خطوة واحدة، فتمرّ من التحقق كل الإدخالات التي تصل معاً — قيد فريد أو معاملة يسدّ هذه الثغرة.`,
+  },
+  {
+    rule: 'form-double-submit',
+    re: /^A double click on "(.*?)" sent the form twice, and both were saved \((.*?)\)\.(?: The site refuses the same entry sent twice in a row \(HTTP (\d+)\), so the second save is a duplicate it does not mean to keep\.)? Disable the button while the form is sending, or make saving the same entry twice harmless\.$/s,
+    ar: (label, got, refused) =>
+      `أرسل النقر المزدوج على "${label}" النموذج مرتين، وحُفظت المرتان (${answersAr(got)}).${
+        refused ? ` والموقع يرفض الإدخال نفسه عند إرساله مرتين بالتتابع (HTTP ${refused})، فالحفظ الثاني تكرار لا يقصد الاحتفاظ به.` : ''
+      } عطّل الزر أثناء إرسال النموذج، أو اجعل حفظ الإدخال نفسه مرتين بلا أثر.`,
+  },
+  {
+    rule: 'sec-no-login-rate-limit',
+    re: /^(\d+) wrong logins with a made-up account in (\d+) s, each from a fresh browser: every one was answered as usual \((.*?); slowest ([\d.]+) s\), with no "too many attempts" message, no CAPTCHA and no slowdown\. Someone guessing passwords is not slowed down — limit attempts per account and per address \(OWASP ASVS 2\.2\.1\)\.$/s,
+    ar: (n, secs, codes, slowest) =>
+      `${n} محاولة دخول خاطئة بحساب مختلَق خلال ${seconds(secs)}، كلٌّ من متصفح جديد: أُجيبت جميعها كالمعتاد (${codesAr(codes)}؛ الأبطأ ${seconds(slowest)})، دون رسالة "محاولات كثيرة" ودون CAPTCHA ودون إبطاء. من يخمّن كلمات المرور لا يُبطَّأ — حدّد المحاولات لكل حساب ولكل عنوان (OWASP ASVS 2.2.1).`,
+  },
+  {
+    rule: 'sec-no-reset-rate-limit',
+    re: /^(\d+) reset requests for one address in (\d+) s, each from a fresh browser: every one was answered as usual \((.*?); slowest ([\d.]+) s\), with no "too many attempts" message, no CAPTCHA and no slowdown\. Anyone can flood an inbox with reset emails — limit requests per address and per sender\.$/s,
+    ar: (n, secs, codes, slowest) =>
+      `${counted(n, 'طلبات استعادة', 'طلب استعادة')} لعنوان واحد خلال ${seconds(secs)}، كلٌّ من متصفح جديد: أُجيبت جميعها كالمعتاد (${codesAr(codes)}؛ الأبطأ ${seconds(slowest)})، دون رسالة "محاولات كثيرة" ودون CAPTCHA ودون إبطاء. يستطيع أي أحد إغراق صندوق بريد برسائل الاستعادة — حدّد الطلبات لكل عنوان ولكل مرسِل.`,
   },
   // ---- pipeline/src/speed-history.ts ----
   {
