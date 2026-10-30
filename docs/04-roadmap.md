@@ -187,11 +187,25 @@ Founder: "build what you can without me." Everything here runs on one machine an
 - Owners manage everyone; admins manage admins, members and viewers but never an owner and never make one; members and viewers manage no one; an API key never manages the team. The team always keeps an owner: the last one can neither step down nor leave (changes are made under a lock on the organization, so two owners cannot remove each other at once). Someone removed, leaving, or moved below admin loses the API keys they made and the invitations they sent.
 - Removing someone ends their sessions in that organization at once. Accepting, switching organization and leaving are the person's own, so a viewer may do them; everything else a viewer sends is refused. Someone in several organizations switches under their email; someone who left every team gets a new organization of their own at the next sign-in.
 
-Not yet, and why: Postgres row-level security under the application checks (06 § C5 — every query would run with the organization set; the worker and scheduler need it too, so it lands as its own step before hosting); per-project key scopes (keys are per organization until teams use several sites with different owners); CAPTCHA on sign-up and reset (needs a Turnstile key on the hosted domain); the breached-password check, an email on sign-in from a new device and a list of open sessions (with hosting, before the first customer — 06 § C10).
+Not yet, and why: Postgres row-level security under the application checks (06 § C5 — design for review below, § G); per-project key scopes (keys are per organization until teams use several sites with different owners); CAPTCHA on sign-up and reset (needs a Turnstile key on the hosted domain); the breached-password check, an email on sign-in from a new device and a list of open sessions (with hosting, before the first customer — 06 § C10).
 
 **F. Plan & usage page** — founder, 2026-10-30: "we need to add a section to upgrade the plan and make it easy to follow the plan and upgrade". Built (the page, `apps/web/src/pages/Plan.tsx`, and `GET /api/plans`): this month's scans, monitors and AI against the plan, amber at 80% and red when used up, the date the month starts again; the plans side by side with the current one marked; *Upgrade* (owners and admins) shows every limit before and after and the price, then *Continue to payment*. The sidebar's plan line opens the page, and a line above the scan box says when the month is nearly or fully used, with *See plans*. **Waiting on billing:** *Continue to payment* stays off until the payment provider is chosen and connected (01 § Open decisions — company country decides it); then it opens checkout, the provider's confirmation sets the plan, and downgrades and cancelling follow the same page. Until then Proov changes a plan by hand (RUNNING.md).
 
 Later, with hosting: payments (Stripe or a Gulf provider) feeding the plan, two-step sign-in for owners (01 / 06 § Phase plan), and the hosted mailbox.
+
+### G. Row-level security — design for review (2026-10-30, not built)
+
+Why not built overnight: it touches every query the API makes, and the obvious way to do it — one database connection held for each request, with the organization set on it — is the hold-and-wait pattern that froze ShopHawk's event bus in production. It needs the founder's review before it is built.
+
+Proposed design:
+
+1. **Two database roles.** Migrations and the worker connect as the owner (`proov`), which row-level security does not apply to — scans, monitors and the queue work across organizations by design. The API connects as `proov_api`, a login role that owns nothing, so every policy applies to it.
+2. **Policies on every table that holds a customer's data**, keyed on `current_setting('app.org_id', true)::uuid`: direct (`organizations.id`, `memberships`, `projects`, `api_keys`, `invites`, `org_usage`, `sessions`) and through the site (`scans`, `findings`, `pages`, `page_results`, `evidence`, `monitors`, `site_logins`, `site_access`, `issue_trackers`, `sent_issues`, `flows`, `share_links`, `domain_verifications`, `environments`) — each with an index on the joining column. When the setting is missing, nothing matches: forgetting it fails closed.
+3. **The organization set per query, not held per request.** Every API query runs as `select set_config('app.org_id', $org, true); <the query>` in one short transaction on whatever pooled connection is free, through a Drizzle wrapper that `ctx.db` becomes for signed-in requests. No connection is held while a request waits on anything else, so the pool cannot deadlock.
+4. **The few cross-organization paths say so in code**: sign-up, sign-in, the public share page, the badge and the invitation link use the owner connection, through a separately named handle (`ctx.systemDb`), so a review sees each one.
+5. **Proof:** `apps/api/src/app.test.ts` runs as `proov_api`; a new test turns the application checks off for one route at a time and expects the database itself to answer "not found" for another organization's rows.
+
+Cost: about a day, plus a load test of the pool before hosting.
 
 ## Phase 1 — Quick Scan (weeks 3–6)
 
