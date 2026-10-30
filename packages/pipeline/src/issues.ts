@@ -6,7 +6,7 @@
 
 import { seal, unseal, type VaultKey } from '@proov/auth-kit';
 import { schema, type Db } from '@proov/db';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { markdownIssue, noRefs } from './exports.js';
 import { buildReportData } from './report-data.js';
 
@@ -15,7 +15,7 @@ export type PublishIssue = (config: unknown, issue: { title: string; body: strin
 
 /** The problem of an issue that already exists was found again: reopen or comment on it when the
  *  team had closed it (trackers' issueFoundAgain); 'open' when it was still open. */
-export type FoundAgainIssue = (config: unknown, key: string, comment: string) => Promise<'open' | 'reopened' | 'commented'>;
+export type FoundAgainIssue = (config: unknown, key: string, comment: string, seenAt: Date) => Promise<'open' | 'reopened' | 'commented' | 'closed-after'>;
 
 export interface SentIssue {
   tracker: string;
@@ -70,10 +70,18 @@ export async function sendFindingIssue(
   if (already) {
     const sent = { tracker: already.tracker, key: already.key, url: already.url, existing: true };
     if (!opts.foundAgain) return sent;
-    const [scan] = await db.select({ createdAt: schema.scans.createdAt }).from(schema.scans).where(eq(schema.scans.id, row.scanId));
-    const when = (scan?.createdAt ?? new Date()).toISOString().slice(0, 10);
-    const state = await opts.foundAgain(JSON.parse(unseal(tracker.config, vk, row.projectId)), already.key, `Proov found this again in the scan of ${when}, so it is not fixed yet. ${link(row.scanId)}`.trim());
-    return state === 'open' ? sent : { ...sent, followUp: state };
+    // Only the site's latest finished scan speaks for the problem today: an older scan saw it
+    // before any fix since, so it never reopens anything.
+    const [latest] = await db
+      .select({ id: schema.scans.id, createdAt: schema.scans.createdAt })
+      .from(schema.scans)
+      .where(and(eq(schema.scans.projectId, row.projectId), eq(schema.scans.status, 'done')))
+      .orderBy(desc(schema.scans.createdAt))
+      .limit(1);
+    if (latest?.id !== row.scanId) return sent;
+    const when = latest.createdAt.toISOString().slice(0, 10);
+    const state = await opts.foundAgain(JSON.parse(unseal(tracker.config, vk, row.projectId)), already.key, `Proov found this again in the scan of ${when}, so it is not fixed yet. ${link(row.scanId)}`.trim(), latest.createdAt);
+    return state === 'reopened' || state === 'commented' ? { ...sent, followUp: state } : sent;
   }
 
   const data = await buildReportData(db, row.scanId, { assetSrc: (k) => k, hideSecurity: opts.hideSecurity });

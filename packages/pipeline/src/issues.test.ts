@@ -128,6 +128,10 @@ describe('sending findings to an issue tracker', () => {
     const reportUrl = (scanId: string, findingId: string) => `http://proov.local/#/scan/${scanId}/findings?f=${findingId}`;
     expect(await sendFindingIssue(db, vk, later.ids[0]!, publish, { hideSecurity: false, reportUrl, foundAgain: closed })).toMatchObject({ key: '#5', existing: true, followUp: 'reopened' });
     expect(asked[0]!.key).toBe('#5');
+    // From the older scan nothing is reopened, and the tracker is not even asked: that scan saw the
+    // problem before any fix since.
+    expect(await sendFindingIssue(db, vk, first.ids[0]!, publish, { hideSecurity: false, reportUrl, foundAgain: closed })).toEqual({ tracker: 'github', key: '#5', url: 'https://github.com/acme/shop/issues/5', existing: true });
+    expect(asked).toHaveLength(1);
     expect(asked[0]!.comment).toMatch(/^Proov found this again in the scan of \d{4}-\d{2}-\d{2}, so it is not fixed yet\. \[Open this finding in Proov\]\(http:\/\/proov\.local\//);
     // Still open: nothing changes.
     const open: FoundAgainIssue = async () => 'open';
@@ -149,7 +153,7 @@ describe('sending findings to an issue tracker', () => {
     expect(issue!.body).toContain('> **Needs review — not proven.**');
     expect(issue!.body).not.toContain('reproduced in a fresh browser');
     expect(issue!.body).not.toMatch(/@octocat|#12/);
-    expect(issue!.body).toContain('1. Open https://shop.test/@shop/a\n2. Look at: button "@\u2060octocat"\n');
-    expect(issue!.body).toContain('### All affected pages\n- https://shop.test/a\n- https://shop.test/b');
+    expect(issue!.body).toContain('1. Open <https://shop.test/@shop/a>\n2. Look at: button "@\u2060octocat"\n');
+    expect(issue!.body).toContain('### All affected pages\n- <https://shop.test/a>\n- <https://shop.test/b>');
   });
 });

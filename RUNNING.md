@@ -81,7 +81,7 @@ claude mcp add proov -e PROOV_API_URL=http://localhost:3001 -e PROOV_API_KEY=pro
 
 Start it directly as above — not through `pnpm run`, which prints a banner on stdout (the protocol channel).
 
-Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, `list_flows`, `run_flow`, `get_evidence`, `send_to_tracker`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
+Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, `list_flows`, `run_flow`, `get_evidence`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
 
 ## Worker
 

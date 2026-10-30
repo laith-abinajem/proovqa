@@ -17,7 +17,7 @@
 import { findForms, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
 import { buildInputs } from '@proov/inputs';
-import { endsSession, isDestructive } from '@proov/safety';
+import { endsSession, isDestructive, isOnSite } from '@proov/safety';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
 type Page = Awaited<ReturnType<BrowserContext['newPage']>>;
@@ -582,7 +582,7 @@ const LOGGED_OUT = 'The test account was logged out by the site and could not lo
 /** Load the target in a fresh context (added to `ctxs`, which the caller closes). A logged-in
  *  page that shows the login form gets one new login and is loaded again; `ended` when that
  *  did not bring the session back. */
-async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]): Promise<{ page: Page; ended: boolean }> {
+async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]): Promise<{ page: Page; ended: boolean; offSite?: string }> {
   for (let renewed = false; ; renewed = true) {
     const ctx = await opts.contextFor(t);
     ctxs.push(ctx);
@@ -590,6 +590,9 @@ async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]
     page.on('dialog', (d) => void d.dismiss().catch(() => {}));
     await page.goto(t.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    // A page that moved to another host (a hosted sign-in, a form service) is not this site:
+    // nothing is typed or sent there.
+    if (!isOnSite(page.url(), t.url)) return { page, ended: false, offSite: new URL(page.url()).hostname };
     if (!t.role || !opts.checkSession) return { page, ended: false };
     const state = await opts.checkSession(t, page.url(), await page.content());
     if (state === 'live') return { page, ended: false };
@@ -611,8 +614,9 @@ async function openDialog(page: Page, label: string, block: boolean): Promise<vo
 
 /** Load the page (and open the dialog) fresh, and find the form again. */
 async function reopen(loc: Located, opts: FormTestOptions, block: boolean, ctxs: BrowserContext[]): Promise<{ page: Page; form: FoundForm } | { missing: string }> {
-  const { page, ended } = await load(loc.target, opts, ctxs);
+  const { page, ended, offSite } = await load(loc.target, opts, ctxs);
   if (ended) return { missing: LOGGED_OUT };
+  if (offSite) return { missing: `The page moved to ${offSite}, which is not this site.` };
   if (loc.openedWith) await openDialog(page, loc.openedWith, block);
   const form = (await findForms(page)).find((f) => f.signature === loc.signature);
   if (!form) {
@@ -649,8 +653,24 @@ export const RATE_PROBE = { login: 15, reset: 6, budgetMs: 90_000 };
 
 /** A password-reset form: one address field, asking for a link or code. */
 const RESET = /forgot|reset|recover|lost.?password|نسيت|استعادة|إعادة تعيين|استرجاع/i;
-const isResetForm = (form: FoundForm, url: string) =>
-  form.kind === 'data' && form.fields.some((f) => f.type === 'email') && form.fields.length <= 2 && RESET.test(`${form.submitLabel} ${form.fields.map((f) => f.label).join(' ')} ${url}`);
+const isResetForm = (form: FoundForm) =>
+  form.kind === 'data' && form.fields.some((f) => f.type === 'email') && form.fields.length <= 2 && RESET.test(`${form.submitLabel} ${form.fields.map((f) => f.label).join(' ')}`);
+
+/** Why the rate-limit probe must not run on this form, or null. It runs only where a visitor
+ *  arrives (never in a logged-in session, so no real account is ever tried), never presses a
+ *  button that deletes, cancels or logs out, and a "login" must ask for an account as well as a
+ *  password (a lone password field confirms a password, it does not sign in). */
+function probeRefusal(loc: Located & { form: FoundForm }, kind: 'login' | 'reset'): string | null {
+  const { form } = loc;
+  if (loc.target.role) return 'the page needs a login, and the check runs only where a visitor arrives, so no real account is ever tried';
+  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel)) return `its button "${form.submitLabel}" deletes, cancels or logs out`;
+  if (kind === 'login') {
+    const password = form.fields.some((f) => f.type === 'password');
+    const account = form.fields.some((f) => f.type === 'email' || (f.type !== 'password' && /user|login|mail|account|phone|mobile|اسم|بريد|جوال|هاتف/i.test(`${f.name} ${f.label}`)));
+    if (!password || !account) return 'it does not ask for an account and a password, so it is not a sign-in form';
+  }
+  return null;
+}
 
 /** What a site says, or shows, when it limits attempts. */
 const TOO_MANY = /too many|try again (later|in)|temporarily (locked|blocked|disabled)|rate.?limit|slow down|محاولات كثيرة|عدد كبير من المحاولات|حاول (مرة أخرى )?لاحق|مؤقت/i;
@@ -682,11 +702,15 @@ const saved = (st: number | null | undefined): st is number => st !== null && st
  *  Proov's own test text. Everything else stays as it was, so the form's rules still pass. */
 export function freshEntry(values: FormValues, form: FoundForm, tag: string): FormValues {
   const out: FormValues = { ...values };
+  const letters = tag.replace(/\d/g, (d) => 'abcdefghij'[Number(d)]!);
   for (const f of form.fields) {
     const v = values[f.key];
     if (typeof v !== 'string') continue;
-    if (f.type === 'email' && /^[^@\s+]+@[^@\s]+$/.test(v)) out[f.key] = v.replace('@', `+${tag}@`);
-    else if (v.includes('Proov Test')) out[f.key] = `${v} ${tag}`;
+    // The tagged value still has to pass the field's own rules (length, pattern) — a name field
+    // that takes letters only gets a letters-only tag — or the correct entry would be refused.
+    // An address is tagged in whatever field holds it, not only in type="email".
+    if (/^[^@\s+]+@[^@\s]+$/.test(v)) out[f.key] = fit(v.replace('@', `+${tag}@`), f) ?? v;
+    else if (v.includes('Proov Test')) out[f.key] = fit(`${v} ${tag}`, f, [`${v} ${letters}`]) ?? v;
   }
   return out;
 }
@@ -741,7 +765,8 @@ async function writeTogether(
   // The same entry it saved, once more in a row: does the site refuse a second identical entry?
   const again = await run(sent, {});
   summary.inARow.push(again?.status ?? null);
-  const refusedInARow = !!again?.status && again.status >= 400 && again.status < 500;
+  // A 429 on the repeat is a rate limit, not the site recognising the same entry.
+  const refusedInARow = !!again?.status && again.status >= 400 && again.status < 500 && again.status !== 429;
 
   // Several sessions at the same moment; a second round only to confirm what the first found.
   let errorRounds = 0;
@@ -753,7 +778,8 @@ async function writeTogether(
     const outcomes = await Promise.all(Array.from({ length: sessions }, () => run(entry, { hold })));
     const sts = outcomes.map((o) => o?.status ?? null);
     summary.atOnce.push(sts);
-    const errors = sts.filter((x) => x !== null && x >= 500).length;
+    // 503 is how many servers say "too many at once" (and 429 is a refusal): a limit, not a failure.
+    const errors = sts.filter((x) => x !== null && x >= 500 && x !== 503).length;
     const accepted = sts.filter(saved).length;
     if (errors) errorRounds++;
     if (refusedInARow && accepted >= 2) duplicateRounds++;
@@ -828,10 +854,13 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
   report.rateLimit = summary;
   const t0 = Date.now();
   const times: number[] = [];
-  for (let i = 0; i < attempts && Date.now() - t0 < RATE_PROBE.budgetMs && !summary.protection; i++) {
+  let notSent: string | null = null;
+  for (let i = 0; i < attempts && Date.now() - t0 < RATE_PROBE.budgetMs && !summary.protection && !notSent; i++) {
     const ctxs: BrowserContext[] = [];
     try {
-      await within(opts.caseLimitMs ?? CASE_LIMIT_MS, `attempt ${i + 1}`, async () => {
+      // Each attempt gets what is left of the probe's time, so the whole check keeps its budget.
+      const left = RATE_PROBE.budgetMs - (Date.now() - t0);
+      await within(Math.min(opts.caseLimitMs ?? CASE_LIMIT_MS, left), `attempt ${i + 1}`, async () => {
         const opened = await reopen(loc, opts, false, ctxs);
         if ('missing' in opened) {
           summary.protection = `after ${i} attempt(s) the form was no longer shown (${opened.missing})`;
@@ -842,6 +871,12 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
           return;
         }
         const o = await runFormCase(opened.page, opened.form, values, { send: true });
+        // Only an attempt that reached the site and was answered counts: a form the browser would
+        // not send (a pattern, a required box) or a server that never answered proves nothing.
+        if (!o.attempted || o.stopped || o.status === undefined) {
+          notSent = o.attempted ? 'the site did not answer the attempt' : 'the browser would not send the form with a made-up account';
+          return;
+        }
         summary.attempts++;
         summary.statuses.push(o.status ?? null);
         if (o.answerMs !== undefined) times.push(o.answerMs);
@@ -862,6 +897,7 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
     }
   }
   summary.seconds = Math.round((Date.now() - t0) / 1000);
+  if (notSent) report.note = `${report.note ? `${report.note} ` : ''}The rate-limit check could not run: ${notSent}.`;
   if (summary.protection || summary.attempts < attempts) return [];
   const answered = summary.statuses.filter((x): x is number => x !== null);
   const slowest = times.length ? Math.max(...times) / 1000 : 0;
@@ -890,9 +926,13 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
       // Forms are collected here and kept only when the whole page was searched in time.
       const pageForms = await within(opts.pageLimitMs ?? PAGE_LIMIT_MS, 'looking for its forms', async () => {
         const found: (Located & { form: FoundForm })[] = [];
-        const { page, ended } = await load(t, opts, ctxs);
+        const { page, ended, offSite } = await load(t, opts, ctxs);
         if (ended) {
           notes.push(`Forms on ${t.url} were not tested: the site logged the "${t.role}" test account out and Proov could not log in again.`);
+          return found;
+        }
+        if (offSite) {
+          notes.push(`Forms on ${t.url} were not tested: the page moved to ${offSite}, which is not this site — Proov types and sends nothing there.`);
           return found;
         }
         for (const form of await findForms(page)) found.push({ target: t, signature: form.signature, form });
@@ -904,7 +944,7 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
           const loc: Located = { target: t, signature: '', openedWith: label };
           const before = new Set((await findForms(page)).map((f) => f.signature));
           const fresh = await load(t, opts, ctxs);
-          if (fresh.ended) continue;
+          if (fresh.ended || fresh.offSite) continue;
           await openDialog(fresh.page, label, !opts.submit);
           for (const form of await findForms(fresh.page)) if (!before.has(form.signature)) found.push({ ...loc, signature: form.signature, form });
         }
@@ -971,9 +1011,13 @@ export async function testForms(
       report.note = skip;
       // A login form is never sent with a real account; the rate-limit probe uses a made-up one.
       if (opts.rateLimits && form.kind === 'login' && loginProbes < 2) {
-        loginProbes++;
-        if (form.hasCaptcha) report.rateLimit = { kind: 'login', attempts: 0, seconds: 0, statuses: [], protection: 'the form has a CAPTCHA' };
-        else for (const j of await probeRateLimit(loc, 'login', formName, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — rate limit`, ...j } as DetectorCandidate });
+        const refused = probeRefusal(loc, 'login');
+        if (refused) report.note = `${report.note} The rate-limit check did not run: ${refused}.`;
+        else if (form.hasCaptcha) report.rateLimit = { kind: 'login', attempts: 0, seconds: 0, statuses: [], protection: 'the form has a CAPTCHA' };
+        else {
+          loginProbes++;
+          for (const j of await probeRateLimit(loc, 'login', formName, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — rate limit`, ...j } as DetectorCandidate });
+        }
       }
       opts.onProgress?.(++done, found.length);
       continue;
@@ -1069,12 +1113,14 @@ export async function testForms(
     // After the cases: several users writing at once, and the reset form's rate limit (both opt-in).
     const correct = report.cases.find((x) => x.name === 'Complete, correct entry');
     const correctCase = casesFor(form, opts.email).find((x) => x.name === 'Complete, correct entry');
-    const reset = isResetForm(form, loc.target.url);
+    const reset = isResetForm(form);
     if ((opts.together ?? 0) > 1 && canSend && form.kind === 'data' && !reset && !frozen && together < 3 && correctCase && sentCorrect && correct?.sent && saved(correct.status)) {
       together++;
       for (const j of await writeTogether(loc, correctCase, sentCorrect, formName, correct.status, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — several users at once`, ...j } as DetectorCandidate });
     }
-    if (opts.rateLimits && reset && !form.hasCaptcha && !frozen && resetProbes < 1) {
+    const resetRefused = reset ? probeRefusal(loc, 'reset') : null;
+    if (opts.rateLimits && resetRefused) report.note = `${report.note ? `${report.note} ` : ''}The rate-limit check did not run: ${resetRefused}.`;
+    if (opts.rateLimits && reset && !resetRefused && !form.hasCaptcha && !frozen && resetProbes < 1) {
       resetProbes++;
       for (const j of await probeRateLimit(loc, 'reset', formName, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — rate limit`, ...j } as DetectorCandidate });
     }

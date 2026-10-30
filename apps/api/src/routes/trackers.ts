@@ -34,7 +34,7 @@ function configFrom(b: Record<string, unknown>): TrackerConfig | { error: string
 }
 
 const publish: PublishIssue = (config, issue) => createIssue(config as TrackerConfig, issue);
-const foundAgain: FoundAgainIssue = (config, key, comment) => issueFoundAgain(config as TrackerConfig, key, comment);
+const foundAgain: FoundAgainIssue = (config, key, comment, seenAt) => issueFoundAgain(config as TrackerConfig, key, comment, seenAt);
 
 export function registerTrackerRoutes(app: FastifyInstance, ctx: ApiContext): void {
   const reportUrl = (scanId: string, findingId: string) => `${ctx.cfg.PUBLIC_BASE_URL}/#/scan/${scanId}/findings?f=${findingId}`;

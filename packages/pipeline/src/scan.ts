@@ -370,10 +370,17 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               loginNotes.push(`Pages behind the "${role}" test login — ${out.message}`);
               continue;
             }
+            // The plan's pages per scan cover the whole scan: each test login adds only what is left.
+            const room = pageLimit === null ? maxPages : Math.min(maxPages, pageLimit - pages.length);
+            if (room <= 0) {
+              logins.push({ role, ok: true, message: out.message, landingUrl: out.landingUrl, pages: 0, skippedLinks: 0, relogins: 0 });
+              loginNotes.push(`Logged in as "${role}", but the plan's ${pageLimit} pages per scan were already used, so no pages behind this login were added.`);
+              continue;
+            }
             await progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the pages this account can see…` }, true);
             const found = await run.discover(loginBrowser, {
               startUrl,
-              maxPages,
+              maxPages: room,
               userAgent: opts.userAgent,
               isPublic,
               fetchImpl: sf,
@@ -699,7 +706,13 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
     let formReports: FormReport[] = [];
     const formNotes: string[] = [];
-    const sendForms = so.submitForms === true && verified;
+    // A run restarted after the scanner stopped (the queue tries a scan twice) sends nothing again:
+    // what the first run wrote to the site is not written a second time.
+    const wroteBefore = (scan.coverage as { writesBegan?: boolean } | null)?.writesBegan === true;
+    if (wroteBefore && (so.submitForms || so.writeTogether || so.rateLimits)) {
+      formNotes.push('This scan was started again after the scanner stopped, and its first run had already begun sending forms — this time forms were checked without sending, so nothing reached the site twice.');
+    }
+    const sendForms = so.submitForms === true && verified && !wroteBefore;
     if (so.submitForms && !verified) formNotes.push('Submitting forms was asked for, but it is only done on sites whose owner is verified — forms were checked without sending.');
     // Several users writing at once: real parallel writes, so only on a staging / test scan.
     const together = so.writeTogether === true && sendForms && envType === 'test' ? WRITE_TOGETHER_SESSIONS : 0;
@@ -707,7 +720,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       formNotes.push(
         `Several users writing at once was asked for, but it runs only ${!verified ? 'on sites whose owner is verified' : !sendForms ? 'with "Submit forms with test data"' : 'on scans set to Staging / test — on a live site each form gets one real entry per scan'}.`,
       );
-    const rateLimits = so.rateLimits === true && verified;
+    const rateLimits = so.rateLimits === true && verified && !wroteBefore;
     if (so.rateLimits && !verified) formNotes.push('The rate-limit check was asked for, but it runs only on sites whose owner is verified.');
     // Pages with fields: the key pages first, then every other page that has an input on it.
     const formPages = pages
@@ -719,6 +732,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       try {
         await fs.open();
         await progress({ stage: 'browser', percent: 87, message: 'Finding and testing forms…' }, true);
+        if (sendForms || rateLimits) await db.update(schema.scans).set({ coverage: { writesBegan: true } }).where(eq(schema.scans.id, scanId));
         const r = await testForms(
           formPages.map((p) => ({ url: p.url, ...(p.role ? { role: p.role } : {}) })),
           {
@@ -747,6 +761,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         );
         formReports = r.reports;
         formNotes.push(...r.notes);
+        // The test records it created are kept at once: if a later step fails, they can still be
+        // found and deleted (cleanup reads coverage.forms.reports).
+        if (sendForms) await db.update(schema.scans).set({ coverage: { writesBegan: true, forms: { reports: formReports } } }).where(eq(schema.scans.id, scanId));
         for (const { candidate, target: t } of r.candidates) {
           const p = pages.find((x) => x.url === t.url && x.role === t.role);
           if (p) cands.push(scope(candidate, p, 'chromium'));

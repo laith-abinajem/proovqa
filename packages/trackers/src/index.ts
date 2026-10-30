@@ -218,29 +218,35 @@ export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof f
 }
 
 /** What happened to an issue when Proov found its problem again. */
-export type FoundAgain = 'open' | 'reopened' | 'commented';
+/** 'closed-after': the team closed it after the scan that found it — that scan saw the problem
+ *  before their fix, so nothing is reopened. */
+export type FoundAgain = 'open' | 'reopened' | 'commented' | 'closed-after';
 
 /** Proov found a problem again whose issue the team had closed: GitHub reopens the issue; Jira
  *  and Linear get a comment (reopening there goes through each team's own workflow). An issue
  *  that is still open is left as it is. */
-export async function issueFoundAgain(t: TrackerConfig, key: string, comment: string, f: typeof fetch = fetch): Promise<FoundAgain> {
+export async function issueFoundAgain(t: TrackerConfig, key: string, comment: string, seenAt: Date, f: typeof fetch = fetch): Promise<FoundAgain> {
+  const after = (closed: string | null | undefined) => !!closed && new Date(closed).getTime() > seenAt.getTime();
   if (t.kind === 'github') {
     const n = key.replace(/^#/, '');
-    const issue = (await github(t, `/issues/${n}`, f)) as { state?: string };
+    const issue = (await github(t, `/issues/${n}`, f)) as { state?: string; closed_at?: string | null };
     if (issue.state !== 'closed') return 'open';
+    if (after(issue.closed_at)) return 'closed-after';
     await github(t, `/issues/${n}`, f, { method: 'PATCH', body: JSON.stringify({ state: 'open', state_reason: 'reopened' }) });
     await github(t, `/issues/${n}/comments`, f, { method: 'POST', body: JSON.stringify({ body: comment }) });
     return 'reopened';
   }
   if (t.kind === 'jira') {
-    const issue = (await jira(t, `/issue/${encodeURIComponent(key)}?fields=status`, f)) as { fields?: { status?: { statusCategory?: { key?: string } } } };
+    const issue = (await jira(t, `/issue/${encodeURIComponent(key)}?fields=status,resolutiondate`, f)) as { fields?: { status?: { statusCategory?: { key?: string } }; resolutiondate?: string | null } };
     if (issue.fields?.status?.statusCategory?.key !== 'done') return 'open';
+    if (after(issue.fields.resolutiondate)) return 'closed-after';
     await jira(t, `/issue/${encodeURIComponent(key)}/comment`, f, { method: 'POST', body: JSON.stringify({ body: toJiraDoc(comment) }) });
     return 'commented';
   }
-  const data = await linear(t, 'query Issue($id: String!) { issue(id: $id) { id state { type } } }', { id: key }, f);
-  const issue = data['issue'] as { id?: string; state?: { type?: string } } | undefined;
+  const data = await linear(t, 'query Issue($id: String!) { issue(id: $id) { id state { type } completedAt canceledAt } }', { id: key }, f);
+  const issue = data['issue'] as { id?: string; state?: { type?: string }; completedAt?: string | null; canceledAt?: string | null } | undefined;
   if (!issue?.id || !['completed', 'canceled'].includes(issue.state?.type ?? '')) return 'open';
+  if (after(issue.completedAt ?? issue.canceledAt)) return 'closed-after';
   await linear(t, 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: issue.id, body: comment } }, f);
   return 'commented';
 }

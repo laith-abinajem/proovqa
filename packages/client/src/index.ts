@@ -39,17 +39,6 @@ export interface FindingSummary {
   issue?: { tracker: string; key: string; url: string };
 }
 
-/** An issue opened in the site's tracker (GitHub, Jira, Linear) for a finding. */
-export interface SentIssue {
-  tracker: string;
-  key: string;
-  url: string;
-  /** It was sent before: nothing new was created. */
-  existing: boolean;
-  /** The team had closed it and Proov still finds the problem: reopened (GitHub) or commented on. */
-  followUp?: 'reopened' | 'commented';
-}
-
 export interface ScanDetail {
   scan: ScanSummary;
   findings: FindingSummary[];
@@ -185,9 +174,6 @@ export class ProovClient {
   }
 
   /** Open an issue for a finding in the site's tracker; a finding sent before is not sent again. */
-  async sendIssue(findingId: string): Promise<SentIssue> {
-    return (await (await this.req(`/api/findings/${encodeURIComponent(findingId)}/issue`, { method: 'POST' })).json()) as SentIssue;
-  }
 
   async fixPrompt(findingId: string): Promise<string> {
     return this.text(`/api/findings/${encodeURIComponent(findingId)}/fix-prompt`);
@@ -278,21 +264,32 @@ export const PR_SUMMARY_MARK = '<!-- proov-pr-summary -->';
 
 /** Text from the scanned site made inert in GitHub Markdown: no formatting, links, images or HTML
  *  of its own, and no @mention or #123 reference (GitHub ignores a backslash before those; an
- *  invisible word joiner stops them). Web addresses stay whole, so they are still links. The same
+ *  invisible word joiner stops them). Only real web addresses stay links, as <autolinks>. The same
  *  rule as @proov/pipeline's inertMarkdown, kept here because this package depends on no other
  *  Proov package; apps/api/src/inert-markdown.test.ts holds the two to the same output. */
 export function inertMarkdown(text: string): string {
+  const plain = (t: string) =>
+    t
+      .replace(/[\\`*_{}[\]<>!|~&]/g, (c) => `\\${c}`)
+      .replace(/@(?=[\w-])/g, '@\u2060')
+      .replace(/#(?=\d)/g, '#\u2060');
   return text
     .split(/(https?:\/\/[^\s<>"'`]+)/)
-    .map((part, i) =>
-      i % 2 === 1
-        ? part
-        : part
-            .replace(/[\\`*_{}[\]<>!|~]/g, (c) => `\\${c}`)
-            .replace(/@(?=[\w-])/g, '@\u2060')
-            .replace(/#(?=\d)/g, '#\u2060'),
-    )
+    .map((part, i) => {
+      if (i % 2 === 0) return plain(part);
+      const [, url = part, tail = ''] = /^(.*?)([).,;:!?]*)$/.exec(part) ?? [];
+      return isWebAddress(url) ? `<${url}>${plain(tail)}` : plain(part);
+    })
     .join('');
+}
+
+function isWebAddress(u: string): boolean {
+  try {
+    const { hostname } = new URL(u);
+    return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function prSummary(d: ScanDetail, o: { reportUrl: string; gate: { failed: boolean; reason: string }; compare?: ReturnType<typeof compareScans> | null; baseline?: string }): string {

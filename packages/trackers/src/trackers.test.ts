@@ -24,6 +24,8 @@ const gh: TrackerConfig = { kind: 'github', token: 'github_pat_0123456789abcdefg
 const jr: TrackerConfig = { kind: 'jira', site: 'https://acme.atlassian.net', email: 'qa@acme.test', token: 'ATATT3xFfGF0abc', project: 'WEB' };
 const ln: TrackerConfig = { kind: 'linear', apiKey: 'lin_api_0123456789abcdefghij', team: 'eng' };
 
+const SEEN = new Date('2026-10-30T10:00:00Z');
+
 describe('GitHub', () => {
   it('creates an issue through the REST API', async () => {
     const { f, calls } = fake([201, { number: 12, html_url: 'https://github.com/acme/shop/issues/12' }]);
@@ -106,9 +108,9 @@ describe('rate limits are not permission problems', () => {
 
 describe('a problem found again whose issue the team closed', () => {
   it('GitHub: an open issue is left alone; a closed one is reopened, with a comment saying why', async () => {
-    expect(await issueFoundAgain(gh, '#12', 'found again', fake([200, { state: 'open' }]).f)).toBe('open');
+    expect(await issueFoundAgain(gh, '#12', 'found again', SEEN, fake([200, { state: 'open' }]).f)).toBe('open');
     const { f, calls } = fake([200, { state: 'closed' }], [200, { state: 'open' }], [201, { id: 1 }]);
-    expect(await issueFoundAgain(gh, '#12', 'Proov found this again', f)).toBe('reopened');
+    expect(await issueFoundAgain(gh, '#12', 'Proov found this again', SEEN, f)).toBe('reopened');
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'GET https://api.github.com/repos/acme/shop/issues/12',
       'PATCH https://api.github.com/repos/acme/shop/issues/12',
@@ -119,14 +121,23 @@ describe('a problem found again whose issue the team closed', () => {
   });
 
   it('Jira and Linear: a done issue gets a comment (reopening follows the team’s workflow)', async () => {
-    expect(await issueFoundAgain(jr, 'WEB-7', 'x', fake([200, { fields: { status: { statusCategory: { key: 'indeterminate' } } } }]).f)).toBe('open');
+    expect(await issueFoundAgain(jr, 'WEB-7', 'x', SEEN, fake([200, { fields: { status: { statusCategory: { key: 'indeterminate' } } } }]).f)).toBe('open');
     const j = fake([200, { fields: { status: { statusCategory: { key: 'done' } } } }], [201, { id: '1' }]);
-    expect(await issueFoundAgain(jr, 'WEB-7', 'Proov found this again', j.f)).toBe('commented');
+    expect(await issueFoundAgain(jr, 'WEB-7', 'Proov found this again', SEEN, j.f)).toBe('commented');
     expect(j.calls[1]).toMatchObject({ method: 'POST', url: 'https://acme.atlassian.net/rest/api/3/issue/WEB-7/comment', body: { body: { type: 'doc' } } });
     const l = fake([200, { data: { issue: { id: 'uuid-1', state: { type: 'completed' } } } }], [200, { data: { commentCreate: { success: true } } }]);
-    expect(await issueFoundAgain(ln, 'ENG-4', 'Proov found this again', l.f)).toBe('commented');
+    expect(await issueFoundAgain(ln, 'ENG-4', 'Proov found this again', SEEN, l.f)).toBe('commented');
     expect(l.calls[1]!.body).toMatchObject({ variables: { input: { issueId: 'uuid-1', body: 'Proov found this again' } } });
-    expect(await issueFoundAgain(ln, 'ENG-4', 'x', fake([200, { data: { issue: { id: 'uuid-1', state: { type: 'started' } } } }]).f)).toBe('open');
+    expect(await issueFoundAgain(ln, 'ENG-4', 'x', SEEN, fake([200, { data: { issue: { id: 'uuid-1', state: { type: 'started' } } } }]).f)).toBe('open');
+  });
+
+  it('an issue the team closed after the scan that found it is left closed: that scan saw it before the fix', async () => {
+    const later = '2026-10-30T12:00:00Z';
+    const g = fake([200, { state: 'closed', closed_at: later }]);
+    expect(await issueFoundAgain(gh, '#12', 'x', SEEN, g.f)).toBe('closed-after');
+    expect(g.calls).toHaveLength(1); // only read, nothing changed
+    expect(await issueFoundAgain(jr, 'WEB-7', 'x', SEEN, fake([200, { fields: { status: { statusCategory: { key: 'done' } }, resolutiondate: later } }]).f)).toBe('closed-after');
+    expect(await issueFoundAgain(ln, 'ENG-4', 'x', SEEN, fake([200, { data: { issue: { id: 'uuid-1', state: { type: 'completed' }, completedAt: later } } }]).f)).toBe('closed-after');
   });
 
   it('Jira gets the issue text without the backslashes that keep site text inert in Markdown', () => {

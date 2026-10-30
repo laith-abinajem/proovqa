@@ -391,6 +391,7 @@ export async function runFormCase(
   // (POST/PUT/PATCH/DELETE) or a request carrying the entry — to any host but analytics (the
   // site, or the form service it posts to: Formspree, HubSpot, Mailchimp …).
   const isFormRequest = (r: Request) => (r.isNavigationRequest() ? r.frame() === page.mainFrame() : (isWrite(r) || carriesEntry(r)) && !isTelemetry(r));
+  const sameRequest = (a: Request, b: Request) => a.method() === b.method() && a.url().split('?')[0] === b.url().split('?')[0];
   const handler = async (route: Route) => {
     const r = route.request();
     const search = form.kind === 'search' && r.method() === 'GET';
@@ -399,7 +400,9 @@ export async function runFormCase(
       const first = !formRequest;
       formRequest ??= r;
       if (opts.send || search) {
-        sentRequests.add(r);
+        // Counted as the form's answer only when it is the form's own request again (a double
+        // click); the "thank you" page or a refetch that follows is not a second save.
+        if (first || sameRequest(r, formRequest)) sentRequests.add(r);
         if (first && opts.hold) {
           opts.hold.arrived();
           await opts.hold.release;
@@ -452,7 +455,8 @@ export async function runFormCase(
     const startUrl = page.url();
     const marked = page.locator(`[data-proov-submit="${form.index}"]`).first();
     const submit = (await marked.count()) > 0 ? marked : box.locator('button[type="submit"], input[type="submit"], button:not([type])').first();
-    const responded = page.waitForResponse((res) => res.request() === formRequest, { timeout: 8000 }).catch(() => null);
+    const answerWithin = (ms: number) => page.waitForResponse((res) => res.request() === formRequest, { timeout: ms }).catch(() => null);
+    let responded = answerWithin(8000);
     // A new document in the tab — also when it keeps the same address (a form posting to itself).
     let newDocument = false;
     let landed!: () => void;
@@ -472,6 +476,12 @@ export async function runFormCase(
     } else {
       const last = form.fields.filter((f) => !['checkbox', 'radio', 'select', 'file'].includes(f.type)).at(-1);
       if (last) await page.locator(`[data-proov-field="${last.key}"]`).press('Enter').catch(() => {});
+    }
+    // A request held for the others (several users at once) leaves only when they all arrived:
+    // the site's 8 s to answer start then, not at the click.
+    if (opts.hold) {
+      await opts.hold.release;
+      responded = answerWithin(8000);
     }
     await Promise.race([responded, page.waitForTimeout(2500)]);
     const sentRequest = formRequest as Request | null;

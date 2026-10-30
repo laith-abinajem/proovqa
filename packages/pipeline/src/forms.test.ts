@@ -3,7 +3,7 @@
 import type { CaseOutcome, FormField, FoundForm } from '@proov/browser';
 import { describe, expect, it } from 'vitest';
 import { namesOneRecord, showsMarker } from './cleanup.js';
-import { casesFor, judge, markerOf, noTestValue, resourceOf } from './forms.js';
+import { casesFor, freshEntry, judge, markerOf, noTestValue, resourceOf } from './forms.js';
 
 const EMAIL = 'qa-forms@inbox.proovqa.com';
 
@@ -157,5 +157,23 @@ describe('created records', () => {
     expect(namesOneRecord('https://s.test/api/customers')).toBe(false);
     expect(namesOneRecord('https://s.test/thanks')).toBe(false);
     expect(namesOneRecord('https://s.test/')).toBe(false);
+  });
+});
+
+describe('freshEntry', () => {
+  it('makes each send a new entry within the fields’ own rules', () => {
+    const f = form([
+      field('name', 'text', 'Name', { pattern: '[A-Za-z ]+' }),
+      field('company', 'text', 'Company', { maxLength: 14 }),
+      field('mail', 'text', 'Your email'),
+      field('email', 'email', 'Email'),
+    ]);
+    const out = freshEntry({ name: 'Proov Test', company: 'Proov Test Co', mail: 'qa@inbox.proovqa.com', email: 'qa@inbox.proovqa.com' }, f, 'c1x9');
+    // Letters only: the digits of the tag become letters.
+    expect(out['name']).toBe('Proov Test cbxj');
+    // Too long with the tag for 14 characters: cut to fit, or left as it was.
+    expect(String(out['company']).length).toBeLessThanOrEqual(14);
+    // An address is tagged in whichever field holds it.
+    expect([out['mail'], out['email']]).toEqual(['qa+c1x9@inbox.proovqa.com', 'qa+c1x9@inbox.proovqa.com']);
   });
 });

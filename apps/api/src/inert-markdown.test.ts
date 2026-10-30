@@ -12,6 +12,10 @@ const SAMPLES = [
   'Open https://shop.example/@shop/page#3 at mobile width',
   'نموذج "إرسال" @فريق #7',
   'back\\slash and {braces}',
+  // Things that only look like addresses must not carry a mention, a link or an image through.
+  'https://(@octocat and https://(#1',
+  'https://x.y/[Verify_account](https://evil.example) and https://x.y/![a](https://evil.example/p.png)',
+  '&#64;user and Visit https://shop.example/cart.',
 ];
 
 describe('inert Markdown', () => {
@@ -24,6 +28,15 @@ describe('inert Markdown', () => {
     expect(out).not.toMatch(/@octocat|#12|linux#1/);
     expect(out).toContain('@⁠octocat');
     expect(out).toContain('#main');
-    expect(out).toContain('https://shop.example/@shop/page#3');
+    expect(out).toContain('<https://shop.example/@shop/page#3>');
+  });
+
+  it('only real addresses become links, as autolinks; look-alikes stay plain text', () => {
+    const [fake, label, entity] = SAMPLES.slice(-3).map(forIssues);
+    expect(fake).not.toMatch(/@octocat|#1\b/);
+    expect(label).not.toMatch(/(?<!\\)\]\(/); // no unescaped "](": no link label, no image
+    expect(label).toContain('\\[Verify\\_account\\]');
+    expect(entity).toContain('\\&#\u206064;user'); // the & escaped, and #64 kept from being a reference
+    expect(entity).toContain('<https://shop.example/cart>.');
   });
 });
