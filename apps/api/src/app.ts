@@ -48,17 +48,21 @@ import { registerTrackerRoutes } from './routes/trackers.js';
 
 /** Routes open without signing in: health, sign-in itself, the README badge (a verdict and a grade,
  *  nothing else) and the page a share link opens (outside /api). */
-export const PUBLIC_ROUTES = [/^\/api\/health$/, /^\/api\/auth\/(signup|verify|signin|signout|forgot|reset|me|invite|join)$/, /^\/api\/projects\/[0-9a-f-]{36}\/badge\.svg$/i];
+export const PUBLIC_ROUTES = new Set([
+  '/api/health',
+  ...['signup', 'verify', 'signin', 'signout', 'forgot', 'reset', 'me', 'invite', 'join'].map((r) => `/api/auth/${r}`),
+  '/api/projects/:id/badge.svg',
+]);
 
 /** A person's own changes — joining a team, switching organization, leaving — which a viewer may
  *  make too: the viewer rule is about the organization's data, not about the person. */
-export const PERSONAL_ROUTES = [/^\/api\/auth\/(accept|switch|leave)$/];
+export const PERSONAL_ROUTES = new Set(['/api/auth/accept', '/api/auth/switch', '/api/auth/leave']);
 
 /** The app, every route it registered (app.test.ts checks each one needs a sign-in), and what it
  *  holds open (the PDF browser), to close on shutdown. */
 export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app: FastifyInstance; routes: { method: string; url: string }[]; close: () => Promise<void> }> {
   const { cfg, db, storage, vaultKey, inbox } = ctx;
-  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  const app = Fastify({ logger: false, bodyLimit: 1_000_000, trustProxy: cfg.TRUST_PROXY });
   const routes: { method: string; url: string }[] = [];
   app.addHook('onRoute', (r) => {
     for (const method of [r.method].flat()) routes.push({ method, url: r.url });
@@ -80,17 +84,20 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
   // these. Everything a route reads or writes is then inside that organization (orgProject,
   // orgScan, orgFinding); app.test.ts sends every registered route a request with no sign-in.
   const origin = new URL(cfg.PUBLIC_BASE_URL).origin;
+  // Decided on the route the router matched, not on the raw address: the router decodes "%61pi" to
+  // "api", so a check on the raw path could be stepped round.
   app.addHook('onRequest', async (req, reply) => {
-    const path = req.url.split('?')[0]!;
-    if (!path.startsWith('/api/') && !path.startsWith('/artifacts/')) return; // the dashboard shell, its assets, /bot, /share
-    if (PUBLIC_ROUTES.some((re) => re.test(path))) return;
+    const route = req.routeOptions.url;
+    if (route === undefined) return; // no such route: answered 404, nothing read
+    if (!route.startsWith('/api/') && !route.startsWith('/artifacts/')) return; // the dashboard shell, its assets, /bot, /share
+    if (PUBLIC_ROUTES.has(route)) return;
     const member = (await sessionMember(ctx, req)) ?? (await keyMember(ctx, req));
     if (!member) return reply.code(401).send({ error: 'sign in first, or send an API key (Authorization: Bearer proov_…)' });
     if (member.via === 'session' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       // A cookie goes with any request the browser sends; a change must come from the dashboard itself.
       const from = req.headers.origin;
       if (from && from !== origin) return reply.code(403).send({ error: 'this request did not come from the Proov dashboard' });
-      if (member.role === 'viewer' && !PERSONAL_ROUTES.some((re) => re.test(path))) return reply.code(403).send({ error: 'viewers can look, not change' });
+      if (member.role === 'viewer' && !PERSONAL_ROUTES.has(route)) return reply.code(403).send({ error: 'viewers can look, not change' });
     }
     req.member = member;
   });
@@ -100,11 +107,15 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
   void app.register(fastifyStatic, { root: `${WEB_DIST}/assets`, prefix: '/assets/', maxAge: '365d', immutable: true });
   app.get('/bot', async (_req, reply) => reply.type('text/html').send(BOT_HTML));
   app.get('/api/health', async () => {
-    const storageError = await storage.check().then(
-      () => null,
-      (e: unknown) => (e as Error).message,
+    // Public: says whether storage answers, never why not (the reason goes to the server log).
+    const storageOk = await storage.check().then(
+      () => true,
+      (e: unknown) => {
+        console.error(`[health] storage does not answer: ${(e as Error).message}`);
+        return false;
+      },
     );
-    return { ok: !storageError, trust: cfg.LOCAL_DEV_TRUST_TARGETS, ai: !!cfg.ANTHROPIC_API_KEY, storage: storageError ? `down: ${storageError}` : 'ok' };
+    return { ok: storageOk, trust: cfg.LOCAL_DEV_TRUST_TARGETS, ai: !!cfg.ANTHROPIC_API_KEY, storage: storageOk ? 'ok' : 'down' };
   });
 
   // ---- scans ---------------------------------------------------------------------------------
@@ -128,7 +139,7 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     if (typeof b.concurrency?.sessions === 'number' && Number.isFinite(b.concurrency.sessions)) options.concurrency = { sessions: Math.max(2, Math.min(25, Math.round(b.concurrency.sessions))) };
     if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
     try {
-      return { scanId: await queueScan(db, target, options, { orgId: memberOf(req).orgId }) };
+      return await queueScan(db, target, options, { orgId: memberOf(req).orgId });
     } catch (e) {
       if (e instanceof PlanLimitError) return reply.code(402).send({ error: e.message });
       throw e;
@@ -279,14 +290,19 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
     const allowed = ['open', 'disputed', 'accepted-risk', 'wont-fix'] as const;
     const status = allowed.find((s) => s === b.customerStatus);
     if (!status) return reply.code(400).send({ error: `customerStatus must be one of ${allowed.join(', ')}` });
-    if (!(await orgFinding(ctx, req, id))) return reply.code(404).send({ error: 'not found' });
+    const found = await orgFinding(ctx, req, id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    const before = found.finding.customerStatus;
     const [f] = await db.update(schema.findings).set({ customerStatus: status }).where(eq(schema.findings.id, id)).returning();
     if (!f) return reply.code(404).send({ error: 'not found' });
-    if (f.ruleId) {
-      if (status === 'disputed') await db.update(schema.issuePatterns).set({ rejected: sql`${schema.issuePatterns.rejected} + 1` }).where(eq(schema.issuePatterns.ruleId, f.ruleId));
-      if (status === 'accepted-risk' || status === 'wont-fix') {
-        await db.update(schema.issuePatterns).set({ approved: sql`${schema.issuePatterns.approved} + 1` }).where(eq(schema.issuePatterns.ruleId, f.ruleId));
-      }
+    // The shared counts follow each finding's current judgement: a change moves its one count from
+    // the old status to the new, so saving or toggling cannot pile counts up.
+    if (f.ruleId && before !== status) {
+      const side = (s: string): 'rejected' | 'approved' | null => (s === 'disputed' ? 'rejected' : s === 'accepted-risk' || s === 'wont-fix' ? 'approved' : null);
+      const [from, to] = [side(before), side(status)];
+      const P = schema.issuePatterns;
+      if (from && from !== to) await db.update(P).set({ [from]: sql`greatest(${P[from]} - 1, 0)` }).where(eq(P.ruleId, f.ruleId));
+      if (to && from !== to) await db.update(P).set({ [to]: sql`${P[to]} + 1` }).where(eq(P.ruleId, f.ruleId));
     }
     await db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'finding.status', target: id, meta: { status } });
     await recomputeVerdict(db, f.scanId);

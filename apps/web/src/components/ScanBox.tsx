@@ -83,7 +83,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     if (!target.trim()) return;
     setBusy('scan');
     try {
-      const { scanId } = await api.startScan(body());
+      const { scanId, note } = await api.startScan(body());
+      if (note) toast(note);
       navigate({ name: 'scan', id: scanId, tab: 'overview' });
     } catch (e) {
       toast((e as Error).message, true);

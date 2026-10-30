@@ -8,10 +8,13 @@
 
 import { schema } from '@proov/db';
 import { isEmail, isSlackWebhook, isTeamsWebhook, type Notifier } from '@proov/notify';
-import { assertCanAddMonitor, assertScanLeft, getOrCreateProject, PlanLimitError, runDueMonitors, type ScanOptions } from '@proov/pipeline';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { assertScanLeft, fitPages, getOrCreateProject, monitorRefusal, PlanLimitError, planFor, runDueMonitors, type ScanOptions } from '@proov/pipeline';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { cleanTarget, isUuid, memberOf, type ApiContext } from '../context.js';
+import { cleanTarget, isUuid, memberOf, orgLocked, type ApiContext } from '../context.js';
+
+/** Test alerts one organization may send in an hour. */
+export const TEST_ALERTS_PER_HOUR = 10;
 
 interface MonitorBody {
   target?: string;
@@ -93,19 +96,25 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const options: ScanOptions = {};
     if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
     if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
-    try {
-      await assertCanAddMonitor(ctx.db, memberOf(req).orgId, options);
-    } catch (e) {
-      if (e instanceof PlanLimitError) return reply.code(402).send({ error: e.message });
-      throw e;
-    }
-    const p = await getOrCreateProject(ctx.db, t.target, memberOf(req).orgId);
-    const [m] = await ctx.db
-      .insert(schema.monitors)
-      .values({ projectId: p.projectId, target: t.target, intervalHours: 24, options: options as Record<string, unknown>, ...f.set })
-      .returning();
-    await ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'monitor.create', target: m!.id, meta: { target: t.target } });
-    return { ...m!, slackWebhook: maskWebhook(m!.slackWebhook), teamsWebhook: maskWebhook(m!.teamsWebhook) };
+    const orgId = memberOf(req).orgId;
+    const plan = await planFor(ctx.db, orgId);
+    const fitted = fitPages(plan, options);
+    const p = await getOrCreateProject(ctx.db, t.target, orgId);
+    // Counted and added under the organization's lock: two requests at once cannot both take the last monitor.
+    const made = await orgLocked(ctx.db, orgId, async (tx) => {
+      const [c] = await tx.select({ n: count() }).from(schema.monitors).innerJoin(schema.projects, eq(schema.projects.id, schema.monitors.projectId)).where(eq(schema.projects.orgId, orgId));
+      const no = monitorRefusal(plan, c?.n ?? 0);
+      if (no) return { error: no };
+      const [row] = await tx
+        .insert(schema.monitors)
+        .values({ projectId: p.projectId, target: t.target, intervalHours: 24, options: fitted.options as Record<string, unknown>, ...f.set })
+        .returning();
+      return { row: row! };
+    });
+    if ('error' in made) return reply.code(402).send({ error: made.error });
+    const m = made.row;
+    await ctx.db.insert(schema.auditLog).values({ orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'monitor.create', target: m.id, meta: { target: t.target } });
+    return { ...m, slackWebhook: maskWebhook(m.slackWebhook), teamsWebhook: maskWebhook(m.teamsWebhook), ...(fitted.note ? { note: fitted.note } : {}) };
   });
 
   app.patch('/api/monitors/:id', async (req, reply) => {
@@ -150,6 +159,15 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     const m = await orgMonitor(req, id);
     if (!m) return reply.code(404).send({ error: 'monitor not found' });
+    // Test alerts go to addresses the caller typed: a few an hour per organization, so nobody can
+    // send mail or webhook posts to strangers through Proov.
+    const orgId = memberOf(req).orgId;
+    const [recent] = await ctx.db
+      .select({ n: count() })
+      .from(schema.auditLog)
+      .where(and(eq(schema.auditLog.orgId, orgId), eq(schema.auditLog.action, 'monitor.test-alert'), sql`${schema.auditLog.createdAt} > now() - interval '1 hour'`));
+    if ((recent?.n ?? 0) >= TEST_ALERTS_PER_HOUR) return reply.code(429).send({ error: `at most ${TEST_ALERTS_PER_HOUR} test alerts an hour — try again later` });
+    await ctx.db.insert(schema.auditLog).values({ orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'monitor.test-alert', target: m.id });
     const results: Record<string, string> = {};
     const text = `This is a test alert from Proov for ${m.target}. Real alerts arrive only when something changes.`;
     if (m.notifyEmail) {

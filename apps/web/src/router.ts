@@ -19,6 +19,7 @@ export type Route =
   | { name: 'signup' }
   | { name: 'forgot' }
   | { name: 'reset' }
+  | { name: 'verify' }
   | { name: 'not-found'; path: string };
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -58,7 +59,8 @@ export function parseRoute(hash: string): Route {
     case 'signup':
     case 'forgot':
     case 'reset':
-      return { name: parts[0] as 'signin' | 'signup' | 'forgot' | 'reset' };
+    case 'verify':
+      return { name: parts[0] as 'signin' | 'signup' | 'forgot' | 'reset' | 'verify' };
     default:
       return { name: 'not-found', path };
   }

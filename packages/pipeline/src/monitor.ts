@@ -97,7 +97,7 @@ export async function runDueMonitors(deps: MonitorDeps): Promise<string[]> {
     // at its usual time.
     let scanId: string;
     try {
-      scanId = await queueScan(db, m.target, m.options ?? {}, { monitorId: m.id, orgId: m.org_id });
+      ({ scanId } = await queueScan(db, m.target, m.options ?? {}, { monitorId: m.id, orgId: m.org_id }));
     } catch (e) {
       if (!(e instanceof PlanLimitError)) throw e;
       deps.log?.(`  [monitor] ${m.target}: skipped — ${e.message}`);

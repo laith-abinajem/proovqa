@@ -1,6 +1,6 @@
 // Proov's own accounts (apps/api/src/auth.ts):
-//   POST /api/auth/signup {email, password, name?, company?}  account + organization; a link to verify the email
-//   GET  /api/auth/verify?token=                              verifies, signs in, opens the dashboard
+//   POST /api/auth/signup {email, name?, company?}            account + organization; a link to confirm the email
+//   POST /api/auth/verify {token, password}                   the link's page: choose the password, signed in
 //   POST /api/auth/signin {email, password}                   session cookie (5 wrong passwords lock the address for 15 minutes)
 //   POST /api/auth/signout
 //   GET  /api/auth/me                                         who is signed in, in which organization
@@ -12,6 +12,8 @@
 //   POST /api/auth/switch {orgId}                             work in another of one's organizations
 //   POST /api/auth/leave                                      leave the current organization
 // Answers never say whether an address has an account (an invitation's own link may: it went to it).
+// The password is chosen only on the emailed link, by whoever reads that inbox: signing up first
+// with someone else's address gains nothing, and a link never signs anyone in by itself.
 // accept, switch and leave are the person's own, so a viewer may use them (app.ts PERSONAL_ROUTES).
 
 import { schema } from '@proov/db';
@@ -32,7 +34,7 @@ import {
   SIGN_IN_FAILURES,
   SIGN_IN_LOCK_MINUTES,
 } from '../auth.js';
-import { isUuid, memberOf, sessionMember, type ApiContext } from '../context.js';
+import { isUuid, memberOf, NEEDS_OWNER, orgLocked, ownersOf, revokeWhatTheyMade, sessionMember, type ApiContext } from '../context.js';
 
 const LINK_HOURS = { verify: 24, reset: 1 } as const;
 /** Sign-in attempts per address of the requester in ten minutes, whatever the email. */
@@ -41,6 +43,8 @@ const perIp = new Map<string, { n: number; since: number }>();
 
 function ipAllowed(ip: string): boolean {
   const now = Date.now();
+  // Addresses quiet for ten minutes are forgotten, so the list cannot grow without end.
+  if (perIp.size > 10_000) for (const [k, v] of perIp) if (now - v.since > 600_000) perIp.delete(k);
   const e = perIp.get(ip);
   if (!e || now - e.since > 600_000) {
     perIp.set(ip, { n: 1, since: now });
@@ -57,13 +61,18 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
   const secure = cfg.PUBLIC_BASE_URL.startsWith('https://');
   const base = cfg.PUBLIC_BASE_URL.replace(/\/+$/, '');
 
+  /** Sent without making the request wait: an address with an account answers as fast as one
+   *  without, and a mail server that is down is logged, not shown as an error. */
+  const send = (m: { to: string; subject: string; text: string }) =>
+    void alerts.email(m).catch((e: unknown) => console.error(`[auth] email to ${m.to} not sent: ${(e as Error).message}`));
+
   async function emailLink(userId: string, to: string, purpose: 'verify' | 'reset'): Promise<void> {
     const token = newToken();
     await db.insert(schema.emailTokens).values({ userId, purpose, tokenHash: sha256(token), expiresAt: new Date(Date.now() + LINK_HOURS[purpose] * 3_600_000) });
-    const link = purpose === 'verify' ? `${base}/api/auth/verify?token=${token}` : `${base}/#/reset?token=${token}`;
-    await alerts.email(
+    const link = `${base}/#/${purpose}?token=${token}`;
+    send(
       purpose === 'verify'
-        ? { to, subject: 'Confirm your email for Proov', text: `Open this link to confirm your email and sign in to Proov:\n\n${link}\n\nIt works for ${LINK_HOURS.verify} hours. If you did not sign up, ignore this email.` }
+        ? { to, subject: 'Confirm your email for Proov', text: `Open this link to confirm your email and choose your Proov password:\n\n${link}\n\nIt works for ${LINK_HOURS.verify} hours. If you did not sign up, ignore this email — nothing happens without it.` }
         : { to, subject: 'Set a new Proov password', text: `Open this link to set a new password:\n\n${link}\n\nIt works for ${LINK_HOURS.reset} hour and once. If you did not ask for it, ignore this email — your password stays as it is.` },
     );
   }
@@ -121,20 +130,17 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
   app.post('/api/auth/signup', async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const email = str(b['email']).toLowerCase();
-    const password = typeof b['password'] === 'string' ? b['password'] : '';
     if (!isEmail(email)) return reply.code(400).send({ error: 'enter a valid email address' });
-    if (password.length < PASSWORD_MIN || password.length > 200) return reply.code(400).send({ error: `choose a password of at least ${PASSWORD_MIN} characters` });
     if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
 
     const [existing] = await db.select().from(schema.users).where(eq(schema.users.email, email));
     if (existing) {
       // Same answer as a new account; the owner of the address learns what happened by email.
-      if (existing.emailVerifiedAt) await alerts.email({ to: email, subject: 'You already have a Proov account', text: `Someone tried to sign up to Proov with this email. You already have an account: sign in at ${base}, or set a new password from the sign-in page.` });
+      if (existing.emailVerifiedAt) send({ to: email, subject: 'You already have a Proov account', text: `Someone tried to sign up to Proov with this email. You already have an account: sign in at ${base}, or set a new password from the sign-in page.` });
       else await emailLink(existing.id, email, 'verify');
       return { ok: true, next: 'verify' };
     }
 
-    const passwordHash = await hashPassword(password);
     const name = str(b['name']).slice(0, 120) || null;
     const company = str(b['company']).slice(0, 120);
     await db.transaction(async (tx) => {
@@ -146,7 +152,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
           ? await tx.select({ id: schema.organizations.id }).from(schema.organizations).where(eq(schema.organizations.plan, 'internal')).orderBy(schema.organizations.createdAt).limit(1)
           : [];
       const orgId = local?.id ?? (await tx.insert(schema.organizations).values({ name: company || email.split('@')[1]! }).returning({ id: schema.organizations.id }))[0]!.id;
-      const [user] = await tx.insert(schema.users).values({ email, name, passwordHash }).returning({ id: schema.users.id });
+      const [user] = await tx.insert(schema.users).values({ email, name }).returning({ id: schema.users.id });
       await tx.insert(schema.memberships).values({ orgId, userId: user!.id, role: 'owner' });
       await tx.insert(schema.auditLog).values({ orgId, actorType: 'user', actorId: user!.id, action: 'account.signup', target: user!.id });
     });
@@ -155,12 +161,19 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     return { ok: true, next: 'verify' };
   });
 
-  app.get('/api/auth/verify', async (req, reply) => {
-    const userId = await useLink(str((req.query as { token?: unknown }).token), 'verify');
-    if (!userId) return reply.redirect('/#/signin?link=expired');
-    await db.update(schema.users).set({ emailVerifiedAt: new Date() }).where(eq(schema.users.id, userId));
+  app.post('/api/auth/verify', async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const password = typeof b['password'] === 'string' ? b['password'] : '';
+    if (password.length < PASSWORD_MIN || password.length > 200) return reply.code(400).send({ error: `choose a password of at least ${PASSWORD_MIN} characters` });
+    if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
+    const userId = await useLink(str(b['token']), 'verify');
+    if (!userId) return reply.code(400).send({ error: 'this link has expired or was already used — sign up again for a new one' });
+    await db.update(schema.users).set({ passwordHash: await hashPassword(password), emailVerifiedAt: new Date() }).where(eq(schema.users.id, userId));
+    // Any other confirmation link sent to this address stops working: the password is chosen once.
+    await db.update(schema.emailTokens).set({ usedAt: new Date() }).where(and(eq(schema.emailTokens.userId, userId), eq(schema.emailTokens.purpose, 'verify'), isNull(schema.emailTokens.usedAt)));
     await startSession(reply, userId);
-    return reply.redirect('/#/');
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: userId, action: 'account.verified', target: userId });
+    return { ok: true };
   });
 
   app.post('/api/auth/signin', async (req, reply) => {
@@ -168,22 +181,38 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const email = str(b['email']).toLowerCase();
     const password = typeof b['password'] === 'string' ? b['password'] : '';
     if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
-    const [limit] = await db.select().from(schema.signInLimits).where(eq(schema.signInLimits.key, email));
-    if (limit?.lockedUntil && limit.lockedUntil > new Date()) {
-      const minutes = Math.ceil((limit.lockedUntil.getTime() - Date.now()) / 60_000);
+    // The attempt is counted before its password is checked, in one statement: guesses sent at the
+    // same moment share the same five instead of each reading "no failures yet". Only a lock that
+    // has run out starts the count again.
+    const L = schema.signInLimits;
+    const [count] = await db
+      .insert(L)
+      .values({ key: email, failures: 1 })
+      .onConflictDoUpdate({
+        target: L.key,
+        set: {
+          failures: sql`case when ${L.lockedUntil} <= now() then 1 else ${L.failures} + 1 end`,
+          lockedUntil: sql`case when ${L.lockedUntil} <= now() then null else ${L.lockedUntil} end`,
+          updatedAt: new Date(),
+        },
+      })
+      .returning({ failures: L.failures, lockedUntil: L.lockedUntil });
+    let lockedUntil = count?.lockedUntil ?? null;
+    if (!lockedUntil && (count?.failures ?? 0) > SIGN_IN_FAILURES) {
+      const [locked] = await db
+        .update(L)
+        .set({ lockedUntil: sql`coalesce(${L.lockedUntil}, now() + make_interval(mins => ${SIGN_IN_LOCK_MINUTES}))` })
+        .where(eq(L.key, email))
+        .returning({ lockedUntil: L.lockedUntil });
+      lockedUntil = locked?.lockedUntil ?? null;
+    }
+    if (lockedUntil) {
+      const minutes = Math.max(1, Math.ceil((lockedUntil.getTime() - Date.now()) / 60_000));
       return reply.code(429).send({ error: `too many wrong passwords — try again in ${minutes} minute(s), or set a new password` });
     }
     const [user] = email ? await db.select().from(schema.users).where(eq(schema.users.email, email)) : [];
     const ok = await checkPassword(password, user?.passwordHash ?? null);
-    if (!ok || !user) {
-      const failures = (limit?.failures ?? 0) + 1;
-      const lock = failures >= SIGN_IN_FAILURES;
-      await db
-        .insert(schema.signInLimits)
-        .values({ key: email, failures: lock ? 0 : failures, lockedUntil: lock ? new Date(Date.now() + SIGN_IN_LOCK_MINUTES * 60_000) : null })
-        .onConflictDoUpdate({ target: schema.signInLimits.key, set: { failures: lock ? 0 : failures, lockedUntil: lock ? new Date(Date.now() + SIGN_IN_LOCK_MINUTES * 60_000) : null, updatedAt: new Date() } });
-      return reply.code(401).send({ error: 'wrong email or password' });
-    }
+    if (!ok || !user) return reply.code(401).send({ error: 'wrong email or password' });
     await db.delete(schema.signInLimits).where(eq(schema.signInLimits.key, email));
     if (!user.emailVerifiedAt) {
       await emailLink(user.id, email, 'verify');
@@ -269,12 +298,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
   app.post('/api/auth/leave', async (req, reply) => {
     const m = memberOf(req);
     if (m.via !== 'session' || !m.userId) return reply.code(403).send({ error: 'a team is left from the dashboard' });
-    if (m.role === 'owner') {
-      const [o] = await db.select({ n: count() }).from(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.role, 'owner')));
-      if ((o?.n ?? 0) <= 1) return reply.code(409).send({ error: 'the team needs an owner — make someone else owner first' });
-    }
-    await db.delete(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, m.userId)));
-    await db.delete(schema.sessions).where(and(eq(schema.sessions.orgId, m.orgId), eq(schema.sessions.userId, m.userId)));
+    const userId = m.userId;
+    const left = await orgLocked(db, m.orgId, async (tx) => {
+      if (m.role === 'owner' && (await ownersOf(tx, m.orgId)) <= 1) return false;
+      await tx.delete(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
+      await tx.delete(schema.sessions).where(and(eq(schema.sessions.orgId, m.orgId), eq(schema.sessions.userId, userId)));
+      await revokeWhatTheyMade(tx, m.orgId, userId);
+      return true;
+    });
+    if (!left) return reply.code(409).send({ error: NEEDS_OWNER });
     await db.insert(schema.auditLog).values({ orgId: m.orgId, actorType: 'user', actorId: m.userId, action: 'team.leave', target: m.userId });
     // Carry on in another of their organizations (a new one of their own if this was the last).
     await startSession(reply, m.userId);

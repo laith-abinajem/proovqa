@@ -47,13 +47,16 @@ const call = (method: string, url: string, o: { cookie?: string; key?: string; b
 
 const cookieOf = (res: { headers: Record<string, unknown> }) => String(res.headers['set-cookie'] ?? '').split(';')[0]!;
 const lastLink = (to: string) => /https?:\/\/\S+/.exec([...mail].reverse().find((m) => m.to === to)?.text ?? '')?.[0] ?? '';
+/** The token of the last link emailed to `to` (links open dashboard pages: /#/verify?token=…). */
+const tokenSentTo = (to: string) => new URLSearchParams(lastLink(to).split('?')[1] ?? '').get('token') ?? '';
+/** Opens the confirmation link: chooses the password and comes back signed in. */
+const confirm = (to: string, password = 'a long enough password') => call('POST', '/api/auth/verify', { body: { token: tokenSentTo(to), password } });
 
 /** Sign up, open the emailed link, and come back signed in. */
 async function account(email: string, password = 'a long enough password'): Promise<string> {
-  expect((await call('POST', '/api/auth/signup', { body: { email, password, company: email.split('@')[1] } })).json()).toEqual({ ok: true, next: 'verify' });
-  const link = new URL(lastLink(email));
-  const res = await call('GET', link.pathname + link.search);
-  expect(res.statusCode).toBe(302);
+  expect((await call('POST', '/api/auth/signup', { body: { email, company: email.split('@')[1] } })).json()).toEqual({ ok: true, next: 'verify' });
+  const res = await confirm(email, password);
+  expect(res.statusCode).toBe(200);
   return cookieOf(res);
 }
 
@@ -78,27 +81,33 @@ describe('signing in', () => {
     const second = await account('someone@other.test');
     expect((await call('GET', '/api/auth/me', { cookie: second })).json()).toMatchObject({ org: { name: 'other.test' }, role: 'owner' });
     // A company that calls itself "Local workspace" is still its own organization, on the free plan.
-    await call('POST', '/api/auth/signup', { body: { email: 'boss@lookalike.test', password: 'a long enough password', company: 'Local workspace' } });
-    const link = new URL(lastLink('boss@lookalike.test'));
-    const lookalike = (await call('GET', '/api/auth/me', { cookie: cookieOf(await call('GET', link.pathname + link.search)) })).json();
+    await call('POST', '/api/auth/signup', { body: { email: 'boss@lookalike.test', company: 'Local workspace' } });
+    const lookalike = (await call('GET', '/api/auth/me', { cookie: cookieOf(await confirm('boss@lookalike.test')) })).json();
     expect(lookalike.org.id).not.toBe(me.org.id);
     expect(lookalike.org.plan).toBe('free');
   });
 
-  it('a new account must confirm its email first; the answer never says whether an address exists', async () => {
-    await call('POST', '/api/auth/signup', { body: { email: 'new@shop.test', password: 'a long enough password' } });
-    const res = await call('POST', '/api/auth/signin', { body: { email: 'new@shop.test', password: 'a long enough password' } });
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error).toContain('confirm your email');
+  it("the password is chosen on the emailed link, so signing up first with someone else's address gains nothing", async () => {
+    // Someone else signs up with this address: nobody can sign in, there is no password yet.
+    await call('POST', '/api/auth/signup', { body: { email: 'new@shop.test', company: 'Not yours' } });
+    const firstLink = tokenSentTo('new@shop.test');
+    expect((await call('POST', '/api/auth/signin', { body: { email: 'new@shop.test', password: 'whatever they typed' } })).json()).toEqual({ error: 'wrong email or password' });
+    // The owner of the inbox signs up too and opens their link: their password, their account.
+    await call('POST', '/api/auth/signup', { body: { email: 'new@shop.test' } });
+    expect((await confirm('new@shop.test', 'the inbox owner chose this')).statusCode).toBe(200);
+    expect((await call('POST', '/api/auth/signin', { body: { email: 'new@shop.test', password: 'the inbox owner chose this' } })).statusCode).toBe(200);
+    // Every other confirmation link stopped working: the password is chosen once.
+    expect((await call('POST', '/api/auth/verify', { body: { token: firstLink, password: 'someone else again' } })).statusCode).toBe(400);
     // Signing up again with a taken address: the same answer, and the owner gets an email.
-    expect((await call('POST', '/api/auth/signup', { body: { email: 'owner@shop.test', password: 'another long password' } })).json()).toEqual({ ok: true, next: 'verify' });
+    expect((await call('POST', '/api/auth/signup', { body: { email: 'owner@shop.test' } })).json()).toEqual({ ok: true, next: 'verify' });
     expect(mail.at(-1)).toMatchObject({ to: 'owner@shop.test', subject: 'You already have a Proov account' });
     // Wrong password and unknown address: one answer.
     const wrong = await call('POST', '/api/auth/signin', { body: { email: 'owner@shop.test', password: 'not the password' } });
     const unknown = await call('POST', '/api/auth/signin', { body: { email: 'nobody@shop.test', password: 'not the password' } });
     expect([wrong.statusCode, wrong.json()]).toEqual([401, { error: 'wrong email or password' }]);
     expect([unknown.statusCode, unknown.json()]).toEqual([401, { error: 'wrong email or password' }]);
-    expect(await call('POST', '/api/auth/signup', { body: { email: 'short@shop.test', password: 'short' } }).then((r) => r.statusCode)).toBe(400);
+    await call('POST', '/api/auth/signup', { body: { email: 'short@shop.test' } });
+    expect((await confirm('short@shop.test', 'short')).statusCode).toBe(400);
   });
 
   it('five wrong passwords lock the address for 15 minutes, even with the right one; a new password lifts it', async () => {
@@ -107,9 +116,15 @@ describe('signing in', () => {
     const right = await call('POST', '/api/auth/signin', { body: { email: 'locked@shop.test', password: 'the right password!' } });
     expect(right.statusCode).toBe(429);
     expect(right.json().error).toMatch(/too many wrong passwords — try again in 1[45] minute\(s\)/);
+    // Guesses sent at the same moment share the same five: never more are checked.
+    await account('parallel@shop.test');
+    const all = await Promise.all(Array.from({ length: 12 }, (_, i) => call('POST', '/api/auth/signin', { body: { email: 'parallel@shop.test', password: `guess ${i}` } })));
+    const checked = all.filter((r) => r.statusCode === 401).length;
+    expect(checked).toBeLessThanOrEqual(5);
+    expect(all.filter((r) => r.statusCode === 429).length).toBe(12 - checked);
 
     await call('POST', '/api/auth/forgot', { body: { email: 'locked@shop.test' } });
-    const token = new URL(lastLink('locked@shop.test').replace('#/reset?', 'reset?')).searchParams.get('token')!;
+    const token = tokenSentTo('locked@shop.test');
     const reset = await call('POST', '/api/auth/reset', { body: { token, password: 'a brand new password' } });
     expect(reset.statusCode).toBe(200);
     expect((await call('GET', '/api/auth/me', { cookie: cookieOf(reset) })).statusCode).toBe(200);
@@ -132,13 +147,18 @@ describe('every route needs a sign-in', () => {
     for (const r of routes) {
       if (!r.url.startsWith('/api/') && !r.url.startsWith('/artifacts/')) continue;
       if (r.method === 'HEAD') continue;
-      const url = r.url.replace(/:sid|:id|:loginId/g, id).replace('*', `scans/${id}/pages/0.jpg`);
-      if (PUBLIC_ROUTES.some((re) => re.test(url))) continue;
+      if (PUBLIC_ROUTES.has(r.url)) continue;
+      const url = r.url.replace(/:sid|:id|:loginId|:userId/g, id).replace('*', `scans/${id}/pages/0.jpg`);
       const res = await call(r.method, url, { body: {} });
       if (res.statusCode !== 401) open.push(`${r.method} ${r.url} → ${res.statusCode}`);
     }
     expect(open).toEqual([]);
     expect(routes.length).toBeGreaterThan(60);
+    // The router decodes the address before matching it: an encoded path is the same route, so it
+    // needs the same sign-in.
+    for (const [method, url] of [['GET', '/%61pi/projects'], ['POST', '/%61pi/sites/login-check'], ['GET', '/api/%70rojects']]) {
+      expect(`${method} ${url} → ${(await call(method!, url!, { body: {} })).statusCode}`).toBe(`${method} ${url} → 401`);
+    }
   });
 });
 
@@ -250,8 +270,12 @@ describe('plans', () => {
   it('a scan over the plan is refused in plain words, the last one cannot be taken twice, and usage matches', async () => {
     const z = await account('zoe@zeta.test');
     const org = await orgOf(z);
+    // More pages than the plan (the dashboard's Standard preset asks 40): brought down to it, and said.
     const tooBig = await scan(z, { maxPages: 100 });
-    expect([tooBig.statusCode, tooBig.json().error]).toEqual([402, 'The Free plan tests up to 25 pages per scan — choose 25 or fewer, or change plan.']);
+    expect([tooBig.statusCode, tooBig.json().note]).toEqual([200, 'The Free plan tests up to 25 pages per scan, so this scan tests 25 of the 100 asked for.']);
+    const [capped] = await db.select({ options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, tooBig.json().scanId));
+    expect(capped!.options).toMatchObject({ maxPages: 25 });
+    await db.delete(schema.scans).where(eq(schema.scans.id, tooBig.json().scanId));
 
     await setScansUsed(org, 7);
     // Five at once with three left: exactly three start.
@@ -278,6 +302,10 @@ describe('plans', () => {
     expect(first.statusCode).toBe(200);
     const second = await call('POST', '/api/monitors', { cookie: y, body: { target: 'https://blog.eta.test/', notifyEmail: 'yan@eta.test' } });
     expect([second.statusCode, second.json().error]).toEqual([402, 'The Free plan keeps 1 monitor — delete one first, or change plan.']);
+    // Five at once for the last place on another Free organization: exactly one is made.
+    const x = await account('xia@eta2.test');
+    const tries = await Promise.all([1, 2, 3, 4, 5].map((i) => call('POST', '/api/monitors', { cookie: x, body: { target: `https://s${i}.eta2.test/`, notifyEmail: 'xia@eta2.test' } })));
+    expect(tries.map((r) => r.statusCode).sort()).toEqual([200, 402, 402, 402, 402]);
     await setScansUsed(org, 10);
     const run = await call('POST', `/api/monitors/${(first.json() as { id: string }).id}/run`, { cookie: y });
     expect([run.statusCode, run.json().error]).toEqual([402, expect.stringContaining('All 10 scans of this month')]);
@@ -311,7 +339,6 @@ describe('plans', () => {
 });
 
 describe('team', () => {
-  const tokenSentTo = (to: string) => new URL(lastLink(to).replace('#/join?', 'join?')).searchParams.get('token')!;
   type TeamView = { members: { userId: string; email: string; role: string }[]; invites: { id: string; email: string }[] };
 
   it('an owner invites someone new; the link makes their account, once, and they work in the team', async () => {
@@ -346,6 +373,8 @@ describe('team', () => {
 
     expect((await call('POST', '/api/team/invites', { cookie: al, body: { email: 'boss@kappa.test', role: 'owner' } })).json()).toEqual({ error: 'only an owner can make someone an owner' });
     expect((await call('POST', '/api/team/invites', { cookie: al, body: { email: 'vi@kappa.test', role: 'viewer' } })).statusCode).toBe(200);
+    const alsKey = ((await call('POST', '/api/keys', { cookie: al, body: { name: "Al's laptop" } })).json() as { key: string }).key;
+    expect((await call('GET', '/api/projects', { key: alsKey })).statusCode).toBe(200);
     expect((await call('PATCH', `/api/team/members/${id('pia@kappa.test')}`, { cookie: al, body: { role: 'viewer' } })).json()).toEqual({ error: 'only an owner can change or remove an owner' });
     expect((await call('DELETE', `/api/team/members/${id('pia@kappa.test')}`, { cookie: al })).statusCode).toBe(403);
     // The only owner can neither step down nor leave.
@@ -357,6 +386,9 @@ describe('team', () => {
     // Removed: their session here ends at once; signing in again gives them a workspace of their own.
     expect((await call('DELETE', `/api/team/members/${id('al@kappa.test')}`, { cookie: o })).statusCode).toBe(200);
     expect((await call('GET', '/api/projects', { cookie: al })).statusCode).toBe(401);
+    // Nothing they made keeps working: their API key and the invitation they sent.
+    expect((await call('GET', '/api/projects', { key: alsKey })).statusCode).toBe(401);
+    expect((await call('GET', `/api/auth/invite?token=${tokenSentTo('vi@kappa.test')}`)).statusCode).toBe(404);
     const again = cookieOf(await call('POST', '/api/auth/signin', { body: { email: 'al@kappa.test', password: 'al has a long password' } }));
     const alMe = (await call('GET', '/api/auth/me', { cookie: again })).json() as { org: { id: string }; role: string };
     const piaMe = (await call('GET', '/api/auth/me', { cookie: o })).json() as { org: { id: string } };

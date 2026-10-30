@@ -7,7 +7,7 @@ import { schema, type Db } from '@proov/db';
 import { buildReportData, isVerified } from '@proov/pipeline';
 import type { ReportData } from '@proov/report';
 import type { Storage } from '@proov/storage';
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { readCookie, SESSION_COOKIE, sha256 } from './auth.js';
 
@@ -147,4 +147,35 @@ export function cleanTarget(raw: unknown): { target: string } | { error: string 
   if (target.length > 2000) return { error: 'target too long' };
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) && !/^https?:\/\//i.test(target)) return { error: 'only http(s) addresses or local files can be scanned' };
   return { target };
+}
+
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** Runs `work` alone among the changes to one organization's team and limits: a transaction that
+ *  holds an advisory lock on the organization, so two requests at once cannot both pass a count
+ *  ("another owner is left", "a monitor is left") and both write. */
+export function orgLocked<T>(db: Db, orgId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 0))`);
+    return work(tx);
+  });
+}
+
+/** Someone who no longer manages this organization's team (removed, left, or below admin) keeps
+ *  nothing they made there: their API keys stop working and their open invitations are cancelled. */
+export async function revokeWhatTheyMade(tx: Tx, orgId: string, userId: string): Promise<void> {
+  const now = new Date();
+  await tx.update(schema.apiKeys).set({ revokedAt: now }).where(and(eq(schema.apiKeys.orgId, orgId), eq(schema.apiKeys.createdBy, userId), isNull(schema.apiKeys.revokedAt)));
+  await tx
+    .update(schema.invites)
+    .set({ cancelledAt: now })
+    .where(and(eq(schema.invites.orgId, orgId), eq(schema.invites.invitedBy, userId), isNull(schema.invites.acceptedAt), isNull(schema.invites.cancelledAt)));
+}
+
+export const NEEDS_OWNER = 'the team needs an owner — make someone else owner first';
+
+/** Owners of the organization, counted inside orgLocked so the last one is always kept. */
+export async function ownersOf(tx: Tx, orgId: string): Promise<number> {
+  const [o] = await tx.select({ n: count() }).from(schema.memberships).where(and(eq(schema.memberships.orgId, orgId), eq(schema.memberships.role, 'owner')));
+  return o?.n ?? 0;
 }

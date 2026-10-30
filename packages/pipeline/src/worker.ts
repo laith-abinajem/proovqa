@@ -7,13 +7,13 @@ import { createScan, type ScanOptions } from './project.js';
 import { failScan, runScan, type RunOptions } from './scan.js';
 
 /** Queues a scan for an organization, inside its plan: one of the month's scans is taken first
- *  (PlanLimitError when none is left or the page count is over the plan). */
-export async function queueScan(db: Db, target: string, options: ScanOptions, from: { orgId: string; monitorId?: string }): Promise<string> {
+ *  (PlanLimitError when none is left), and pages over the plan are brought down to it (`note`). */
+export async function queueScan(db: Db, target: string, options: ScanOptions, from: { orgId: string; monitorId?: string }): Promise<{ scanId: string; note?: string }> {
   const slot = await takeScan(db, from.orgId, options);
   try {
-    const scanId = await createScan(db, target, options, from);
+    const scanId = await createScan(db, target, slot.options, from);
     await enqueue(db, 'scan', { scanId });
-    return scanId;
+    return { scanId, ...(slot.note ? { note: slot.note } : {}) };
   } catch (e) {
     await slot.release();
     throw e;

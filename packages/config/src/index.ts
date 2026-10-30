@@ -75,8 +75,12 @@ const Schema = z
     ANTHROPIC_API_KEY: z.string().optional(),
     SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
     API_PORT: z.coerce.number().default(3001),
-    /** Run the scan worker inside the API process (one command for local dev). */
+    /** Run the scan worker inside the API process (one crash then stops both; `pnpm dev` and the
+     *  servers run it as its own process). */
     EMBEDDED_WORKER: bool.default(true),
+    /** Behind the hosting's load balancer: take the visitor's address from X-Forwarded-For, so
+     *  the sign-in limits count each visitor, not the proxy. Off when nothing sits in front. */
+    TRUST_PROXY: bool.default(false),
     /** Local development only: treat every target as owner-verified so active checks
      *  (element exercise) run and security details are shown. Refused in production. */
     LOCAL_DEV_TRUST_TARGETS: bool.default(false),

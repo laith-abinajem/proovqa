@@ -196,10 +196,13 @@ function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () =>
       return <PlanPage me={me} />;
     case 'join':
       return <JoinTeam onChanged={onChanged} />;
+    case 'reset':
+    case 'verify':
+      // A link from an email works whoever is signed in on this browser.
+      return <AccountPage route={route} onSignedIn={onChanged} />;
     case 'signin':
     case 'signup':
     case 'forgot':
-    case 'reset':
       return <Home />;
     default:
       return (

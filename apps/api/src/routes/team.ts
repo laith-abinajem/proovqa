@@ -12,7 +12,7 @@ import type { Notifier } from '@proov/notify';
 import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isEmail, newToken, sha256 } from '../auth.js';
-import { isUuid, memberOf, type ApiContext, type Member, type Role } from '../context.js';
+import { isUuid, memberOf, NEEDS_OWNER, orgLocked, ownersOf, revokeWhatTheyMade, type ApiContext, type Member, type Role } from '../context.js';
 
 export const INVITE_DAYS = 7;
 /** Invitations one organization may send in a day: nobody can mail strangers through us. */
@@ -41,8 +41,7 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: ApiContext, alerts
   };
   const audit = (m: Member, action: string, target: string, meta?: Record<string, unknown>) =>
     db.insert(schema.auditLog).values({ orgId: m.orgId, actorType: 'user', actorId: m.userId ?? 'unknown', action, target, ...(meta ? { meta } : {}) });
-  const owners = async (orgId: string) =>
-    (await db.select({ n: count() }).from(schema.memberships).where(and(eq(schema.memberships.orgId, orgId), eq(schema.memberships.role, 'owner'))))[0]?.n ?? 0;
+  const MANAGES: Role[] = ['owner', 'admin'];
 
   app.get('/api/team', async (req) => {
     const { orgId } = memberOf(req);
@@ -124,15 +123,18 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     if (!isUuid(userId)) return reply.code(400).send({ error: 'bad id' });
     const to = ROLES.find((r) => r === (req.body as { role?: unknown } | null)?.role);
     if (!to) return reply.code(400).send({ error: 'choose a role: owner, admin, member or viewer' });
-    const [target] = await db.select({ role: schema.memberships.role }).from(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
-    if (!target) return reply.code(404).send({ error: 'not in this team' });
-    const no = refusal(m.role, target.role, to);
-    if (no) return reply.code(403).send({ error: no });
-    if (target.role === 'owner' && to !== 'owner' && (await owners(m.orgId)) <= 1) {
-      return reply.code(409).send({ error: 'the team needs an owner — make someone else owner first' });
-    }
-    await db.update(schema.memberships).set({ role: to }).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
-    await audit(m, 'team.role', userId, { from: target.role, to });
+    const out = await orgLocked(db, m.orgId, async (tx) => {
+      const [target] = await tx.select({ role: schema.memberships.role }).from(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
+      if (!target) return { code: 404, error: 'not in this team' };
+      const no = refusal(m.role, target.role, to);
+      if (no) return { code: 403, error: no };
+      if (target.role === 'owner' && to !== 'owner' && (await ownersOf(tx, m.orgId)) <= 1) return { code: 409, error: NEEDS_OWNER };
+      await tx.update(schema.memberships).set({ role: to }).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
+      if (MANAGES.includes(target.role) && !MANAGES.includes(to)) await revokeWhatTheyMade(tx, m.orgId, userId);
+      return { from: target.role };
+    });
+    if ('code' in out) return reply.code(out.code).send({ error: out.error });
+    await audit(m, 'team.role', userId, { from: out.from, to });
     return { ok: true };
   });
 
@@ -142,15 +144,20 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const { userId } = req.params as { userId: string };
     if (!isUuid(userId)) return reply.code(400).send({ error: 'bad id' });
     if (userId === m.userId) return reply.code(400).send({ error: 'to leave the team, use Leave' });
-    const [target] = await db.select({ role: schema.memberships.role }).from(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
-    if (!target) return reply.code(404).send({ error: 'not in this team' });
-    const no = refusal(m.role, target.role, 'removed');
-    if (no) return reply.code(403).send({ error: no });
-    if (target.role === 'owner' && (await owners(m.orgId)) <= 1) return reply.code(409).send({ error: 'the team needs an owner — make someone else owner first' });
-    await db.delete(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
-    // Their sessions in this organization end now; the rest of their account is theirs.
-    await db.delete(schema.sessions).where(and(eq(schema.sessions.orgId, m.orgId), eq(schema.sessions.userId, userId)));
-    await audit(m, 'team.remove', userId, { role: target.role });
+    const out = await orgLocked(db, m.orgId, async (tx) => {
+      const [target] = await tx.select({ role: schema.memberships.role }).from(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
+      if (!target) return { code: 404, error: 'not in this team' };
+      const no = refusal(m.role, target.role, 'removed');
+      if (no) return { code: 403, error: no };
+      if (target.role === 'owner' && (await ownersOf(tx, m.orgId)) <= 1) return { code: 409, error: NEEDS_OWNER };
+      await tx.delete(schema.memberships).where(and(eq(schema.memberships.orgId, m.orgId), eq(schema.memberships.userId, userId)));
+      // Their sessions, API keys and open invitations here end now; the rest of their account is theirs.
+      await tx.delete(schema.sessions).where(and(eq(schema.sessions.orgId, m.orgId), eq(schema.sessions.userId, userId)));
+      await revokeWhatTheyMade(tx, m.orgId, userId);
+      return { role: target.role };
+    });
+    if ('code' in out) return reply.code(out.code).send({ error: out.error });
+    await audit(m, 'team.remove', userId, { role: out.role });
     return { ok: true };
   });
 }

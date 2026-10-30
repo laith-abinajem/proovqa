@@ -13,6 +13,8 @@ export function AccountPage({ route, onSignedIn }: { route: Route; onSignedIn: (
       return <Forgot />;
     case 'reset':
       return <Reset onSignedIn={onSignedIn} />;
+    case 'verify':
+      return <Verify onSignedIn={onSignedIn} />;
     case 'join':
       return <Join onSignedIn={onSignedIn} />;
     default:
@@ -73,14 +75,12 @@ const Problem = ({ error }: { error: string | null }) => (error ? <div className
 function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const expired = /link=expired/.test(window.location.hash);
   const { busy, error, submit } = useSubmit(async () => {
     await api.signIn(email, password);
     onSignedIn();
   });
   return (
     <Card title={tr('Sign in to Proov', 'تسجيل الدخول إلى Proov')} foot={<a href={href({ name: 'signup' })}>{tr('No account yet? Create one', 'ليس لديك حساب؟ أنشئ حساباً')}</a>}>
-      {expired ? <div className="callout info">{tr('That link has expired or was already used. Sign in, or ask for a new one.', 'انتهت صلاحية ذلك الرابط أو استُخدم من قبل. سجّل الدخول، أو اطلب رابطاً جديداً.')}</div> : null}
       <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
         <Field label={tr('Email', 'البريد الإلكتروني')}>
           <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
@@ -100,17 +100,16 @@ function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
 function SignUp() {
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [company, setCompany] = useState('');
   const [sent, setSent] = useState(false);
   const { busy, error, submit } = useSubmit(async () => {
-    await api.signUp({ email, password, ...(company ? { company } : {}) });
+    await api.signUp({ email, ...(company ? { company } : {}) });
     setSent(true);
   });
   if (sent) {
     return (
       <Card title={tr('Check your email', 'تحقّق من بريدك الإلكتروني')} foot={<a href={href({ name: 'signin' })}>{tr('Back to sign in', 'العودة إلى تسجيل الدخول')}</a>}>
-        <div>{tr(`We sent a link to ${email}. Open it to confirm your email and sign in.`, `أرسلنا رابطاً إلى ${email}. افتحه لتأكيد بريدك وتسجيل الدخول.`)}</div>
+        <div>{tr(`We sent a link to ${email}. Open it to confirm your email and choose your password.`, `أرسلنا رابطاً إلى ${email}. افتحه لتأكيد بريدك واختيار كلمة المرور.`)}</div>
       </Card>
     );
   }
@@ -123,11 +122,9 @@ function SignUp() {
         <Field label={tr('Work email', 'بريد العمل')}>
           <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
         </Field>
-        <Field label={tr('Password (at least 10 characters)', 'كلمة المرور (10 أحرف على الأقل)')}>
-          <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
-        </Field>
         <Problem error={error} />
         <Submit busy={busy}>{tr('Create account', 'إنشاء الحساب')}</Submit>
+        <div className="faint" style={{ fontSize: 12.5 }}>{tr('You choose your password on the link we email you.', 'تختار كلمة المرور من الرابط الذي نرسله إلى بريدك.')}</div>
       </form>
     </Card>
   );
@@ -220,6 +217,31 @@ function Join({ onSignedIn }: { onSignedIn: () => void }) {
         </Field>
         <Problem error={error} />
         <Submit busy={busy}>{info.account ? tr('Sign in', 'تسجيل الدخول') : tr(`Join ${info.org}`, `الانضمام إلى ${info.org}`)}</Submit>
+      </form>
+    </Card>
+  );
+}
+
+/** The confirmation link: whoever reads the inbox chooses the password here, then is signed in. */
+function Verify({ onSignedIn }: { onSignedIn: () => void }) {
+  const token = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('token') ?? '';
+  const [password, setPassword] = useState('');
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.confirmEmail(token, password);
+    window.location.hash = '#/';
+    onSignedIn();
+  });
+  return (
+    <Card title={tr('Choose your password', 'اختر كلمة المرور')} foot={<a href={href({ name: 'signup' })}>{tr('Ask for a new link', 'اطلب رابطاً جديداً')}</a>}>
+      <div className="muted" style={{ fontSize: 13 }}>
+        {tr('Your email is confirmed by this link. Choose the password you will sign in with.', 'هذا الرابط يؤكد بريدك. اختر كلمة المرور التي ستسجّل الدخول بها.')}
+      </div>
+      <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        <Field label={tr('Password (at least 10 characters)', 'كلمة المرور (10 أحرف على الأقل)')}>
+          <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+        </Field>
+        <Problem error={error} />
+        <Submit busy={busy}>{tr('Save and sign in', 'حفظ وتسجيل الدخول')}</Submit>
       </form>
     </Card>
   );

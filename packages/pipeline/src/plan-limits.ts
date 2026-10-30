@@ -50,13 +50,21 @@ async function monthRow(db: Db, orgId: string, start: Date): Promise<void> {
   await db.insert(schema.orgUsage).values({ orgId, periodStart: start }).onConflictDoNothing();
 }
 
-/** Takes one of this month's scans, or refuses: a page count over the plan, or no scans left.
+/** Takes one of this month's scans, or refuses when none is left; pages over the plan come down to it.
  *  `release` gives the scan back when it could not be created after all. */
-export async function takeScan(db: Db, orgId: string, options: ScanOptions, now = new Date()): Promise<{ release: () => Promise<void> }> {
+/** The pages a scan may ask for on `plan`: more than the plan allows is brought down to it, with a
+ *  sentence saying so (the dashboard's Standard preset asks 40 pages; Free tests 25). */
+export function fitPages(plan: Plan, options: ScanOptions): { options: ScanOptions; note?: string } {
+  if (plan.pagesPerScan === null || options.maxPages === undefined || options.maxPages <= plan.pagesPerScan) return { options };
+  return {
+    options: { ...options, maxPages: plan.pagesPerScan, ...(options.maxFullPages !== undefined ? { maxFullPages: Math.min(options.maxFullPages, plan.pagesPerScan) } : {}) },
+    note: `The ${plan.name} plan tests up to ${plan.pagesPerScan} pages per scan, so this scan tests ${plan.pagesPerScan} of the ${options.maxPages} asked for.`,
+  };
+}
+
+export async function takeScan(db: Db, orgId: string, options: ScanOptions, now = new Date()): Promise<{ options: ScanOptions; note?: string; release: () => Promise<void> }> {
   const plan = await planFor(db, orgId);
-  if (plan.pagesPerScan !== null && options.maxPages !== undefined && options.maxPages > plan.pagesPerScan) {
-    throw new PlanLimitError(`The ${plan.name} plan tests up to ${plan.pagesPerScan} pages per scan — choose ${plan.pagesPerScan} or fewer, or change plan.`);
-  }
+  const fitted = fitPages(plan, options);
   const start = periodStart(now);
   await monthRow(db, orgId, start);
   const room = plan.scansPerMonth === null ? undefined : sql`${schema.orgUsage.scans} < ${plan.scansPerMonth}`;
@@ -67,6 +75,7 @@ export async function takeScan(db: Db, orgId: string, options: ScanOptions, now 
     .returning({ scans: schema.orgUsage.scans });
   if (!row) throw noScansLeft(plan, now);
   return {
+    ...fitted,
     release: async () => {
       await db
         .update(schema.orgUsage)
@@ -100,21 +109,11 @@ export async function assertScanLeft(db: Db, orgId: string, now = new Date()): P
   if (u.plan.scansPerMonth !== null && u.scans >= u.plan.scansPerMonth) throw noScansLeft(u.plan, now);
 }
 
-/** Refuses a new monitor over the plan's number (paused ones count). */
-export async function assertCanAddMonitor(db: Db, orgId: string, options: ScanOptions): Promise<void> {
-  const plan = await planFor(db, orgId);
-  if (plan.pagesPerScan !== null && options.maxPages !== undefined && options.maxPages > plan.pagesPerScan) {
-    throw new PlanLimitError(`The ${plan.name} plan tests up to ${plan.pagesPerScan} pages per scan — choose ${plan.pagesPerScan} or fewer, or change plan.`);
-  }
-  if (plan.monitors === null) return;
-  const [m] = await db
-    .select({ n: count() })
-    .from(schema.monitors)
-    .innerJoin(schema.projects, eq(schema.projects.id, schema.monitors.projectId))
-    .where(eq(schema.projects.orgId, orgId));
-  if ((m?.n ?? 0) >= plan.monitors) {
-    throw new PlanLimitError(`The ${plan.name} plan keeps ${plan.monitors} monitor${plan.monitors === 1 ? '' : 's'} — delete one first, or change plan.`);
-  }
+/** Why `plan` cannot have one more monitor beside the `existing` ones (paused ones count), or null.
+ *  The caller counts and inserts under one lock (apps/api orgLocked), so two at once cannot both fit. */
+export function monitorRefusal(plan: Plan, existing: number): string | null {
+  if (plan.monitors === null || existing < plan.monitors) return null;
+  return `The ${plan.name} plan keeps ${plan.monitors} monitor${plan.monitors === 1 ? '' : 's'} — delete one first, or change plan.`;
 }
 
 export interface UsageNow {
