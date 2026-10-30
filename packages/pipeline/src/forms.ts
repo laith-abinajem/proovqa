@@ -718,11 +718,15 @@ const list = (sts: (number | null)[]) => sts.map((x) => (x === null ? 'no answer
 
 /** The record an accepted send created, for the cleanup ledger. */
 function ledger(report: FormReport, caseName: string, o: CaseOutcome, loc: Located, values: FormValues): void {
-  if (!saved(o.status)) return;
-  report.created++;
-  const r = o.record;
-  const resource = r ? resourceOf(r) : undefined;
-  report.records!.push({ case: caseName, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status, ...(resource ? { resource } : {}), marker: markerOf(values) });
+  // Every save the send made: a double click can save twice. Only the first answer carries an
+  // address Proov can delete by; the others are listed with the entry's marker, to be found by it.
+  const saves = Math.max(saved(o.status) ? 1 : 0, o.statuses.filter((x) => x < 400).length);
+  for (let i = 0; i < saves; i++) {
+    report.created++;
+    const r = i === 0 ? o.record : undefined;
+    const resource = r ? resourceOf(r) : undefined;
+    report.records!.push({ case: caseName, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: (i === 0 ? o.status : o.statuses.filter((x) => x < 400)[i]) ?? 200, ...(resource ? { resource } : {}), marker: markerOf(values) });
+  }
 }
 
 type Judgement = Omit<DetectorCandidate, 'detector' | 'locator'>;
