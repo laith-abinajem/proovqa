@@ -76,6 +76,24 @@ export async function takeScan(db: Db, orgId: string, options: ScanOptions, now 
   };
 }
 
+/** A failed scan is never charged: it gives its scan back to the month it was taken from. Once
+ *  only — the flag is cleared in the same statement that finds the scan — so a retried run that
+ *  fails again gives nothing more. */
+export async function giveScanBack(db: Db, scanId: string): Promise<void> {
+  const [scan] = await db
+    .update(schema.scans)
+    .set({ counted: false })
+    .where(and(eq(schema.scans.id, scanId), eq(schema.scans.counted, true)))
+    .returning({ projectId: schema.scans.projectId, createdAt: schema.scans.createdAt });
+  if (!scan) return;
+  const [p] = await db.select({ orgId: schema.projects.orgId }).from(schema.projects).where(eq(schema.projects.id, scan.projectId));
+  if (!p) return;
+  await db
+    .update(schema.orgUsage)
+    .set({ scans: sql`greatest(${schema.orgUsage.scans} - 1, 0)` })
+    .where(monthOf(p.orgId, periodStart(scan.createdAt)));
+}
+
 /** Refuses when this month's scans are used (without taking one: a monitor's run takes it). */
 export async function assertScanLeft(db: Db, orgId: string, now = new Date()): Promise<void> {
   const u = await usageOf(db, orgId, now);

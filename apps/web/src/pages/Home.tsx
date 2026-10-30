@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from 'react';
 import { TopBar } from '../App.js';
 import { api, type Monitor, type Project, type ScanListItem } from '../api.js';
 import { ScanBox } from '../components/ScanBox.js';
+import { PlanNotice } from './Plan.js';
 import { LiveRow, ScanTable } from '../components/ScanTable.js';
 import { ago, hostOf } from '../format.js';
 import { tr } from '../i18n.js';
@@ -45,6 +46,7 @@ export function Home() {
           </div>
         </div>
 
+        <PlanNotice />
         <ScanBox autoFocus />
 
         {live.length ? (

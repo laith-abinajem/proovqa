@@ -326,6 +326,9 @@ export const scans = pgTable(
     verdict: verdict('verdict'),
     verdictReasons: jsonb('verdict_reasons').$type<string[]>(),
     startedAt: timestamp('started_at', { withTimezone: true }),
+    /** Counted in its month's scans (org_usage); a failed scan gives it back, once
+     *  (packages/pipeline/src/plan-limits.ts giveScanBack). */
+    counted: boolean('counted').notNull().default(true),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdAt: createdAt(),
   },

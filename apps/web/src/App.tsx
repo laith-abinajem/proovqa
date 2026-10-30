@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, LayoutDashboard, LogOut, Plus, Radar, Settings, Sparkles, Users } from 'lucide-react';
+import { Activity, BookOpen, Bug, FolderKanban, Globe, Languages, Gauge, LayoutDashboard, LogOut, Plus, Radar, Settings, Sparkles, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, SIGNED_OUT, type Health, type Me, type Usage } from './api.js';
 import { CommandPalette } from './components/CommandPalette.js';
@@ -13,6 +13,7 @@ import { ScanView } from './pages/ScanView.js';
 import { Scans } from './pages/Scans.js';
 import { SettingsPage } from './pages/Settings.js';
 import { Sites } from './pages/Sites.js';
+import { PlanPage } from './pages/Plan.js';
 import { JoinTeam, Team } from './pages/Team.js';
 import { tr, useLang } from './i18n.js';
 import { useAsync, usePoll } from './ui.js';
@@ -27,6 +28,7 @@ const NAV: { route: Route; label: () => string; icon: ReactNode; group?: () => s
   { route: { name: 'learning' }, label: () => tr('Learning', 'التعلّم'), icon: <Sparkles size={16} /> },
   { route: { name: 'settings' }, label: () => tr('Integrations', 'التكاملات'), icon: <Settings size={16} />, group: () => tr('Workspace', 'مساحة العمل') },
   { route: { name: 'team' }, label: () => tr('Team', 'الفريق'), icon: <Users size={16} /> },
+  { route: { name: 'plan' }, label: () => tr('Plan & usage', 'الخطة والاستخدام'), icon: <Gauge size={16} /> },
 ];
 
 const section = (r: Route): string => (r.name === 'scan' ? 'scans' : r.name);
@@ -67,13 +69,13 @@ function UsageLine() {
   const { plan, scans, aiUsd } = u.data;
   const full = plan.scansPerMonth !== null && scans >= plan.scansPerMonth;
   return (
-    <div className="faint" style={{ padding: '0 10px 6px', fontSize: 12 }}>
+    <a className="faint" href="#/plan" style={{ display: 'block', padding: '0 10px 6px', fontSize: 12, textDecoration: 'none' }} title={tr('Plan & usage', 'الخطة والاستخدام')}>
       {tr(`${plan.name} plan`, `خطة ${plan.nameAr}`)} ·{' '}
       <span style={full ? { color: 'var(--verdict-not-ready)' } : undefined}>
         {plan.scansPerMonth === null ? tr(`${scans} scans this month`, `${scans} فحص هذا الشهر`) : tr(`${scans} / ${plan.scansPerMonth} scans this month`, `${scans} / ${plan.scansPerMonth} فحص هذا الشهر`)}
       </span>
       {plan.aiUsdPerMonth ? <span dir="ltr"> · AI ${aiUsd.toFixed(2)} / ${plan.aiUsdPerMonth.toFixed(2)}</span> : null}
-    </div>
+    </a>
   );
 }
 
@@ -190,6 +192,8 @@ function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () =>
       return <SettingsPage />;
     case 'team':
       return <Team me={me} onChanged={onChanged} />;
+    case 'plan':
+      return <PlanPage me={me} />;
     case 'join':
       return <JoinTeam onChanged={onChanged} />;
     case 'signin':

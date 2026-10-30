@@ -2,6 +2,7 @@ import { toStylesheet } from '@proov/tokens';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
+import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { LangProvider } from './i18n.js';
 import './styles.css';
 import { ToastProvider } from './ui.js';
@@ -17,7 +18,9 @@ createRoot(document.getElementById('root')!).render(
       {(lang) => (
         // A new key re-renders everything in the chosen language.
         <ToastProvider key={lang}>
-          <App />
+          <ErrorBoundary>
+            <App />
+          </ErrorBoundary>
         </ToastProvider>
       )}
     </LangProvider>

@@ -40,7 +40,7 @@ import { testForms, type FormReport } from './forms.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { compareShots } from './visual.js';
-import { planForProject } from './plan-limits.js';
+import { giveScanBack, planForProject } from './plan-limits.js';
 
 export interface RunOptions {
   db: Db;
@@ -171,6 +171,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       .update(schema.scans)
       .set({ status: 'failed', error: msg, finishedAt: new Date(), progress: { stage: 'failed', percent: 100, message: msg } })
       .where(eq(schema.scans.id, scanId));
+    await giveScanBack(db, scanId);
     return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: msg };
   };
 

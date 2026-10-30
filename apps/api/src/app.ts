@@ -24,7 +24,7 @@
 import { resolveTxt } from 'node:dns/promises';
 import fastifyStatic from '@fastify/static';
 import { schema } from '@proov/db';
-import { grade, overallScore } from '@proov/core';
+import { grade, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
 import { buildReportData, cleanupScan, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
@@ -134,6 +134,9 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
       throw e;
     }
   });
+
+  // The plans a customer can be on, cheapest first (Internal is Proov's own and never listed).
+  app.get('/api/plans', async () => Object.values(PLANS).filter((p) => p.id !== 'internal'));
 
   // This month's use against the plan (packages/core/src/plans.ts).
   app.get('/api/usage', async (req) => {

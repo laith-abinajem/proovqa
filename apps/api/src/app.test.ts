@@ -11,7 +11,7 @@ import { loadConfig } from '@proov/config';
 import { periodStart } from '@proov/core';
 import { closeDb, createDb, schema } from '@proov/db';
 import type { EmailMessage, Notifier } from '@proov/notify';
-import { orgAllowance } from '@proov/pipeline';
+import { giveScanBack, orgAllowance } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
 import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -259,10 +259,16 @@ describe('plans', () => {
     expect(codes).toEqual([200, 200, 200, 402, 402]);
     const full = await scan(z);
     expect(full.json().error).toMatch(/^All 10 scans of this month on the Free plan are used — scans start again on \d{4}-\d{2}-01, or change plan\.$/);
+    // The plans a customer can move to, cheapest first; Proov's own is never offered.
+    expect(((await call('GET', '/api/plans', { cookie: z })).json() as { id: string }[]).map((p) => p.id)).toEqual(['free', 'monitor', 'pro', 'team']);
     const usage = (await call('GET', '/api/usage', { cookie: z })).json();
     expect(usage).toMatchObject({ plan: { id: 'free', scansPerMonth: 10 }, scans: 10, monitors: 0, aiUsd: 0 });
-    const [queued] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.scans).innerJoin(schema.projects, eq(schema.projects.id, schema.scans.projectId)).where(eq(schema.projects.orgId, org));
-    expect(queued!.n).toBe(3);
+    const mine = await db.select({ id: schema.scans.id }).from(schema.scans).innerJoin(schema.projects, eq(schema.projects.id, schema.scans.projectId)).where(eq(schema.projects.orgId, org));
+    expect(mine).toHaveLength(3);
+    // A failed scan is never charged: it gives its scan back, once, however often it fails.
+    await giveScanBack(db, mine[0]!.id);
+    await giveScanBack(db, mine[0]!.id);
+    expect((await call('GET', '/api/usage', { cookie: z })).json()).toMatchObject({ scans: 9 });
   });
 
   it('monitors count against the plan, and "run now" says when the month is used', async () => {

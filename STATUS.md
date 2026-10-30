@@ -35,7 +35,7 @@ Updated 2026-10-30. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/safety` | SSRF guard, default-deny production writes, action guard, caps, logged-in guard (log-out / cancel / delete links), on-site check for site secrets | 24 |
 | `packages/auth-kit` | Credentials vault (envelope encryption), test inbox (Mailpit / in-memory; reads codes and sign-in links) + AI-free login executor (one page, two step, dialog, script-only, **authenticator-app codes**, **codes and links by email**, link-only sign-in, pasted sessions for Google / Microsoft sign-in; names CAPTCHA and SMS codes) | 45 |
 | `packages/config` | One env reader (zod); refuses unsafe production settings (dev share secret, dev vault key, dev trust) | 7 |
-| `packages/db` | Schema, 21 migrations, monthly usage ledger, Postgres job queue (heartbeat), migrate helpers | 4 |
+| `packages/db` | Schema, 22 migrations, monthly usage ledger, Postgres job queue (heartbeat), migrate helpers | 4 |
 | `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure, delete | 10 |
 | `packages/gatekeeper` | First-contact checks | 7 |
 | `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out, AI crawlers shut out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 11 |

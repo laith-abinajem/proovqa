@@ -390,9 +390,21 @@ export interface InviteInfo {
   account: boolean;
 }
 
+/** A plan and what it allows a month (packages/core/src/plans.ts; null = no limit). */
+export interface Plan {
+  id: string;
+  name: string;
+  nameAr: string;
+  priceUsd: number | null;
+  scansPerMonth: number | null;
+  pagesPerScan: number | null;
+  monitors: number | null;
+  aiUsdPerMonth: number | null;
+}
+
 /** This month's use against the organization's plan (GET /api/usage). */
 export interface Usage {
-  plan: { id: string; name: string; nameAr: string; scansPerMonth: number | null; pagesPerScan: number | null; monitors: number | null; aiUsdPerMonth: number | null };
+  plan: Plan;
   periodStart: string;
   periodEnd: string;
   scans: number;
@@ -527,6 +539,7 @@ export const api = {
   switchOrg: (orgId: string) => request<{ ok: true }>('/api/auth/switch', json('POST', { orgId })),
   leave: () => request<{ ok: true }>('/api/auth/leave', json('POST', {})),
   usage: () => request<Usage>('/api/usage'),
+  plans: () => request<Plan[]>('/api/plans'),
   keys: () => request<ApiKey[]>('/api/keys'),
   createKey: (name: string) => request<ApiKey & { key: string }>('/api/keys', json('POST', { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${id}`, json('DELETE')),

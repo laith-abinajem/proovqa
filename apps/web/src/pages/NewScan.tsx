@@ -1,6 +1,7 @@
 import { Bot, Eye, Lock, ShieldCheck } from 'lucide-react';
 import { TopBar } from '../App.js';
 import { ScanBox } from '../components/ScanBox.js';
+import { PlanNotice } from './Plan.js';
 import { tr } from '../i18n.js';
 
 const safety = () => [
@@ -22,6 +23,7 @@ export function NewScan() {
             <div className="sub">{tr('Paste the address of a live site or a staging copy. Use “Preview plan” to see every page and the time it takes before anything runs.', 'الصق عنوان موقع حي أو نسخة تجريبية منه. استخدم «معاينة الخطة» لترى كل صفحة والوقت الذي يستغرقه الفحص قبل أن يبدأ أي شيء.')}</div>
           </div>
         </div>
+        <PlanNotice />
         <ScanBox autoFocus />
         <h2 className="sec">{tr('Scan sizes', 'أحجام الفحص')}</h2>
         <div className="panel">
