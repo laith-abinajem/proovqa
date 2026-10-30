@@ -18,10 +18,11 @@
 
 import { schema } from '@proov/db';
 import type { Notifier } from '@proov/notify';
-import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   checkPassword,
+  deviceOf,
   hashPassword,
   isEmail,
   newToken,
@@ -66,6 +67,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
   const send = (m: { to: string; subject: string; text: string }) =>
     void alerts.email(m).catch((e: unknown) => console.error(`[auth] email to ${m.to} not sent: ${(e as Error).message}`));
 
+  /** A password refused because it is known from data breaches, or null. */
+  const breached = async (password: string): Promise<string | null> => {
+    const n = await ctx.breaches?.(password);
+    return n ? `this password appears in ${n.toLocaleString('en')} known data breaches — choose another one` : null;
+  };
+
   async function emailLink(userId: string, to: string, purpose: 'verify' | 'reset'): Promise<void> {
     const token = newToken();
     await db.insert(schema.emailTokens).values({ userId, purpose, tokenHash: sha256(token), expiresAt: new Date(Date.now() + LINK_HOURS[purpose] * 3_600_000) });
@@ -79,7 +86,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
 
   /** A session in `orgId`, or in the person's first organization. Someone who left every team
    *  gets a new organization of their own, as at sign-up. */
-  async function startSession(reply: FastifyReply, userId: string, orgId?: string): Promise<void> {
+  async function startSession(req: FastifyRequest, reply: FastifyReply, userId: string, orgId?: string): Promise<void> {
     let org = orgId;
     if (!org) {
       const [m] = await db.select({ orgId: schema.memberships.orgId }).from(schema.memberships).where(eq(schema.memberships.userId, userId)).orderBy(schema.memberships.createdAt).limit(1);
@@ -91,7 +98,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
       await db.insert(schema.memberships).values({ orgId: org, userId, role: 'owner' });
     }
     const token = newToken();
-    await db.insert(schema.sessions).values({ userId, orgId: org, tokenHash: sha256(token), expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000) });
+    await db.insert(schema.sessions).values({ userId, orgId: org, tokenHash: sha256(token), expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000), userAgent: (req.headers['user-agent'] ?? '').slice(0, 300) || null, ip: req.ip });
     reply.header('set-cookie', sessionCookie(token, secure));
   }
 
@@ -166,12 +173,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const password = typeof b['password'] === 'string' ? b['password'] : '';
     if (password.length < PASSWORD_MIN || password.length > 200) return reply.code(400).send({ error: `choose a password of at least ${PASSWORD_MIN} characters` });
     if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
+    const known = await breached(password);
+    if (known) return reply.code(400).send({ error: known });
     const userId = await useLink(str(b['token']), 'verify');
     if (!userId) return reply.code(400).send({ error: 'this link has expired or was already used — sign up again for a new one' });
     await db.update(schema.users).set({ passwordHash: await hashPassword(password), emailVerifiedAt: new Date() }).where(eq(schema.users.id, userId));
     // Any other confirmation link sent to this address stops working: the password is chosen once.
     await db.update(schema.emailTokens).set({ usedAt: new Date() }).where(and(eq(schema.emailTokens.userId, userId), eq(schema.emailTokens.purpose, 'verify'), isNull(schema.emailTokens.usedAt)));
-    await startSession(reply, userId);
+    await startSession(req, reply, userId);
     await db.insert(schema.auditLog).values({ actorType: 'user', actorId: userId, action: 'account.verified', target: userId });
     return { ok: true };
   });
@@ -218,8 +227,21 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
       await emailLink(user.id, email, 'verify');
       return reply.code(403).send({ error: 'confirm your email first — we sent you a new link', next: 'verify' });
     }
-    await startSession(reply, user.id);
-    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: user.id, action: 'account.signin', target: user.id });
+    // A sign-in from a browser this account has not signed in from before: its owner is told.
+    const ua = (req.headers['user-agent'] ?? '').slice(0, 300);
+    const signins = await db
+      .select({ ua: sql<string | null>`${schema.auditLog.meta}->>'ua'` })
+      .from(schema.auditLog)
+      .where(and(eq(schema.auditLog.actorId, user.id), eq(schema.auditLog.action, 'account.signin')));
+    if (signins.length && !signins.some((x) => x.ua === ua)) {
+      send({
+        to: user.email,
+        subject: 'New sign-in to Proov',
+        text: `Your Proov account was signed in to from ${deviceOf(ua)} (address ${req.ip}) at ${new Date().toISOString().replace('T', ' ').slice(0, 16)} UTC.\n\nIf it was you, there is nothing to do. If not, set a new password now from the sign-in page — that also signs out every other session: ${base}/#/forgot`,
+      });
+    }
+    await startSession(req, reply, user.id);
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: user.id, action: 'account.signin', target: user.id, meta: { ua, ip: req.ip } });
     return { ok: true };
   });
 
@@ -256,6 +278,8 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const password = typeof b['password'] === 'string' ? b['password'] : '';
     if (password.length < PASSWORD_MIN || password.length > 200) return reply.code(400).send({ error: `choose a password of at least ${PASSWORD_MIN} characters` });
     if (!ipAllowed(req.ip)) return reply.code(429).send({ error: 'too many attempts from this address — try again in a few minutes' });
+    const known = await breached(password);
+    if (known) return reply.code(400).send({ error: known });
     const inv = await openInvite(str(b['token']));
     if (!inv) return reply.code(400).send({ error: EXPIRED_INVITE });
     const [existing] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, inv.email));
@@ -267,7 +291,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
       .onConflictDoNothing()
       .returning({ id: schema.users.id });
     if (!user || !(await acceptInvite(inv, user.id))) return reply.code(400).send({ error: EXPIRED_INVITE });
-    await startSession(reply, user.id, inv.orgId);
+    await startSession(req, reply, user.id, inv.orgId);
     return { ok: true };
   });
 
@@ -309,7 +333,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     if (!left) return reply.code(409).send({ error: NEEDS_OWNER });
     await db.insert(schema.auditLog).values({ orgId: m.orgId, actorType: 'user', actorId: m.userId, action: 'team.leave', target: m.userId });
     // Carry on in another of their organizations (a new one of their own if this was the last).
-    await startSession(reply, m.userId);
+    await startSession(req, reply, m.userId);
     return { ok: true };
   });
 
@@ -332,6 +356,8 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     const b = (req.body ?? {}) as Record<string, unknown>;
     const password = typeof b['password'] === 'string' ? b['password'] : '';
     if (password.length < PASSWORD_MIN || password.length > 200) return reply.code(400).send({ error: `choose a password of at least ${PASSWORD_MIN} characters` });
+    const known = await breached(password);
+    if (known) return reply.code(400).send({ error: known });
     const userId = await useLink(str(b['token']), 'reset');
     if (!userId) return reply.code(400).send({ error: 'this link has expired or was already used — ask for a new one' });
     const [user] = await db
@@ -342,8 +368,46 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
     // A new password ends every other session, and lifts the lock on the address.
     await db.delete(schema.sessions).where(eq(schema.sessions.userId, userId));
     if (user) await db.delete(schema.signInLimits).where(eq(schema.signInLimits.key, user.email));
-    await startSession(reply, userId);
+    await startSession(req, reply, userId);
     await db.insert(schema.auditLog).values({ actorType: 'user', actorId: userId, action: 'account.password-reset', target: userId });
     return { ok: true };
+  });
+
+  // ---- the person's own sessions (personal routes: a viewer may use them too) ----------------
+  const own = (req: FastifyRequest, reply: FastifyReply) => {
+    const m = memberOf(req);
+    if (m.via !== 'session' || !m.userId) return void reply.code(403).send({ error: 'sessions are managed from the dashboard' });
+    return { userId: m.userId, current: sha256(readCookie(req.headers.cookie, SESSION_COOKIE) ?? '') };
+  };
+
+  app.get('/api/auth/sessions', async (req, reply) => {
+    const me = own(req, reply);
+    if (!me) return reply;
+    const rows = await db
+      .select({ id: schema.sessions.id, tokenHash: schema.sessions.tokenHash, userAgent: schema.sessions.userAgent, ip: schema.sessions.ip, createdAt: schema.sessions.createdAt, lastSeenAt: schema.sessions.lastSeenAt, org: schema.organizations.name })
+      .from(schema.sessions)
+      .innerJoin(schema.organizations, eq(schema.organizations.id, schema.sessions.orgId))
+      .where(and(eq(schema.sessions.userId, me.userId), gt(schema.sessions.expiresAt, new Date())))
+      .orderBy(desc(schema.sessions.lastSeenAt));
+    return rows.map(({ tokenHash, userAgent, ...r }) => ({ ...r, device: deviceOf(userAgent), current: tokenHash === me.current }));
+  });
+
+  app.delete('/api/auth/sessions/:id', async (req, reply) => {
+    const me = own(req, reply);
+    if (!me) return reply;
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    const ended = await db.delete(schema.sessions).where(and(eq(schema.sessions.id, id), eq(schema.sessions.userId, me.userId))).returning({ id: schema.sessions.id });
+    if (!ended.length) return reply.code(404).send({ error: 'session not found' });
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: me.userId, action: 'account.session-end', target: id });
+    return { ok: true };
+  });
+
+  app.post('/api/auth/sessions/end-others', async (req, reply) => {
+    const me = own(req, reply);
+    if (!me) return reply;
+    const ended = await db.delete(schema.sessions).where(and(eq(schema.sessions.userId, me.userId), ne(schema.sessions.tokenHash, me.current))).returning({ id: schema.sessions.id });
+    await db.insert(schema.auditLog).values({ actorType: 'user', actorId: me.userId, action: 'account.sessions-end-others', target: me.userId, meta: { ended: ended.length } });
+    return { ok: true, ended: ended.length };
   });
 }

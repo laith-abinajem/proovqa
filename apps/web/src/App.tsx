@@ -14,6 +14,7 @@ import { Scans } from './pages/Scans.js';
 import { SettingsPage } from './pages/Settings.js';
 import { Sites } from './pages/Sites.js';
 import { PlanPage } from './pages/Plan.js';
+import { YourAccount } from './pages/YourAccount.js';
 import { JoinTeam, Team } from './pages/Team.js';
 import { tr, useLang } from './i18n.js';
 import { useAsync, usePoll } from './ui.js';
@@ -122,9 +123,9 @@ function Shell({ route, me, onChanged, onSignedOut }: { route: Route; me: Me; on
           </div>
         ))}
         <div className="side-foot">
-          <div className="faint" style={{ padding: '6px 10px', fontSize: 12, wordBreak: 'break-all' }} dir="ltr" title={me.org.name}>
+          <a className="faint" href="#/account" style={{ display: 'block', padding: '6px 10px', fontSize: 12, wordBreak: 'break-all', textDecoration: 'none' }} dir="ltr" title={tr('Your account', 'حسابك')}>
             {me.user.email}
-          </div>
+          </a>
           <OrgSwitch me={me} />
           <UsageLine />
           <button className="nav-item" onClick={() => void api.signOut().finally(onSignedOut)} style={{ border: 0, background: 'transparent', width: '100%', cursor: 'pointer', textAlign: 'start' }}>
@@ -194,6 +195,8 @@ function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () =>
       return <Team me={me} onChanged={onChanged} />;
     case 'plan':
       return <PlanPage me={me} />;
+    case 'account':
+      return <YourAccount me={me} />;
     case 'join':
       return <JoinTeam onChanged={onChanged} />;
     case 'reset':

@@ -58,7 +58,7 @@ export const PUBLIC_ROUTES = new Set([
 
 /** A person's own changes — joining a team, switching organization, leaving — which a viewer may
  *  make too: the viewer rule is about the organization's data, not about the person. */
-export const PERSONAL_ROUTES = new Set(['/api/auth/accept', '/api/auth/switch', '/api/auth/leave']);
+export const PERSONAL_ROUTES = new Set(['/api/auth/accept', '/api/auth/switch', '/api/auth/leave', '/api/auth/sessions/:id', '/api/auth/sessions/end-others']);
 
 /** The app, every route it registered (app.test.ts checks each one needs a sign-in), and what it
  *  holds open (the PDF browser), to close on shutdown. */

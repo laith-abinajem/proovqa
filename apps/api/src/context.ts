@@ -19,6 +19,8 @@ export interface ApiContext {
   vaultKey: VaultKey;
   /** Test inbox for logins whose sign-in codes or links come by email; absent = off. */
   inbox?: TestInbox;
+  /** How often a password appears in known data breaches (auth.ts breachCount); absent = not asked. */
+  breaches?: (password: string) => Promise<number | null>;
 }
 
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';

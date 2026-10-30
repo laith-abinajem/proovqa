@@ -9,6 +9,7 @@ import { createNotifier } from '@proov/notify';
 import { shutDownWithin, startMonitorScheduler, startWorker } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
 import { buildApp } from './app.js';
+import { breachCount } from './auth.js';
 import type { ApiContext } from './context.js';
 
 const cfg = loadConfig();
@@ -22,7 +23,7 @@ const port = cfg.API_PORT;
 const vaultKey = vaultKeyFrom(cfg.VAULT_KEY);
 const mailUrl = inboxUrl(cfg);
 const inbox = mailUrl ? { inbox: new MailpitInbox(mailUrl), domain: cfg.INBOX_DOMAIN } : undefined;
-const ctx: ApiContext = { cfg, db, storage, vaultKey, ...(inbox ? { inbox } : {}) };
+const ctx: ApiContext = { cfg, db, storage, vaultKey, ...(inbox ? { inbox } : {}), breaches: (password) => breachCount(password) };
 const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
 
 const runOpts = {

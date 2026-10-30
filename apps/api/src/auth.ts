@@ -63,3 +63,48 @@ export function readCookie(header: string | undefined, name: string): string | n
 
 /** A plain check of an email address (the link we send proves it). */
 export const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length <= 254;
+
+/** "Chrome 151 on Windows" from a User-Agent header, for a person's list of sessions and the
+ *  new-sign-in email; the raw header (cut) when it is not one of the common browsers. Order
+ *  matters: Edge and Opera also say "Chrome", and Chrome also says "Safari". */
+const BROWSERS: [string, RegExp][] = [
+  ['Edge', /Edg\/(\d+)/],
+  ['Opera', /OPR\/(\d+)/],
+  ['Firefox', /Firefox\/(\d+)/],
+  ['Chrome', /Chrome\/(\d+)/],
+  ['Safari', /Version\/(\d+)[\d.]* .*Safari/],
+];
+const SYSTEMS: [string, RegExp][] = [
+  ['iOS', /iPhone|iPad/],
+  ['Android', /Android/],
+  ['Windows', /Windows/],
+  ['macOS', /Mac OS X/],
+  ['Linux', /Linux/],
+];
+
+export function deviceOf(ua: string | null | undefined): string {
+  if (!ua) return 'an unknown browser';
+  const browser = BROWSERS.map(([name, re]) => [name, re.exec(ua)?.[1]] as const).find(([, version]) => version);
+  const os = SYSTEMS.find(([, re]) => re.test(ua))?.[0];
+  return browser ? `${browser[0]} ${browser[1]}${os ? ` on ${os}` : ''}` : ua.slice(0, 80);
+}
+
+/** How often a password appears in Have I Been Pwned's list of breached passwords (NIST SP
+ *  800-63B § 5.1.1.2 asks for this check). Only the first five characters of its SHA-1 leave the
+ *  server (the k-anonymity range API, padded answers); null when the list cannot be asked, so an
+ *  unreachable service never stops anyone choosing a password. */
+export async function breachCount(password: string, f: typeof fetch = fetch): Promise<number | null> {
+  const hash = createHash('sha1').update(password).digest('hex').toUpperCase();
+  try {
+    const res = await f(`https://api.pwnedpasswords.com/range/${hash.slice(0, 5)}`, { headers: { 'add-padding': 'true', 'user-agent': 'Proov (proovqa.com)' }, signal: AbortSignal.timeout(3000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    for (const line of (await res.text()).split('\n')) {
+      const [suffix, n] = line.trim().split(':');
+      if (suffix === hash.slice(5)) return Number(n);
+    }
+    return 0;
+  } catch (e) {
+    console.warn(`[auth] the breached-password list could not be asked: ${(e as Error).message}`);
+    return null;
+  }
+}

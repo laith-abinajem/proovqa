@@ -377,6 +377,17 @@ export interface Me {
   orgs: { id: string; name: string; role: Role }[];
 }
 
+/** One of the person's open sessions (GET /api/auth/sessions). */
+export interface SessionView {
+  id: string;
+  device: string;
+  ip: string | null;
+  org: string;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
 export interface TeamView {
   members: { userId: string; email: string; name: string | null; role: Role; joinedAt: string }[];
   invites: { id: string; email: string; role: Role; expiresAt: string; createdAt: string }[];
@@ -529,6 +540,9 @@ export interface ScanRequest {
 export const api = {
   me: () => request<Me>('/api/auth/me'),
   team: () => request<TeamView>('/api/team'),
+  sessions: () => request<SessionView[]>('/api/auth/sessions'),
+  endSession: (id: string) => request<{ ok: true }>(`/api/auth/sessions/${id}`, json('DELETE')),
+  endOtherSessions: () => request<{ ok: true; ended: number }>('/api/auth/sessions/end-others', json('POST', {})),
   invite: (email: string, role: Role) => request<TeamView['invites'][number]>('/api/team/invites', json('POST', { email, role })),
   cancelInvite: (id: string) => request<{ ok: true }>(`/api/team/invites/${id}`, json('DELETE')),
   setRole: (userId: string, role: Role) => request<{ ok: true }>(`/api/team/members/${userId}`, json('PATCH', { role })),

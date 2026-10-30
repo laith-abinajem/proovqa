@@ -29,6 +29,8 @@ const ctx: ApiContext = {
   db,
   storage: createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(), 'proov-api-')), s3: { endpoint: 'http://unused', accessKey: '', secretKey: '', bucket: '' } }),
   vaultKey: vaultKeyFrom(cfg.VAULT_KEY),
+  // A stand-in for the breached-password list: one password is known.
+  breaches: async (password) => (password === 'password1234' ? 9_545_824 : 0),
 };
 let app: FastifyInstance;
 let routes: { method: string; url: string }[];
@@ -36,12 +38,12 @@ let close: () => Promise<void>;
 let ip = 0;
 
 /** A request from its own address (the per-address sign-in limit stays out of the way). */
-const call = (method: string, url: string, o: { cookie?: string; key?: string; body?: unknown; origin?: string } = {}) =>
+const call = (method: string, url: string, o: { cookie?: string; key?: string; body?: unknown; origin?: string; ua?: string } = {}) =>
   app.inject({
     method: method as 'GET',
     url,
     remoteAddress: `10.0.${Math.floor(++ip / 250)}.${ip % 250}`,
-    headers: { ...(o.cookie ? { cookie: o.cookie } : {}), ...(o.key ? { authorization: `Bearer ${o.key}` } : {}), ...(o.origin ? { origin: o.origin } : {}) },
+    headers: { ...(o.cookie ? { cookie: o.cookie } : {}), ...(o.key ? { authorization: `Bearer ${o.key}` } : {}), ...(o.origin ? { origin: o.origin } : {}), ...(o.ua ? { 'user-agent': o.ua } : {}) },
     ...(o.body !== undefined ? { payload: o.body as object } : {}),
   });
 
@@ -108,6 +110,9 @@ describe('signing in', () => {
     expect([unknown.statusCode, unknown.json()]).toEqual([401, { error: 'wrong email or password' }]);
     await call('POST', '/api/auth/signup', { body: { email: 'short@shop.test' } });
     expect((await confirm('short@shop.test', 'short')).statusCode).toBe(400);
+    // A password known from data breaches is refused, and the link still works for a better one.
+    expect((await confirm('short@shop.test', 'password1234')).json()).toEqual({ error: 'this password appears in 9,545,824 known data breaches — choose another one' });
+    expect((await confirm('short@shop.test', 'a long and unusual phrase')).statusCode).toBe(200);
   });
 
   it('five wrong passwords lock the address for 15 minutes, even with the right one; a new password lifts it', async () => {
@@ -131,6 +136,32 @@ describe('signing in', () => {
     expect((await call('POST', '/api/auth/signin', { body: { email: 'locked@shop.test', password: 'a brand new password' } })).statusCode).toBe(200);
     // The link works once.
     expect((await call('POST', '/api/auth/reset', { body: { token, password: 'yet another password' } })).statusCode).toBe(400);
+  });
+
+  it('your sessions are listed with their browser; you sign out one or every other; a new browser is emailed', async () => {
+    const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
+    const FIREFOX = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:131.0) Gecko/20100101 Firefox/131.0';
+    await account('sam@sigma.test');
+    const signin = async (ua: string) => cookieOf(await call('POST', '/api/auth/signin', { body: { email: 'sam@sigma.test', password: 'a long enough password' }, ua }));
+    const before = mail.length;
+    const a = await signin(CHROME); // the first sign-in with a password: nothing to compare with
+    await signin(CHROME); // the same browser again: no email
+    const c = await signin(FIREFOX); // a browser never seen on this account: its owner is told
+    const sent = mail.slice(before).filter((m) => m.to === 'sam@sigma.test');
+    expect(sent.map((m) => m.subject)).toEqual(['New sign-in to Proov']);
+    expect(sent[0]!.text).toContain('from Firefox 131 on macOS');
+
+    const list = (await call('GET', '/api/auth/sessions', { cookie: c })).json() as { id: string; device: string; current: boolean }[];
+    expect(list).toHaveLength(4); // the confirmation link's session and three sign-ins
+    expect(list.filter((x) => x.current).map((x) => x.device)).toEqual(['Firefox 131 on macOS']);
+    const oneChrome = list.find((x) => !x.current && x.device === 'Chrome 151 on Windows')!;
+    expect((await call('DELETE', `/api/auth/sessions/${oneChrome.id}`, { cookie: c })).statusCode).toBe(200);
+    // Someone else cannot end it, or even find it.
+    const other = await account('tess@sigma2.test');
+    expect((await call('DELETE', `/api/auth/sessions/${list.find((x) => x.current)!.id}`, { cookie: other })).statusCode).toBe(404);
+    expect((await call('POST', '/api/auth/sessions/end-others', { cookie: c, body: {} })).json()).toEqual({ ok: true, ended: 2 });
+    expect((await call('GET', '/api/projects', { cookie: a })).statusCode).toBe(401);
+    expect((await call('GET', '/api/projects', { cookie: c })).statusCode).toBe(200);
   });
 
   it('signing out ends the session', async () => {
