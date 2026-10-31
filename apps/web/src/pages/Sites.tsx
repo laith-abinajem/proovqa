@@ -116,7 +116,7 @@ export function Sites() {
                     <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
                       <Lock size={13} /> {tr('Logins', 'حسابات الاختبار')}
                     </button>
-                    <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title={tr('GitHub Issues, Jira or Linear', 'GitHub Issues أو Jira أو Linear')}>
+                    <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title={tr('GitHub Issues, GitLab, Jira or Linear', 'GitHub Issues أو GitLab أو Jira أو Linear')}>
                       <Send size={13} /> {tr('Issues', 'التذاكر')}
                     </button>
                     <button

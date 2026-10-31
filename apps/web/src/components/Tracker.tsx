@@ -11,6 +11,11 @@ const FIELDS: Record<Kind, { key: string; label: string; placeholder: string; se
     { key: 'repo', get label() { return tr('Repository', 'المستودع'); }, placeholder: 'owner/name' },
     { key: 'token', get label() { return tr('Token', 'رمز الوصول'); }, placeholder: 'github_pat_…', secret: true },
   ],
+  gitlab: [
+    { key: 'project', get label() { return tr('Project', 'المشروع'); }, placeholder: 'group/name' },
+    { key: 'token', get label() { return tr('Token', 'رمز الوصول'); }, placeholder: 'glpat-…', secret: true },
+    { key: 'host', get label() { return tr('GitLab address (optional)', 'عنوان GitLab (اختياري)'); }, placeholder: 'https://gitlab.com', optional: true },
+  ],
   jira: [
     { key: 'site', get label() { return tr('Jira address', 'عنوان Jira'); }, placeholder: 'https://your-team.atlassian.net' },
     { key: 'project', get label() { return tr('Project key', 'مفتاح المشروع'); }, placeholder: 'WEB' },
@@ -29,11 +34,15 @@ const HOW: Record<Kind, { text: string; link: string }> = {
     get text() { return tr('Create a fine-grained token for this repository only, with "Issues: Read and write".', 'أنشئ رمز وصول من نوع fine-grained لهذا المستودع فقط، بصلاحية "Issues: Read and write".'); },
     link: 'https://github.com/settings/personal-access-tokens/new',
   },
+  gitlab: {
+    get text() { return tr('Create a project access token (Settings → Access tokens) with the "api" scope and the Reporter role or higher. For your own GitLab, fill in its address.', 'أنشئ رمز وصول للمشروع (Settings ← Access tokens) بصلاحية "api" ودور Reporter أو أعلى. وإن كان GitLab خاصاً بكم فاكتب عنوانه.'); },
+    link: 'https://docs.gitlab.com/user/project/settings/project_access_tokens/',
+  },
   jira: { get text() { return tr('Create an API token for the Jira account that should open the issues.', 'أنشئ رمز API لحساب Jira الذي سيفتح التذاكر.'); }, link: 'https://id.atlassian.com/manage-profile/security/api-tokens' },
   linear: { get text() { return tr('Create a personal API key (Settings → Security & access).', 'أنشئ مفتاح API شخصيًا (Settings ← Security & access).'); }, link: 'https://linear.app/settings/account/security' },
 };
 
-/** Connect a site to GitHub Issues, Jira or Linear, so findings can be sent there in one click. */
+/** Connect a site to GitHub Issues, GitLab Issues, Jira or Linear, so findings can be sent there in one click. */
 export function TrackerDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const toast = useToast();
   const res = useAsync(() => api.tracker(projectId), [projectId]);

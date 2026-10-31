@@ -1,0 +1,33 @@
+// A team's own tracker address (a self-managed GitLab, Jira) must lead to the internet: the
+// connect request carries a token, and must never reach a machine on Proov's own network.
+import type { TrackerConfig } from '@proov/trackers';
+import { describe, expect, it } from 'vitest';
+import { privateTrackerHost } from './routes/trackers.js';
+
+const gitlab = (host: string): TrackerConfig => ({ kind: 'gitlab', host, project: 'acme/shop', token: 'glpat-0123456789abcdefghij' });
+const dns = (table: Record<string, string[]>) => async (host: string) => {
+  const found = table[host];
+  if (!found) throw new Error('ENOTFOUND');
+  return found;
+};
+
+describe('a tracker on the team’s own address', () => {
+  it('is refused when the address is, or leads to, a private network', async () => {
+    const resolve = dns({ 'git.acme.test': ['203.0.113.7'], 'inside.acme.test': ['10.0.0.5'], 'mixed.acme.test': ['203.0.113.8', '127.0.0.1'] });
+    expect(await privateTrackerHost(gitlab('https://git.acme.test'), resolve)).toBeNull();
+    expect(await privateTrackerHost(gitlab('https://inside.acme.test'), resolve)).toBe('that address leads to a private network — Proov can only reach a tracker on the internet');
+    expect(await privateTrackerHost(gitlab('https://mixed.acme.test'), resolve)).toMatch(/private network/);
+    expect(await privateTrackerHost(gitlab('https://192.168.1.10'), resolve)).toBe('that address is on a private network — Proov can only reach a tracker on the internet');
+    expect(await privateTrackerHost(gitlab('https://localhost'), resolve)).toMatch(/private network/);
+    expect(await privateTrackerHost(gitlab('https://nowhere.acme.test'), resolve)).toBe('nowhere.acme.test could not be found — check the address');
+    expect(await privateTrackerHost({ kind: 'jira', site: 'https://inside.acme.test', email: 'a@b.c', token: 'xxxxxxxxxxxx', project: 'WEB' }, resolve)).toMatch(/private network/);
+  });
+
+  it('GitHub and Linear have fixed addresses: nothing to look up', async () => {
+    const never = async () => {
+      throw new Error('looked up');
+    };
+    expect(await privateTrackerHost({ kind: 'github', token: 'github_pat_0123456789abcdefghij', repo: 'acme/shop' }, never)).toBeNull();
+    expect(await privateTrackerHost({ kind: 'linear', apiKey: 'lin_api_0123456789abcdefghij', team: 'ENG' }, never)).toBeNull();
+  });
+});

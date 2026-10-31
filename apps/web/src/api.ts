@@ -213,10 +213,10 @@ export type RecorderAction =
   | { kind: 'undo'; index?: number };
 
 export interface Tracker {
-  kind: 'github' | 'jira' | 'linear';
+  kind: 'github' | 'gitlab' | 'jira' | 'linear';
   label: string;
 }
-export const TRACKER_NAME: Record<Tracker['kind'], string> = { github: 'GitHub', jira: 'Jira', linear: 'Linear' };
+export const TRACKER_NAME: Record<Tracker['kind'], string> = { github: 'GitHub', gitlab: 'GitLab', jira: 'Jira', linear: 'Linear' };
 
 export interface SentIssue {
   tracker: string;

@@ -27,6 +27,8 @@ export interface ApiContext {
   inbox?: TestInbox;
   /** How often a password appears in known data breaches (auth.ts breachCount); absent = not asked. */
   breaches?: (password: string) => Promise<number | null>;
+  /** The addresses a host name leads to (DNS); absent = the system resolver. Tests give their own. */
+  resolveHost?: (host: string) => Promise<string[]>;
 }
 
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';

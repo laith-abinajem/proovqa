@@ -16,6 +16,8 @@ const SAMPLES = [
   'https://(@octocat and https://(#1',
   'https://x.y/[Verify_account](https://evil.example) and https://x.y/![a](https://evil.example/p.png)',
   '&#64;user and Visit https://shop.example/cart.',
+  // GitLab references: merge request, snippet, epic, label, milestone.
+  'see !12, $34, &5, ~bug, ~"needs review" and %v1.0',
 ];
 
 describe('inert Markdown', () => {
@@ -31,8 +33,14 @@ describe('inert Markdown', () => {
     expect(out).toContain('<https://shop.example/@shop/page#3>');
   });
 
+  it("breaks GitLab's own references too", () => {
+    const out = forIssues(SAMPLES[SAMPLES.length - 1]!);
+    expect(out).not.toMatch(/!12|\$34|&5|~bug|~"needs|%v1/);
+    for (const s of ['!\u206012', '$\u206034', '&\u20605', '~\u2060bug', '%\u2060v1']) expect(out).toContain(s);
+  });
+
   it('only real addresses become links, as autolinks; look-alikes stay plain text', () => {
-    const [fake, label, entity] = SAMPLES.slice(-3).map(forIssues);
+    const [fake, label, entity] = SAMPLES.slice(-4, -1).map(forIssues);
     expect(fake).not.toMatch(/@octocat|#1\b/);
     expect(label).not.toMatch(/(?<!\\)\]\(/); // no unescaped "](": no link label, no image
     expect(label).toContain('\\[Verify\\_account\\]');

@@ -68,7 +68,7 @@ pnpm proov preview https://example.com          # plan only, no scan
 pnpm proov ci https://pr-12.example.vercel.app --baseline https://example.com --new-only --fail-on S2 --summary proov.md
 ```
 
-Bugs are matched across hosts by rule and problem (the host part of addresses is ignored), so the preview's findings line up with production's. Integrations → *CI* has a ready GitHub workflow that runs on every preview deployment and keeps one Proov comment on the pull request — found by a hidden mark, so no other tool's comment is ever edited; a deployment without an open pull request (production) ends quietly. It runs once Proov is hosted and its CLI is published.
+Bugs are matched across hosts by rule and problem (the host part of addresses is ignored), so the preview's findings line up with production's. Integrations → *CI* has a ready GitHub workflow that runs on every preview deployment, and a GitLab CI job for merge requests (the bugs in the merge request's test report, one Proov comment on it), and keeps one Proov comment on the pull request — found by a hidden mark, so no other tool's comment is ever edited; a deployment without an open pull request (production) ends quietly. It runs once Proov is hosted and its CLI is published.
 
 `--api` (or `PROOV_API_URL`) points the CLI at another Proov API; `PROOV_API_KEY` signs it in (Integrations → API keys) — the workflow reads it from the repository secret of the same name.
 

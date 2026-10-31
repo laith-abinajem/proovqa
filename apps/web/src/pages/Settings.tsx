@@ -4,47 +4,10 @@ import { TopBar } from '../App.js';
 import { api, type ApiKey, type Health } from '../api.js';
 import { dateTimeText } from '../format.js';
 import { tr } from '../i18n.js';
+import { GITHUB_WORKFLOW, GITLAB_JOB } from '../ci-snippets.js';
 import { useAsync, useCopy, useToast } from '../ui.js';
 
 const origin = typeof window === 'undefined' ? 'http://localhost:3001' : window.location.origin;
-
-const CI_YAML = `# .github/workflows/proov.yml — test every preview deployment; fail on the bugs the change
-# introduced (compared with production) and keep one Proov comment on the pull request.
-name: Proov QA
-on: [deployment_status]
-permissions: { contents: read, pull-requests: write }
-jobs:
-  proov:
-    if: github.event.deployment_status.state == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      # Event values reach the scripts as environment variables, never pasted into them.
-      - env:
-          PREVIEW_URL: \${{ github.event.deployment_status.target_url }}
-          PRODUCTION_URL: \${{ vars.PRODUCTION_URL }}
-          PROOV_API_URL: \${{ secrets.PROOV_API_URL }}
-          PROOV_API_KEY: \${{ secrets.PROOV_API_KEY }}
-        run: npx proov ci "$PREVIEW_URL" --baseline "$PRODUCTION_URL" --new-only --fail-on S2 --junit proov.xml --summary proov.md
-      # One Proov comment per pull request, found by its hidden mark — never another tool's comment.
-      # A deployment without an open pull request (production) has nothing to comment on.
-      - if: always()
-        env:
-          GH_TOKEN: \${{ github.token }}
-          SHA: \${{ github.event.deployment.sha }}
-        run: |
-          [ -f proov.md ] || exit 0
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --search "$SHA" --json number -q '.[0].number')
-          if [ -z "$pr" ]; then echo "No open pull request for $SHA, so no comment."; exit 0; fi
-          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate -q '.[] | select(.body | contains("<!-- proov-pr-summary -->")) | .id' | tail -n 1)
-          if [ -n "$id" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@proov.md > /dev/null
-          else gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file proov.md; fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: proov-report
-          path: |
-            proov.xml
-            proov.md`;
 
 export function SettingsPage() {
   const health = useAsync<Health>(() => api.health(), []);
@@ -76,7 +39,17 @@ export function SettingsPage() {
             <Snippet text={cli} onCopy={() => void copy(tr('Command', 'الأمر'), cli)} />
           </Block>
           <Block icon={<GitBranch size={16} />} title="GitHub Actions" text={tr('Test every preview deployment and attach the JUnit report to the run. Ready for when Proov is hosted and the CLI is published to npm — today the same command runs from this repo (above).', 'اختبر كل نشر تجريبي وأرفق تقرير JUnit بالتشغيل. جاهز لحين استضافة Proov ونشر CLI على npm — أما اليوم فيعمل الأمر نفسه من هذا المستودع (أعلاه).')}>
-            <Snippet text={CI_YAML} onCopy={() => void copy(tr('Workflow', 'سير العمل'), CI_YAML)} />
+            <Snippet text={GITHUB_WORKFLOW} onCopy={() => void copy(tr('Workflow', 'سير العمل'), GITHUB_WORKFLOW)} />
+          </Block>
+          <Block
+            icon={<GitBranch size={16} />}
+            title="GitLab CI"
+            text={tr(
+              "Test every merge request's review app: the bugs show in the merge request's test report, and one Proov comment is kept on it. Add PROOV_API_URL, PROOV_API_KEY, PRODUCTION_URL and PROOV_GITLAB_TOKEN (a project access token, api scope, Reporter) as masked CI/CD variables.",
+              'اختبر تطبيق المراجعة لكل طلب دمج: تظهر الأخطاء في تقرير الاختبارات داخل طلب الدمج، ويبقى عليه تعليق واحد من Proov. أضف PROOV_API_URL وPROOV_API_KEY وPRODUCTION_URL وPROOV_GITLAB_TOKEN (رمز وصول للمشروع بصلاحية api ودور Reporter) كمتغيرات CI/CD مخفية.',
+            )}
+          >
+            <Snippet text={GITLAB_JOB} onCopy={() => void copy(tr('Job', 'المهمة'), GITLAB_JOB)} />
           </Block>
           <Block icon={<Plug size={16} />} title={tr('Coding agents (MCP)', 'وكلاء البرمجة (MCP)')} text={tr('Claude Code, Cursor and other MCP clients can start scans, read verified bugs, see their screenshots and fetch fix prompts; an issue is opened by a person, from the finding. Tools: start_scan, wait_for_scan, get_scan, list_findings, get_evidence, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow.', 'يمكن لـ Claude Code وCursor وغيرهما من عملاء MCP بدء الفحوصات وقراءة الأخطاء المؤكدة ورؤية لقطاتها وجلب أوامر الإصلاح؛ أما فتح التذكرة فيقوم به شخص من صفحة النتيجة. الأدوات: start_scan, wait_for_scan, get_scan, list_findings, get_evidence, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow.')}>
             <Snippet text={mcp} onCopy={() => void copy(tr('Command', 'الأمر'), mcp)} />

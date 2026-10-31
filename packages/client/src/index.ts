@@ -272,7 +272,9 @@ export function inertMarkdown(text: string): string {
     t
       .replace(/[\\`*_{}[\]<>!|~&]/g, (c) => `\\${c}`)
       .replace(/@(?=[\w-])/g, '@\u2060')
-      .replace(/#(?=\d)/g, '#\u2060');
+      .replace(/#(?=\d)/g, '#\u2060')
+      .replace(/([!$&])(?=\d)/g, '$1\u2060')
+      .replace(/([~%])(?=[\w"])/g, '$1\u2060');
   return text
     .split(/(https?:\/\/[^\s<>"'`]+)/)
     .map((part, i) => {

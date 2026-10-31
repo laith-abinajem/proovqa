@@ -6,13 +6,14 @@ interface Call {
   method: string;
   headers: Record<string, string>;
   body: unknown;
+  redirect?: RequestInit['redirect'];
 }
 
 /** A fake tracker API: records each request and answers with the given (status, body, headers) in turn. */
 function fake(...answers: [number, unknown, Record<string, string>?][]) {
   const calls: Call[] = [];
   const f = (async (url: string, init?: RequestInit) => {
-    calls.push({ url, method: init?.method ?? 'GET', headers: Object.fromEntries(new Headers(init?.headers).entries()), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    calls.push({ url, method: init?.method ?? 'GET', headers: Object.fromEntries(new Headers(init?.headers).entries()), body: init?.body ? JSON.parse(String(init.body)) : undefined, ...(init?.redirect ? { redirect: init.redirect } : {}) });
     const [status, body, headers] = answers.shift() ?? [500, { message: 'no answer scripted' }];
     return new Response(JSON.stringify(body), { status, ...(headers ? { headers } : {}) });
   }) as unknown as typeof fetch;
@@ -22,6 +23,7 @@ function fake(...answers: [number, unknown, Record<string, string>?][]) {
 const issue = { title: 'Checkout button does nothing', body: '## Checkout button does nothing\n\n**Page:** https://shop.test/cart\n\n```\nNo DOM change\n```', labels: ['proov', 'S2'] };
 const gh: TrackerConfig = { kind: 'github', token: 'github_pat_0123456789abcdefghij', repo: 'acme/shop' };
 const jr: TrackerConfig = { kind: 'jira', site: 'https://acme.atlassian.net', email: 'qa@acme.test', token: 'ATATT3xFfGF0abc', project: 'WEB' };
+const gl: TrackerConfig = { kind: 'gitlab', host: 'https://gitlab.com', project: 'acme/web/shop', token: 'glpat-0123456789abcdefghij' };
 const ln: TrackerConfig = { kind: 'linear', apiKey: 'lin_api_0123456789abcdefghij', team: 'eng' };
 
 const SEEN = new Date('2026-10-30T10:00:00Z');
@@ -43,6 +45,53 @@ describe('GitHub', () => {
     expect(await checkTracker(gh, fake([200, { has_issues: false }]).f)).toEqual({ ok: false, message: 'Issues are turned off for this repository' });
     expect(await checkTracker(gh, fake([200, { has_issues: true }]).f)).toEqual({ ok: true });
     await expect(createIssue(gh, issue, fake([404, {}]).f)).rejects.toThrow('GitHub could not find it');
+  });
+});
+
+describe('GitLab', () => {
+  it('creates an issue in the project (subgroups included), never following a redirect', async () => {
+    const { f, calls } = fake([201, { iid: 7, web_url: 'https://gitlab.com/acme/web/shop/-/issues/7' }]);
+    expect(await createIssue(gl, issue, f)).toEqual({ key: '#7', url: 'https://gitlab.com/acme/web/shop/-/issues/7' });
+    expect(calls[0]).toMatchObject({
+      url: 'https://gitlab.com/api/v4/projects/acme%2Fweb%2Fshop/issues',
+      method: 'POST',
+      headers: { 'private-token': 'glpat-0123456789abcdefghij' },
+      body: { title: issue.title, description: issue.body, labels: 'proov,S2' },
+      redirect: 'error',
+    });
+  });
+
+  it('checks the project, and says when its issues are off', async () => {
+    expect(await checkTracker(gl, fake([200, { issues_enabled: true }]).f)).toEqual({ ok: true });
+    expect(await checkTracker(gl, fake([200, { issues_access_level: 'disabled' }]).f)).toEqual({ ok: false, message: 'Issues are turned off for this GitLab project' });
+    expect(await checkTracker(gl, fake([401, {}]).f)).toEqual({ ok: false, message: 'GitLab refused the token — check it has not expired' });
+    expect(await checkTracker(gl, fake([429, {}, { 'ratelimit-reset': String(Math.floor(Date.now() / 1000) + 120) }]).f)).toEqual({
+      ok: false,
+      message: 'GitLab is limiting how fast requests can be made — try again in 2 minute(s)',
+    });
+  });
+
+  it('found again: a closed issue is reopened with a note; one closed after the scan, or still open, is left', async () => {
+    const reopen = fake([200, { state: 'closed', closed_at: '2026-10-29T08:00:00Z' }], [200, { state: 'opened' }], [201, { id: 1 }]);
+    expect(await issueFoundAgain(gl, '#7', 'Found again.', SEEN, reopen.f)).toBe('reopened');
+    expect(reopen.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET https://gitlab.com/api/v4/projects/acme%2Fweb%2Fshop/issues/7',
+      'PUT https://gitlab.com/api/v4/projects/acme%2Fweb%2Fshop/issues/7',
+      'POST https://gitlab.com/api/v4/projects/acme%2Fweb%2Fshop/issues/7/notes',
+    ]);
+    expect(reopen.calls[1]!.body).toEqual({ state_event: 'reopen' });
+    expect(await issueFoundAgain(gl, '#7', 'x', SEEN, fake([200, { state: 'closed', closed_at: '2026-10-31T08:00:00Z' }]).f)).toBe('closed-after');
+    expect(await issueFoundAgain(gl, '#7', 'x', SEEN, fake([200, { state: 'opened' }]).f)).toBe('open');
+  });
+
+  it('names gitlab.com plainly and a team’s own GitLab by its address; refuses what cannot work', () => {
+    expect(trackerLabel(gl)).toBe('GitLab · acme/web/shop');
+    expect(trackerLabel({ ...gl, host: 'https://git.acme.test' } as TrackerConfig)).toBe('GitLab · acme/web/shop on git.acme.test');
+    expect(trackerProblem(gl)).toBeNull();
+    expect(trackerProblem({ ...gl, host: 'http://git.acme.test' } as TrackerConfig)).toBe('the GitLab address must use https');
+    expect(trackerProblem({ ...gl, host: 'https://gitlab.com/acme/shop' } as TrackerConfig)).toBe('give the GitLab address without a path — the project goes in its own field');
+    expect(trackerProblem({ ...gl, project: 'shop' } as TrackerConfig)).toBe('the GitLab project must look like group/name');
+    expect(trackerProblem({ ...gl, token: 'short' } as TrackerConfig)).toBe('paste the whole GitLab token');
   });
 });
 

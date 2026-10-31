@@ -1,9 +1,9 @@
-// Issue trackers — send a verified finding to where the team already works: GitHub Issues, Jira
-// (Cloud) or Linear. Each client speaks the tracker's documented REST / GraphQL API with the
+// Issue trackers — send a verified finding to where the team already works: GitHub Issues,
+// GitLab Issues (gitlab.com or the team's own GitLab), Jira (Cloud) or Linear. Each client speaks the tracker's documented REST / GraphQL API with the
 // customer's own token; nothing here stores or logs the token. Errors come back as plain
 // sentences ("the token was refused") that the dashboard can show as they are.
 
-export type TrackerKind = 'github' | 'jira' | 'linear';
+export type TrackerKind = 'github' | 'gitlab' | 'jira' | 'linear';
 
 export interface GithubTracker {
   kind: 'github';
@@ -11,6 +11,16 @@ export interface GithubTracker {
   token: string;
   /** owner/name */
   repo: string;
+}
+
+export interface GitlabTracker {
+  kind: 'gitlab';
+  /** https://gitlab.com, or the team's own GitLab. */
+  host: string;
+  /** The project's path, group/name (subgroups included). */
+  project: string;
+  /** A project or personal access token with the "api" scope. */
+  token: string;
 }
 
 export interface JiraTracker {
@@ -34,7 +44,7 @@ export interface LinearTracker {
   team: string;
 }
 
-export type TrackerConfig = GithubTracker | JiraTracker | LinearTracker;
+export type TrackerConfig = GithubTracker | GitlabTracker | JiraTracker | LinearTracker;
 
 export interface NewIssue {
   title: string;
@@ -44,16 +54,18 @@ export interface NewIssue {
 }
 
 export interface CreatedIssue {
-  /** "#12", "WEB-34", "ENG-56" */
+  /** "#12" (GitHub, GitLab), "WEB-34", "ENG-56" */
   key: string;
   url: string;
 }
 
-export const TRACKER_NAME: Record<TrackerKind, string> = { github: 'GitHub', jira: 'Jira', linear: 'Linear' };
+export const TRACKER_NAME: Record<TrackerKind, string> = { github: 'GitHub', gitlab: 'GitLab', jira: 'Jira', linear: 'Linear' };
 
 /** A plain-language description of what is connected (shown in the dashboard, no secrets). */
 export function trackerLabel(t: TrackerConfig): string {
-  return t.kind === 'github' ? `GitHub · ${t.repo}` : t.kind === 'jira' ? `Jira · ${t.project} on ${new URL(t.site).host}` : `Linear · team ${t.team}`;
+  if (t.kind === 'github') return `GitHub · ${t.repo}`;
+  if (t.kind === 'gitlab') return `GitLab · ${t.project}${new URL(t.host).host === 'gitlab.com' ? '' : ` on ${new URL(t.host).host}`}`;
+  return t.kind === 'jira' ? `Jira · ${t.project} on ${new URL(t.site).host}` : `Linear · team ${t.team}`;
 }
 
 /** Why a configuration cannot work, or null. */
@@ -61,6 +73,17 @@ export function trackerProblem(t: TrackerConfig): string | null {
   if (t.kind === 'github') {
     if (!/^[\w.-]+\/[\w.-]+$/.test(t.repo)) return 'the repository must look like owner/name';
     if (t.token.length < 20) return 'paste the whole GitHub token';
+  } else if (t.kind === 'gitlab') {
+    let u: URL;
+    try {
+      u = new URL(t.host);
+    } catch {
+      return 'the GitLab address must look like https://gitlab.com';
+    }
+    if (u.protocol !== 'https:') return 'the GitLab address must use https';
+    if (u.pathname.replace(/\/+$/, '') !== '') return 'give the GitLab address without a path — the project goes in its own field';
+    if (!/^[\w.-]+(\/[\w.-]+)+$/.test(t.project)) return 'the GitLab project must look like group/name';
+    if (t.token.length < 20) return 'paste the whole GitLab token';
   } else if (t.kind === 'jira') {
     let u: URL;
     try {
@@ -93,7 +116,7 @@ async function call(f: typeof fetch, url: string, init: RequestInit, what: strin
   // documented signals) — not a permission problem, so it must not read like one.
   if (res.status === 429 || (res.status === 403 && (res.headers.get('retry-after') !== null || res.headers.get('x-ratelimit-remaining') === '0'))) {
     const after = Number(res.headers.get('retry-after'));
-    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    const reset = Number(res.headers.get('x-ratelimit-reset') ?? res.headers.get('ratelimit-reset'));
     const wait = after > 0 ? after : reset > 0 ? reset - Math.floor(Date.now() / 1000) : 60;
     throw new TrackerError(`${what} is limiting how fast requests can be made — try again in ${Math.max(1, Math.ceil(wait / 60))} minute(s)`);
   }
@@ -116,12 +139,22 @@ const github = (t: GithubTracker, path: string, f: typeof fetch, init: RequestIn
     'GitHub',
   );
 
+// The team's own host (Jira, a self-managed GitLab) is never followed elsewhere: a redirect could
+// lead the request, token and all, to another machine.
 const jira = (t: JiraTracker, path: string, f: typeof fetch, init: RequestInit = {}) =>
   call(
     f,
     `${t.site.replace(/\/+$/, '')}/rest/api/3${path}`,
-    { ...init, headers: { authorization: `Basic ${Buffer.from(`${t.email}:${t.token}`).toString('base64')}`, accept: 'application/json', 'content-type': 'application/json' } },
+    { ...init, redirect: 'error', headers: { authorization: `Basic ${Buffer.from(`${t.email}:${t.token}`).toString('base64')}`, accept: 'application/json', 'content-type': 'application/json' } },
     'Jira',
+  );
+
+const gitlab = (t: GitlabTracker, path: string, f: typeof fetch, init: RequestInit = {}) =>
+  call(
+    f,
+    `${t.host.replace(/\/+$/, '')}/api/v4/projects/${encodeURIComponent(t.project)}${path}`,
+    { ...init, redirect: 'error', headers: { 'private-token': t.token, accept: 'application/json', 'content-type': 'application/json' } },
+    'GitLab',
   );
 
 async function linear(t: LinearTracker, query: string, variables: Record<string, unknown>, f: typeof fetch): Promise<Record<string, unknown>> {
@@ -169,6 +202,9 @@ export async function checkTracker(t: TrackerConfig, f: typeof fetch = fetch): P
     if (t.kind === 'github') {
       const repo = (await github(t, '', f)) as { has_issues?: boolean; permissions?: { push?: boolean; triage?: boolean } };
       if (repo.has_issues === false) return { ok: false, message: 'Issues are turned off for this repository' };
+    } else if (t.kind === 'gitlab') {
+      const project = (await gitlab(t, '', f)) as { issues_enabled?: boolean; issues_access_level?: string };
+      if (project.issues_enabled === false || project.issues_access_level === 'disabled') return { ok: false, message: 'Issues are turned off for this GitLab project' };
     } else if (t.kind === 'jira') {
       await jira(t, `/project/${encodeURIComponent(t.project)}`, f);
     } else {
@@ -189,6 +225,13 @@ export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof f
       html_url: string;
     };
     return { key: `#${out.number}`, url: out.html_url };
+  }
+  if (t.kind === 'gitlab') {
+    const out = (await gitlab(t, '/issues', f, { method: 'POST', body: JSON.stringify({ title: issue.title.slice(0, 255), description: issue.body, labels: (issue.labels ?? []).join(',') }) })) as {
+      iid: number;
+      web_url: string;
+    };
+    return { key: `#${out.iid}`, url: out.web_url };
   }
   if (t.kind === 'jira') {
     const out = (await jira(t, '/issue', f, {
@@ -222,8 +265,8 @@ export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof f
  *  before their fix, so nothing is reopened. */
 export type FoundAgain = 'open' | 'reopened' | 'commented' | 'closed-after';
 
-/** Proov found a problem again whose issue the team had closed: GitHub reopens the issue; Jira
- *  and Linear get a comment (reopening there goes through each team's own workflow). An issue
+/** Proov found a problem again whose issue the team had closed: GitHub and GitLab reopen the
+ *  issue; Jira and Linear get a comment (reopening there goes through each team's own workflow). An issue
  *  that is still open is left as it is. */
 export async function issueFoundAgain(t: TrackerConfig, key: string, comment: string, seenAt: Date, f: typeof fetch = fetch): Promise<FoundAgain> {
   const after = (closed: string | null | undefined) => !!closed && new Date(closed).getTime() > seenAt.getTime();
@@ -234,6 +277,15 @@ export async function issueFoundAgain(t: TrackerConfig, key: string, comment: st
     if (after(issue.closed_at)) return 'closed-after';
     await github(t, `/issues/${n}`, f, { method: 'PATCH', body: JSON.stringify({ state: 'open', state_reason: 'reopened' }) });
     await github(t, `/issues/${n}/comments`, f, { method: 'POST', body: JSON.stringify({ body: comment }) });
+    return 'reopened';
+  }
+  if (t.kind === 'gitlab') {
+    const n = key.replace(/^#/, '');
+    const issue = (await gitlab(t, `/issues/${n}`, f)) as { state?: string; closed_at?: string | null };
+    if (issue.state !== 'closed') return 'open';
+    if (after(issue.closed_at)) return 'closed-after';
+    await gitlab(t, `/issues/${n}`, f, { method: 'PUT', body: JSON.stringify({ state_event: 'reopen' }) });
+    await gitlab(t, `/issues/${n}/notes`, f, { method: 'POST', body: JSON.stringify({ body: comment }) });
     return 'reopened';
   }
   if (t.kind === 'jira') {

@@ -47,9 +47,14 @@ export function fixPrompt(f: ReportFinding, target: string, tag = siteTextTag())
 
 /** Text from the scanned site with every @mention and #123 reference broken by an invisible
  *  word joiner: GitHub ignores a backslash before those, and an issue must never notify people
- *  or link other issues because a page said so. For issue titles, which are not Markdown. */
+ *  or link other issues because a page said so. GitLab's own references too: !12 (merge request),
+ *  $12 (snippet), &12 (epic), ~label and %milestone. For issue titles, which are not Markdown. */
 export function noRefs(text: string): string {
-  return text.replace(/@(?=[\w-])/g, '@⁠').replace(/#(?=\d)/g, '#⁠');
+  return text
+    .replace(/@(?=[\w-])/g, '@\u2060')
+    .replace(/#(?=\d)/g, '#\u2060')
+    .replace(/([!$&])(?=\d)/g, '$1\u2060')
+    .replace(/([~%])(?=[\w"])/g, '$1\u2060');
 }
 
 /** Text from the scanned site made inert in an issue's Markdown: no formatting, links, images or
