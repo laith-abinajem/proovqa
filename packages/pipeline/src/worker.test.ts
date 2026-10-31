@@ -117,7 +117,9 @@ describe('worker time limit', () => {
       log: (m) => logs.push(m),
     });
     const statusOf = async () => (await db.select({ status: schema.scans.status }).from(schema.scans).where(eq(schema.scans.id, scan!.id)))[0]?.status;
-    for (let i = 0; i < 400 && (await statusOf()) !== 'failed'; i++) await new Promise((r) => setTimeout(r, 50));
+    const jobStatusOf = async () => (await db.select({ status: schema.jobs.status }).from(schema.jobs).where(eq(schema.jobs.id, jobId)))[0]?.status;
+    // The worker ends the scan first and its job a moment later: both are waited for.
+    for (let i = 0; i < 400 && ((await statusOf()) !== 'failed' || (await jobStatusOf()) !== 'failed'); i++) await new Promise((r) => setTimeout(r, 50));
     const [row] = await db.select({ status: schema.scans.status, error: schema.scans.error }).from(schema.scans).where(eq(schema.scans.id, scan!.id));
     expect(row).toMatchObject({ status: 'failed', error: expect.stringContaining('The scan ran longer than') });
     const [job] = await db.select({ status: schema.jobs.status }).from(schema.jobs).where(eq(schema.jobs.id, jobId));

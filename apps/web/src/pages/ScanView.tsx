@@ -7,7 +7,7 @@ import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, pageChange, PRESETS, type ApiCoverage, type ConcurrencyReport, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
-import { MonitorDialog, ShareDialog } from '../components/Dialogs.js';
+import { MissedDialog, MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
 import { TodoCards } from '../components/Todos.js';
@@ -270,7 +270,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
   const [verdict, setVerdict] = useState({ verdict: detail.scan.verdict ?? 'ready-with-risks', reasons: detail.scan.verdictReasons ?? [] });
   const [openFinding, setOpenFinding] = useState<Finding | null>(null);
   const [openPage, setOpenPage] = useState<PageResult | null>(null);
-  const [dialog, setDialog] = useState<'share' | 'monitor' | null>(null);
+  const [dialog, setDialog] = useState<'share' | 'monitor' | 'missed' | null>(null);
   const { copy, view } = useCopy();
   const toast = useToast();
   const s = detail.scan;
@@ -367,6 +367,11 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <button className="btn sm" onClick={() => setDialog('monitor')}>
           <Bell size={14} /> {tr('Monitor', 'مراقبة')}
         </button>
+        {s.status === 'done' ? (
+          <button className="btn ghost sm" onClick={() => setDialog('missed')} title={tr('Tell Proov about a bug this scan did not report', 'أخبر Proov عن خطأ لم يذكره هذا الفحص')}>
+            <Bug size={14} /> {tr('Missed a bug?', 'فاتنا خطأ؟')}
+          </button>
+        ) : null}
       </div>
 
       <div className="panel">
@@ -467,6 +472,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       ) : null}
       {dialog === 'share' ? <ShareDialog scanId={s.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'monitor' ? <MonitorDialog target={s.target} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'missed' ? <MissedDialog scanId={s.id} target={s.target} onClose={() => setDialog(null)} /> : null}
       {view}
     </>
   );

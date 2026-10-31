@@ -302,6 +302,16 @@ export interface Pattern {
   rejected: number;
 }
 
+/** A bug the team found that a scan did not report ("Proov missed this"). */
+export interface MissedReport {
+  id: string;
+  description: string;
+  pageUrl: string | null;
+  createdAt: string;
+  scanId: string | null;
+  site: string | null;
+}
+
 export interface PlanPreview {
   ok: boolean;
   reason?: string;
@@ -618,6 +628,9 @@ export const api = {
   runMonitor: (id: string) => request<{ queued: boolean; scanId: string | null }>(`/api/monitors/${id}/run`, json('POST')),
   testAlert: (id: string) => request<Record<string, string>>(`/api/monitors/${id}/test-alert`, json('POST')),
   patterns: () => request<Pattern[]>('/api/patterns'),
+  missed: () => request<MissedReport[]>('/api/missed'),
+  reportMissed: (scanId: string, description: string, pageUrl: string) => request<{ id: string }>(`/api/scans/${scanId}/missed`, json('POST', { description, ...(pageUrl ? { pageUrl } : {}) })),
+  deleteMissed: (id: string) => request<{ ok: true }>(`/api/missed/${id}`, json('DELETE')),
   issues: () => request<SiteFinding[]>('/api/issues'),
   evidence: (pageResultId: string) => request<Evidence>(`/api/page-results/${pageResultId}/evidence`),
 };

@@ -328,6 +328,34 @@ describe('"Not a bug" teaches the kind of site', () => {
   });
 });
 
+describe('"Proov missed this"', () => {
+  it("a team reports a bug a scan did not find; it is theirs alone, and checked before it is kept", async () => {
+    const a = await account('ana@missed.test');
+    const scan = (await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.missed.test/' } })).json() as { scanId: string };
+    const ok = await call('POST', `/api/scans/${scan.scanId}/missed`, { cookie: a, origin: 'http://proov.test', body: { description: 'The search on Customers finds nothing with capital letters.', pageUrl: 'https://shop.missed.test/customers' } });
+    expect(ok.statusCode).toBe(200);
+    const list = (await call('GET', '/api/missed', { cookie: a })).json() as { id: string; description: string; pageUrl: string; site: string }[];
+    expect(list).toEqual([expect.objectContaining({ description: 'The search on Customers finds nothing with capital letters.', pageUrl: 'https://shop.missed.test/customers', site: 'https://shop.missed.test/' })]);
+
+    for (const [body, error] of [
+      [{ description: 'bad' }, 'describe what was wrong in a sentence or two'],
+      [{ description: 'x'.repeat(2001) }, 'keep it under 2000 characters'],
+      [{ description: 'A real problem here.', pageUrl: 'javascript:alert(1)' }, 'the page must be a web address (http or https)'],
+    ] as const) {
+      const res = await call('POST', `/api/scans/${scan.scanId}/missed`, { cookie: a, origin: 'http://proov.test', body });
+      expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([400, error]);
+    }
+
+    // Another organization: cannot report on this scan, see the report, or delete it.
+    const b = await account('bilal@other-missed.test');
+    expect((await call('POST', `/api/scans/${scan.scanId}/missed`, { cookie: b, origin: 'http://proov.test', body: { description: 'Trying from outside.' } })).statusCode).toBe(404);
+    expect((await call('GET', '/api/missed', { cookie: b })).json()).toEqual([]);
+    expect((await call('DELETE', `/api/missed/${list[0]!.id}`, { cookie: b, origin: 'http://proov.test' })).statusCode).toBe(404);
+    expect((await call('DELETE', `/api/missed/${list[0]!.id}`, { cookie: a, origin: 'http://proov.test' })).statusCode).toBe(200);
+    expect((await call('GET', '/api/missed', { cookie: a })).json()).toEqual([]);
+  });
+});
+
 describe('remote MCP (AI app builders and cloud agents)', () => {
   const rpc = (key: string | undefined, body: unknown, extra: { cookie?: string; origin?: string } = {}) => call('POST', '/api/mcp', { ...(key ? { key } : {}), ...extra, body });
 

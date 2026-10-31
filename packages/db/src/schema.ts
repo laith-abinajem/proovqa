@@ -491,6 +491,24 @@ export const ruleContextStats = pgTable(
   (t) => ({ pk: primaryKey({ columns: [t.ruleId, t.context] }) }),
 );
 
+/** "Proov missed this": a bug the customer found that a scan did not report — the missed set of
+ *  02 § Experience library. The organization's own (row-level security); never shared as text. */
+export const missedReports = pgTable(
+  'missed_reports',
+  {
+    id: pk(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    scanId: uuid('scan_id').references(() => scans.id, { onDelete: 'set null' }),
+    pageUrl: text('page_url'),
+    description: text('description').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => ({ byOrg: index('missed_reports_org').on(t.orgId, t.createdAt) }),
+);
+
 // ---- scheduled monitoring ----
 export const monitors = pgTable(
   'monitors',

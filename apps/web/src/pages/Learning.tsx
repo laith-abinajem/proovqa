@@ -1,12 +1,14 @@
-import { Sparkles } from 'lucide-react';
+import { Bug, Sparkles, Trash2 } from 'lucide-react';
 import { TopBar } from '../App.js';
-import { api, type Pattern } from '../api.js';
-import { CATEGORY_LABEL } from '../format.js';
+import { api, type MissedReport, type Pattern } from '../api.js';
+import { CATEGORY_LABEL, dateText } from '../format.js';
 import { tr } from '../i18n.js';
-import { Empty, SeverityTag, Skeleton, Stat, useAsync } from '../ui.js';
+import { Empty, SeverityTag, Skeleton, Stat, useAsync, useToast } from '../ui.js';
 
 export function Learning() {
   const res = useAsync<Pattern[]>(() => api.patterns(), []);
+  const missed = useAsync<MissedReport[]>(() => api.missed(), []);
+  const toast = useToast();
   const rows = res.data ?? [];
   const confirmed = rows.reduce((n, r) => n + r.approved, 0);
   const rejected = rows.reduce((n, r) => n + r.rejected, 0);
@@ -69,6 +71,50 @@ export function Learning() {
           ) : (
             <Empty icon={<Sparkles size={18} />} title={tr('Nothing learned yet', 'لا يوجد ما تعلّمه بعد')}>
               {tr('Run a few scans — the issues they find appear here, with how often Proov sees each on other sites.', 'شغّل بعض الفحوصات — ستظهر هنا المشكلات التي تجدها، مع عدد مرات رصد Proov لكل منها في مواقع أخرى.')}
+            </Empty>
+          )}
+        </div>
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-head">
+            <b>{tr('Bugs Proov missed', 'أخطاء فاتت Proov')}</b>
+            <span className="sub">{tr('Reported from a scan ("Missed a bug?"). They stay in your organization and teach Proov what to look for.', 'أُبلغ عنها من فحص ("فاتنا خطأ؟"). تبقى داخل مؤسستك وتعلّم Proov ما يبحث عنه.')}</span>
+          </div>
+          {missed.loading ? (
+            <div className="panel-pad">
+              <Skeleton h={60} />
+            </div>
+          ) : missed.data?.length ? (
+            <table className="table">
+              <tbody>
+                {missed.data.map((m) => (
+                  <tr key={m.id}>
+                    <td dir="auto">
+                      {m.description}
+                      <div className="faint" style={{ fontSize: 12 }} dir="ltr">
+                        {[m.pageUrl ?? m.site, dateText(m.createdAt)].filter(Boolean).join(' · ')}
+                      </div>
+                    </td>
+                    <td style={{ width: 40 }}>
+                      <button
+                        className="btn ghost icon"
+                        aria-label={tr('Delete', 'حذف')}
+                        onClick={() =>
+                          void api.deleteMissed(m.id).then(
+                            () => missed.reload(),
+                            (e: unknown) => toast((e as Error).message, true),
+                          )
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <Empty icon={<Bug size={18} />} title={tr('Nothing reported yet', 'لم يُبلَّغ عن شيء بعد')}>
+              {tr('If you find a bug a scan did not report, open the scan and press "Missed a bug?".', 'إن وجدت خطأ لم يذكره فحص، افتح الفحص واضغط "فاتنا خطأ؟".')}
             </Empty>
           )}
         </div>

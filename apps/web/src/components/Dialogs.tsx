@@ -212,3 +212,56 @@ export function MonitorDialog({ target, onClose }: { target: string; onClose: ()
     </Modal>
   );
 }
+
+/** "Proov missed a bug": the team tells Proov what this scan did not report. It stays the
+ *  organization's own; it teaches Proov what to look for next. */
+export function MissedDialog({ scanId, target, onClose }: { scanId: string; target: string; onClose: () => void }) {
+  const toast = useToast();
+  const [description, setDescription] = useState('');
+  const [pageUrl, setPageUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    try {
+      await api.reportMissed(scanId, description.trim(), pageUrl.trim());
+      toast(tr('Thanks — Proov will learn from it. It is listed under Learning.', 'شكراً — سيتعلّم Proov منه. تجده في صفحة التعلّم.'));
+      onClose();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={tr('Proov missed a bug?', 'فات Proov خطأ؟')} onClose={onClose}>
+      <form
+        className="stack"
+        style={{ gap: 12 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (description.trim().length >= 10) void send();
+        }}
+      >
+        <div className="muted" style={{ fontSize: 13 }}>
+          {tr(
+            'Tell us what was wrong on the site that this scan did not report. It stays in your organization; Proov uses it to learn what to look for.',
+            'أخبرنا بما كان خاطئاً في الموقع ولم يذكره هذا الفحص. يبقى داخل مؤسستك؛ ويستخدمه Proov ليتعلّم ما يبحث عنه.',
+          )}
+        </div>
+        <label className="field">
+          {tr('What was wrong', 'ما الخطأ')}
+          <textarea className="input" rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr('e.g. The search on Customers finds nothing when the name has capital letters.', 'مثال: البحث في صفحة العملاء لا يجد شيئاً إذا كان في الاسم أحرف كبيرة.')} dir="auto" />
+        </label>
+        <label className="field">
+          {tr('Page (optional)', 'الصفحة (اختياري)')}
+          <input className="input" value={pageUrl} onChange={(e) => setPageUrl(e.target.value)} placeholder={`${target.replace(/\/+$/, '')}/…`} dir="ltr" />
+        </label>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn primary sm" disabled={busy || description.trim().length < 10}>
+            {tr('Send', 'إرسال')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
