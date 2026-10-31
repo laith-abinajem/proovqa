@@ -38,6 +38,7 @@ Updated 2026-10-31. The [plan](docs/) is the source of truth; this maps it to co
 | `packages/db` | Schema, 25 migrations (row-level security on every customer table), monthly usage ledger, Postgres job queue (heartbeat), migrate helpers | 4 |
 | `packages/storage` | S3 (SeaweedFS locally / Spaces later) or folder, traversal-safe keys, retries, never caches a failure, delete | 10 |
 | `packages/gatekeeper` | First-contact checks | 7 |
+| `packages/experience` | Learning from bug reports at any scale, AI-free part: plainly-not-a-bug filter, exact and near duplicates (SimHash in bands, one pass), groups ranked by what a new check would win, the person's audit sample and the 95% bar a batch must pass; `pnpm --filter @proov/experience learn` | 9 |
 | `packages/crawler` | robots (RFC 9309 groups, ProovBot opt-out, AI crawlers shut out), sitemaps, kind-balanced BFS, templates; pluggable page loader for logged-in discovery | 11 |
 | `packages/profiler` | P1–P4, platform, payments, locales | 5 |
 | `packages/detectors` | HTML detectors: SEO (incl. structured data that does not parse or shows another price), content, RTL/bidi, forms, headers, hygiene, compromise | 25 |

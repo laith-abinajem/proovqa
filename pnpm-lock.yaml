@@ -242,6 +242,12 @@ importers:
         specifier: 6.1.13
         version: 6.1.13
 
+  packages/experience:
+    dependencies:
+      '@proov/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/gatekeeper:
     dependencies:
       '@proov/core':

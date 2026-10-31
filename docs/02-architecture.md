@@ -496,6 +496,8 @@ Every site we test makes the next scan smarter. Confirmed bugs become reusable *
 
 *Built 2026-10-31: the AI-free **negative patterns** — `rule_context_stats` counts the same judgements per rule and per kind of site (`platform:<name>`, `profile:P1–P4`, from the scan's profile); a rule marked "Not a bug" at least 5 times on one kind of site, and at least 3 times as often as it was confirmed there, is published on that kind of site under "Needs review" with the counts as its "why this might not be a bug" (`packages/pipeline/src/lessons.ts`, `findings.review_reason`). The first **missed set** is the public bug-tracker study ([public issues](research/public-issues/README.md)).*
 
+*At scale (built 2026-10-31, `packages/experience`, AI-free part): a million reports are never read one by one. (1) Plainly-not-a-bug reports (labels, titles, empty) and duplicates — exact after normalising, near through a 64-bit SimHash of word 3-grams compared in four 16-bit bands, one pass — are set aside before any model reads them. (2) A small model labels the rest in batches (needs the key). (3) Labels are counted per group, never kept per report, and groups are ranked by what a new check would win: missed or partly caught, and detectable from outside. (4) Each batch of labels is used only after a person checks a fixed random sample of 200 and the share right is at least 85% at the lower end of the 95% Wilson interval. (5) A check built from a group must catch its planted bug in a bug zoo before it ships (bugzoo/p4-app). Run on the 1,980 public reports: 66 set aside as not bugs, 3 duplicates.*
+
 | Field | Example |
 |---|---|
 | Category + oracle | permissions · Product oracle |
