@@ -1,7 +1,7 @@
-import { ArrowRight, Eye, Loader2, Lock, Users } from 'lucide-react';
+import { ArrowRight, ChevronDown, Eye, Loader2, Lock, SlidersHorizontal, Users } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project, type Usage } from '../api.js';
-import { shortUrl, siteFor } from '../format.js';
+import { shortUrl, siteFor, plural } from '../format.js';
 import { LoginsDialog } from './Logins.js';
 import { VerifyDialog } from './VerifyDialog.js';
 import { navigate } from '../router.js';
@@ -27,6 +27,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     setPreset(p);
     setEngines([...PRESETS[p].engines]);
   };
+  const advancedOn = [submitForms, writeTogether && env === 'test' && submitForms, rateLimits, users > 0].filter(Boolean).length;
+  const [advanced, setAdvanced] = useState(false);
   const toggleEngine = (e: Engine) => setEngines((list) => (list.includes(e) ? list.filter((x) => x !== e) : [...list, e]));
   const sites = useAsync<Project[]>(() => api.projects(), []);
   // The plan's pages per scan, shown beside a size that asks for more (the scan is brought down to it).
@@ -170,53 +172,12 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
               <Lock size={12} /> {tr('Also logged in as', 'أيضًا بعد تسجيل الدخول بحساب')} {roles.join(tr(', ', '، '))}
             </label>
           ) : null}
-          <label
-            className="row"
-            style={{ gap: 6 }}
-            title={tr(
-              'Off: forms are filled and checked in the page, and nothing they send reaches the site. On: correct entries (and up to two wrong ones the page lets out) are sent, creating test records marked “Proov test”. Login, payment and account forms are never sent.',
-              'عند الإيقاف: تُعبّأ النماذج وتُفحص داخل الصفحة، ولا يصل شيء مما ترسله إلى الموقع. عند التشغيل: تُرسَل الإدخالات الصحيحة (وحتى إدخالين خاطئين إن سمحت الصفحة بمرورهما)، فتُنشأ سجلات اختبار موسومة بـ «Proov test». لا تُرسَل نماذج الدخول والدفع والحساب أبدًا.',
-            )}
-          >
-            <input type="checkbox" checked={submitForms} onChange={(e) => setSubmitForms(e.target.checked)} /> {tr('Submit forms with test data', 'إرسال النماذج ببيانات اختبار')}
-          </label>
-          <label
-            className="row"
-            style={{ gap: 6 }}
-            title={tr(
-              "Verified sites only. This many sessions per test account (and as visitors) log in at the same time, then load the key pages and repeat the site's own API reads together, in short capped bursts — reads only. Finds logins that fail together, sessions that end each other, and pages that fail or slow down only under parallel use.",
-              'للمواقع المُوثَّقة فقط. يسجّل هذا العدد من الجلسات لكل حساب اختبار (وكزوّار) الدخول في الوقت نفسه، ثم تُحمّل الصفحات الأساسية وتُكرّر قراءات API الخاصة بالموقع معًا، على دفعات قصيرة ومحدودة — قراءة فقط. يكشف الدخول الذي يفشل عند التزامن، والجلسات التي يُنهي بعضها بعضًا، والصفحات التي تفشل أو تبطؤ عند الاستخدام المتوازي فقط.',
-            )}
-          >
-            <Users size={12} /> {tr('Many users at once', 'عدة مستخدمين في وقت واحد')}
-            <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={users} onChange={(e) => setUsers(Number(e.target.value))}>
-              <option value={0}>{tr('off', 'إيقاف')}</option>
-              <option value={5}>5</option>
-              <option value={10}>10</option>
-              {env === 'test' ? <option value={25}>25</option> : null}
-            </select>
-          </label>
-          <label
-            className="row"
-            style={{ gap: 6, opacity: env === 'test' && submitForms ? 1 : 0.55 }}
-            title={tr(
-              'Staging / test scans with "Submit forms with test data", verified sites only. Each form whose correct entry is saved is sent again in a row, then by 5 sessions at the same moment, then by a double click: finds saves that fail only together, the same entry saved twice although the site refuses it in a row, and double clicks that save twice. The test records are listed for “Delete test records”.',
-              'لفحوصات البيئة التجريبية مع «إرسال النماذج ببيانات اختبار»، وللمواقع المُوثَّقة فقط. كل نموذج يُحفظ إدخاله الصحيح يُرسَل مرة أخرى بالتتابع، ثم من 5 جلسات في اللحظة نفسها، ثم بنقرتين سريعتين: يكشف الحفظ الذي يفشل عند التزامن فقط، وحفظ الإدخال نفسه مرتين رغم أن الموقع يرفضه بالتتابع، والنقر المزدوج الذي يحفظ مرتين. تُدرَج سجلات الاختبار في «حذف سجلات الاختبار».',
-            )}
-          >
-            <input type="checkbox" checked={writeTogether} disabled={env !== 'test' || !submitForms} onChange={(e) => setWriteTogether(e.target.checked)} /> {tr('Several users saving at once', 'عدة مستخدمين يحفظون في وقت واحد')}
-          </label>
-          <label
-            className="row"
-            style={{ gap: 6 }}
-            title={tr(
-              'Verified sites only — ticking it is your authorization. About 15 wrong logins with a made-up account (no real account can be locked) and a few password-reset requests for Proov’s own test address, each from a fresh browser: finds login and reset forms with no limit on repeated attempts.',
-              'للمواقع المُوثَّقة فقط — وتحديده هو تفويضك. نحو 15 محاولة دخول خاطئة بحساب مختلَق (لا يمكن قفل حساب حقيقي) وبضعة طلبات لاستعادة كلمة المرور لعنوان الاختبار الخاص بـ Proov، كلٌّ من متصفح جديد: يكشف نماذج الدخول والاستعادة التي لا تحدّ من تكرار المحاولات.',
-            )}
-          >
-            <input type="checkbox" checked={rateLimits} onChange={(e) => setRateLimits(e.target.checked)} /> {tr('Check rate limits', 'فحص حدود المحاولات')}
-          </label>
           <span className="sp" />
+          <button type="button" className={`chip${advanced ? ' on' : ''}`} aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+            <SlidersHorizontal size={12} /> {tr('Advanced tests', 'اختبارات متقدمة')}
+            {advancedOn ? <span className="mini-tag hl">{advancedOn}</span> : null}
+            <ChevronDown size={12} style={{ transform: advanced ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
+          </button>
           <label className="row" style={{ gap: 6 }}>
             {tr('Environment', 'البيئة')}
             <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={env} onChange={(e) => setEnv(e.target.value as 'production' | 'test')}>
@@ -225,6 +186,57 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             </select>
           </label>
         </div>
+        {advanced ? (
+          <div className="opts-advanced">
+            <Option
+              checked={submitForms}
+              onChange={setSubmitForms}
+              title={tr('Submit forms with test data', 'إرسال النماذج ببيانات اختبار')}
+              text={tr(
+                'Correct entries (and up to two wrong ones the page lets out) reach the site as records marked “Proov test”. Off: forms are only filled and checked in the page. Login, payment and account forms are never sent.',
+                'تصل الإدخالات الصحيحة (وحتى إدخالين خاطئين إن سمحت الصفحة بمرورهما) إلى الموقع كسجلات موسومة بـ «Proov test». عند الإيقاف: تُعبّأ النماذج وتُفحص داخل الصفحة فقط. لا تُرسَل نماذج الدخول والدفع والحساب أبدًا.',
+              )}
+            />
+            <Option
+              checked={writeTogether}
+              disabled={env !== 'test' || !submitForms}
+              onChange={setWriteTogether}
+              title={tr('Several users saving at once', 'عدة مستخدمين يحفظون في وقت واحد')}
+              text={
+                env !== 'test' || !submitForms
+                  ? tr('Needs “Staging / test” and “Submit forms with test data”.', 'يتطلب «بيئة تجريبية / اختبار» و«إرسال النماذج ببيانات اختبار».')
+                  : tr('Each saved form is sent again in a row, by 5 sessions at the same moment, and by a double click: finds saves that fail or duplicate only together.', 'كل نموذج محفوظ يُرسَل مجددًا بالتتابع، ومن 5 جلسات في اللحظة نفسها، وبنقرتين سريعتين: يكشف الحفظ الذي يفشل أو يتكرر عند التزامن فقط.')
+              }
+            />
+            <Option
+              checked={rateLimits}
+              onChange={setRateLimits}
+              title={tr('Check rate limits', 'فحص حدود المحاولات')}
+              text={tr(
+                'Verified sites only — ticking it is your authorization. About 15 wrong logins with a made-up account and a few password-reset requests, each from a fresh browser.',
+                'للمواقع المُوثَّقة فقط — وتحديده هو تفويضك. نحو 15 محاولة دخول خاطئة بحساب مختلَق وبضعة طلبات لاستعادة كلمة المرور، كلٌّ من متصفح جديد.',
+              )}
+            />
+            <label className="opt">
+              <Users size={14} style={{ marginTop: 2, flex: 'none' }} />
+              <span style={{ flex: 1 }}>
+                <span className="opt-title">{tr('Many users at once', 'عدة مستخدمين في وقت واحد')}</span>
+                <span className="opt-text">
+                  {tr(
+                    'Verified sites only. Sessions log in together, then load the key pages and repeat the site’s own API reads in short capped bursts — reads only.',
+                    'للمواقع المُوثَّقة فقط. تسجّل الجلسات الدخول معًا، ثم تُحمّل الصفحات الأساسية وتُكرّر قراءات API الخاصة بالموقع على دفعات قصيرة ومحدودة — قراءة فقط.',
+                  )}
+                </span>
+              </span>
+              <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={users} onChange={(e) => setUsers(Number(e.target.value))}>
+                <option value={0}>{tr('off', 'إيقاف')}</option>
+                <option value={5}>5</option>
+                <option value={10}>10</option>
+                {env === 'test' ? <option value={25}>25</option> : null}
+              </select>
+            </label>
+          </div>
+        ) : null}
         {showWall ? (
           <div className="callout info row wrap" style={{ margin: '0 12px 12px', gap: 10 }}>
             <Lock size={15} style={{ flex: 'none' }} />
@@ -345,7 +357,7 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
       </div>
       <div className="row" style={{ marginTop: 16 }}>
         {plan.skippedByRobots ? (
-          <span className="faint">{tr(`${plan.skippedByRobots} page(s) skipped by robots.txt`, `صفحات تخطّاها الفحص بسبب robots.txt: ${plan.skippedByRobots}`)}</span>
+          <span className="faint">{tr(`${plural(plan.skippedByRobots, 'page')} skipped by robots.txt`, `صفحات تخطّاها الفحص بسبب robots.txt: ${plan.skippedByRobots}`)}</span>
         ) : null}
         <span className="sp" />
         <button className="btn" onClick={onClose}>
@@ -366,5 +378,18 @@ function Cell({ label, value, hint }: { label: string; value: ReactNode; hint?: 
       <div className="v">{value}</div>
       {hint ? <div className="hint ellipsis">{hint}</div> : null}
     </div>
+  );
+}
+
+/** One opt-in test: a checkbox, its name and what it does, in words a person reads before ticking. */
+function Option({ checked, onChange, title, text, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; title: string; text: string; disabled?: boolean }) {
+  return (
+    <label className={`opt${disabled ? ' off' : ''}`}>
+      <input type="checkbox" checked={checked && !disabled} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <span className="opt-title">{title}</span>
+        <span className="opt-text">{text}</span>
+      </span>
+    </label>
   );
 }

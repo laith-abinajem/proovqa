@@ -148,6 +148,12 @@ beforeAll(async () => {
           200,
           doc('Settings', `${nav}<h1>Settings</h1><div style="width:900px;background:#eee">Wide panel</div><form method="post" action="/account/password"><label>New password <input type="password" name="new"></label><button>Save</button></form>`),
         );
+      case 'GET /app/board': {
+        // A single-page app: the same address answers 200 for everyone — a visitor gets an empty
+        // shell, the account its board (planted bug: a block wider than any phone).
+        if (!loggedIn()) return send(200, doc('Board', `${nav}<div id="app">Loading…</div>`));
+        return send(200, doc('Board', `${nav}<h1>Board</h1><div style="width:900px;background:#eee">Columns</div>`));
+      }
       case 'GET /logout':
         if (sid) sessions.delete(sid);
         return redirect('/');
@@ -251,6 +257,21 @@ describe('scanning behind a test login (end to end)', () => {
     const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
     expect(findings.some((f) => f.ruleId === 'responsive-overflow' && f.url === `${base}/account/settings`)).toBe(true);
     expect(findings.some((f) => f.url === `${base}/account/orders`)).toBe(false);
+  }, 300_000);
+
+  it('"This page" on a single-page app: the address answers visitors too, and is still tested logged in', async () => {
+    const { scanId, projectId } = await freshScan({ maxPages: 1, maxFullPages: 2, onlyPage: true }, '/app/board');
+    await saveLogin(db, vaultKey, projectId, { role: 'customer', loginUrl: `${base}/login`, username: USER, password: PASS, keepDays: 30 });
+    expect((await run(scanId)).error).toBeUndefined();
+    const results = await db
+      .select({ url: schema.pages.url, role: schema.pageResults.role })
+      .from(schema.pageResults)
+      .innerJoin(schema.pages, eq(schema.pages.id, schema.pageResults.pageId))
+      .where(eq(schema.pageResults.scanId, scanId));
+    expect(results.filter((r) => r.role === 'customer').map((r) => r.url)).toEqual([`${base}/app/board`]);
+    expect(results.filter((r) => !r.role).map((r) => r.url)).toEqual([`${base}/app/board`]);
+    const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
+    expect(findings.some((f) => f.ruleId === 'responsive-overflow' && f.url === `${base}/app/board`)).toBe(true);
   }, 300_000);
 
   it('logs in an account with two-step login using its authenticator setup key', async () => {

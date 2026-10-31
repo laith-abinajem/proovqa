@@ -92,7 +92,7 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
     );
   };
   const filter = (k: Only, label: string, count: number) => (
-    <button key={k} className={`chip${only === k ? ' on' : ''}`} onClick={() => setOnly(k)}>
+    <button key={k} className={`chip${only === k ? ' on' : ''}`} aria-pressed={only === k} onClick={() => setOnly(k)}>
       {label} <span className="faint">{count}</span>
     </button>
   );

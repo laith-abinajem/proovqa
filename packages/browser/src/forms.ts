@@ -269,13 +269,24 @@ export interface CaseOutcome {
 /** Whether a text field still holds what was typed into it after submit (a site may clear the
  *  form, or replace it with a message). */
 async function entryStillShown(page: Page, form: FoundForm, values: FormValues): Promise<boolean> {
-  const typed = form.fields.filter((f) => ['text', 'email', 'tel', 'url', 'search', 'textarea', 'password'].includes(f.type) && typeof values[f.key] === 'string' && values[f.key]);
-  for (const f of typed.slice(0, 3)) {
-    const now = await page.locator(`[data-proov-field="${f.key}"]`).first().inputValue({ timeout: 500 }).catch(() => null);
-    if (now !== null && now === values[f.key]) return true;
-  }
-  return false;
+  const typed = form.fields
+    .filter((f) => ['text', 'email', 'tel', 'url', 'search', 'textarea', 'password'].includes(f.type) && typeof values[f.key] === 'string' && values[f.key])
+    .slice(0, 3)
+    .map((f) => ({ key: f.key, value: values[f.key] as string }));
+  if (!typed.length) return false;
+  // One look at the page, no waiting on fields a single-page app may have removed.
+  return page.evaluate(stillHolds, typed).catch(() => false);
 }
+
+const stillHolds = inPage((typed: { key: string; value: string }[]) =>
+  typed.some(({ key, value }) => {
+    const el = document.querySelector(`[data-proov-field="${key}"]`) as HTMLInputElement | HTMLTextAreaElement | null;
+    return !!el && el.value === value;
+  }),
+);
+
+/** A screenshot never holds a case up for long: a page that will not paint gets none. */
+const SHOT_MS = 3000;
 
 /** Lets several sessions send a form at the same moment: each calls `arrived` when its form's
  *  request is ready to leave, and the request waits for `release`. */
@@ -479,7 +490,7 @@ export async function runFormCase(
     let filled: Uint8Array | null = null;
     if (opts.evidence) {
       await box.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
-      filled = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
+      filled = await page.screenshot({ type: 'jpeg', quality: 65, timeout: SHOT_MS }).catch(() => null);
     }
 
     const before = new Set((await page.evaluate(markInvalid, [])).messages);
@@ -554,9 +565,13 @@ export async function runFormCase(
     out.navigated = seen.navigated;
     out.invalid = seen.navigated ? [] : seen.invalid;
     out.messages = seen.messages.filter((m) => !before.has(m));
-    const stillFilled = opts.evidence && !seen.navigated && (await entryStillShown(page, form, values));
+    // The page after submit shows the entry and the site's answer together — unless Proov
+    // stopped the request itself: then any "network error" on the page is Proov's doing, and
+    // the form as filled in is the honest picture.
+    const proovStopped = out.stopped || blockedOther;
+    const stillFilled = opts.evidence && !seen.navigated && !proovStopped && (await entryStillShown(page, form, values));
     if (opts.shot || stillFilled) {
-      const shot = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
+      const shot = await page.screenshot({ type: 'jpeg', quality: 65, timeout: SHOT_MS }).catch(() => null);
       if (shot && opts.shot) out.shot = shot;
       if (shot && stillFilled) out.evidence = shot;
     }

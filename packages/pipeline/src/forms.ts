@@ -1168,6 +1168,10 @@ export async function testForms(
       const sendFirst = canSend && c.expected === 'accepted';
       const t0 = Date.now();
       const ctxs: BrowserContext[] = [];
+      // A bug or doubtful case keeps the screen with what was entered (the Forms tab and the
+      // finding); it is stored after the case, so slow storage never counts against the case's time.
+      let caseShot = null as { row: FormCaseResult; body: Uint8Array } | null;
+      let formShot = null as Uint8Array | null;
       try {
         await within(opts.caseLimitMs ?? CASE_LIMIT_MS, `the case "${c.name}"`, async () => {
           const opened = await reopen(loc, opts, !opts.submit, ctxs);
@@ -1198,9 +1202,9 @@ export async function testForms(
               if (j2.result !== 'bug') j = { result: 'review', detail: `${j.detail} (Not repeated on a second try.)` };
             }
           }
-          // A bug or doubtful case keeps the screen with what was entered: in the Forms tab, and on the finding.
-          const caseShot = j.result !== 'ok' && o.evidence ? await opts.saveShot(`${reports.length - 1}-${report.cases.length}`, o.evidence) : null;
-          report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0, ...(caseShot ? { shotKey: caseShot } : {}) });
+          const row: FormCaseResult = { name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0 };
+          report.cases.push(row);
+          if (j.result !== 'ok' && o.evidence) caseShot = { row, body: o.evidence };
           const saved = sent && o.status !== undefined && o.status < 400 && (c.expected === 'accepted' || j.result !== 'ok');
           if (saved) {
             report.created++;
@@ -1210,12 +1214,18 @@ export async function testForms(
             const texts = taggedTexts(values, tag);
             if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts }, named: !!r?.location, ...(resource ? { resource } : {}) });
           }
-          if (isLast && o.shot) {
-            const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
-            if (key) report.shotKey = key;
-          }
+          if (isLast && o.shot) formShot = o.shot;
           if (j.candidate) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${c.name}`, ...j.candidate, ...(o.evidence ? { shot: o.evidence } : {}) } as DetectorCandidate });
         });
+        if (formShot) {
+          const key = await opts.saveShot(`${reports.length - 1}`, formShot);
+          if (key) report.shotKey = key;
+        }
+        if (caseShot) {
+          const { row, body } = caseShot;
+          const key = await opts.saveShot(`${reports.length - 1}-${report.cases.indexOf(row)}`, body);
+          if (key) row.shotKey = key;
+        }
       } catch (e) {
         const why = (e as Error).message.split('\n')[0] ?? '';
         report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: `The case could not run: ${why}`, sent: false, ms: Date.now() - t0 });

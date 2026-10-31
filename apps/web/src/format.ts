@@ -112,6 +112,17 @@ export const CATEGORY_LABEL: Record<string, string> = {
   get privacy() { return tr('Privacy', 'الخصوصية'); },
 };
 
+/** Kinds of site the profiler tells apart (packages/profiler: P1 small, P2 content, P3 shop, P4 app). */
+export const SITE_KIND: Record<string, () => string> = {
+  P1: () => tr('Small site', 'موقع صغير'),
+  P2: () => tr('Content site', 'موقع محتوى'),
+  P3: () => tr('Online shop', 'متجر إلكتروني'),
+  P4: () => tr('Web app', 'تطبيق ويب'),
+};
+/** "Shopify · Online shop" — the platform when known, then each kind, in words. */
+export const siteKindText = (p: { platform?: string | null; profiles?: string[] } | null | undefined): string =>
+  [p?.platform, ...(p?.profiles ?? []).map((k) => SITE_KIND[k]?.() ?? k)].filter(Boolean).join(' · ');
+
 /** Score areas as the server names them (packages/pipeline/src/checklist.ts AREAS). */
 export const AREA_LABEL: Record<string, string> = {
   get Functional() {

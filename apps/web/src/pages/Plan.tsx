@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, type Me, type Plan, type Usage } from '../api.js';
+import { plural } from '../format.js';
 import { tr } from '../i18n.js';
 import { Bar, Skeleton, useAsync } from '../ui.js';
 
@@ -41,7 +42,7 @@ export function nearLimit(u: Usage): string | null {
   if (plan.aiUsdPerMonth && aiUsd >= plan.aiUsdPerMonth) return tr(`This month's AI is used — AI steps stop until ${until}; every other check keeps running.`, `استُخدم ذكاء هذا الشهر — تتوقف خطوات الذكاء الاصطناعي حتى ${until}؛ وتستمر بقية الفحوصات.`);
   if (plan.scansPerMonth !== null && scans >= plan.scansPerMonth * WARN_AT) return tr(`${scans} of ${plan.scansPerMonth} scans of this month are used.`, `استُخدم ${scans} من ${plan.scansPerMonth} فحصًا هذا الشهر.`);
   if (plan.aiUsdPerMonth && aiUsd >= plan.aiUsdPerMonth * WARN_AT) return tr(`${Math.round((aiUsd / plan.aiUsdPerMonth) * 100)}% of this month's AI is used.`, `استُخدم ${Math.round((aiUsd / plan.aiUsdPerMonth) * 100)}% من ذكاء هذا الشهر.`);
-  if (plan.monitors !== null && monitors >= plan.monitors) return tr(`All ${plan.monitors} monitor(s) of the plan are in use.`, `كل المراقبات المتاحة في الخطة (${plan.monitors}) مستخدمة.`);
+  if (plan.monitors !== null && monitors >= plan.monitors) return tr(`All ${plural(plan.monitors, 'monitor')} of the plan are in use.`, `كل المراقبات المتاحة في الخطة (${plan.monitors}) مستخدمة.`);
   return null;
 }
 
@@ -125,7 +126,7 @@ export function PlanPage({ me }: { me: Me }) {
                 <div className="stack muted" style={{ gap: 4, fontSize: 13 }}>
                   <span>{tr(`${limit(p.scansPerMonth)} scans a month`, `${limit(p.scansPerMonth)} فحص شهريًا`)}</span>
                   <span>{tr(`${limit(p.pagesPerScan)} pages per scan`, `${limit(p.pagesPerScan)} صفحة لكل فحص`)}</span>
-                  <span>{tr(`${limit(p.monitors)} monitor(s)`, `${limit(p.monitors)} مراقبة`)}</span>
+                  <span>{tr(p.monitors === null ? 'Unlimited monitors' : plural(p.monitors, 'monitor'), `${limit(p.monitors)} مراقبة`)}</span>
                   <span>{tr(`AI: ${ai(p)}`, `الذكاء الاصطناعي: ${ai(p)}`)}</span>
                 </div>
                 {current ? null : up ? (

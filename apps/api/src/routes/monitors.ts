@@ -26,6 +26,8 @@ interface MonitorBody {
   enabled?: boolean;
   maxPages?: number;
   maxFullPages?: number;
+  /** "This page": only the given address, as a visitor and with each test login. */
+  onlyPage?: boolean;
 }
 
 /** Validate the editable fields; returns the update set or an error message. */
@@ -96,6 +98,10 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const options: ScanOptions = {};
     if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
     if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
+    if (b.onlyPage === true) {
+      options.onlyPage = true;
+      options.maxPages = 1;
+    }
     const orgId = memberOf(req).orgId;
     const plan = await planFor(ctx.db, orgId);
     const fitted = fitPages(plan, options);

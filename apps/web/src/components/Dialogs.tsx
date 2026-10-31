@@ -139,7 +139,7 @@ export function MonitorDialog({ target, onClose }: { target: string; onClose: ()
     setBusy(true);
     try {
       const p = PRESETS[preset];
-      await api.createMonitor({ target: site.trim(), intervalHours: interval, maxPages: p.maxPages, maxFullPages: p.maxFullPages, notifyEmail: email.trim() || null, slackWebhook: slack.trim() || null, teamsWebhook: teams.trim() || null, onlyChanges });
+      await api.createMonitor({ target: site.trim(), intervalHours: interval, maxPages: p.maxPages, maxFullPages: p.maxFullPages, ...('onlyPage' in p ? { onlyPage: true } : {}), notifyEmail: email.trim() || null, slackWebhook: slack.trim() || null, teamsWebhook: teams.trim() || null, onlyChanges });
       toast(tr('Monitor created', 'تم إنشاء المراقبة'));
       onClose();
       navigate({ name: 'monitors' });

@@ -174,15 +174,26 @@ function Block({ icon, title, text, children }: { icon: ReactNode; title: string
   );
 }
 
+/** A command or file to copy. A long file shows its first lines, faded, with "Show all" — the
+ *  copy button always copies the whole of it. */
 function Snippet({ text, onCopy }: { text: string; onCopy: () => void }) {
+  const lines = text.split('\n').length;
+  const long = lines > SNIPPET_LINES;
+  const [open, setOpen] = useState(false);
   return (
-    <div style={{ position: 'relative' }} dir="ltr">
+    <div className={`snippet${long && !open ? ' folded' : ''}`} dir="ltr">
       <pre className="code" style={{ margin: 0, paddingInlineEnd: 44 }}>
         {text}
       </pre>
-      <button className="btn ghost sm" style={{ position: 'absolute', top: 6, insetInlineEnd: 6 }} onClick={onCopy} aria-label={tr('Copy', 'نسخ')}>
+      <button className="btn ghost sm snippet-copy" onClick={onCopy} aria-label={tr('Copy', 'نسخ')} title={tr('Copy', 'نسخ')}>
         <Copy size={13} />
       </button>
+      {long ? (
+        <button className="btn sm snippet-more" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? tr('Show less', 'عرض أقل') : tr(`Show all ${lines} lines`, `عرض كل الأسطر (${lines})`)}
+        </button>
+      ) : null}
     </div>
   );
 }
+const SNIPPET_LINES = 8;

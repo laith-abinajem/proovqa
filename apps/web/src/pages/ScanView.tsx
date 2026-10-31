@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Share2, SquarePen, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, CircleDashed, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Share2, SquarePen, XCircle } from 'lucide-react';
 import { ApiTab } from '../components/ApiTab.js';
 import { LoadTab } from '../components/LoadTab.js';
 import { SiteMap } from '../components/SiteMap.js';
@@ -13,7 +13,7 @@ import { IssueDrawer } from '../components/IssueDrawer.js';
 import { TodoCards } from '../components/Todos.js';
 import { Menu } from '../components/Menu.js';
 import { PageDrawer } from '../components/PageDrawer.js';
-import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, findingTitle, hostOf, plural, SEVERITY_LABEL, shortUrl, verdictHeadline } from '../format.js';
+import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, findingTitle, hostOf, plural, SEVERITY_LABEL, shortUrl, siteKindText, verdictHeadline } from '../format.js';
 import { href, navigate } from '../router.js';
 import { Bar, CategoryTag, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
 import { tr } from '../i18n.js';
@@ -317,14 +317,21 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
     <>
       <div className="page-head">
         <div style={{ flex: '1 1 460px', minWidth: 0 }}>
-          <div className="eyebrow">{[s.profile?.platform, ...(s.profile?.profiles ?? [])].filter(Boolean).join(' · ') || tr('Website', 'موقع ويب')} · {dateTimeText(s.finishedAt ?? s.createdAt)}</div>
+          <div className="eyebrow">{siteKindText(s.profile) || tr('Website', 'موقع ويب')}</div>
           <h1><span dir="ltr">{hostOf(s.target)}</span></h1>
           <div className="row wrap" style={{ gap: 10, marginTop: 10 }}>
             <VerdictBadge value={verdict.verdict} large />
             <span style={{ fontSize: 15, fontWeight: 500 }}>{headline}</span>
           </div>
+          {/* How the scan ran, in one quiet line: when, which browser, how many screens and languages. */}
+          <div className="meta-line">
+            <span>{dateTimeText(s.finishedAt ?? s.createdAt)}</span>
+            <span title={(ctx.engines ?? [ctx.engine ?? '']).join(' · ')}>{browsers.map((b) => b.replace(/ \d+$/, '')).join(' · ')}</span>
+            <span>{tr(`${ctx.screens?.length ?? 3} screens`, `${ctx.screens?.length ?? 3} شاشة`)}</span>
+            {(ctx.locales ?? s.profile?.locales ?? []).length ? <span>{(ctx.locales ?? s.profile?.locales ?? []).join(', ')}</span> : null}
+          </div>
         </div>
-        <div className="row" style={{ gap: 16 }}>
+        <div className="score-block">
           <ScoreRing score={score} />
           <div className="stack" style={{ gap: 6 }}>
             <div className="eyebrow">{tr('Score', 'الدرجة')}</div>
@@ -333,7 +340,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         </div>
       </div>
 
-      <div className="row wrap" style={{ gap: 6, marginBottom: 14 }}>
+      <div className="toolbar">
         <button className="btn sm" onClick={() => void rerun()}>
           <RefreshCcw size={13} /> {tr('Run again', 'إعادة الفحص')}
         </button>
@@ -369,6 +376,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <button className="btn sm" onClick={() => setDialog('monitor')}>
           <Bell size={14} /> {tr('Monitor', 'مراقبة')}
         </button>
+        <span className="sp" />
         {s.status === 'done' ? (
           <button className="btn ghost sm" onClick={() => setDialog('missed')} title={tr('Tell Proov about a bug this scan did not report', 'أخبر Proov عن خطأ لم يذكره هذا الفحص')}>
             <Bug size={14} /> {tr('Missed a bug?', 'فاتنا خطأ؟')}
@@ -403,25 +411,17 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
           </div>
           <div>
             <div className="k">{tr('Since last scan', 'منذ الفحص السابق')}</div>
-            <div className="val">
-              {detail.fixed.length} {tr('fixed', 'أُصلحت')} · {findings.filter((f) => f.historyStatus === 'new' && (f.type ?? 'bug') === 'bug').length} {tr('new', 'جديدة')}
+            <div className="val nowrap">
+              <span style={detail.fixed.length ? { color: 'var(--verdict-ready)' } : undefined}>
+                {detail.fixed.length} {tr('fixed', 'أُصلحت')}
+              </span>
+              <span className="faint"> · </span>
+              {findings.filter((f) => f.historyStatus === 'new' && (f.type ?? 'bug') === 'bug').length} {tr('new', 'جديدة')}
             </div>
           </div>
           <div>
             <div className="k">{tr('Duration', 'المدة')}</div>
             <div className="val num">{duration(s.startedAt, s.finishedAt)}</div>
-          </div>
-          <div>
-            <div className="k">{browsers.length > 1 ? tr('Browsers', 'المتصفحات') : tr('Browser', 'المتصفح')}</div>
-            <div className="val ellipsis" title={(ctx.engines ?? [ctx.engine ?? '']).join(' · ')}>
-              {browsers.join(' · ')}
-            </div>
-          </div>
-          <div>
-            <div className="k">{tr('Screens · languages', 'الشاشات · اللغات')}</div>
-            <div className="val">
-              {ctx.screens?.length ?? 3} · {(ctx.locales ?? s.profile?.locales ?? []).join(', ') || '—'}
-            </div>
           </div>
           <div>
             <div className="k">{tr('Last 5 scans', 'آخر 5 فحوصات')}</div>
@@ -608,8 +608,9 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
             </div>
             <div className="list">
               {notCovered.map((n) => (
-                <div key={n} className="item faint" style={{ alignItems: 'flex-start', fontSize: 13 }} dir="auto">
-                  {n}
+                <div key={n} className="item muted" style={{ alignItems: 'flex-start', fontSize: 13 }}>
+                  <CircleDashed size={14} style={{ flex: 'none', marginTop: 3, color: 'var(--text-faint)' }} />
+                  <span dir="auto">{n}</span>
                 </div>
               ))}
             </div>
@@ -634,12 +635,28 @@ function FormsPanel({ forms, scanId }: { forms: FormsCoverage | undefined; scanI
           {tr('All cases', 'كل الحالات')} <ArrowRight size={13} className="flip-rtl" />
         </a>
       </div>
-      <div className="list">
-        <div className="item muted">
-          {tr(`${plural(forms.tested, 'form')} tested with ${plural(n.cases, 'case')} — `, `اختُبر ${forms.tested} نموذج عبر ${n.cases} حالة — `)}
-          {n.bugs ? <b style={{ color: 'var(--verdict-not-ready)' }}>{tr(plural(n.bugs, 'problem'), `${n.bugs} مشكلة`)}</b> : tr('no problems', 'بلا مشكلات')}
-          {n.review ? tr(`, ${n.review} to review`, `، ${n.review} للمراجعة`) : ''}.
+      <div className="grid-cells cols-3 mini-stats">
+        <div>
+          <div className="k">{tr('Tested', 'اختُبرت')}</div>
+          <div className="v num">{forms.tested}</div>
+          <div className="faint">{plural(n.cases, 'case')}</div>
         </div>
+        <div>
+          <div className="k">{tr('Problems', 'مشكلات')}</div>
+          <div className="v num" style={n.bugs ? { color: 'var(--verdict-not-ready)' } : undefined}>
+            {n.bugs}
+          </div>
+          <div className="faint">{n.bugs ? tr('verified', 'مؤكَّدة') : tr('none found', 'لا شيء')}</div>
+        </div>
+        <div>
+          <div className="k">{tr('To review', 'للمراجعة')}</div>
+          <div className="v num" style={n.review ? { color: 'var(--verdict-risks)' } : undefined}>
+            {n.review}
+          </div>
+          <div className="faint">{tr('not proven', 'غير مؤكَّدة')}</div>
+        </div>
+      </div>
+      <div className="list" style={{ borderTop: '1px solid var(--border)' }}>
         <div className="item faint" style={{ fontSize: 12.5 }}>
           {forms.submitted ? tr(`${plural(forms.created, 'test record')} created on the site.`, `أُنشئ ${forms.created} سجل اختبار على الموقع.`) : tr('Sending was off: nothing reached the site.', 'كان الإرسال متوقفًا: لم يصل أي شيء إلى الموقع.')}
         </div>
@@ -790,7 +807,15 @@ function FindingsTab({
         <div style={{ padding: 12, borderBottom: '1px solid var(--border)' }} className="stack">
           <div className="seg" style={{ alignSelf: 'flex-start' }}>
             {TYPES.map((t) => (
-              <button key={t.key} className={type === t.key ? 'on' : ''} onClick={() => setType(t.key)}>
+              <button
+                key={t.key}
+                className={type === t.key ? 'on' : ''}
+                onClick={() => {
+                  setType(t.key);
+                  // Another tab starts with every area: a filter left from the last tab would hide rows silently.
+                  setCat('');
+                }}
+              >
                 {t.label()} <span className="faint">{findings.filter((f) => typeOf(f) === t.key).length}</span>
               </button>
             ))}
@@ -805,11 +830,11 @@ function FindingsTab({
           </div>
           {areas.length > 1 ? (
             <div className="row wrap" style={{ gap: 4 }} role="group" aria-label={tr('Filter by area', 'التصفية حسب المجال')}>
-              <button className={`chip${!area ? ' on' : ''}`} style={{ padding: '2px 9px' }} onClick={() => setCat('')}>
+              <button className={`chip${!area ? ' on' : ''}`} style={{ padding: '2px 9px' }} aria-pressed={!area} onClick={() => setCat('')}>
                 {tr('All areas', 'كل المجالات')} <span className="faint">{ofType.length}</span>
               </button>
               {areas.map(([c, count]) => (
-                <button key={c} className={`chip with-dot cat cat-${c}${area === c ? ' on' : ''}`} style={{ padding: '2px 9px' }} onClick={() => setCat(area === c ? '' : c)}>
+                <button key={c} className={`chip with-dot cat cat-${c}${area === c ? ' on' : ''}`} style={{ padding: '2px 9px' }} aria-pressed={area === c} onClick={() => setCat(area === c ? '' : c)}>
                   {CATEGORY_LABEL[c] ?? c} <span className="faint">{count}</span>
                 </button>
               ))}
@@ -842,6 +867,17 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
     .filter((p) => filter === 'all' || (filter === 'logged-in' ? !!p.role : p.status === filter))
     .sort((a, b) => b.findings - a.findings);
   const loggedIn = pages.filter((p) => p.role).length;
+  // An app often gives every page the same title ("TintWiz"): then the page's path names it,
+  // and the title is the quiet line under it.
+  const titleUses = pages.reduce((m, p) => m.set(p.title ?? '', (m.get(p.title ?? '') ?? 0) + 1), new Map<string, number>());
+  const pathOf = (url: string) => {
+    try {
+      const u = new URL(url);
+      return `${u.pathname}${u.search}` || '/';
+    } catch {
+      return url;
+    }
+  };
   return (
     <>
       <div className="row wrap" style={{ marginBottom: 14 }}>
@@ -861,6 +897,7 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
           const shot = p.shots.find((x) => x.viewport === 'desktop') ?? p.shots[0];
           const screens = p.screens ?? [];
           const fits = screens.filter((x) => x.ok).length;
+          const byPath = !p.title || (titleUses.get(p.title) ?? 0) > 2;
           return (
             <button key={`${p.role ?? ''}|${p.url}`} className="panel" style={{ textAlign: 'start', padding: 0, cursor: 'pointer' }} onClick={() => onOpen(p)}>
               <div style={{ height: 150, overflow: 'hidden', background: 'var(--raised)', borderBottom: '1px solid var(--border)' }}>
@@ -869,12 +906,12 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
               <div style={{ padding: '10px 12px' }}>
                 <div className="row" style={{ gap: 8 }}>
                   <span className={`dot ${p.status}`} />
-                  <span className="ellipsis" style={{ fontWeight: 500 }} dir={p.title ? undefined : 'ltr'}>
-                    {p.title || shortUrl(p.url)}
+                  <span className="ellipsis" style={{ fontWeight: 500 }} dir={byPath ? 'ltr' : 'auto'} title={p.url}>
+                    {byPath ? pathOf(p.url) : p.title}
                   </span>
                 </div>
-                <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 3 }} dir="ltr">
-                  {shortUrl(p.url)}
+                <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 3 }} dir={byPath ? 'auto' : 'ltr'}>
+                  {byPath ? p.title || shortUrl(p.url) : shortUrl(p.url)}
                 </div>
                 <div className="row wrap" style={{ marginTop: 8, fontSize: 12, gap: 6 }}>
                   <span className="badge">{p.depth === 'full' ? tr('full test', 'اختبار كامل') : tr('light', 'خفيف')}</span>
@@ -979,7 +1016,7 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
             <div>{tr('Site access', 'الوصول إلى الموقع')}</div>
             <div>{accessLine(((cov['context'] ?? {}) as { siteAccess?: { bypassHeader: boolean; stagingPassword: boolean } }).siteAccess)}</div>
             <div>{tr('Site type', 'نوع الموقع')}</div>
-            <div>{[s.profile?.platform, ...(s.profile?.profiles ?? []), ...(s.profile?.frameworks ?? [])].filter(Boolean).join(' · ') || '—'}</div>
+            <div>{[siteKindText(s.profile), ...(s.profile?.frameworks ?? [])].filter(Boolean).join(' · ') || '—'}</div>
             <div>HTTPS</div>
             <div>{facts['https'] === undefined ? '—' : facts['https'] ? `${tr('Yes', 'نعم')}${ssl['daysLeft'] !== undefined ? tr(` · certificate expires in ${String(ssl['daysLeft'])} days`, ` · تنتهي الشهادة خلال ${String(ssl['daysLeft'])} يوم`) : ''}` : tr('No', 'لا')}</div>
             <div>{tr('robots.txt / sitemap', 'robots.txt / خريطة الموقع')}</div>

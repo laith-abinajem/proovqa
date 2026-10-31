@@ -1,4 +1,4 @@
-import { Award, BadgeCheck, Globe, Lock, RefreshCcw, Send, ShieldCheck, ShieldQuestion, Workflow } from 'lucide-react';
+import { Award, BadgeCheck, Globe, Lock, RefreshCcw, Send, Settings2, ShieldCheck, ShieldQuestion, Workflow } from 'lucide-react';
 import { useState } from 'react';
 import { TopBar } from '../App.js';
 import { api, PRESETS, type Project, type ScanListItem } from '../api.js';
@@ -9,6 +9,7 @@ import { AccessDialog } from '../components/Access.js';
 import { FlowsDialog } from '../components/Flows.js';
 import { LoginsDialog } from '../components/Logins.js';
 import { TrackerDialog } from '../components/Tracker.js';
+import { Menu } from '../components/Menu.js';
 import { VerifyDialog } from '../components/VerifyDialog.js';
 import { Empty, Grade, Skeleton, useAsync, useCopy, useToast, VerdictBadge } from '../ui.js';
 
@@ -48,11 +49,12 @@ export function Sites() {
         {projects.loading ? (
           <Skeleton h={180} />
         ) : list.length ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
             {list.map((p) => {
               const s = latest(p);
               return (
-                <div key={p.id} className="panel">
+                // Visible overflow: the settings menu opens below the card.
+                <div key={p.id} className="panel" style={{ display: 'flex', flexDirection: 'column', overflow: 'visible' }}>
                   <div className="panel-pad stack" style={{ gap: 12 }}>
                     <div className="row">
                       <div className="icon-tile">
@@ -75,9 +77,14 @@ export function Sites() {
                           <BadgeCheck size={12} /> {tr('verified owner', 'مالك موثّق')}
                         </span>
                       ) : (
-                        <span className="badge">
-                          <ShieldQuestion size={12} /> {tr('not verified', 'غير موثّق')}
-                        </span>
+                        <button
+                          type="button"
+                          className="badge badge-action"
+                          onClick={() => setVerifying(p)}
+                          title={tr('Unlocks click-through checks, full security details and testing behind a login', 'يتيح فحوصات النقر وتفاصيل الأمان الكاملة والاختبار بعد تسجيل الدخول')}
+                        >
+                          <ShieldQuestion size={12} /> {tr('not verified — verify', 'غير موثّق — وثّقه')}
+                        </button>
                       )}
                       {s ? <span className="badge">{tr(`${s.bugs} open bugs`, `أخطاء مفتوحة: ${s.bugs}`)}</span> : null}
                       {p.access.bypassHeader || p.access.stagingPassword ? (
@@ -97,9 +104,10 @@ export function Sites() {
                       ) : null}
                     </div>
                   </div>
-                  <div className="row wrap" style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', gap: 6 }}>
+                  {/* Two everyday actions in front; the site's settings in one menu. */}
+                  <div className="row" style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', gap: 6, marginTop: 'auto' }}>
                     {s ? (
-                      <a className="btn sm" href={`#/scan/${s.id}`}>
+                      <a className="btn sm primary" href={`#/scan/${s.id}`}>
                         {tr('Latest results', 'أحدث النتائج')}
                       </a>
                     ) : null}
@@ -107,30 +115,22 @@ export function Sites() {
                       <RefreshCcw size={13} /> {tr('Scan again', 'أعد الفحص')}
                     </button>
                     <span className="sp" />
-                    <button className="btn ghost sm" onClick={() => setAccessOf(p)} title={tr('Firewall bypass header, staging password', 'ترويسة تجاوز جدار الحماية، كلمة مرور بيئة الاختبار')}>
-                      <ShieldCheck size={13} /> {tr('Access', 'الوصول')}
-                    </button>
-                    <button className="btn ghost sm" onClick={() => setFlowsOf(p)} title={tr('Journeys recorded by clicking, replayed in every scan', 'رحلات تُسجَّل بالنقر وتُعاد في كل فحص')}>
-                      <Workflow size={13} /> {tr('Flows', 'المسارات')}
-                    </button>
-                    <button className="btn ghost sm" onClick={() => setLoginsOf(p)}>
-                      <Lock size={13} /> {tr('Logins', 'حسابات الاختبار')}
-                    </button>
-                    <button className="btn ghost sm" onClick={() => setTrackerOf(p)} title={tr('GitHub Issues, GitLab, Jira or Linear', 'GitHub Issues أو GitLab أو Jira أو Linear')}>
-                      <Send size={13} /> {tr('Issues', 'التذاكر')}
-                    </button>
-                    <button
-                      className="btn ghost sm"
-                      onClick={() => void copy(tr('Badge', 'الشارة'), `[![Proov](${window.location.origin}/api/projects/${p.id}/badge.svg)](${window.location.origin}/#/sites)`)}
-                      title={tr('Copy a badge with the latest verdict (Markdown, for a README)', 'انسخ شارة بآخر حكم (Markdown لملف README)')}
-                    >
-                      <Award size={13} /> {tr('Badge', 'الشارة')}
-                    </button>
-                    {p.verified ? null : (
-                      <button className="btn ghost sm" onClick={() => setVerifying(p)}>
-                        {tr('Verify', 'توثيق')}
-                      </button>
-                    )}
+                    <Menu
+                      label={tr('Settings', 'الإعدادات')}
+                      icon={<Settings2 size={13} />}
+                      items={[
+                        { label: tr('Test logins', 'حسابات الاختبار'), hint: tr('pages behind a login', 'الصفحات بعد تسجيل الدخول'), icon: <Lock size={13} />, onClick: () => setLoginsOf(p) },
+                        { label: tr('Flows', 'المسارات'), hint: tr('journeys recorded by clicking, replayed in every scan', 'رحلات تُسجَّل بالنقر وتُعاد في كل فحص'), icon: <Workflow size={13} />, onClick: () => setFlowsOf(p) },
+                        { label: tr('Access', 'الوصول'), hint: tr('firewall bypass header, staging password', 'ترويسة تجاوز جدار الحماية، كلمة مرور بيئة الاختبار'), icon: <ShieldCheck size={13} />, onClick: () => setAccessOf(p) },
+                        { label: tr('Issue tracker', 'أداة تتبع المشكلات'), hint: tr('GitHub, GitLab, Jira or Linear', 'GitHub أو GitLab أو Jira أو Linear'), icon: <Send size={13} />, onClick: () => setTrackerOf(p) },
+                        {
+                          label: tr('Copy README badge', 'نسخ شارة README'),
+                          hint: tr('the latest verdict, as Markdown', 'آخر حكم، بصيغة Markdown'),
+                          icon: <Award size={13} />,
+                          onClick: () => void copy(tr('Badge', 'الشارة'), `[![Proov](${window.location.origin}/api/projects/${p.id}/badge.svg)](${window.location.origin}/#/sites)`),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
               );

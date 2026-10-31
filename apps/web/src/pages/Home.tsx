@@ -5,7 +5,7 @@ import { api, type Monitor, type Project, type ScanListItem } from '../api.js';
 import { ScanBox } from '../components/ScanBox.js';
 import { PlanNotice } from './Plan.js';
 import { LiveRow, ScanTable } from '../components/ScanTable.js';
-import { ago, hostOf } from '../format.js';
+import { ago, hostOf, plural } from '../format.js';
 import { tr } from '../i18n.js';
 import { Empty, Grade, Skeleton, Stat, useAsync, usePoll, VerdictBadge } from '../ui.js';
 
@@ -86,7 +86,7 @@ export function Home() {
                       {avg !== null ? <Grade score={avg} /> : null}
                     </span>
                   }
-                  hint={notReady ? tr(`${notReady} site(s) not ready to go live`, `مواقع غير جاهزة للإطلاق: ${notReady}`) : tr('no site blocked from going live', 'لا شيء يمنع أي موقع من الإطلاق')}
+                  hint={notReady ? tr(`${plural(notReady, 'site')} not ready to go live`, `مواقع غير جاهزة للإطلاق: ${notReady}`) : tr('no site blocked from going live', 'لا شيء يمنع أي موقع من الإطلاق')}
                 />
                 <Stat label={tr('Scans this week', 'فحوصات هذا الأسبوع')} value={thisWeek} hint={live.length ? tr(`${live.length} running now`, `قيد التشغيل الآن: ${live.length}`) : tr('all finished', 'اكتملت جميعها')} />
               </div>

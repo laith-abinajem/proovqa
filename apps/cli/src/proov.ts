@@ -73,11 +73,16 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   };
 }
 
-/** The latest finished scan of the site at `url` (same origin), or null. */
+/** The latest finished scan of the whole site at `url` (same origin), or null. A "This page"
+ *  scan tested one address: as a baseline it would make every other page's bugs look new. */
 async function latestScanOf(c: ProovClient, url: string): Promise<ScanDetail | null> {
   const origin = new URL(url).origin;
-  const hit = (await c.listScans()).find((s) => s.status === 'done' && !!s.target && /^https?:/.test(s.target) && new URL(s.target).origin === origin);
-  return hit ? c.getScan(hit.id) : null;
+  const hits = (await c.listScans()).filter((s) => s.status === 'done' && !!s.target && /^https?:/.test(s.target) && new URL(s.target).origin === origin);
+  for (const hit of hits.slice(0, 5)) {
+    const d = await c.getScan(hit.id);
+    if (d.scan.options?.['onlyPage'] !== true) return d;
+  }
+  return null;
 }
 
 const USAGE = `usage:

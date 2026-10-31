@@ -397,7 +397,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               fetchImpl: sf,
               onProgress: (d, t) => void progress({ stage: 'login', percent: 34, message: `Pages as "${role}"… ${d} found`, pagesDone: d, pagesTotal: t }),
             });
-            const mine = found.crawl.pages.filter((p) => p.status === 200 && p.html && !run.isLoggedOut(p.finalUrl, p.html ?? undefined, undefined, p.url) && !isPublic(p.finalUrl));
+            // A page a visitor already saw is left out — except under "This page": a single-page
+            // app answers its address with the same shell for everyone, and the logged-in view of
+            // that address is exactly what was asked for.
+            const mine = found.crawl.pages.filter((p) => p.status === 200 && p.html && !run.isLoggedOut(p.finalUrl, p.html ?? undefined, undefined, p.url) && (so.onlyPage || !isPublic(p.finalUrl)));
             const work: PageWork[] = mine.map((p, i) => ({
               key: `r${ri}-${i}`,
               url: p.url,
@@ -421,7 +424,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             pages.push(...work);
             roles.set(role, run);
             logins.push({ role, ok: true, message: out.message, landingUrl: out.landingUrl, pages: work.length, skippedLinks: found.crawl.skipped.length, relogins: 0 });
-            if (found.offSite) {
+            if (found.offSite && !so.onlyPage) {
               loginNotes.push(`After logging in as "${role}" the site opened ${new URL(out.landingUrl).host}, a different address than ${host} — scan that address as its own site to test it.`);
             }
             if (found.crawl.skipped.length) {
@@ -597,7 +600,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       try {
         await s.open();
       } catch (e) {
-        engineNotes.push(`${name}: the browser could not start on this server (${(e as Error).message.split('\n')[0]}) — the key pages were not checked in it.`);
+        // Playwright's first line is often only "browserType.launch:" — the reason, if any, is after it.
+        const why = (e as Error).message.split('\n')[0]!.replace(/^browserType\.launch:\s*/, '').trim();
+        console.warn(`[scan] ${name} did not start: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`);
+        engineNotes.push(`${name}: the browser could not start on this server${why ? ` (${why})` : ''} — the key pages were not checked in it.`);
         continue;
       }
       enginesUsed.push(s.version()!);

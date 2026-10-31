@@ -13,6 +13,8 @@ export interface ScanSummary {
   progress: { stage?: string; percent?: number; message?: string } | null;
   scores: Record<string, number | null> | null;
   coverage: Record<string, unknown> | null;
+  /** How the scan was asked for (size, "This page", environment …), when the API sends it. */
+  options?: Record<string, unknown> | null;
 }
 
 export interface FindingSummary {

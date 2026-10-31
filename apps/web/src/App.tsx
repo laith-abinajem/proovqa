@@ -38,8 +38,8 @@ const section = (r: Route): string => (r.name === 'scan' ? 'scans' : r.name);
 function LangSwitch() {
   const { lang, setLang } = useLang();
   return (
-    <button type="button" className="nav-item" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={tr('Show the dashboard in Arabic', 'اعرض لوحة التحكم بالإنجليزية')} lang={lang === 'ar' ? 'en' : 'ar'}>
-      <Languages size={16} />
+    <button type="button" className="foot-btn" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={tr('Show the dashboard in Arabic', 'اعرض لوحة التحكم بالإنجليزية')} lang={lang === 'ar' ? 'en' : 'ar'}>
+      <Languages size={14} />
       {lang === 'ar' ? 'English' : 'العربية'}
     </button>
   );
@@ -62,20 +62,38 @@ export function App() {
   return <Shell route={route} me={me} onChanged={check} onSignedOut={() => setMe(null)} />;
 }
 
-/** "Free plan · 3 / 10 scans this month" — the plan's limits are checked before each scan. */
-function UsageLine() {
+/** Who is signed in, the plan and this month's scans — the plan's limits are checked before each scan. */
+function AccountCard({ me }: { me: Me }) {
   const u = useAsync<Usage>(() => api.usage(), []);
   usePoll(u.reload, 30_000, true);
-  if (!u.data) return null;
-  const { plan, scans, aiUsd } = u.data;
-  const full = plan.scansPerMonth !== null && scans >= plan.scansPerMonth;
+  const usage = u.data;
+  const cap = usage?.plan.scansPerMonth ?? null;
+  const share = usage && cap ? Math.min(1, usage.scans / cap) : 0;
+  const full = !!usage && cap !== null && usage.scans >= cap;
   return (
-    <a className="faint" href="#/plan" style={{ display: 'block', padding: '0 10px 6px', fontSize: 12, textDecoration: 'none' }} title={tr('Plan & usage', 'الخطة والاستخدام')}>
-      {tr(`${plan.name} plan`, `خطة ${plan.nameAr}`)} ·{' '}
-      <span style={full ? { color: 'var(--verdict-not-ready)' } : undefined}>
-        {plan.scansPerMonth === null ? tr(`${scans} scans this month`, `${scans} فحص هذا الشهر`) : tr(`${scans} / ${plan.scansPerMonth} scans this month`, `${scans} / ${plan.scansPerMonth} فحص هذا الشهر`)}
+    <a className="account-card" href="#/account" title={tr('Your account', 'حسابك')}>
+      <span className="avatar" aria-hidden="true">
+        {me.user.email.slice(0, 1).toUpperCase()}
       </span>
-      {plan.aiUsdPerMonth ? <span dir="ltr"> · AI ${aiUsd.toFixed(2)} / ${plan.aiUsdPerMonth.toFixed(2)}</span> : null}
+      <span style={{ minWidth: 0, flex: 1 }}>
+        <span className="ellipsis" style={{ display: 'block', fontSize: 12.5, color: 'var(--text)' }} dir="ltr">
+          {me.user.email}
+        </span>
+        {usage ? (
+          <span className="faint" style={{ display: 'block', fontSize: 11.5 }}>
+            {tr(`${usage.plan.name} plan`, `خطة ${usage.plan.nameAr}`)} ·{' '}
+            <span className="num" style={full ? { color: 'var(--verdict-not-ready)' } : undefined}>
+              {cap === null ? tr(`${usage.scans} scans`, `${usage.scans} فحص`) : `${usage.scans} / ${cap}`}
+            </span>
+            {cap !== null ? tr(' scans', ' فحص') : ''}
+          </span>
+        ) : null}
+        {cap !== null ? (
+          <span className="usage-bar" aria-hidden="true">
+            <i style={{ width: `${Math.max(share * 100, share ? 3 : 0)}%`, background: full ? 'var(--verdict-not-ready)' : undefined }} />
+          </span>
+        ) : null}
+      </span>
     </a>
   );
 }
@@ -123,21 +141,20 @@ function Shell({ route, me, onChanged, onSignedOut }: { route: Route; me: Me; on
           </div>
         ))}
         <div className="side-foot">
-          <a className="faint" href="#/account" style={{ display: 'block', padding: '6px 10px', fontSize: 12, wordBreak: 'break-all', textDecoration: 'none' }} dir="ltr" title={tr('Your account', 'حسابك')}>
-            {me.user.email}
-          </a>
-          <OrgSwitch me={me} />
-          <UsageLine />
-          <button className="nav-item" onClick={() => void api.signOut().finally(onSignedOut)} style={{ border: 0, background: 'transparent', width: '100%', cursor: 'pointer', textAlign: 'start' }}>
-            <LogOut size={16} />
-            {tr('Sign out', 'تسجيل الخروج')}
-          </button>
-          <LangSwitch />
-          <a className="nav-item" href="/bot" target="_blank" rel="noreferrer">
-            <BookOpen size={16} />
-            ProovBot
-          </a>
           <HealthLine health={health.data} />
+          <OrgSwitch me={me} />
+          <AccountCard me={me} />
+          <div className="foot-row">
+            <LangSwitch />
+            <a className="foot-btn" href="/bot" target="_blank" rel="noreferrer" title={tr('What ProovBot does — for site owners and IT', 'ما يفعله ProovBot — لأصحاب المواقع وفرق تقنية المعلومات')}>
+              <BookOpen size={14} />
+              ProovBot
+            </a>
+            <span className="sp" />
+            <button type="button" className="foot-btn icon" onClick={() => void api.signOut().finally(onSignedOut)} title={tr('Sign out', 'تسجيل الخروج')} aria-label={tr('Sign out', 'تسجيل الخروج')}>
+              <LogOut size={14} />
+            </button>
+          </div>
         </div>
       </nav>
       <div className="main">
@@ -148,24 +165,24 @@ function Shell({ route, me, onChanged, onSignedOut }: { route: Route; me: Me; on
   );
 }
 
+/** One quiet status line; the AI agent and dev trust only show as small tags when they matter. */
 function HealthLine({ health }: { health: Health | null }) {
   if (!health) return null;
   const storageOk = health.storage === 'ok';
   return (
-    <div className="stack" style={{ gap: 6, padding: '6px 10px', fontSize: 12 }}>
-      <div className="row">
-        <span className={`dot ${storageOk ? 'pass' : 'issues'}`} />
-        <span className="muted">{storageOk ? tr('All systems normal', 'كل الأنظمة تعمل بشكل طبيعي') : tr('Storage is down', 'التخزين متوقف')}</span>
-      </div>
-      <div className="row">
-        <span className={`dot ${health.ai ? 'pass' : 'not-tested'}`} />
-        <span className="muted">{health.ai ? tr('AI agent on', 'وكيل الذكاء الاصطناعي يعمل') : tr('AI agent off (no key)', 'وكيل الذكاء الاصطناعي متوقف (لا يوجد مفتاح)')}</span>
-      </div>
+    <div className="health-line">
+      <span className={`dot ${storageOk ? 'pass' : 'issues'}`} />
+      <span className="muted ellipsis">{storageOk ? tr('Systems normal', 'الأنظمة تعمل') : tr('Storage is down', 'التخزين متوقف')}</span>
+      <span className="sp" />
+      {!health.ai ? (
+        <span className="mini-tag" title={tr('AI agent off — no Claude key on this server', 'وكيل الذكاء الاصطناعي متوقف — لا يوجد مفتاح Claude على هذا الخادم')}>
+          {tr('AI off', 'AI متوقف')}
+        </span>
+      ) : null}
       {health.trust ? (
-        <div className="row">
-          <span className="dot" style={{ background: 'var(--highlight)' }} />
-          <span className="muted">{tr('Local dev trust on', 'وضع الثقة للتطوير المحلي مفعّل')}</span>
-        </div>
+        <span className="mini-tag hl" title={tr('Local dev trust on: every site is treated as verified (development only)', 'وضع الثقة للتطوير المحلي مفعّل: كل موقع يُعامَل كموقع موثَّق (للتطوير فقط)')}>
+          dev
+        </span>
       ) : null}
     </div>
   );

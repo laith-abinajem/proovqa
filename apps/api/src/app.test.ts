@@ -476,8 +476,11 @@ describe('plans', () => {
   it('monitors count against the plan, and "run now" says when the month is used', async () => {
     const y = await account('yan@eta.test');
     const org = await orgOf(y);
-    const first = await call('POST', '/api/monitors', { cookie: y, body: { target: 'https://shop.eta.test/', notifyEmail: 'yan@eta.test' } });
+    // A "This page" monitor keeps it: each run tests only that address.
+    const first = await call('POST', '/api/monitors', { cookie: y, body: { target: 'https://shop.eta.test/app/board', notifyEmail: 'yan@eta.test', onlyPage: true, maxPages: 40 } });
     expect(first.statusCode).toBe(200);
+    const [watch] = await db.select({ options: schema.monitors.options }).from(schema.monitors).where(eq(schema.monitors.id, first.json().id));
+    expect(watch!.options).toMatchObject({ onlyPage: true, maxPages: 1 });
     const second = await call('POST', '/api/monitors', { cookie: y, body: { target: 'https://blog.eta.test/', notifyEmail: 'yan@eta.test' } });
     expect([second.statusCode, second.json().error]).toEqual([402, 'The Free plan keeps 1 monitor — delete one first, or change plan.']);
     // Five at once for the last place on another Free organization: exactly one is made.

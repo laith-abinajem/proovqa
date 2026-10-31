@@ -67,7 +67,10 @@ describe('proov ci on a pull-request preview', () => {
       (async (url: string, init?: RequestInit) => {
         const key = `${init?.method ?? 'GET'} ${url.replace('http://x', '')}`;
         if (key === 'POST /api/scans') return new Response(JSON.stringify({ scanId: 'pr' }));
-        if (key === 'GET /api/scans') return new Response(JSON.stringify([{ id: 'pr', target: 'https://pr-12.shop.dev/', status: 'done' }, { id: 'base', target: 'https://shop.com/', status: 'done' }]));
+        // Newest first: a "This page" scan of one address on the live site came after the full one;
+        // it is no baseline (every other page's bug would look new).
+        if (key === 'GET /api/scans') return new Response(JSON.stringify([{ id: 'pr', target: 'https://pr-12.shop.dev/', status: 'done' }, { id: 'one', target: 'https://shop.com/account', status: 'done' }, { id: 'base', target: 'https://shop.com/', status: 'done' }]));
+        if (key === 'GET /api/scans/one') return new Response(JSON.stringify({ scan: { id: 'one', status: 'done', verdict: 'ready', options: { onlyPage: true, maxPages: 1 } }, findings: [], pages: [] }));
         if (key === 'GET /api/scans/base') return new Response(JSON.stringify({ scan: { id: 'base', status: 'done', verdict: 'not-ready' }, findings: baseline, pages: [] }));
         return new Response(JSON.stringify({ scan: { id: 'pr', status: 'done', verdict: 'not-ready' }, findings: preview, pages: [] }));
       }) as unknown as typeof fetch,
