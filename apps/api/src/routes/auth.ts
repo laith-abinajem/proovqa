@@ -66,7 +66,10 @@ function ipAllowed(ip: string): boolean {
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
 export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts: Notifier): void {
-  const { db, cfg } = ctx;
+  // Sign-in, sign-up and a person's own account span organizations (or come before one is
+  // known): the owner's handle, not row-level security's.
+  const db = ctx.systemDb;
+  const { cfg } = ctx;
   const secure = cfg.PUBLIC_BASE_URL.startsWith('https://');
   const base = cfg.PUBLIC_BASE_URL.replace(/\/+$/, '');
 

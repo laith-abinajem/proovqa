@@ -23,7 +23,7 @@ const port = cfg.API_PORT;
 const vaultKey = vaultKeyFrom(cfg.VAULT_KEY);
 const mailUrl = inboxUrl(cfg);
 const inbox = mailUrl ? { inbox: new MailpitInbox(mailUrl), domain: cfg.INBOX_DOMAIN } : undefined;
-const ctx: ApiContext = { cfg, db, storage, vaultKey, ...(inbox ? { inbox } : {}), breaches: (password) => breachCount(password) };
+const ctx: Omit<ApiContext, 'systemDb'> = { cfg, db, storage, vaultKey, ...(inbox ? { inbox } : {}), breaches: (password) => breachCount(password) };
 const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
 
 const runOpts = {

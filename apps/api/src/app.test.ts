@@ -17,14 +17,14 @@ import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp, PUBLIC_ROUTES } from './app.js';
-import type { ApiContext } from './context.js';
+
 import { API_TEST_DB_URL } from './test-db.js';
 
 const db = createDb(API_TEST_DB_URL);
 const mail: EmailMessage[] = [];
 const alerts: Notifier = { email: async (m) => void mail.push(m), slack: async () => {}, teams: async () => {} };
 const cfg = { ...loadConfig(), PUBLIC_BASE_URL: 'http://proov.test', LOCAL_DEV_TRUST_TARGETS: true };
-const ctx: ApiContext = {
+const ctx: Parameters<typeof buildApp>[0] = {
   cfg,
   db,
   storage: createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(), 'proov-api-')), s3: { endpoint: 'http://unused', accessKey: '', secretKey: '', bucket: '' } }),

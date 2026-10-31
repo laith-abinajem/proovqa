@@ -48,11 +48,13 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ApiContext): void
   app.get('/share/:token', async (req, reply) => {
     const { token } = req.params as { token: string };
     reply.header('cache-control', 'no-store').header('x-robots-tag', 'noindex, nofollow').header('referrer-policy', 'no-referrer');
-    const link = await resolveShareLink(ctx.db, token, ctx.cfg.SHARE_SECRET);
+    // Public: nobody is signed in, and the link itself is the permission — the scan it was made
+    // for, whoever opens it — so it is read with the owner's handle.
+    const asSystem = { ...ctx, db: ctx.systemDb };
+    const link = await resolveShareLink(asSystem.db, token, ctx.cfg.SHARE_SECRET);
     if (!link) return reply.code(404).type('text/html').send('<!doctype html><meta charset="utf-8"><title>Link expired</title><p style="font-family:sans-serif">This Proov link has expired or was revoked.</p>');
-    // The link itself is the permission: the scan it was made for, whoever opens it.
-    const [scan] = await ctx.db.select().from(schema.scans).where(eq(schema.scans.id, link.scanId));
-    const data = scan ? await reportDataFor(ctx, scan, { assetSrc: embeddedAssetSrc(ctx), forceHideSecurity: true }) : null;
+    const [scan] = await asSystem.db.select().from(schema.scans).where(eq(schema.scans.id, link.scanId));
+    const data = scan ? await reportDataFor(asSystem, scan, { assetSrc: embeddedAssetSrc(ctx), forceHideSecurity: true }) : null;
     if (!data) return reply.code(404).send({ error: 'report not found' });
     return reply.type('text/html').send(renderReportHtml(data, link.lang, { mode: link.mode, theme: 'light' }));
   });

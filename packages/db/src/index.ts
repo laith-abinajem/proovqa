@@ -31,6 +31,45 @@ export function createDb(connectionString: string): Db {
   return db;
 }
 
+type Client = Db['$client'];
+
+/** A handle for one organization's request. Every query runs in its own short transaction as the
+ *  role proov_api with app.org_id set, so Postgres row-level security (migration 0024) lets only
+ *  that organization's rows through — even if a query forgets to say which organization. Each
+ *  query takes a connection from the pool for its own transaction only: nothing is held while a
+ *  request waits on something else (a connection held per request is how ShopHawk's event bus
+ *  froze). Transactions (db.transaction) set both once, at their start. */
+export function orgScoped(db: Db, orgId: string): Db {
+  const base = db.$client;
+  const enter = (tx: Client) => tx.unsafe("select set_config('role', 'proov_api', true), set_config('app.org_id', $1, true)", [orgId]);
+  // The result travels wrapped: postgres-js treats an array a transaction returns as queries to run.
+  const run = async (query: string, params: unknown[] | undefined, values: boolean) =>
+    (
+      await base.begin(async (tx) => {
+        await enter(tx as unknown as Client);
+        const q = (tx as unknown as Client).unsafe(query, params as never[]);
+        return { rows: values ? await q.values() : await q };
+      })
+    ).rows;
+  // Drizzle calls unsafe() and then awaits it, or calls .values() on it: nothing runs until then.
+  const lazy = (query: string, params: unknown[] | undefined, values: boolean) => {
+    let started: Promise<unknown> | undefined;
+    const go = () => (started ??= run(query, params, values));
+    return { then: (a: never, b: never) => go().then(a, b), catch: (b: never) => go().catch(b), finally: (f: never) => go().finally(f) };
+  };
+  const client = {
+    options: base.options,
+    unsafe: (query: string, params?: unknown[]) => Object.assign(lazy(query, params, false), { values: () => lazy(query, params, true) }),
+    begin: (work: (tx: Client) => Promise<unknown>) =>
+      base.begin(async (tx) => {
+        await enter(tx as unknown as Client);
+        return { result: await work(tx as unknown as Client) };
+      }).then((r) => (r as { result: unknown }).result),
+    end: async () => {},
+  };
+  return drizzle(client as unknown as Client, { schema });
+}
+
 /** Close a pool opened by createDb (scripts and test setup that must let the process exit). */
 export async function closeDb(connectionString: string): Promise<void> {
   const db = clients.get(connectionString);

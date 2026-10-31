@@ -21,9 +21,10 @@
 // routes/logins.ts (test logins of a site), routes/access.ts (bypass header, staging password),
 // routes/trackers.ts (GitHub Issues, Jira, Linear).
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolveTxt } from 'node:dns/promises';
 import fastifyStatic from '@fastify/static';
-import { schema } from '@proov/db';
+import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
 import { buildReportData, cleanupScan, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
@@ -62,7 +63,24 @@ export const PERSONAL_ROUTES = new Set(['/api/auth/accept', '/api/auth/switch', 
 
 /** The app, every route it registered (app.test.ts checks each one needs a sign-in), and what it
  *  holds open (the PDF browser), to close on shutdown. */
-export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app: FastifyInstance; routes: { method: string; url: string }[]; close: () => Promise<void> }> {
+export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notifier): Promise<{ app: FastifyInstance; routes: { method: string; url: string }[]; close: () => Promise<void> }> {
+  // The caller's handle is the owner's (no row-level security); routes get, as ctx.db, the
+  // handle of the organization signed in for the request (set in preHandler below).
+  const system = base.db;
+  const scope = new AsyncLocalStorage<Db>();
+  const scopedByOrg = new Map<string, Db>();
+  const ctx: ApiContext = {
+    ...base,
+    systemDb: system,
+    db: new Proxy({} as Db, {
+      get(_target, prop) {
+        const current = scope.getStore();
+        if (!current) throw new Error("ctx.db was used outside a signed-in request — work that is not one organization's uses ctx.systemDb");
+        const value = Reflect.get(current, prop, current) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(current) : value;
+      },
+    }),
+  };
   const { cfg, db, storage, vaultKey, inbox } = ctx;
   const app = Fastify({ logger: false, bodyLimit: 1_000_000, trustProxy: cfg.TRUST_PROXY });
   const routes: { method: string; url: string }[] = [];
@@ -102,6 +120,17 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
       if (member.role === 'viewer' && !PERSONAL_ROUTES.has(route)) return reply.code(403).send({ error: 'viewers can look, not change' });
     }
     req.member = member;
+  });
+  // From here to the reply, ctx.db is the signed-in organization's handle (row-level security).
+  // Set after the body is read, so the handler and everything it awaits run inside it.
+  app.addHook('preHandler', (req, _reply, done) => {
+    if (!req.member) return done();
+    let scoped = scopedByOrg.get(req.member.orgId);
+    if (!scoped) {
+      scoped = orgScoped(system, req.member.orgId);
+      scopedByOrg.set(req.member.orgId, scoped);
+    }
+    scope.run(scoped, done);
   });
 
   // The dashboard (apps/web): index.html at "/", hashed bundles under /assets/ (cached for a year).
@@ -349,7 +378,8 @@ export async function buildApp(ctx: ApiContext, alerts: Notifier): Promise<{ app
   app.get('/api/projects/:id/badge.svg', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
-    const [last] = await db
+    // Public (a README badge): read with the owner's handle — a verdict and a grade, nothing else.
+    const [last] = await ctx.systemDb
       .select({ verdict: schema.scans.verdict, scores: schema.scans.scores })
       .from(schema.scans)
       .where(and(eq(schema.scans.projectId, id), eq(schema.scans.status, 'done')))

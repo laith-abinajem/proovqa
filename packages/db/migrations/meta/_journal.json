@@ -169,6 +169,13 @@
       "when": 1793399601175,
       "tag": "0023_fast_nehzno",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1793420642788,
+      "tag": "0024_row_level_security",
+      "breakpoints": true
     }
   ]
 }

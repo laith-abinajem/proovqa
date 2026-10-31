@@ -13,7 +13,13 @@ import { readCookie, SESSION_COOKIE, sha256 } from './auth.js';
 
 export interface ApiContext {
   cfg: Config;
+  /** The signed-in organization's database handle for the request being served: every query is
+   *  held to that organization by Postgres row-level security (packages/db orgScoped). Used outside
+   *  a signed-in request it fails, instead of reading every organization's rows. */
   db: Db;
+  /** The owner's handle, which row-level security does not apply to: sign-in, the public share
+   *  page and badge, and work that spans organizations. Every use is meant to be read in review. */
+  systemDb: Db;
   storage: Storage;
   /** Opens and seals site-login passwords (from VAULT_KEY). */
   vaultKey: VaultKey;
@@ -45,13 +51,13 @@ declare module 'fastify' {
 export async function sessionMember(ctx: ApiContext, req: FastifyRequest): Promise<Member | null> {
   const token = readCookie(req.headers.cookie, SESSION_COOKIE);
   if (!token) return null;
-  const [row] = await ctx.db
+  const [row] = await ctx.systemDb
     .select({ id: schema.sessions.id, userId: schema.sessions.userId, orgId: schema.sessions.orgId, expiresAt: schema.sessions.expiresAt, lastSeenAt: schema.sessions.lastSeenAt, role: schema.memberships.role })
     .from(schema.sessions)
     .innerJoin(schema.memberships, and(eq(schema.memberships.userId, schema.sessions.userId), eq(schema.memberships.orgId, schema.sessions.orgId)))
     .where(eq(schema.sessions.tokenHash, sha256(token)));
   if (!row || row.expiresAt < new Date()) return null;
-  if (Date.now() - row.lastSeenAt.getTime() > 3_600_000) await ctx.db.update(schema.sessions).set({ lastSeenAt: new Date() }).where(eq(schema.sessions.id, row.id));
+  if (Date.now() - row.lastSeenAt.getTime() > 3_600_000) await ctx.systemDb.update(schema.sessions).set({ lastSeenAt: new Date() }).where(eq(schema.sessions.id, row.id));
   return { orgId: row.orgId, role: row.role, userId: row.userId, via: 'session' };
 }
 
@@ -60,12 +66,12 @@ export async function sessionMember(ctx: ApiContext, req: FastifyRequest): Promi
 export async function keyMember(ctx: ApiContext, req: FastifyRequest): Promise<Member | null> {
   const key = /^Bearer (proov_[\w-]{20,})$/.exec(req.headers.authorization ?? '')?.[1];
   if (!key) return null;
-  const [row] = await ctx.db
+  const [row] = await ctx.systemDb
     .select({ id: schema.apiKeys.id, orgId: schema.apiKeys.orgId, revokedAt: schema.apiKeys.revokedAt, lastUsedAt: schema.apiKeys.lastUsedAt })
     .from(schema.apiKeys)
     .where(eq(schema.apiKeys.keyHash, sha256(key)));
   if (!row || row.revokedAt) return null;
-  if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) await ctx.db.update(schema.apiKeys).set({ lastUsedAt: new Date() }).where(eq(schema.apiKeys.id, row.id));
+  if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) await ctx.systemDb.update(schema.apiKeys).set({ lastUsedAt: new Date() }).where(eq(schema.apiKeys.id, row.id));
   return { orgId: row.orgId, role: 'member', via: 'key' };
 }
 

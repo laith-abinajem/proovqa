@@ -102,7 +102,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 ### C5. Tenant isolation
 
 - Every scan runs in a **fresh container and browser context**, destroyed afterwards; nothing shared between customers.
-- Database: tenant id on every row, enforced with **Postgres row-level security** in addition to application checks. *Today (2026-10-30): the application checks are built and tested — every route reads and writes inside the caller's organization, another organization's ids answer 404 (`apps/api/src/app.test.ts`); row-level security is still to build, before hosting (04 § Accounts).*
+- Database: tenant id on every row, enforced with **Postgres row-level security** in addition to application checks. *Built: the application checks (2026-10-30 — every route reads and writes inside the caller's organization, another organization's ids answer 404, `apps/api/src/app.test.ts`) and, under them, Postgres row-level security (2026-10-31, 04 § Accounts G): every query of a signed-in request runs as the role `proov_api` with the organization set, and policies on all 24 customer tables let only that organization's rows through — a query that forgets to say which organization still gets only its own; a test proves it in the database and fails if a new table has no policy. Sign-in, the public share page and badge, and the scan worker use the owner's handle, by name (`ctx.systemDb`).*
 - Object storage: per-tenant prefixes; artifacts served only through short-lived signed URLs.
 - Shared report links: expiring by default, optional password; security findings hidden from shared links unless the owner includes them.
 
