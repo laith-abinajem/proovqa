@@ -419,13 +419,21 @@ export async function runFormCase(
     return route.fallback();
   };
   const onError = (e: Error) => out.scriptErrors.push(e.message.slice(0, 300));
+  // Each request the form sent, once it is answered (or fails): a double click waits for both.
+  const settled = new Set<Request>();
   const onResponse = (res: Response) => {
-    if (sentRequests.has(res.request())) out.statuses.push(res.status());
+    if (!sentRequests.has(res.request())) return;
+    out.statuses.push(res.status());
+    settled.add(res.request());
+  };
+  const onFailed = (r: Request) => {
+    if (sentRequests.has(r)) settled.add(r);
   };
   // Installed before the first key: a page that saves while you type is stopped too.
   await page.route('**/*', safeRoute(handler));
   page.on('pageerror', onError);
   page.on('response', onResponse);
+  page.on('requestfailed', onFailed);
   try {
     for (const f of form.fields) {
       const v = values[f.key];
@@ -496,6 +504,12 @@ export async function runFormCase(
       // would be read while it is being replaced.
       if (sentRequest.isNavigationRequest()) await Promise.race([arrived, page.waitForTimeout(8000)]);
     }
+    // Pressed twice: the second save's answer counts as much as the first, so it gets the same
+    // 8 s to arrive (it can come after the first and the page settling).
+    if (opts.twice) {
+      const until = Date.now() + 8000;
+      while (Date.now() < until && [...sentRequests].some((r) => !settled.has(r))) await page.waitForTimeout(100);
+    }
     page.off('framenavigated', onFrame);
     await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
@@ -523,6 +537,7 @@ export async function runFormCase(
   } finally {
     page.off('pageerror', onError);
     page.off('response', onResponse);
+    page.off('requestfailed', onFailed);
     await page.unroute('**/*', handler).catch(() => {});
   }
   // When Proov stopped the request, the page's own code sees a failed network call ("Failed to
