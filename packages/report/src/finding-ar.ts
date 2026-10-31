@@ -69,6 +69,8 @@ const whereAr = (where: string) => (where.startsWith('Page ') ? `الصفحة ${
 const netAr: Build = (party, status, url) =>
   `${party === 'First-party' ? 'فشل تحميل مورد من الموقع نفسه' : 'فشل تحميل مورد خارجي'} (${status}): ${url}`;
 
+const ON_GROUP_AR: Record<string, string> = { phones: 'الجوال', tablets: 'الأجهزة اللوحية', 'desktop screens': 'شاشات الحاسوب' };
+
 const OVERFLOW_AR: Record<string, string> = {
   phones: 'الصفحة تتمرّر أفقياً على الجوال',
   tablets: 'الصفحة تتمرّر أفقياً على الأجهزة اللوحية',
@@ -206,6 +208,10 @@ const ENTRIES: Entry[] = [
   { rule: 'list-search-misses-row', re: /^Search does not find a row the list shows: "(.*)"$/s, ar: (l) => `البحث لا يجد صفاً تعرضه القائمة: "${l}"` },
   { rule: 'list-search-does-nothing', re: /^Searching the list does not narrow it: "(.*)"$/s, ar: (l) => `البحث في القائمة لا يضيّقها: "${l}"` },
   { rule: 'responsive-overflow', re: /^Page scrolls sideways on (phones|tablets|desktop screens)$/, ar: (g) => OVERFLOW_AR[g] ?? '' },
+  { rule: 'layout-text-overlap', re: /^Text is drawn over other text on (phones|tablets|desktop screens)$/, ar: (g) => `نصّ مرسوم فوق نصّ آخر على ${ON_GROUP_AR[g] ?? g}` },
+  { rule: 'ui-stuck-loading', re: /^A loading indicator never goes away$/, ar: () => 'مؤشر التحميل لا يختفي أبداً' },
+  { rule: 'ui-page-wont-scroll', re: /^The page does not scroll$/, ar: () => 'الصفحة لا تتمرّر' },
+  { rule: 'ui-scroll-jumps-back', re: /^The page jumps back to the top after scrolling$/, ar: () => 'الصفحة تعود إلى الأعلى بعد التمرير' },
   { rule: 'functional-breaks-without-third-party', re: /^The page stops working when (.+) does not load$/s, ar: (h) => `الصفحة تتعطّل عندما لا يُحمَّل ${h}` },
 
   // ---- browser: accessibility (Proov's own checks) ----

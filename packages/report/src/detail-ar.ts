@@ -170,6 +170,17 @@ function overflowAr(detail: string): string | null {
   return lines.some((l) => l === null) ? null : lines.join('\n');
 }
 
+/** "iPhone 15 390×844: "A" is drawn over "B" (at 120, 48); …." (browser/src/responsive.ts). */
+function overlapAr(detail: string): string | null {
+  const m = /^(.+?) (\d+)×(\d+): (.+)\.$/s.exec(detail);
+  if (!m) return null;
+  const pairs = m[4]!.split('; ').map((p) => {
+    const x = /^"(.*)" is drawn over "(.*)" \(at (\d+), (\d+)\)$/s.exec(p);
+    return x ? `"${x[1]}" مرسوم فوق "${x[2]}" (عند ${x[3]}، ${x[4]})` : null;
+  });
+  return pairs.some((p) => p === null) ? null : `${SCREEN_AR[m[1]!] ?? m[1]} ${m[2]}×${m[3]}: ${pairs.join('؛ ')}.`;
+}
+
 function libraryAr(name: string, version: string, from: string, n: string, upgrade: string, listed: string, more: string, date: string): string | null {
   const fromAr = from === 'read from the library itself' ? 'قُرئ الإصدار من المكتبة نفسها' : `من ${from.replace(/^from /, '')}`;
   const fixed = /^fixed in (\S+) or later$/.exec(upgrade);
@@ -267,6 +278,18 @@ const ENTRIES: Entry[] = [
   },
   // ---- browser: responsive.ts, contrast.ts, exercise.ts ----
   { rule: 'responsive-overflow', re: /^(.+)$/s, ar: (d) => overflowAr(d) ?? '' },
+  { rule: 'layout-text-overlap', re: /^(.+)$/s, ar: (d) => overlapAr(d) ?? '' },
+  {
+    rule: 'ui-stuck-loading',
+    re: /^Still showing (\d+) s after the page started loading: (.+)\.$/s,
+    ar: (n, what) => `ما زال ظاهراً بعد ${seconds(n)} من بدء تحميل الصفحة: ${what.replace(/", "/g, '"، "')}.`,
+  },
+  {
+    rule: 'ui-page-wont-scroll',
+    re: /^The page is (\d+)px tall in a (\d+)px window, but neither the mouse wheel nor the End key moved it\.$/,
+    ar: (h, w) => `طول الصفحة ${h}px في نافذة ارتفاعها ${w}px، لكن لا عجلة الفأرة ولا مفتاح End حرّكاها.`,
+  },
+  { rule: 'ui-scroll-jumps-back', re: /^Scrolled down to (\d+)px; a moment later the page was back at the top\.$/, ar: (y) => `مُرّرت الصفحة إلى ${y}px، وبعد لحظة عادت إلى الأعلى.` },
   {
     rule: 'a11y-contrast-non-latin',
     re: /^"(.*)" — text (.+?) on (.+?)\. Standard tools \(axe-core\) skip contrast on text without Latin letters; Proov checks it with the WCAG formula\.$/s,

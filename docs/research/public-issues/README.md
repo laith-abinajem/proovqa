@@ -88,9 +88,17 @@ Built 2026-10-31 — the three largest gaps of round 2 that need no AI:
 | `list-search-misses-row`, `list-search-does-nothing` | A page with a search box over a list (table, list, cards) is searched for a word from one of its own rows: the row must still show; rows that all stay as they were mean the search does nothing. Typing, Enter and the search button only; confirmed on a fresh load. | `packages/browser/src/list-search.ts` |
 | `form-saved-text-changed`, `form-saved-not-found` | With "Submit forms with test data", the entries Proov saved (complete entry; Arabic, emoji and quotes) are read back at the address the save named and on the form's page, found by their unique tag: text that came back changed (escaped twice, "?" for Arabic, emoji lost) or an entry missing at its own address is a finding. | `packages/pipeline/src/read-back.ts` |
 
+Built the same day, the next three:
+
+| Rule | What it does | Code |
+|---|---|---|
+| `layout-text-overlap` | Text drawn over other text, at one screen size per device group (phone, tablet, desktop). | `packages/browser/src/overlap.ts` |
+| `ui-stuck-loading` | A spinner, skeleton, busy region or "Loading…" still showing 15 s after the page started loading and 8 s later, on two loads. | `packages/browser/src/stuck-loading.ts` |
+| `ui-page-wont-scroll`, `ui-scroll-jumps-back` | A tall page the mouse wheel and the End key do not move, or that snaps back to the top. | `packages/browser/src/scrolling.ts` |
+
 ## Next candidates
 
-From both rounds, generic and AI-free: the page will not scroll or jumps back; a spinner that never ends; overlapping or clipped text (bounding boxes); the same page compared across engines (screenshots and visible-element inventory); media that will not play; the back button that traps; a time entered vs shown back (time zones); special characters in search.
+From both rounds, generic and AI-free: the same page compared across engines (screenshots and visible-element inventory); media that will not play; the back button that traps; a time entered vs shown back (time zones); special characters in search; clipped text.
 
 ## Files
 

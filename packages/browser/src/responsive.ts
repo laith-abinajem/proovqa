@@ -1,9 +1,11 @@
 // Responsive detector — loads the page at each viewport and checks for horizontal overflow
-// (the most common responsive bug): the page scrolls sideways. Purpose oracle.
+// (the most common responsive bug): the page scrolls sideways. Purpose oracle. At the first size
+// of each device group it also looks for text drawn over other text (overlap.ts).
 
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
+import { findTextOverlaps, type Overlap } from './overlap.js';
 import { SCREENS, VIEWPORTS, type Screen } from './session.js';
 
 const findOverflow = inPage((w: number) => {
@@ -45,15 +47,22 @@ const GROUP_TITLE: Record<Screen['group'], string> = {
   tablet: 'Page scrolls sideways on tablets',
   desktop: 'Page scrolls sideways on desktop screens',
 };
+const OVERLAP_TITLE: Record<Screen['group'], string> = {
+  phone: 'Text is drawn over other text on phones',
+  tablet: 'Text is drawn over other text on tablets',
+  desktop: 'Text is drawn over other text on desktop screens',
+};
 const GROUP_VIEWPORT: Record<Screen['group'], string> = { phone: 'mobile', tablet: 'tablet', desktop: 'desktop' };
 
 /** Measure every screen size; one finding per device group that fails (phones / tablets /
  *  desktops), with the exact sizes in the detail — not one finding per width. */
 export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Promise<{ candidates: DetectorCandidate[]; screens: ScreenResult[] }> {
   const screens: ScreenResult[] = [];
+  const overlaps = new Map<Screen['group'], { screen: Screen; found: Overlap[] }>();
   for (const v of sizes) {
     await page.setViewportSize({ width: v.width, height: v.height });
     const overflow = await page.evaluate(findOverflow, v.width);
+    if (!overlaps.has(v.group)) overlaps.set(v.group, { screen: v, found: await page.evaluate(findTextOverlaps, 3) });
     screens.push({
       name: v.name,
       width: v.width,
@@ -82,6 +91,21 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Pr
       locator: bad[0]!.culprit ?? 'body',
       viewport: GROUP_VIEWPORT[group],
       detail: bad.map((x) => `${x.label} ${x.width}×${x.height}: page is ${x.contentWidth}px wide (widest element: ${x.culprit})`).join('\n'),
+    });
+  }
+  for (const [group, { screen, found }] of overlaps) {
+    if (!found.length) continue;
+    candidates.push({
+      detector: 'responsive',
+      ruleId: 'layout-text-overlap',
+      category: 'visual',
+      severity: 'S3',
+      oracle: 'purpose',
+      deterministic: true,
+      title: OVERLAP_TITLE[group],
+      locator: `"${found[0]!.a}"`,
+      viewport: GROUP_VIEWPORT[group],
+      detail: `${screen.label} ${screen.width}×${screen.height}: ${found.map((o) => `"${o.a}" is drawn over "${o.b}" (at ${o.x}, ${o.y})`).join('; ')}.`,
     });
   }
   return { candidates, screens };

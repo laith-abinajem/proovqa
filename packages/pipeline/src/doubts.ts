@@ -37,6 +37,18 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
     },
   ],
   [
+    /^layout-text-overlap$/,
+    { en: 'Some designs layer text on purpose (a caption over a heading); if both stay readable, it is a choice.', ar: 'بعض التصاميم تضع نصاً فوق نص عن قصد (تعليق فوق عنوان)؛ إن بقي الاثنان مقروءين فهو اختيار.' },
+  ],
+  [
+    /^ui-stuck-loading$/,
+    { en: 'Some pages keep a small busy indicator for live data on purpose; if the content around it is shown, it may be fine.', ar: 'بعض الصفحات تُبقي مؤشراً صغيراً للبيانات الحية عن قصد؛ إن ظهر المحتوى حوله فقد يكون ذلك مقبولاً.' },
+  ],
+  [
+    /^ui-page-wont-scroll$/,
+    { en: 'A full-screen app that scrolls inside its own panels does not scroll the page itself; check the panels scroll.', ar: 'التطبيق الذي يملأ الشاشة ويتمرّر داخل لوحاته لا يُمرّر الصفحة نفسها؛ تأكّد أن اللوحات تتمرّر.' },
+  ],
+  [
     /^form-saved-not-found$/,
     {
       en: 'A site that saves in the background may show the entry later than Proov looked (it looked twice, a few seconds apart).',

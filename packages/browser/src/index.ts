@@ -8,6 +8,8 @@ export { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js'
 export { capturePageScreenshots, attachElementShots, type PageShot } from './screenshots.js';
 export { exerciseElements, type ExerciseOptions, type ExerciseResult } from './exercise.js';
 export { checkListSearch, type ListSearchResult } from './list-search.js';
+export { checkScrolling } from './scrolling.js';
+export { checkStuckLoading } from './stuck-loading.js';
 
 import { runAxe } from './axe.js';
 import type { DetectorCandidate } from './browser-types.js';
@@ -15,6 +17,8 @@ import { checkNonLatinContrast } from './contrast.js';
 import { captureToCandidates } from './console-net.js';
 import { exerciseElements, type ExerciseOptions } from './exercise.js';
 import { checkListSearch } from './list-search.js';
+import { checkScrolling } from './scrolling.js';
+import { checkStuckLoading } from './stuck-loading.js';
 import { detectLibraries, vulnerableLibraryCandidates, type LibrarySeen } from './libraries.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
@@ -131,11 +135,15 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const consoleNet = captureToCandidates(capture, url);
     const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
     const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
-    const candidates: DetectorCandidate[] = [...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : []), ...vulnerableLibraryCandidates(libraries)];
+    // Last of the looking checks: by now the page has had time to finish loading.
+    const stuck = await check('stuck loading', () => checkStuckLoading(page, url), [] as DetectorCandidate[]);
+    const candidates: DetectorCandidate[] = [...stuck, ...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : []), ...vulnerableLibraryCandidates(libraries)];
     if (opts.elementShots !== false) await check('element screenshots', () => attachElementShots(page, candidates), undefined);
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
     const html = await check('read html', () => page.content(), '');
     const finalUrl = page.url();
+    // Scrolling moves the page (and may reload it): after the screenshots and the HTML.
+    candidates.push(...(await check('scrolling', () => checkScrolling(page, finalUrl), [] as DetectorCandidate[])));
     let elements: PageScanResult['elements'] = { tested: 0, total: 0, skipped: [] };
     if (opts.exercise) {
       const exercise = { ...opts.exercise, ...(opts.allowPrivate ? { allowPrivate: true } : {}) };

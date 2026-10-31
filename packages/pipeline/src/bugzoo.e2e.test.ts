@@ -2,12 +2,9 @@
 // browser pass, grouping, verdict) and require that every planted bug is caught and no clean
 // trap is reported. Needs Postgres (proov_test, see test-db.ts) and Chromium — both in CI.
 
-import { readFileSync, existsSync, mkdtempSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
@@ -15,35 +12,24 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createScan } from './project.js';
 import { runScan } from './scan.js';
 import { TEST_DB_URL } from './test-db.js';
+import { serveZoo, zooDir } from './zoo-server.js';
 
-const zooDir = fileURLToPath(new URL('../../../bugzoo/p1-small/', import.meta.url));
-const expected = JSON.parse(readFileSync(join(zooDir, 'expected.json'), 'utf8')) as {
+const expected = JSON.parse(readFileSync(join(zooDir('p1-small'), 'expected.json'), 'utf8')) as {
   plantedBugs: { id: string; ruleId: string }[];
   cleanTraps: { id: string; forbid: { ruleId?: string; text?: string } }[];
 };
 
 const db = createDb(TEST_DB_URL);
-let server: Server;
+let zoo: Awaited<ReturnType<typeof serveZoo>>;
 let base = '';
 
 beforeAll(async () => {
-  // Static server: extensionless paths map to .html (so /about serves about.html).
-  server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent((req.url ?? '/').split('?')[0]!)).replace(/^(\.\.[/\\])+/, '');
-    let file = join(zooDir, path === '/' ? 'index.html' : path);
-    if (!extname(file) && existsSync(file + '.html')) file += '.html';
-    if (!file.startsWith(zooDir) || !existsSync(file) || file.endsWith('expected.json')) {
-      res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>Not found</h1>');
-      return;
-    }
-    res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream' }).end(readFileSync(file));
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  zoo = await serveZoo('p1-small');
+  base = zoo.base;
 }, 60_000);
 
 afterAll(async () => {
-  await new Promise<void>((r) => server.close(() => r()));
+  await zoo.close();
 });
 
 describe('bug zoo P1 over HTTP (end to end)', () => {
