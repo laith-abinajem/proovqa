@@ -84,6 +84,7 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['responsive-overflow', 'Page scrolls sideways on tablets', []],
   ['responsive-overflow', 'Page scrolls sideways on desktop screens', []],
   ['layout-text-overlap', 'Text is drawn over other text on phones', []],
+  ['engine-controls-missing', 'Buttons and links Chrome shows are missing in Firefox', ['Chrome', 'Firefox']],
   ['layout-text-overlap', 'Text is drawn over other text on desktop screens', []],
   ['ui-stuck-loading', 'A loading indicator never goes away', []],
   ['ui-page-wont-scroll', 'The page does not scroll', []],
@@ -272,7 +273,7 @@ const RULE_IDS = [
   'i18n-page-fails-locale', 'i18n-broken-text-locale', 'i18n-script-error-locale', 'i18n-hijri-dates-locale',
   'sec-vulnerable-library',
   'privacy-tracking-before-consent', 'privacy-tracking-without-consent', 'privacy-policy-link-missing',
-  'ui-dead-click', 'ui-error-after-click', 'list-search-misses-row', 'list-search-does-nothing', 'responsive-overflow', 'layout-text-overlap', 'ui-stuck-loading', 'ui-page-wont-scroll', 'ui-scroll-jumps-back', 'perf-third-party-render-blocking', 'functional-breaks-without-third-party', 'a11y-contrast-non-latin',
+  'ui-dead-click', 'ui-error-after-click', 'list-search-misses-row', 'list-search-does-nothing', 'responsive-overflow', 'layout-text-overlap', 'engine-controls-missing', 'ui-stuck-loading', 'ui-page-wont-scroll', 'ui-scroll-jumps-back', 'perf-third-party-render-blocking', 'functional-breaks-without-third-party', 'a11y-contrast-non-latin',
   // pipeline
   'golive-ssl-expired', 'golive-ssl-invalid', 'golive-ssl-expiring', 'golive-not-https', 'golive-no-https-redirect', 'golive-soft-404',
   'golive-robots-disallow-all', 'seo-ai-crawlers-blocked', 'golive-no-sitemap', 'golive-no-favicon', 'link-broken-internal', 'link-broken-external',

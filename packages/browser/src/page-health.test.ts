@@ -29,6 +29,8 @@ const PAGES: Record<string, string> = {
   '/snaps-back': doc(`${tall}<script>addEventListener('scroll', () => setTimeout(() => scrollTo(0, 0), 300))</script>`),
   '/dialog': doc(`${tall}<div role="dialog" aria-modal="true" style="position:fixed;inset:20%;background:#fff">Accept cookies</div>`, 'html,body{overflow:hidden;height:100%}'),
   '/short': doc('<p>Short page.</p>'),
+  // Controls
+  '/controls': doc('<nav><a href="/">Home</a> <a href="/shop">Shop</a></nav><button>Add to cart</button><button aria-label="Open menu">☰</button><button style="display:none">Hidden</button><input placeholder="Search products"><a href="/2">2</a>'),
 };
 
 let server: Server;
@@ -74,6 +76,15 @@ describe('text drawn over text', () => {
 
   it('a chip with its own background, a sticky header, clipped text and a plain page are not overlap', async () => {
     for (const path of ['/chip', '/sticky', '/clipped', '/plain']) expect(await overlaps(path), path).toEqual([]);
+  }, 60_000);
+});
+
+describe('the controls a visitor sees', () => {
+  it('are listed by label at the iPhone and laptop sizes only, hidden ones and bare numbers left out', async () => {
+    const screens = await on('/controls', async (page) => (await checkResponsive(page)).screens);
+    const listed = screens.filter((x) => x.controls).map((x) => x.name);
+    expect(listed).toEqual(['phone-390', 'desktop-1280']);
+    expect(screens.find((x) => x.name === 'desktop-1280')!.controls).toEqual(['Home', 'Shop', 'Add to cart', 'Open menu', 'Search products']);
   }, 60_000);
 });
 

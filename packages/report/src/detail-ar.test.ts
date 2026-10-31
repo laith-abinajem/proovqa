@@ -82,6 +82,7 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   // browser: responsive.ts, contrast.ts, exercise.ts
   ['layout-text-overlap', 'iPhone 15 390×844: "Summer collection" is drawn over "Free shipping today" (at 120, 48).', ['390×844', '"Summer collection"', '"Free shipping today"', '120', '48']],
   ['layout-text-overlap', 'Laptop 1280×800: "Total" is drawn over "Including taxes" (at 15, 2410); "Name" is drawn over "Status" (at 300, 90).', ['1280×800', '"Total"', '"Including taxes"', '2410', '"Name"', '"Status"']],
+  ['engine-controls-missing', '4 of the 12 buttons, links and fields Chrome shows at the same size are not shown in Safari (WebKit): "Add to cart", "Checkout", "Search", "Menu".', ['4', '12', 'Safari (WebKit)', '"Add to cart"', '"Menu"']],
   ['ui-stuck-loading', 'Still showing 23 s after the page started loading: "Loading customers…", "div.spinner".', ['23', '"Loading customers…"', '"div.spinner"']],
   ['ui-page-wont-scroll', 'The page is 3087px tall in a 800px window, but neither the mouse wheel nor the End key moved it.', ['3087px', '800px', 'End']],
   ['ui-scroll-jumps-back', 'Scrolled down to 600px; a moment later the page was back at the top.', ['600px']],

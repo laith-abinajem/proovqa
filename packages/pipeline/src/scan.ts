@@ -27,6 +27,7 @@ import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
+import { engineGapFinding, missingIn } from './engine-gaps.js';
 import { applyLessons, contextsOf } from './lessons.js';
 import { classify, fixedSince, loadHistory } from './history.js';
 import { loginsForScan, openCredentials, recordLoginResult, type TestInbox } from './logins.js';
@@ -634,6 +635,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               continue;
             }
             for (const c of r.candidates) cands.push(scope(c, p, engine, viewportOf(c)));
+            // What Chrome showed at this size that this engine does not.
+            const chrome = p.result?.screens.find((x) => x.name === screen.name)?.controls;
+            const missing = missingIn(chrome, r.screens[0]?.controls);
+            if (missing.length) cands.push(scope(engineGapFinding(name, view.name, chrome!, missing), p, engine, view.name));
             const idx = pages.indexOf(p);
             for (const shot of r.shots) {
               const label = `${engine}-${shot.viewport}`;
@@ -1051,7 +1056,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         metrics: (p.result?.metrics ?? null) as unknown as Record<string, number> | null,
         notTestedReason: p.notTestedReason ?? (p.result?.elements.skipped.length ? `skipped ${p.result.elements.skipped.length} control(s) by safety rules` : null),
         checkErrors: p.result?.checkErrors.length ? p.result.checkErrors : null,
-        screens: p.result?.screens.length ? p.result.screens : null,
+        // The control labels were only for comparing engines: not stored.
+        screens: p.result?.screens.length ? p.result.screens.map(({ controls: _controls, ...x }) => x) : null,
         evidence: p.result && (p.result.evidence.network.length || p.result.evidence.console.length) ? p.result.evidence : null,
         visual: await compareWithPrevious(pageId, p, i),
       });

@@ -280,6 +280,11 @@ const ENTRIES: Entry[] = [
   { rule: 'responsive-overflow', re: /^(.+)$/s, ar: (d) => overflowAr(d) ?? '' },
   { rule: 'layout-text-overlap', re: /^(.+)$/s, ar: (d) => overlapAr(d) ?? '' },
   {
+    rule: 'engine-controls-missing',
+    re: /^(\d+) of the (\d+) buttons, links and fields Chrome shows at the same size are not shown in (.+?): (.+)\.$/s,
+    ar: (n, all, engine, list) => `${n} من ${all} من الأزرار والروابط والحقول التي يعرضها Chrome بالمقاس نفسه لا تظهر في ${engine}: ${list.replace(/", "/g, '"، "')}.`,
+  },
+  {
     rule: 'ui-stuck-loading',
     re: /^Still showing (\d+) s after the page started loading: (.+)\.$/s,
     ar: (n, what) => `ما زال ظاهراً بعد ${seconds(n)} من بدء تحميل الصفحة: ${what.replace(/", "/g, '"، "')}.`,

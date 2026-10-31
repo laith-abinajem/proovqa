@@ -208,6 +208,7 @@ const ENTRIES: Entry[] = [
   { rule: 'list-search-misses-row', re: /^Search does not find a row the list shows: "(.*)"$/s, ar: (l) => `البحث لا يجد صفاً تعرضه القائمة: "${l}"` },
   { rule: 'list-search-does-nothing', re: /^Searching the list does not narrow it: "(.*)"$/s, ar: (l) => `البحث في القائمة لا يضيّقها: "${l}"` },
   { rule: 'responsive-overflow', re: /^Page scrolls sideways on (phones|tablets|desktop screens)$/, ar: (g) => OVERFLOW_AR[g] ?? '' },
+  { rule: 'engine-controls-missing', re: /^Buttons and links Chrome shows are missing in (.+)$/s, ar: (n) => `أزرار وروابط يعرضها Chrome مفقودة في ${n}` },
   { rule: 'layout-text-overlap', re: /^Text is drawn over other text on (phones|tablets|desktop screens)$/, ar: (g) => `نصّ مرسوم فوق نصّ آخر على ${ON_GROUP_AR[g] ?? g}` },
   { rule: 'ui-stuck-loading', re: /^A loading indicator never goes away$/, ar: () => 'مؤشر التحميل لا يختفي أبداً' },
   { rule: 'ui-page-wont-scroll', re: /^The page does not scroll$/, ar: () => 'الصفحة لا تتمرّر' },

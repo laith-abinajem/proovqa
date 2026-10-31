@@ -5,6 +5,7 @@
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
+import { visibleControls } from './controls.js';
 import { findTextOverlaps, type Overlap } from './overlap.js';
 import { SCREENS, VIEWPORTS, type Screen } from './session.js';
 
@@ -40,6 +41,9 @@ export interface ScreenResult {
   /** Page width when it scrolls sideways. */
   contentWidth?: number;
   culprit?: string;
+  /** Labels of the visible buttons, links and fields, at the iPhone and laptop sizes only: what
+   *  another engine is compared with (controls.ts). Not stored with the scan. */
+  controls?: string[];
 }
 
 const GROUP_TITLE: Record<Screen['group'], string> = {
@@ -62,6 +66,8 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Pr
   for (const v of sizes) {
     await page.setViewportSize({ width: v.width, height: v.height });
     const overflow = await page.evaluate(findOverflow, v.width);
+    const compared = VIEWPORTS.some((x) => x.name !== 'tablet' && x.width === v.width && x.height === v.height);
+    const controls = compared ? await page.evaluate(visibleControls) : undefined;
     if (!overlaps.has(v.group)) overlaps.set(v.group, { screen: v, found: await page.evaluate(findTextOverlaps, 3) });
     screens.push({
       name: v.name,
@@ -71,6 +77,7 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Pr
       label: v.label,
       ok: !overflow,
       ...(overflow ? { contentWidth: overflow.scrollW, culprit: overflow.culprit } : {}),
+      ...(controls ? { controls } : {}),
     });
   }
   // back to the desktop size the other checks expect
