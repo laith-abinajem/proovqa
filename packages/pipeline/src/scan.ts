@@ -163,7 +163,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   const so = (scan.options ?? {}) as ScanOptions;
   // The plan's pages per scan bound the scanner's default too, whichever way the scan was queued.
   const pageLimit = (await planForProject(db, scan.projectId)).pagesPerScan;
-  const maxPages = Math.min(so.maxPages ?? opts.defaults.maxPages, pageLimit ?? Infinity);
+  const maxPages = so.onlyPage ? 1 : Math.min(so.maxPages ?? opts.defaults.maxPages, pageLimit ?? Infinity);
   const maxFull = so.maxFullPages ?? opts.defaults.maxFullPages;
   const useBrowser = so.browser !== false;
   const lightBrowser = useBrowser && so.lightBrowser !== false;
@@ -390,6 +390,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             await progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the pages this account can see…` }, true);
             const found = await run.discover(loginBrowser, {
               startUrl,
+              ...(so.onlyPage ? { only: target } : {}),
               maxPages: room,
               userAgent: opts.userAgent,
               isPublic,
@@ -1177,7 +1178,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // ---- coverage + finish ----
     const tested = pages.filter((p) => p.tested);
     const notCovered: string[] = [];
-    if (crawl?.capped) notCovered.push(`${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
+    if (crawl?.capped) notCovered.push(so.onlyPage ? `Only this page was tested (as asked); ${crawl.notOpened} linked page(s) were not opened.` : `${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;
     if (lightOnly) {

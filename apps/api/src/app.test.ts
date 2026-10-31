@@ -449,6 +449,11 @@ describe('plans', () => {
     const [capped] = await db.select({ options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, tooBig.json().scanId));
     expect(capped!.options).toMatchObject({ maxPages: 25 });
     await db.delete(schema.scans).where(eq(schema.scans.id, tooBig.json().scanId));
+    // "This page": one page whatever else is asked.
+    const one = await scan(z, { target: 'https://shop.zeta.test/account/settings', onlyPage: true, maxPages: 40 });
+    const [only] = await db.select({ options: schema.scans.options, target: schema.scans.target }).from(schema.scans).where(eq(schema.scans.id, one.json().scanId));
+    expect(only).toMatchObject({ target: 'https://shop.zeta.test/account/settings', options: { onlyPage: true, maxPages: 1 } });
+    await db.delete(schema.scans).where(eq(schema.scans.id, one.json().scanId));
 
     await setScansUsed(org, 7);
     // Five at once with three left: exactly three start.

@@ -18,7 +18,7 @@ interface JsonRpcRequest {
 
 type ToolArgs = Record<string, unknown>;
 
-const presetSchema = { type: 'string', enum: Object.keys(PRESETS), description: 'quick (≈10 pages), standard (≈40 pages, default) or deep (≈150 pages)' };
+const presetSchema = { type: 'string', enum: Object.keys(PRESETS), description: 'page (only the given address, also behind the test logins), quick (≈10 pages), standard (≈40 pages, default) or deep (≈150 pages)' };
 
 export const TOOLS = [
   {

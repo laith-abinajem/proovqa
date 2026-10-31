@@ -143,6 +143,8 @@ export class RoleSession {
     session: BrowserSession,
     o: {
       startUrl: string;
+      /** Open this address only (the scan's "This page" size), not the page after logging in. */
+      only?: string;
       maxPages: number;
       userAgent: string;
       isPublic: (url: string) => boolean;
@@ -154,7 +156,7 @@ export class RoleSession {
     if (!this.state || !this.outcome) throw new Error('discover() before a successful login');
     const landing = this.outcome.landingUrl;
     const offSite = !sameSite(landing, o.startUrl);
-    const start = offSite ? o.startUrl : landing;
+    const start = o.only ?? (offSite ? o.startUrl : landing);
     const contexts: BrowserContext[] = [];
     const fresh = async () => {
       const c = await session.newContext({ ...this.ctxOpts, storageState: this.state! });
@@ -184,7 +186,7 @@ export class RoleSession {
         fetchPage,
         sitemaps: false,
         maxExternalChecks: 0,
-        extraStarts: offSite ? [] : [o.startUrl],
+        extraStarts: offSite || o.only ? [] : [o.startUrl],
         ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}),
         skipUrl: (u) => {
           const risk = loggedInUrlRisk(u);

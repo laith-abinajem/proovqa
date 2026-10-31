@@ -90,6 +90,7 @@ function sameScanAgain(s: ScanDetail['scan']): ScanRequest {
   return {
     target: s.target,
     maxPages: Number(o['maxPages'] ?? PRESETS.standard.maxPages),
+    ...(o['onlyPage'] === true ? { onlyPage: true } : {}),
     maxFullPages: Number(o['maxFullPages'] ?? PRESETS.standard.maxFullPages),
     lightBrowser: o['lightBrowser'] !== false,
     envType: o['envType'] === 'test' ? 'test' : 'production',

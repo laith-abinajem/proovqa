@@ -533,6 +533,8 @@ export const ENGINE_LABEL: Record<Engine, string> = { webkit: 'Safari', firefox:
 export interface ScanRequest {
   target: string;
   maxPages: number;
+  /** Only the given address: as a visitor and with each test login. */
+  onlyPage?: boolean;
   maxFullPages: number;
   lightBrowser: boolean;
   envType: 'production' | 'test';
@@ -638,6 +640,19 @@ export const api = {
 /** Effort presets — the same numbers as PRESETS in packages/client. */
 // Labels and notes are getters, so they follow the dashboard's language when read.
 export const PRESETS = {
+  page: {
+    maxPages: 1,
+    maxFullPages: 2,
+    lightBrowser: false,
+    engines: [] as Engine[],
+    onlyPage: true,
+    get label() {
+      return tr('This page', 'هذه الصفحة');
+    },
+    get note() {
+      return tr('only the address you typed · ~1 min', 'العنوان الذي كتبته فقط · ~1 د');
+    },
+  },
   quick: {
     maxPages: 10,
     maxFullPages: 3,

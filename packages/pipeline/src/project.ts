@@ -6,6 +6,9 @@ import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
 export interface ScanOptions {
   maxPages?: number;
+  /** Test the given address and nothing else: one page as a visitor, and with each test login
+   *  that same address (not the page the site opens after logging in). */
+  onlyPage?: boolean;
   maxFullPages?: number;
   browser?: boolean;
   /** Quick browser pass (screenshots, console/network, overflow) for pages that don't get the

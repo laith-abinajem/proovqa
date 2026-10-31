@@ -167,8 +167,8 @@ afterAll(async () => {
 
 /** A queued scan of the local site whose project starts with no saved logins (every test here
  *  scans the same address, so they share the project). */
-async function freshScan(options: { maxPages: number; maxFullPages: number }) {
-  const scanId = await createScan(db, `${base}/`, { ...options, envType: 'production' });
+async function freshScan(options: { maxPages: number; maxFullPages: number; onlyPage?: boolean }, path = '/') {
+  const scanId = await createScan(db, `${base}${path}`, { ...options, envType: 'production' });
   const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   await db.delete(schema.siteLogins).where(eq(schema.siteLogins.projectId, scan!.projectId));
   return { scanId, projectId: scan!.projectId };
@@ -231,6 +231,26 @@ describe('scanning behind a test login (end to end)', () => {
     const [saved] = await listLogins(db, projectId, vaultKey);
     expect(saved).toMatchObject({ role: 'customer', lastOk: true, passwordReadable: true });
     expect(JSON.stringify(saved)).not.toContain('secret');
+  }, 300_000);
+
+  it('"This page": one screen of the app, opened with the test login — not the page the site opens after logging in', async () => {
+    const { scanId, projectId } = await freshScan({ maxPages: 1, maxFullPages: 2, onlyPage: true }, '/account/settings');
+    await saveLogin(db, vaultKey, projectId, { role: 'customer', loginUrl: `${base}/login`, username: USER, password: PASS, keepDays: 30 });
+
+    const out = await run(scanId);
+    expect(out.error).toBeUndefined();
+    const results = await db
+      .select({ url: schema.pages.url, role: schema.pageResults.role })
+      .from(schema.pageResults)
+      .innerJoin(schema.pages, eq(schema.pages.id, schema.pageResults.pageId))
+      .where(eq(schema.pageResults.scanId, scanId));
+    // Logged in: the address asked for, and only it (the site lands on /account after login).
+    expect(results.filter((r) => r.role === 'customer').map((r) => r.url)).toEqual([`${base}/account/settings`]);
+    // As a visitor: one page — what a visitor gets at that address (the login page).
+    expect(results.filter((r) => !r.role)).toHaveLength(1);
+    const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
+    expect(findings.some((f) => f.ruleId === 'responsive-overflow' && f.url === `${base}/account/settings`)).toBe(true);
+    expect(findings.some((f) => f.url === `${base}/account/orders`)).toBe(false);
   }, 300_000);
 
   it('logs in an account with two-step login using its authenticator setup key', async () => {

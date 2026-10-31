@@ -66,10 +66,12 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   };
 
   const body = () => {
-    const { maxPages, maxFullPages, lightBrowser } = PRESETS[preset];
+    const p = PRESETS[preset];
+    const { maxPages, maxFullPages, lightBrowser } = p;
     return {
       target: target.trim(),
       maxPages,
+      ...('onlyPage' in p ? { onlyPage: true } : {}),
       maxFullPages,
       lightBrowser,
       engines,

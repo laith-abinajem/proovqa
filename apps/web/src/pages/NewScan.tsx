@@ -27,7 +27,8 @@ export function NewScan() {
         <ScanBox autoFocus />
         <h2 className="sec">{tr('Scan sizes', 'أحجام الفحص')}</h2>
         <div className="panel">
-          <div className="grid-cells cols-3">
+          <div className="grid-cells cols-4">
+            <Size name={tr('This page', 'هذه الصفحة')} pages={tr('1 page', 'صفحة واحدة')} time={tr('~1 min', 'نحو دقيقة')} text={tr('Only the address you paste — one screen of a big app, also behind its test login.', 'العنوان الذي تلصقه فقط — شاشة واحدة من تطبيق كبير، وأيضًا بعد تسجيل الدخول بحساب الاختبار.')} />
             <Size name={tr('Quick', 'سريع')} pages={tr('≈10 pages', '≈10 صفحات')} time={tr('~2 min', 'نحو دقيقتين')} text={tr('Home and key pages; HTML checks on the rest. Good for a first look.', 'الصفحة الرئيسية والصفحات المهمة، وفحوصات HTML لبقية الصفحات. مناسب لنظرة أولى.')} />
             <Size name={tr('Standard', 'قياسي')} pages={tr('≈40 pages', '≈40 صفحة')} time={tr('~3 min', 'نحو 3 دقائق')} text={tr('Every kind of page, screenshots of all of them, 10 full browser tests.', 'كل أنواع الصفحات مع لقطات شاشة لها جميعًا، و10 اختبارات كاملة في المتصفح.')} />
             <Size name={tr('Deep', 'معمّق')} pages={tr('≈150 pages', '≈150 صفحة')} time={tr('~10 min', 'نحو 10 دقائق')} text={tr('Large stores and SaaS: 30 full browser tests and wider coverage.', 'للمتاجر الكبيرة ومنصات SaaS: 30 اختبارًا كاملًا في المتصفح وتغطية أوسع.')} />

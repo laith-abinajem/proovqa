@@ -153,13 +153,18 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
 
   // ---- scans ---------------------------------------------------------------------------------
   app.post('/api/scans', async (req, reply) => {
-    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean };
+    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean; onlyPage?: boolean };
     const t = cleanTarget(b.target);
     if ('error' in t) return reply.code(400).send(t);
     const target = t.target;
     const options: ScanOptions = {};
     if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
     if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
+    if (b.onlyPage === true) {
+      // The given address alone: as a visitor, and with each test login.
+      options.onlyPage = true;
+      options.maxPages = 1;
+    }
     if (b.envType === 'test') options.envType = 'test';
     if (b.browser === false) options.browser = false;
     if (b.lightBrowser === false) options.lightBrowser = false;

@@ -1,6 +1,6 @@
 // proov — command line for CI pipelines and terminals. Talks to a Proov API (no database needed).
 //
-//   proov ci <url> [--api URL] [--preset quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
+//   proov ci <url> [--api URL] [--preset page|quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
 //                  [--junit FILE] [--json FILE] [--timeout MINUTES] [--env production|test]
 //                  [--baseline URL] [--new-only] [--summary FILE]
 //   (a pull-request preview: --baseline compares with the latest scan of production / main,
@@ -81,10 +81,10 @@ async function latestScanOf(c: ProovClient, url: string): Promise<ScanDetail | n
 }
 
 const USAGE = `usage:
-  proov ci <url> [--api URL] [--preset quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
+  proov ci <url> [--api URL] [--preset page|quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
                  [--junit FILE] [--json FILE] [--timeout MINUTES] [--env production|test]
                  [--baseline URL] [--new-only] [--summary FILE]
-  proov preview <url> [--api URL] [--preset quick|standard|deep]`;
+  proov preview <url> [--api URL] [--preset page|quick|standard|deep]`;
 
 export async function main(argv: string[], env: Record<string, string | undefined>, client?: ProovClient): Promise<number> {
   const a = parseArgs(argv, env);

@@ -35,7 +35,8 @@ export function TodoCards({ todos, scan }: { todos: { key: string; en: string; a
   const start = async (body: { target: string; preset?: keyof typeof PRESETS; envType?: 'production' | 'test' }) => {
     try {
       const p = body.preset ? PRESETS[body.preset] : { maxPages: Number(o['maxPages'] ?? 40), maxFullPages: Number(o['maxFullPages'] ?? 10), lightBrowser: o['lightBrowser'] !== false };
-      const { scanId } = await api.startScan({ target: body.target, maxPages: p.maxPages, maxFullPages: p.maxFullPages, lightBrowser: p.lightBrowser, envType: body.envType ?? 'production' });
+      const onlyPage = body.preset ? 'onlyPage' in p : o['onlyPage'] === true;
+      const { scanId } = await api.startScan({ target: body.target, maxPages: p.maxPages, maxFullPages: p.maxFullPages, lightBrowser: p.lightBrowser, envType: body.envType ?? 'production', ...(onlyPage ? { onlyPage: true } : {}) });
       navigate({ name: 'scan', id: scanId, tab: 'overview' });
     } catch (e) {
       toast((e as Error).message, true);
