@@ -7,6 +7,7 @@ export { captureToCandidates } from './console-net.js';
 export { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 export { capturePageScreenshots, attachElementShots, type PageShot } from './screenshots.js';
 export { exerciseElements, type ExerciseOptions, type ExerciseResult } from './exercise.js';
+export { checkBackButton } from './back-button.js';
 export { checkListSearch, type ListSearchResult } from './list-search.js';
 export { checkScrolling } from './scrolling.js';
 export { checkStuckLoading } from './stuck-loading.js';
@@ -16,6 +17,7 @@ import type { DetectorCandidate } from './browser-types.js';
 import { checkNonLatinContrast } from './contrast.js';
 import { captureToCandidates } from './console-net.js';
 import { exerciseElements, type ExerciseOptions } from './exercise.js';
+import { checkBackButton } from './back-button.js';
 import { checkListSearch } from './list-search.js';
 import { checkScrolling } from './scrolling.js';
 import { checkStuckLoading } from './stuck-loading.js';
@@ -129,6 +131,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         libraries,
       };
     }
+    // First, while the page is as it opened: does Back leave it? (The other checks reload it.)
+    const back = await check('back button', () => checkBackButton(page, url), [] as DetectorCandidate[]);
     const metrics = await check('performance', () => measurePerformance(page), null);
     const axe = await check('accessibility', () => runAxe(page), [] as DetectorCandidate[]);
     const contrast = await check('contrast', () => checkNonLatinContrast(page), [] as DetectorCandidate[]);
@@ -137,7 +141,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
     // Last of the looking checks: by now the page has had time to finish loading.
     const stuck = await check('stuck loading', () => checkStuckLoading(page, url), [] as DetectorCandidate[]);
-    const candidates: DetectorCandidate[] = [...stuck, ...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : []), ...vulnerableLibraryCandidates(libraries)];
+    const candidates: DetectorCandidate[] = [...back, ...stuck, ...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : []), ...vulnerableLibraryCandidates(libraries)];
     if (opts.elementShots !== false) await check('element screenshots', () => attachElementShots(page, candidates), undefined);
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
     const html = await check('read html', () => page.content(), '');

@@ -4,22 +4,107 @@
   "locale": "en",
   "description": "A small clinic app (Clinicly) with one planted bug per class learned from public bug trackers (docs/research/public-issues), clean look-alikes that must NOT be reported, and planted bugs no check catches yet — the measured catch rate.",
   "plantedBugs": [
-    { "id": "patients-search-loses-row", "where": "/customers", "ruleId": "list-search-misses-row", "from": "search / filter gives wrong rows (74 public reports)" },
-    { "id": "report-refresh-error", "where": "/reports", "ruleId": "ui-error-after-click", "from": "an error message after an action (65)" },
-    { "id": "report-spinner-forever", "where": "/reports", "ruleId": "ui-stuck-loading", "from": "a spinner that never ends (20)" },
-    { "id": "notes-scroll-locked", "where": "/notes", "ruleId": "ui-page-wont-scroll", "from": "cannot scroll (33)" },
-    { "id": "invoice-title-overlap", "where": "/invoice", "ruleId": "layout-text-overlap", "from": "overlapping text (20)" }
+    {
+      "id": "patients-search-loses-row",
+      "where": "/customers",
+      "ruleId": "list-search-misses-row",
+      "from": "search / filter gives wrong rows (74 public reports)"
+    },
+    {
+      "id": "report-refresh-error",
+      "where": "/reports",
+      "ruleId": "ui-error-after-click",
+      "from": "an error message after an action (65)"
+    },
+    {
+      "id": "report-spinner-forever",
+      "where": "/reports",
+      "ruleId": "ui-stuck-loading",
+      "from": "a spinner that never ends (20)"
+    },
+    {
+      "id": "notes-scroll-locked",
+      "where": "/notes",
+      "ruleId": "ui-page-wont-scroll",
+      "from": "cannot scroll (33)"
+    },
+    {
+      "id": "invoice-title-overlap",
+      "where": "/invoice",
+      "ruleId": "layout-text-overlap",
+      "from": "overlapping text (20)"
+    },
+    {
+      "id": "offers-back-trap",
+      "where": "/offers",
+      "ruleId": "ui-back-button-trapped",
+      "from": "the back button traps (12)"
+    }
   ],
   "notYetCaught": [
-    { "id": "appointment-time-shown-in-utc", "where": "/appointments", "from": "time zone / date entered vs shown (20)", "why": "A 09:00 Amman appointment shows as 06:00: the page prints UTC. No check compares a time with the one stored yet." }
+    {
+      "id": "appointment-time-shown-in-utc",
+      "where": "/appointments",
+      "from": "time zone / date entered vs shown (20)",
+      "why": "A 09:00 Amman appointment shows as 06:00: the page prints UTC. No check compares a time with the one stored yet."
+    }
   ],
   "cleanTraps": [
-    { "id": "orders-search-works", "forbid": { "ruleId": "list-search-misses-row", "text": "/orders" } },
-    { "id": "orders-search-narrows", "forbid": { "ruleId": "list-search-does-nothing", "text": "/orders" } },
-    { "id": "dashboard-loader-goes-away", "forbid": { "ruleId": "ui-stuck-loading", "text": "Loading dashboard" } },
-    { "id": "badge-with-background-over-text", "forbid": { "ruleId": "layout-text-overlap", "text": "Unpaid" } },
-    { "id": "sticky-header-over-content", "forbid": { "ruleId": "layout-text-overlap", "text": "Clinicly" } },
-    { "id": "help-scrolls", "forbid": { "ruleId": "ui-page-wont-scroll", "text": "/help" } },
-    { "id": "help-stays-scrolled", "forbid": { "ruleId": "ui-scroll-jumps-back", "text": "/help" } }
+    {
+      "id": "orders-search-works",
+      "forbid": {
+        "ruleId": "list-search-misses-row",
+        "text": "/orders"
+      }
+    },
+    {
+      "id": "orders-search-narrows",
+      "forbid": {
+        "ruleId": "list-search-does-nothing",
+        "text": "/orders"
+      }
+    },
+    {
+      "id": "dashboard-loader-goes-away",
+      "forbid": {
+        "ruleId": "ui-stuck-loading",
+        "text": "Loading dashboard"
+      }
+    },
+    {
+      "id": "badge-with-background-over-text",
+      "forbid": {
+        "ruleId": "layout-text-overlap",
+        "text": "Unpaid"
+      }
+    },
+    {
+      "id": "sticky-header-over-content",
+      "forbid": {
+        "ruleId": "layout-text-overlap",
+        "text": "Clinicly"
+      }
+    },
+    {
+      "id": "help-scrolls",
+      "forbid": {
+        "ruleId": "ui-page-wont-scroll",
+        "text": "/help"
+      }
+    },
+    {
+      "id": "help-stays-scrolled",
+      "forbid": {
+        "ruleId": "ui-scroll-jumps-back",
+        "text": "/help"
+      }
+    },
+    {
+      "id": "plain-pages-let-back-leave",
+      "forbid": {
+        "ruleId": "ui-back-button-trapped",
+        "text": "/help"
+      }
+    }
   ]
 }

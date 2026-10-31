@@ -96,11 +96,11 @@ Built the same day, the next three:
 | `ui-stuck-loading` | A spinner, skeleton, busy region or "Loading…" still showing 15 s after the page started loading and 8 s later, on two loads. | `packages/browser/src/stuck-loading.ts` |
 | `ui-page-wont-scroll`, `ui-scroll-jumps-back` | A tall page the mouse wheel and the End key do not move, or that snaps back to the top. | `packages/browser/src/scrolling.ts` |
 
-And `engine-controls-missing` (`packages/pipeline/src/engine-gaps.ts`, `packages/browser/src/controls.ts`): the buttons, links and fields Chrome shows on a key page compared, by label, with Safari's engine and Firefox at the same size — for review.
+And `ui-back-button-trapped` (`packages/browser/src/back-button.ts`): Back on a freshly opened page must leave it. And `engine-controls-missing` (`packages/pipeline/src/engine-gaps.ts`, `packages/browser/src/controls.ts`): the buttons, links and fields Chrome shows on a key page compared, by label, with Safari's engine and Firefox at the same size — for review.
 
 ## Next candidates
 
-From both rounds, generic and AI-free: the same page compared across engines by screenshot; media that will not play; the back button that traps; a time entered vs shown back (time zones); special characters in search; clipped text.
+From both rounds, generic and AI-free: the same page compared across engines by screenshot; media that will not play (Playwright's Chromium has no H.264, so a check would need care); a time entered vs shown back (time zones); special characters in search; clipped text.
 
 ## Files
 

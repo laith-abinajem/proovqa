@@ -211,6 +211,7 @@ const ENTRIES: Entry[] = [
   { rule: 'engine-controls-missing', re: /^Buttons and links Chrome shows are missing in (.+)$/s, ar: (n) => `أزرار وروابط يعرضها Chrome مفقودة في ${n}` },
   { rule: 'layout-text-overlap', re: /^Text is drawn over other text on (phones|tablets|desktop screens)$/, ar: (g) => `نصّ مرسوم فوق نصّ آخر على ${ON_GROUP_AR[g] ?? g}` },
   { rule: 'ui-stuck-loading', re: /^A loading indicator never goes away$/, ar: () => 'مؤشر التحميل لا يختفي أبداً' },
+  { rule: 'ui-back-button-trapped', re: /^The Back button does not leave the page$/, ar: () => 'زر الرجوع لا يغادر الصفحة' },
   { rule: 'ui-page-wont-scroll', re: /^The page does not scroll$/, ar: () => 'الصفحة لا تتمرّر' },
   { rule: 'ui-scroll-jumps-back', re: /^The page jumps back to the top after scrolling$/, ar: () => 'الصفحة تعود إلى الأعلى بعد التمرير' },
   { rule: 'functional-breaks-without-third-party', re: /^The page stops working when (.+) does not load$/s, ar: (h) => `الصفحة تتعطّل عندما لا يُحمَّل ${h}` },

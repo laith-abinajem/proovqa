@@ -4,6 +4,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { checkBackButton } from './back-button.js';
 import { checkResponsive } from './responsive.js';
 import { checkScrolling } from './scrolling.js';
 import { SCREENS, BrowserSession } from './session.js';
@@ -29,6 +30,9 @@ const PAGES: Record<string, string> = {
   '/snaps-back': doc(`${tall}<script>addEventListener('scroll', () => setTimeout(() => scrollTo(0, 0), 300))</script>`),
   '/dialog': doc(`${tall}<div role="dialog" aria-modal="true" style="position:fixed;inset:20%;background:#fff">Accept cookies</div>`, 'html,body{overflow:hidden;height:100%}'),
   '/short': doc('<p>Short page.</p>'),
+  // Back button
+  '/trap': doc('<p>Offer</p><script>history.pushState({}, "", "#offer"); history.pushState({}, "", "#offer2")</script>'),
+  '/moves-once': doc('<p>App</p><script>history.pushState({}, "", "/moves-once?tab=home")</script>'),
   // Controls
   '/controls': doc('<nav><a href="/">Home</a> <a href="/shop">Shop</a></nav><button>Add to cart</button><button aria-label="Open menu">☰</button><button style="display:none">Hidden</button><input placeholder="Search products"><a href="/2">2</a>'),
 };
@@ -76,6 +80,22 @@ describe('text drawn over text', () => {
 
   it('a chip with its own background, a sticky header, clipped text and a plain page are not overlap', async () => {
     for (const path of ['/chip', '/sticky', '/clipped', '/plain']) expect(await overlaps(path), path).toEqual([]);
+  }, 60_000);
+});
+
+describe('the Back button', () => {
+  it('a page that fills the history so Back stays on it is reported, seen in two tabs', async () => {
+    const found = await on('/trap', (page, url) => checkBackButton(page, url));
+    expect(found).toEqual([expect.objectContaining({ ruleId: 'ui-back-button-trapped', reproductions: 2 })]);
+    expect(found[0]!.detail).toBe('Opened fresh, the page put 2 entries of its own in the browser history; pressing Back left the visitor on the same page.');
+  }, 60_000);
+
+  it('a page Back leaves is reloaded for the next checks; a plain page costs nothing', async () => {
+    const moved = await on('/moves-once', async (page, url) => ({ found: await checkBackButton(page, url), at: page.url() }));
+    expect(moved.found).toEqual([]);
+    // Loaded again: the page is as it opens (its script moved it to its tab again).
+    expect(moved.at).toBe(`${base}/moves-once?tab=home`);
+    expect(await on('/plain', (page, url) => checkBackButton(page, url))).toEqual([]);
   }, 60_000);
 });
 

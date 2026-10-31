@@ -54,6 +54,10 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
     { en: 'Some pages keep a small busy indicator for live data on purpose; if the content around it is shown, it may be fine.', ar: 'بعض الصفحات تُبقي مؤشراً صغيراً للبيانات الحية عن قصد؛ إن ظهر المحتوى حوله فقد يكون ذلك مقبولاً.' },
   ],
   [
+    /^ui-back-button-trapped$/,
+    { en: 'A page that opens on a tab or a step of its own may add one entry on purpose; Back should still leave it in one press.', ar: 'الصفحة التي تفتح على تبويب أو خطوة خاصة بها قد تضيف إدخالاً عن قصد؛ ومع ذلك يجب أن يغادرها زر الرجوع بضغطة واحدة.' },
+  ],
+  [
     /^ui-page-wont-scroll$/,
     { en: 'A full-screen app that scrolls inside its own panels does not scroll the page itself; check the panels scroll.', ar: 'التطبيق الذي يملأ الشاشة ويتمرّر داخل لوحاته لا يُمرّر الصفحة نفسها؛ تأكّد أن اللوحات تتمرّر.' },
   ],

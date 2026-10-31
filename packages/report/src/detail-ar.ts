@@ -294,6 +294,11 @@ const ENTRIES: Entry[] = [
     re: /^The page is (\d+)px tall in a (\d+)px window, but neither the mouse wheel nor the End key moved it\.$/,
     ar: (h, w) => `طول الصفحة ${h}px في نافذة ارتفاعها ${w}px، لكن لا عجلة الفأرة ولا مفتاح End حرّكاها.`,
   },
+  {
+    rule: 'ui-back-button-trapped',
+    re: /^Opened fresh, the page put (\d+) entr(?:y|ies) of its own in the browser history; pressing Back left the visitor on the same page\.$/,
+    ar: (n) => `عند فتحها من جديد، أضافت الصفحة ${n === '1' ? 'إدخالاً واحداً' : counted(n, 'إدخالات', 'إدخالاً')} خاصاً بها إلى سجلّ المتصفح؛ والضغط على "رجوع" أبقى الزائر في الصفحة نفسها.`,
+  },
   { rule: 'ui-scroll-jumps-back', re: /^Scrolled down to (\d+)px; a moment later the page was back at the top\.$/, ar: (y) => `مُرّرت الصفحة إلى ${y}px، وبعد لحظة عادت إلى الأعلى.` },
   {
     rule: 'a11y-contrast-non-latin',

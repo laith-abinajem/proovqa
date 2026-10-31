@@ -88,7 +88,7 @@ export function buildChecklist(
   push({ key: 'content', label: 'Content clean (no placeholders)', blocking: false, state: groups.some(rule('content-placeholder')) ? 'failed' : 'passed' });
   push({ key: 'ui-controls', label: 'Buttons and controls respond', blocking: false, state: has(groups, rule('ui-dead-click')) ? 'failed' : 'passed' });
   push({ key: 'layout-overlap', label: 'No text drawn over other text', blocking: false, state: !ctx.browserRan ? 'not-testable' : has(groups, rule('layout-text-overlap')) ? 'failed' : 'passed' });
-  push({ key: 'page-usable', label: 'Pages finish loading and scroll', blocking: false, state: !ctx.browserRan ? 'not-testable' : has(groups, rule(/^ui-(stuck-loading|page-wont-scroll|scroll-jumps-back)$/)) ? 'failed' : 'passed' });
+  push({ key: 'page-usable', label: 'Pages finish loading, scroll, and let Back leave', blocking: false, state: !ctx.browserRan ? 'not-testable' : has(groups, rule(/^ui-(stuck-loading|page-wont-scroll|scroll-jumps-back|back-button-trapped)$/)) ? 'failed' : 'passed' });
   push({ key: 'saved-data', label: 'Saved data reads back as typed', blocking: false, state: has(groups, rule(/^form-saved-/)) ? 'failed' : 'passed' });
   push({ key: 'list-search', label: 'Search finds what the list shows', blocking: false, state: has(groups, rule(/^list-search-/)) ? 'failed' : 'passed' });
   push({ key: 'ui-actions', label: 'Actions finish without errors', blocking: false, state: has(groups, rule('ui-error-after-click')) ? 'failed' : 'passed' });

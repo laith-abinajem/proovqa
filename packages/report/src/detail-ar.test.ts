@@ -85,6 +85,8 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['engine-controls-missing', '4 of the 12 buttons, links and fields Chrome shows at the same size are not shown in Safari (WebKit): "Add to cart", "Checkout", "Search", "Menu".', ['4', '12', 'Safari (WebKit)', '"Add to cart"', '"Menu"']],
   ['ui-stuck-loading', 'Still showing 23 s after the page started loading: "Loading customers…", "div.spinner".', ['23', '"Loading customers…"', '"div.spinner"']],
   ['ui-page-wont-scroll', 'The page is 3087px tall in a 800px window, but neither the mouse wheel nor the End key moved it.', ['3087px', '800px', 'End']],
+  ['ui-back-button-trapped', 'Opened fresh, the page put 2 entries of its own in the browser history; pressing Back left the visitor on the same page.', ['2']],
+  ['ui-back-button-trapped', 'Opened fresh, the page put 1 entry of its own in the browser history; pressing Back left the visitor on the same page.', []],
   ['ui-scroll-jumps-back', 'Scrolled down to 600px; a moment later the page was back at the top.', ['600px']],
   ['responsive-overflow', 'Small phone 320×640: page is 374px wide (widest element: body)\nAndroid 360×780: page is 412px wide (widest element: div.hero > img)', ['320×640', '374px', 'Android 360×780', '412px', 'div.hero > img']],
   [
