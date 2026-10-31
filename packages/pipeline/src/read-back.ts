@@ -14,7 +14,8 @@ type Judgement = Omit<DetectorCandidate, 'detector' | 'locator'>;
 
 /** One place an entry was looked for, and what it showed (null when it could not be read). */
 export interface Place {
-  /** "the new entry's address https://…/customers/7" or "the form's page https://…/customers". */
+  /** "the new entry's address https://…/customers/7" or "the form's page https://…/customers".
+   *  An address that answers an error (HTTP 4xx/5xx) is a place that could not be read. */
   where: string;
   /** The entry's own address, as the save named it: an entry missing there is a bug. */
   own: boolean;
@@ -105,11 +106,12 @@ function cut(text: string, tags: string[], typedLength: number): string {
   return `${from > 0 ? '…' : ''}${text.slice(from, at + tag.length)}`;
 }
 
-/** Where to look: the entry's own address (when the save named one on this site), then the
- *  form's page. */
-export function placesFor(resource: string | undefined, formPage: string): { url: string; own: boolean }[] {
+/** Where to look: the entry's address on this site, then the form's page. It is the entry's
+ *  `own` address only when the site named it (a Location header); one Proov made from the
+ *  collection and a returned id is only a place to look. */
+export function placesFor(resource: string | undefined, named: boolean, formPage: string): { url: string; own: boolean }[] {
   const out: { url: string; own: boolean }[] = [];
-  if (resource && isOnSite(resource, formPage)) out.push({ url: resource, own: true });
+  if (resource && isOnSite(resource, formPage)) out.push({ url: resource, own: named });
   if (resource !== formPage) out.push({ url: formPage, own: false });
   return out;
 }

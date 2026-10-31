@@ -348,6 +348,9 @@ describe('several users saving at once, and rate limits (end to end)', () => {
       // Orders: fine alone, server errors when saves overlap.
       expect(found).toContain('conc-write-errors /orders');
       expect(found).not.toContain('conc-write-duplicates /orders');
+      // Both answer a save with an id only: the address Proov makes from it is not the site's word,
+      // so a 404 there is no "saved entry missing".
+      expect(found.filter((f) => f.startsWith('form-saved-'))).toEqual([]);
 
       // Logins: no limit on one, HTTP 429 after five tries on the other.
       expect(found).toContain('sec-no-login-rate-limit /signin');

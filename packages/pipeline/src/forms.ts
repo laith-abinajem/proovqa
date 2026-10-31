@@ -987,7 +987,9 @@ const titleOf = (form: FoundForm, url: string) => {
 /** The cases whose saved entries are read back: their text carries the entry's tag. */
 const READ_BACK = ['Complete, correct entry', 'Arabic, emoji and quotes'];
 
-const pageTexts = inPage((): { json: boolean; texts: string[] } => ({
+const pageTexts = inPage((): { status: number; json: boolean; texts: string[] } => ({
+  // responseStatus: Chromium 109+ (not yet in TypeScript's DOM types); 0 where a browser lacks it.
+  status: (performance.getEntriesByType('navigation')[0] as (PerformanceEntry & { responseStatus?: number }) | undefined)?.responseStatus ?? 0,
   json: /json/.test(document.contentType),
   texts: [document.body?.innerText ?? '', ...Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')).map((e) => e.value)],
 }));
@@ -1000,6 +1002,7 @@ async function readPlace(target: FormTarget, url: string, own: boolean, opts: Fo
   if (ended) return { where, own, texts: null, why: 'the test account was logged out' };
   if (offSite) return { where, own, texts: null, why: `it moved to ${offSite}` };
   const read = await page.evaluate(pageTexts);
+  if (read.status >= 400) return { where, own, texts: null, why: `HTTP ${read.status}` };
   if (!read.json) return { where, own, texts: read.texts };
   try {
     return { where, own, texts: stringsOf(JSON.parse(read.texts[0] ?? '')) };
@@ -1016,12 +1019,12 @@ function taggedTexts(values: FormValues, tag: string): string[] {
 
 /** Step 7: the saved entry, read back where the site shows it. A missing entry at its own address
  *  is read once more a few seconds later (a site that saves in the background) before it counts. */
-async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, formName: string, opts: FormTestOptions): Promise<{ note: string; judgement?: Judgement }> {
+async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: string; judgement?: Judgement }> {
   const ctxs: BrowserContext[] = [];
   try {
     return await within(opts.caseLimitMs ?? CASE_LIMIT_MS, 'reading the saved entry back', async () => {
       const places: Place[] = [];
-      for (const p of placesFor(resource, loc.target.url)) places.push(await readPlace(loc.target, p.url, p.own, opts, ctxs));
+      for (const p of placesFor(resource, named, loc.target.url)) places.push(await readPlace(loc.target, p.url, p.own, opts, ctxs));
       const first = judgeReadBack(sent, places, formName);
       if (first.judgement?.ruleId !== 'form-saved-not-found') return first;
       await new Promise((r) => setTimeout(r, 3000));
@@ -1098,7 +1101,7 @@ export async function testForms(
     let caseNo = 0;
     let sentCorrect: FormValues | undefined;
     /** Entries saved by the cases whose text is read back afterwards (step 7). */
-    const saves: { sent: Sent; resource?: string }[] = [];
+    const saves: { sent: Sent; resource?: string; named: boolean }[] = [];
     for (const c of casesFor(form, opts.email)) {
       if (Date.now() > stopAt) {
         report.note = `${report.note ? `${report.note} ` : ''}The time for this form ran out; ${c.name} and later cases were not run.`;
@@ -1154,7 +1157,7 @@ export async function testForms(
             const resource = r ? resourceOf(r) : undefined;
             report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(values) });
             const texts = taggedTexts(values, tag);
-            if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts }, ...(resource ? { resource } : {}) });
+            if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts }, named: !!r?.location, ...(resource ? { resource } : {}) });
           }
           if (isLast && o.shot) {
             const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
@@ -1177,7 +1180,7 @@ export async function testForms(
     }
     // Step 7: the saved entries, read back.
     for (const s of frozen ? [] : saves) {
-      const rb = await readBackEntry(loc, s.sent, s.resource, formName, opts);
+      const rb = await readBackEntry(loc, s.sent, s.resource, s.named, formName, opts);
       report.note = `${report.note ? `${report.note} ` : ''}${rb.note}`;
       if (rb.judgement) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${s.sent.caseName}, read back`, ...rb.judgement } as DetectorCandidate });
     }

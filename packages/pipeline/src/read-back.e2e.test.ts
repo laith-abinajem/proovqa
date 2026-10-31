@@ -9,7 +9,7 @@ import { BrowserSession } from '@proov/browser';
 import { arabicDetail, arabicTitle } from '@proov/report';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testForms } from './forms.js';
-import { judgeReadBack } from './read-back.js';
+import { judgeReadBack, placesFor } from './read-back.js';
 
 type Entry = { name: string; notes: string };
 const stores: Record<string, Entry[]> = { good: [], double: [], lost: [], hidden: [] };
@@ -82,6 +82,20 @@ describe('reading saved entries back', () => {
     // Not at the form's page is no proof: many forms keep entries out of sight.
     expect(judgeReadBack(sent, at(['Customers'], false), F).judgement).toBeUndefined();
     expect(judgeReadBack(sent, at(null), F).note).toContain('was not found to read back');
+    // An address that answers an error could not be read: no proof either way.
+    expect(judgeReadBack(sent, [{ where: 'the new entry’s address https://a.test/c/1', own: true, texts: null, why: 'HTTP 404' }], F)).toEqual({
+      note: 'The saved entry ("Arabic, emoji and quotes") was not found to read back — looked at the new entry’s address https://a.test/c/1 (HTTP 404); many forms keep entries where a visitor cannot see them.',
+    });
+  });
+
+  it("an address the site named is the entry's own; one made from a returned id is only a place to look", () => {
+    expect(placesFor('https://a.test/c/7', true, 'https://a.test/c')).toEqual([
+      { url: 'https://a.test/c/7', own: true },
+      { url: 'https://a.test/c', own: false },
+    ]);
+    expect(placesFor('https://a.test/api/c/7', false, 'https://a.test/c')[0]).toEqual({ url: 'https://a.test/api/c/7', own: false });
+    // Another site's address is never opened.
+    expect(placesFor('https://other.test/c/7', true, 'https://a.test/c')).toEqual([{ url: 'https://a.test/c', own: false }]);
   });
 
   it('a site that keeps entries as typed gives nothing', async () => {
