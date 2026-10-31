@@ -252,6 +252,10 @@ export interface CaseOutcome {
   notFilled: string[];
   /** The page after submitting (JPEG). */
   shot?: Uint8Array;
+  /** With `evidence`: the screen that shows what was entered — the page after submitting when
+   *  the form still holds the entry (the entry and the site's answer together), else the form
+   *  filled in, just before submit (JPEG). */
+  evidence?: Uint8Array;
   /** What a sent, accepted entry created, as far as the answer says: the request, and the new
    *  record's address (Location header) or id (JSON answer). For the cleanup ledger. */
   record?: { method: string; url: string; status: number; location?: string; id?: string };
@@ -260,6 +264,17 @@ export interface CaseOutcome {
   statuses: number[];
   /** From pressing submit to the first answer. */
   answerMs?: number;
+}
+
+/** Whether a text field still holds what was typed into it after submit (a site may clear the
+ *  form, or replace it with a message). */
+async function entryStillShown(page: Page, form: FoundForm, values: FormValues): Promise<boolean> {
+  const typed = form.fields.filter((f) => ['text', 'email', 'tel', 'url', 'search', 'textarea', 'password'].includes(f.type) && typeof values[f.key] === 'string' && values[f.key]);
+  for (const f of typed.slice(0, 3)) {
+    const now = await page.locator(`[data-proov-field="${f.key}"]`).first().inputValue({ timeout: 500 }).catch(() => null);
+    if (now !== null && now === values[f.key]) return true;
+  }
+  return false;
 }
 
 /** Lets several sessions send a form at the same moment: each calls `arrived` when its form's
@@ -356,6 +371,8 @@ export async function runFormCase(
   opts: {
     send: boolean;
     shot?: boolean;
+    /** Keep a screenshot that shows the entry, for a finding about this case. */
+    evidence?: boolean;
     file?: SampleFile;
     files?: Record<string, SampleFile>;
     /** Hold the form's first request until the others are ready too (several users at once). */
@@ -458,6 +475,13 @@ export async function runFormCase(
       }
     }
 
+    // The form as filled in, before the site can clear or replace it.
+    let filled: Uint8Array | null = null;
+    if (opts.evidence) {
+      await box.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+      filled = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
+    }
+
     const before = new Set((await page.evaluate(markInvalid, [])).messages);
     await page.evaluate(listenInvalid);
     const startUrl = page.url();
@@ -530,10 +554,13 @@ export async function runFormCase(
     out.navigated = seen.navigated;
     out.invalid = seen.navigated ? [] : seen.invalid;
     out.messages = seen.messages.filter((m) => !before.has(m));
-    if (opts.shot) {
+    const stillFilled = opts.evidence && !seen.navigated && (await entryStillShown(page, form, values));
+    if (opts.shot || stillFilled) {
       const shot = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
-      if (shot) out.shot = shot;
+      if (shot && opts.shot) out.shot = shot;
+      if (shot && stillFilled) out.evidence = shot;
     }
+    if (opts.evidence && !out.evidence && filled) out.evidence = filled;
   } finally {
     page.off('pageerror', onError);
     page.off('response', onResponse);

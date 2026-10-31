@@ -446,7 +446,7 @@ export interface FormReport {
   tested: boolean;
   note?: string;
   noteAr?: string;
-  cases: { name: string; nameAr?: string; entered: string; expected: 'stopped' | 'accepted'; result: 'ok' | 'bug' | 'review'; detail: string; detailAr?: string; sent: boolean; status?: number; ms: number }[];
+  cases: { name: string; nameAr?: string; entered: string; expected: 'stopped' | 'accepted'; result: 'ok' | 'bug' | 'review'; detail: string; detailAr?: string; sent: boolean; status?: number; ms: number; shotKey?: string }[];
   shotKey?: string;
   created: number;
   records?: CreatedRecord[];

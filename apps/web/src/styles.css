@@ -1236,3 +1236,63 @@ html[lang='ar'] :is(.eyebrow, h2.sec, .table th, .kpi .k) {
   letter-spacing: normal;
   font-size: 12px;
 }
+
+/* ---------- sortable table headers ---------- */
+.th-sort {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.th-sort:hover,
+th[aria-sort='ascending'] .th-sort,
+th[aria-sort='descending'] .th-sort {
+  color: var(--text);
+}
+.th-sort:focus-visible {
+  outline: 1px solid var(--text-faint);
+  outline-offset: 2px;
+}
+
+/* ---------- a form case's screenshot (the entry as it was) ---------- */
+.case-shot {
+  display: block;
+  width: 220px;
+  max-height: 140px;
+  margin-top: 6px;
+}
+
+/* ---------- area labels (a finding's category): the dot carries the color ---------- */
+.chip.with-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cat.with-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cat, var(--text-faint));
+}
+.cat-performance {
+  --cat: var(--verdict-risks);
+}
+.cat-security,
+.cat-compromise,
+.cat-privacy {
+  --cat: var(--verdict-not-ready);
+}
+.cat-accessibility {
+  --cat: var(--info);
+}
+.cat-functional,
+.cat-api {
+  --cat: var(--verdict-ready);
+}
+.cat-visual,
+.cat-responsive,
+.cat-rtl-i18n {
+  --cat: color-mix(in srgb, var(--info) 50%, var(--verdict-not-ready));
+}

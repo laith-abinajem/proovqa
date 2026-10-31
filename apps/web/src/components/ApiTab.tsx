@@ -1,6 +1,7 @@
-import { Braces, Lock } from 'lucide-react';
+import { ArrowDown, ArrowUp, Braces, Lock } from 'lucide-react';
 import { useState } from 'react';
 import type { ApiCoverage, ApiEndpoint } from '../api.js';
+import { failed, sortEndpoints, type SortKey } from '../api-sort.js';
 import { plural, shortUrl } from '../format.js';
 import { tr } from '../i18n.js';
 import { Empty, Stat } from '../ui.js';
@@ -8,8 +9,9 @@ import { Empty, Stat } from '../ui.js';
 /** Same thresholds as the API check (packages/api-testing): reads 1 s, writes 2 s. */
 const slowAfter = (method: string) => (['GET', 'HEAD', 'OPTIONS'].includes(method) ? 1000 : 2000);
 const isSlow = (e: ApiEndpoint) => e.p95 !== null && e.p95 > slowAfter(e.method);
-const failed = (e: ApiEndpoint) => Object.entries(e.statuses).filter(([s]) => Number(s) >= 400).reduce((n, [, c]) => n + c, 0);
 const ms = (v: number | null) => (v === null ? '—' : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`);
+
+type Only = 'all' | 'slow' | 'errors';
 
 /** Counts for the tab header. */
 function apiCounts(a: ApiCoverage | undefined) {
@@ -53,6 +55,8 @@ function SpecPanel({ spec }: { spec: NonNullable<ApiCoverage['spec']> }) {
 /** Every API endpoint the site's pages called while Proov tested them. */
 export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'calls', desc: true });
+  const [only, setOnly] = useState<Only>('all');
   const endpoints = api?.endpoints ?? [];
   if (!endpoints.length) {
     return (
@@ -70,6 +74,28 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
     );
   }
   const n = apiCounts(api);
+  const shown = sortEndpoints(
+    endpoints.filter((e) => only === 'all' || (only === 'slow' ? isSlow(e) : failed(e) > 0)),
+    sort.key,
+    sort.desc,
+  );
+  // Numbers sort highest first on the first click, the endpoint A→Z; a second click turns it round.
+  const head = (key: SortKey, label: string) => {
+    const on = sort.key === key;
+    return (
+      <th aria-sort={on ? (sort.desc ? 'descending' : 'ascending') : 'none'}>
+        <button className="th-sort" onClick={() => setSort({ key, desc: on ? !sort.desc : key !== 'path' })}>
+          {label}
+          {on ? sort.desc ? <ArrowDown size={11} /> : <ArrowUp size={11} /> : null}
+        </button>
+      </th>
+    );
+  };
+  const filter = (k: Only, label: string, count: number) => (
+    <button key={k} className={`chip${only === k ? ' on' : ''}`} onClick={() => setOnly(k)}>
+      {label} <span className="faint">{count}</span>
+    </button>
+  );
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="panel">
@@ -91,20 +117,32 @@ export function ApiTab({ api }: { api: ApiCoverage | undefined }) {
               )}
         </div>
       </div>
+      <div className="row wrap" style={{ gap: 6 }}>
+        {filter('all', tr('All', 'الكل'), endpoints.length)}
+        {filter('slow', tr('Slow', 'بطيئة'), n.slow)}
+        {filter('errors', tr('With errors', 'فيها أخطاء'), n.failing)}
+      </div>
       <div className="panel" style={{ overflowX: 'auto' }}>
         <table className="table" style={{ fontSize: 13 }}>
           <thead>
             <tr>
-              <th>{tr('Endpoint', 'نقطة النهاية')}</th>
-              <th>{tr('Calls', 'الاستدعاءات')}</th>
-              <th>{tr('Answers', 'الردود')}</th>
-              <th>{tr('Median', 'الوسيط')}</th>
-              <th>p95</th>
-              <th>{tr('Fields', 'الحقول')}</th>
+              {head('path', tr('Endpoint', 'نقطة النهاية'))}
+              {head('calls', tr('Calls', 'الاستدعاءات'))}
+              {head('errors', tr('Answers', 'الردود'))}
+              {head('p50', tr('Median', 'الوسيط'))}
+              {head('p95', 'p95')}
+              {head('fields', tr('Fields', 'الحقول'))}
             </tr>
           </thead>
           <tbody>
-            {endpoints.map((e) => {
+            {!shown.length ? (
+              <tr>
+                <td colSpan={6} className="faint">
+                  {tr('No endpoint matches this filter.', 'لا توجد نقطة نهاية تطابق هذه التصفية.')}
+                </td>
+              </tr>
+            ) : null}
+            {shown.map((e) => {
               const isOpen = open === e.key;
               const fields = Object.keys(e.shape);
               return [

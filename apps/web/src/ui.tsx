@@ -4,7 +4,7 @@ import { grade as gradeOf } from '@proov/core/score';
 import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Finding, Severity } from './api.js';
-import { SEVERITY_LABEL, VERDICT_LABEL } from './format.js';
+import { CATEGORY_LABEL, SEVERITY_LABEL, VERDICT_LABEL } from './format.js';
 import { tr } from './i18n.js';
 
 export function VerdictBadge({ value, large = false }: { value: string; large?: boolean }) {
@@ -17,6 +17,11 @@ export function SeverityTag({ value }: { value: Severity }) {
       {value}
     </span>
   );
+}
+
+/** A finding's area as a label (Performance, Security …); the dot's color is the area's. */
+export function CategoryTag({ value }: { value: string }) {
+  return <span className={`badge with-dot cat cat-${value}`}>{CATEGORY_LABEL[value] ?? value}</span>;
 }
 
 export function Grade({ score, large = false }: { score: number | null | undefined; large?: boolean }) {

@@ -5,7 +5,7 @@ import { api, type Finding, type Severity, type SiteFinding } from '../api.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
 import { ago, CATEGORY_LABEL, findingTitle, hostOf, SEVERITY_LABEL, shortUrl } from '../format.js';
 import { tr } from '../i18n.js';
-import { Empty, SeverityTag, Skeleton, Stat, useAsync } from '../ui.js';
+import { CategoryTag, Empty, SeverityTag, Skeleton, Stat, useAsync } from '../ui.js';
 
 export function Issues() {
   const res = useAsync<SiteFinding[]>(() => api.issues(), []);
@@ -79,8 +79,11 @@ export function Issues() {
                   <div className="ellipsis" style={{ fontWeight: 500 }} dir={findingTitle(f).dir}>
                     {findingTitle(f).text}
                   </div>
-                  <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 2 }}>
-                    {hostOf(f.site)} · {CATEGORY_LABEL[f.category] ?? f.category} · {shortUrl(f.url)}
+                  <div className="row" style={{ gap: 6, fontSize: 12, marginTop: 2, minWidth: 0 }}>
+                    <CategoryTag value={f.category} />
+                    <span className="faint ellipsis">
+                      {hostOf(f.site)} · {shortUrl(f.url)}
+                    </span>
                   </div>
                 </div>
                 <span className="faint nowrap" style={{ fontSize: 12 }}>

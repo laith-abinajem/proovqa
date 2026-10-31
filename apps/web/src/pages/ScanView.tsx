@@ -15,7 +15,7 @@ import { Menu } from '../components/Menu.js';
 import { PageDrawer } from '../components/PageDrawer.js';
 import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, findingTitle, hostOf, plural, SEVERITY_LABEL, shortUrl, verdictHeadline } from '../format.js';
 import { href, navigate } from '../router.js';
-import { Bar, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
+import { Bar, CategoryTag, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
 import { tr } from '../i18n.js';
 
 const TABS = [
@@ -340,12 +340,13 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
           label={tr('Reports', 'التقارير')}
           icon={<FileText size={14} />}
           items={[
+            // Every name in the screen's language; the grey line says which language the report is in.
             { label: tr('Developer report', 'تقرير المطوّر'), hint: tr('English · HTML', 'بالإنجليزية · HTML'), href: rep('developer', 'en') },
-            { label: 'تقرير المطوّر', hint: tr('Arabic · HTML', 'بالعربية · HTML'), href: rep('developer', 'ar') },
+            { label: tr('Developer report', 'تقرير المطوّر'), hint: tr('Arabic · HTML', 'بالعربية · HTML'), href: rep('developer', 'ar') },
             { label: tr('Owner summary', 'ملخّص المالك'), hint: tr('English · business language', 'بالإنجليزية · بلغة غير تقنية'), href: rep('owner', 'en') },
-            { label: 'ملخّص المالك', hint: tr('Arabic · business language', 'بالعربية · بلغة غير تقنية'), href: rep('owner', 'ar') },
-            { label: tr('Developer report (PDF)', 'تقرير المطوّر بالإنجليزية (PDF)'), href: rep('developer', 'en', true) },
-            { label: 'ملخّص المالك (PDF)', href: rep('owner', 'ar', true) },
+            { label: tr('Owner summary', 'ملخّص المالك'), hint: tr('Arabic · business language', 'بالعربية · بلغة غير تقنية'), href: rep('owner', 'ar') },
+            { label: tr('Developer report (PDF)', 'تقرير المطوّر (PDF)'), hint: tr('English · PDF', 'بالإنجليزية · PDF'), href: rep('developer', 'en', true) },
+            { label: tr('Owner summary (PDF)', 'ملخّص المالك (PDF)'), hint: tr('Arabic · PDF', 'بالعربية · PDF'), href: rep('owner', 'ar', true) },
           ]}
         />
         <Menu
@@ -732,10 +733,13 @@ function IssueRow({ f, onOpen, selected = false }: { f: Finding; onOpen: (f: Fin
           {f.historyStatus === 'new' ? <span className="badge tag-new">{tr('new', 'جديد')}</span> : null}
           {f.historyStatus === 'regressed' ? <span className="badge tag-regressed">{tr('came back', 'عاد مجددًا')}</span> : null}
         </div>
-        <div className="faint ellipsis" style={{ fontSize: 12, marginTop: 2 }}>
-          {CATEGORY_LABEL[f.category] ?? f.category} · {shortUrl(f.url)}
-          {f.affectedPages && f.affectedPages > 1 ? tr(` · ${f.affectedPages} pages`, ` · ${f.affectedPages} صفحة`) : ''}
-          {f.customerStatus && f.customerStatus !== 'open' ? ` · ${f.customerStatus}` : ''}
+        <div className="row" style={{ gap: 6, fontSize: 12, marginTop: 2, minWidth: 0 }}>
+          <CategoryTag value={f.category} />
+          <span className="faint ellipsis">
+            {shortUrl(f.url)}
+            {f.affectedPages && f.affectedPages > 1 ? tr(` · ${f.affectedPages} pages`, ` · ${f.affectedPages} صفحة`) : ''}
+            {f.customerStatus && f.customerStatus !== 'open' ? ` · ${f.customerStatus}` : ''}
+          </span>
         </div>
       </div>
     </button>
@@ -769,7 +773,12 @@ function FindingsTab({
   const [type, setType] = useState<(typeof TYPES)[number]['key']>(pre ? typeOf(pre) : 'bug');
   const [sev, setSev] = useState<Severity | ''>('');
   const [q, setQ] = useState('');
-  const shown = findings.filter((f) => typeOf(f) === type && (!sev || f.severity === sev) && (!q || `${f.title} ${f.titleAr ?? ''} ${f.url}`.toLowerCase().includes(q.toLowerCase())));
+  const [cat, setCat] = useState('');
+  const ofType = findings.filter((f) => typeOf(f) === type);
+  // The areas this tab has, most findings first: the filter only offers what is there.
+  const areas = [...ofType.reduce((m, f) => m.set(f.category, (m.get(f.category) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const area = areas.some(([c]) => c === cat) ? cat : '';
+  const shown = ofType.filter((f) => (!area || f.category === area) && (!sev || f.severity === sev) && (!q || `${f.title} ${f.titleAr ?? ''} ${f.url}`.toLowerCase().includes(q.toLowerCase())));
   const [selId, setSelId] = useState<string | null>(pre?.id ?? shown[0]?.id ?? null);
   const sel = findings.find((f) => f.id === selId) ?? shown[0];
   const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 1000px)').matches;
@@ -793,6 +802,18 @@ function FindingsTab({
             ))}
             <input className="input" style={{ flex: 1, padding: '4px 9px', fontSize: 12.5 }} placeholder={tr('Search', 'بحث')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
+          {areas.length > 1 ? (
+            <div className="row wrap" style={{ gap: 4 }} role="group" aria-label={tr('Filter by area', 'التصفية حسب المجال')}>
+              <button className={`chip${!area ? ' on' : ''}`} style={{ padding: '2px 9px' }} onClick={() => setCat('')}>
+                {tr('All areas', 'كل المجالات')} <span className="faint">{ofType.length}</span>
+              </button>
+              {areas.map(([c, count]) => (
+                <button key={c} className={`chip with-dot cat cat-${c}${area === c ? ' on' : ''}`} style={{ padding: '2px 9px' }} onClick={() => setCat(area === c ? '' : c)}>
+                  {CATEGORY_LABEL[c] ?? c} <span className="faint">{count}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
         <div className="list">
           {shown.map((f) => (

@@ -168,6 +168,26 @@ describe('runFormCase', () => {
     await b.ctx.close();
   }, 60_000);
 
+  it('keeps a screen with the entry: after submit while the form still holds it, else as filled in', async () => {
+    // The page refuses the entry and keeps it on screen: the shot after submit shows both.
+    const a = await open('/js-form');
+    const kept = await runFormCase(a.p, a.forms[0]!, { [byName(a.forms[0]!, 'email')]: 'not-an-email' }, { send: false, evidence: true });
+    expect(kept.shot).toBeUndefined();
+    expect(kept.evidence?.length).toBeGreaterThan(1000);
+    await a.ctx.close();
+    // The form moved on to a new page: the entry is only on the shot taken before submit.
+    const b = await open('/contact');
+    const f = b.forms[0]!;
+    const moved = await runFormCase(b.p, f, { [byName(f, 'name')]: 'Mona Haddad', [byName(f, 'email')]: 'mona@example.com', [byName(f, 'topic')]: 'sales', [byName(f, 'message')]: 'Hello', [byName(f, 'terms')]: true }, { send: false, evidence: true });
+    expect(moved.evidence?.length).toBeGreaterThan(1000);
+    await b.ctx.close();
+    // Not asked for: no screenshot is taken.
+    const c = await open('/js-form');
+    const none = await runFormCase(c.p, c.forms[0]!, { [byName(c.forms[0]!, 'email')]: 'not-an-email' }, { send: false });
+    expect(none.evidence).toBeUndefined();
+    await c.ctx.close();
+  }, 60_000);
+
   it('sees an error message a script draws next to a field', async () => {
     const { ctx, p, forms } = await open('/js-form');
     const r = await runFormCase(p, forms[0]!, { [byName(forms[0]!, 'email')]: 'not-an-email' }, { send: false });

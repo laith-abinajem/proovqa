@@ -38,6 +38,8 @@ export interface FormCaseResult {
   status?: number;
   /** How long the case took (fresh load, fill, submit, wait). */
   ms: number;
+  /** A bug or doubtful case: the screen with what was entered (object-store key). */
+  shotKey?: string;
 }
 
 /** A sentence in both languages: field names, values, addresses and error messages stay as they are. */
@@ -1173,7 +1175,7 @@ export async function testForms(
             report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: opened.missing, sent: false, ms: Date.now() - t0 });
             return;
           }
-          let o = await runFormCase(opened.page, opened.form, values, { send: sendFirst, shot: isLast, ...UPLOADS });
+          let o = await runFormCase(opened.page, opened.form, values, { send: sendFirst, shot: isLast, evidence: true, ...UPLOADS });
           let sent = sendFirst && o.attempted && !o.stopped;
           if (c.probe && canSend && o.attempted && o.stopped && probes < 2) {
             // The page let a wrong entry out: send it once to see what the server does with it.
@@ -1181,7 +1183,7 @@ export async function testForms(
             await opened.page.close().catch(() => {});
             const again = await reopen(loc, opts, false, ctxs);
             if ('page' in again) {
-              o = await runFormCase(again.page, again.form, values, { send: true, ...UPLOADS });
+              o = await runFormCase(again.page, again.form, values, { send: true, evidence: true, ...UPLOADS });
               sent = o.attempted && !o.stopped;
             }
           }
@@ -1196,7 +1198,9 @@ export async function testForms(
               if (j2.result !== 'bug') j = { result: 'review', detail: `${j.detail} (Not repeated on a second try.)` };
             }
           }
-          report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0 });
+          // A bug or doubtful case keeps the screen with what was entered: in the Forms tab, and on the finding.
+          const caseShot = j.result !== 'ok' && o.evidence ? await opts.saveShot(`${reports.length - 1}-${report.cases.length}`, o.evidence) : null;
+          report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: j.result, detail: j.detail, sent, ...(o.status !== undefined ? { status: o.status } : {}), ms: Date.now() - t0, ...(caseShot ? { shotKey: caseShot } : {}) });
           const saved = sent && o.status !== undefined && o.status < 400 && (c.expected === 'accepted' || j.result !== 'ok');
           if (saved) {
             report.created++;
@@ -1210,7 +1214,7 @@ export async function testForms(
             const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
             if (key) report.shotKey = key;
           }
-          if (j.candidate) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${c.name}`, ...j.candidate } as DetectorCandidate });
+          if (j.candidate) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${c.name}`, ...j.candidate, ...(o.evidence ? { shot: o.evidence } : {}) } as DetectorCandidate });
         });
       } catch (e) {
         const why = (e as Error).message.split('\n')[0] ?? '';

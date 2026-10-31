@@ -209,6 +209,11 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
                                   {tr('sent', 'أُرسل')}{c.status ? ` · HTTP ${c.status}` : ''}
                                 </span>
                               ) : null}
+                              {c.shotKey ? (
+                                <a className="shot-frame case-shot" href={`/artifacts/${c.shotKey}`} target="_blank" rel="noreferrer" title={tr('Open full size', 'فتح بالحجم الكامل')}>
+                                  <img src={`/artifacts/${c.shotKey}`} alt={tr(`The form with the entry for "${c.name}"`, `النموذج مع إدخال الحالة "${c.nameAr ?? c.name}"`)} loading="lazy" />
+                                </a>
+                              ) : null}
                             </td>
                           </tr>
                         ))}
