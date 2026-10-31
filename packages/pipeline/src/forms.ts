@@ -7,6 +7,7 @@
 //                                          range, too short, wrong pattern …) — from the input engine
 //   5. Arabic, emoji and quotes         → must be accepted and survive the round trip
 //   6. A complete, correct entry        → must be accepted, and the server must save it
+//   7. The saved entries, read back      → shown as typed where the site shows them (read-back.ts)
 // Without permission ("Submit forms with test data" off) nothing a form sends leaves the browser
 // (to the site, a form service or anywhere else): Proov stops it there, which still shows
 // whether the page itself let the data out.
@@ -14,10 +15,11 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { findForms, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { findForms, inPage, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
 import { buildInputs } from '@proov/inputs';
 import { endsSession, isDestructive, isOnSite } from '@proov/safety';
+import { judgeReadBack, placesFor, stringsOf, tagForms, type Place, type Sent } from './read-back.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
 type Page = Awaited<ReturnType<BrowserContext['newPage']>>;
@@ -982,6 +984,59 @@ const titleOf = (form: FoundForm, url: string) => {
 };
 
 /** Test every distinct form on the targets. Returns the report per form and the candidates. */
+/** The cases whose saved entries are read back: their text carries the entry's tag. */
+const READ_BACK = ['Complete, correct entry', 'Arabic, emoji and quotes'];
+
+const pageTexts = inPage((): { json: boolean; texts: string[] } => ({
+  json: /json/.test(document.contentType),
+  texts: [document.body?.innerText ?? '', ...Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')).map((e) => e.value)],
+}));
+
+/** One place read in a fresh context, through the browser (so the context's guards apply): a JSON
+ *  answer's strings, or the page's text and the values its fields hold (an edit page). */
+async function readPlace(target: FormTarget, url: string, own: boolean, opts: FormTestOptions, ctxs: BrowserContext[]): Promise<Place> {
+  const where = own ? `the new entry's address ${url}` : `the form's page ${url}`;
+  const { page, ended, offSite } = await load({ ...target, url }, opts, ctxs);
+  if (ended) return { where, own, texts: null, why: 'the test account was logged out' };
+  if (offSite) return { where, own, texts: null, why: `it moved to ${offSite}` };
+  const read = await page.evaluate(pageTexts);
+  if (!read.json) return { where, own, texts: read.texts };
+  try {
+    return { where, own, texts: stringsOf(JSON.parse(read.texts[0] ?? '')) };
+  } catch {
+    return { where, own, texts: read.texts };
+  }
+}
+
+/** The text fields of an entry that carry its tag (emails are left out: sites show them changed in case). */
+function taggedTexts(values: FormValues, tag: string): string[] {
+  const tags = tagForms(tag);
+  return Object.values(values).filter((v): v is string => typeof v === 'string' && !/^[^@\s]+@[^@\s]+$/.test(v) && tags.some((g) => v.includes(g)));
+}
+
+/** Step 7: the saved entry, read back where the site shows it. A missing entry at its own address
+ *  is read once more a few seconds later (a site that saves in the background) before it counts. */
+async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, formName: string, opts: FormTestOptions): Promise<{ note: string; judgement?: Judgement }> {
+  const ctxs: BrowserContext[] = [];
+  try {
+    return await within(opts.caseLimitMs ?? CASE_LIMIT_MS, 'reading the saved entry back', async () => {
+      const places: Place[] = [];
+      for (const p of placesFor(resource, loc.target.url)) places.push(await readPlace(loc.target, p.url, p.own, opts, ctxs));
+      const first = judgeReadBack(sent, places, formName);
+      if (first.judgement?.ruleId !== 'form-saved-not-found') return first;
+      await new Promise((r) => setTimeout(r, 3000));
+      const own = places.find((p) => p.own)!;
+      const again = judgeReadBack(sent, [await readPlace(loc.target, resource!, true, opts, ctxs)], formName);
+      if (again.judgement?.ruleId !== 'form-saved-not-found') return { note: `The saved entry ("${sent.caseName}") showed at ${own.where} only a few seconds after it was saved.` };
+      return { ...first, judgement: { ...first.judgement, reproductions: 2 } };
+    });
+  } catch (e) {
+    return { note: `The saved entry ("${sent.caseName}") could not be read back: ${(e as Error).message.split('\n')[0]}.` };
+  } finally {
+    for (const x of ctxs) await x.close().catch(() => {});
+  }
+}
+
 export async function testForms(
   targets: FormTarget[],
   opts: FormTestOptions,
@@ -1042,6 +1097,8 @@ export async function testForms(
     let frozen = false;
     let caseNo = 0;
     let sentCorrect: FormValues | undefined;
+    /** Entries saved by the cases whose text is read back afterwards (step 7). */
+    const saves: { sent: Sent; resource?: string }[] = [];
     for (const c of casesFor(form, opts.email)) {
       if (Date.now() > stopAt) {
         report.note = `${report.note ? `${report.note} ` : ''}The time for this form ran out; ${c.name} and later cases were not run.`;
@@ -1051,7 +1108,8 @@ export async function testForms(
       // Sent cases each get an entry the site has not seen (a tag in the email and the test
       // text): a form that refuses a repeated email would otherwise refuse every case after the
       // first one it saved — and the correct entry would look refused.
-      const values = canSend ? freshEntry(c.values, form, `c${++caseNo}${Math.random().toString(36).slice(2, 5)}`) : c.values;
+      const tag = `c${++caseNo}${Math.random().toString(36).slice(2, 5)}`;
+      const values = canSend ? freshEntry(c.values, form, tag) : c.values;
       if (isLast) sentCorrect = values;
       // Correct entries go to the server with permission; wrong ones only as a probe, after the
       // page let them out, and at most twice per form.
@@ -1095,6 +1153,8 @@ export async function testForms(
             const r = o.record;
             const resource = r ? resourceOf(r) : undefined;
             report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(values) });
+            const texts = taggedTexts(values, tag);
+            if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts }, ...(resource ? { resource } : {}) });
           }
           if (isLast && o.shot) {
             const key = await opts.saveShot(`${reports.length - 1}`, o.shot);
@@ -1114,6 +1174,12 @@ export async function testForms(
         report.note = `${report.note ? `${report.note} ` : ''}The page stopped responding during "${c.name}", so the later cases were not run.`;
         break;
       }
+    }
+    // Step 7: the saved entries, read back.
+    for (const s of frozen ? [] : saves) {
+      const rb = await readBackEntry(loc, s.sent, s.resource, formName, opts);
+      report.note = `${report.note ? `${report.note} ` : ''}${rb.note}`;
+      if (rb.judgement) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${s.sent.caseName}, read back`, ...rb.judgement } as DetectorCandidate });
     }
     // After the cases: several users writing at once, and the reset form's rate limit (both opt-in).
     const correct = report.cases.find((x) => x.name === 'Complete, correct entry');

@@ -36,6 +36,27 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
       ar: 'بعض العناصر تعمل بصمت (نسخ، أزرار تحليلات). إن كان مقصوداً فأضف تأكيداً مرئياً للمستخدم.',
     },
   ],
+  [
+    /^form-saved-not-found$/,
+    {
+      en: 'A site that saves in the background may show the entry later than Proov looked (it looked twice, a few seconds apart).',
+      ar: 'الموقع الذي يحفظ في الخلفية قد يعرض الإدخال بعد أن نظر Proov (نظر مرتين بفارق ثوانٍ).',
+    },
+  ],
+  [
+    /^list-search-(misses-row|does-nothing)$/,
+    {
+      en: 'Some search boxes look at one field only (a name, a code) even when the row shows more; if so, say what it searches in its placeholder.',
+      ar: 'بعض مربعات البحث تبحث في حقل واحد فقط (اسم أو رمز) وإن عرض الصف أكثر؛ إن كان كذلك فاذكر ما يبحث فيه داخل النص الإرشادي للمربع.',
+    },
+  ],
+  [
+    /^ui-error-after-click$/,
+    {
+      en: 'The account Proov signed in with may lack a permission the action needs, or the test data may be incomplete; an error a real user can reach is still worth a clear message.',
+      ar: 'قد ينقص الحسابَ الذي دخل به Proov صلاحيةٌ يحتاجها الإجراء، أو قد تكون بيانات الاختبار ناقصة؛ ومع ذلك فالخطأ الذي يصل إليه مستخدم حقيقي يستحق رسالة واضحة.',
+    },
+  ],
   [/^content-placeholder$/, { en: 'The match may be intended text (e.g. the word "null" in a sentence).', ar: 'قد يكون النص مقصوداً (مثل كلمة "null" ضمن جملة).' }],
   [/^link-broken-external$/, { en: 'The external site may block bots; open the link in a browser to confirm.', ar: 'قد يحجب الموقع الخارجي البوتات؛ افتح الرابط في متصفح للتأكد.' }],
   [

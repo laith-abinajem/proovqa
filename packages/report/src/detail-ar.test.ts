@@ -86,6 +86,13 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
     '"نص بتباين منخفض" — text rgb(187, 187, 187) on rgb(255, 255, 255). Standard tools (axe-core) skip contrast on text without Latin letters; Proov checks it with the WCAG formula.',
     ['"نص بتباين منخفض"', 'rgb(187, 187, 187)', 'rgb(255, 255, 255)', 'axe-core', 'WCAG'],
   ],
+  ['list-search-misses-row', 'Searched "Haddad", a word from a row on the page. Before: 4 rows. After: no rows.', ['"Haddad"', '4']],
+  ['list-search-misses-row', 'Searched "Haddad", a word from a row on the page. Before: 25 rows. After: 3 rows, none with "Haddad".', ['"Haddad"', '25', '3']],
+  ['list-search-does-nothing', 'Searched "حداد", a word from one row. All 4 rows stayed as they were, 3 of them without "حداد".', ['"حداد"', '4', '3']],
+  ['ui-error-after-click', 'The page showed: "Something went wrong. Please try again.".', ['"Something went wrong. Please try again."']],
+  ['ui-error-after-click', "The site's server answered HTTP 500 for https://shop.example.sa/api/report.", ['HTTP 500', 'https://shop.example.sa/api/report']],
+  ['ui-error-after-click', 'The page showed: "Failed to load". (A second try could not run: page.goto: Timeout 30000ms exceeded.)', ['"Failed to load"', 'page.goto: Timeout 30000ms exceeded']],
+  ['ui-error-after-click', 'The page showed: "Failed to load customers". The site\'s server answered HTTP 503 for https://crm.example.com/api/customers.', ['"Failed to load customers"', 'HTTP 503', 'https://crm.example.com/api/customers']],
   ['ui-dead-click', 'No DOM change, navigation, network request or focus change after 2 clicks.', ['DOM']],
   ['ui-dead-click', 'No DOM change, navigation, network request or focus change after 2 clicks. The control has no label, so its purpose is unknown — a person should check it.', ['DOM']],
   // browser/src/libraries.ts
@@ -159,6 +166,21 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['form-valid-refused', 'Entered: Name: Proov. The page said: "Please choose a city".', ['Name: Proov', '"Please choose a city"']],
   ['form-submit-does-nothing', 'Entered: Email: proov+test@proovqa.com. Nothing was sent, no field was marked and no message appeared.', ['Email: proov+test@proovqa.com']],
   ['form-no-confirmation', 'The server accepted the entry, but no message, page change or update tells the person it worked.', []],
+  [
+    'form-saved-text-changed',
+    `Typed: "Proov Test — اختبار بروف 🙂 O'Brien & "Co" c5ab1". Shown by the new entry's address https://crm.example.com/customers/7: "…O&#39;Brien &amp; &quot;Co&quot; c5ab1".`,
+    [`"Proov Test — اختبار بروف 🙂 O'Brien & "Co" c5ab1"`, 'https://crm.example.com/customers/7', '"…O&#39;Brien &amp; &quot;Co&quot; c5ab1"'],
+  ],
+  [
+    'form-saved-text-changed',
+    'Typed: "Proov Test c6x". Shown by the form\'s page https://crm.example.com/customers: "Proov Test c6x?".',
+    ['"Proov Test c6x"', 'https://crm.example.com/customers'],
+  ],
+  [
+    'form-saved-not-found',
+    'The site accepted the entry and named its address, but the new entry\'s address https://crm.example.com/customers/7 does not show it (looked for "Proov Test c6x").',
+    ['https://crm.example.com/customers/7', '"Proov Test c6x"'],
+  ],
   // pipeline/src/forms.ts: several users saving at once, and rate limits
   [
     'conc-write-errors',

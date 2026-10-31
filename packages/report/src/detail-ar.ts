@@ -273,6 +273,23 @@ const ENTRIES: Entry[] = [
     ar: (text, fg, bg) => `"${text}" — نص بلون ${fg} على خلفية ${bg}. الأدوات المعتادة (axe-core) لا تفحص التباين في النص الخالي من الحروف اللاتينية؛ ويفحصه Proov بمعادلة WCAG.`,
   },
   {
+    rule: 'list-search-misses-row',
+    re: /^Searched "(.*)", a word from a row on the page\. Before: (\d+) rows\. After: (?:(\d+) rows, none with "(?:.*)"|no rows)\.$/s,
+    ar: (word, before, after) =>
+      `بحث Proov عن "${word}"، وهي كلمة من صفّ ظاهر في الصفحة. قبل البحث: ${counted(before, 'صفوف', 'صفاً')}. بعده: ${after ? `${counted(after, 'صفوف', 'صفاً')} ليس في أيٍّ منها "${word}"` : 'لا صفوف'}.`,
+  },
+  {
+    rule: 'list-search-does-nothing',
+    re: /^Searched "(.*)", a word from one row\. All (\d+) rows stayed as they were, (\d+) of them without "(?:.*)"\.$/s,
+    ar: (word, all, without) => `بحث Proov عن "${word}"، وهي كلمة من صفّ واحد. بقيت الصفوف كلها (${all}) كما هي، ومنها ${without} ليس فيها "${word}".`,
+  },
+  {
+    rule: 'ui-error-after-click',
+    re: /^(?:The page showed: "(.*?)"\.)? ?(?:The site's server answered HTTP (\d{3}) for (\S+)\.)?(?: \(A second try could not run: (.*)\.\))?$/s,
+    ar: (said, status, url, why) =>
+      [said ? `عرضت الصفحة: "${said}".` : '', status ? `أجاب خادم الموقع بالرمز HTTP ${status} على ${url}.` : '', why ? `(تعذّرت المحاولة الثانية: ${why}.)` : ''].filter(Boolean).join(' '),
+  },
+  {
     rule: 'ui-dead-click',
     re: /^No DOM change, navigation, network request or focus change after 2 clicks\.( The control has no label, so its purpose is unknown — a person should check it\.)?$/,
     ar: (unlabelled) =>
@@ -369,6 +386,16 @@ const ENTRIES: Entry[] = [
     rule: 'form-submit-does-nothing',
     re: /^Entered: (.*?)\. Nothing was sent, no field was marked and no message appeared\.$/s,
     ar: (entered) => `المُدخَل: ${entered}. لم يُرسَل شيء، ولم يُعلَّم أي حقل، ولم تظهر أي رسالة.`,
+  },
+  {
+    rule: 'form-saved-text-changed',
+    re: /^Typed: "(.*)"\. Shown by (the new entry's address|the form's page) (\S+): "(.*)"\.$/s,
+    ar: (typed, place, url, came) => `ما كُتب: "${typed}". وما عرضه ${place.startsWith('the new') ? 'عنوان الإدخال الجديد' : 'صفحة النموذج'} ${url}: "${came}".`,
+  },
+  {
+    rule: 'form-saved-not-found',
+    re: /^The site accepted the entry and named its address, but (the new entry's address|the form's page) (\S+) does not show it \(looked for "(.*)"\)\.$/s,
+    ar: (place, url, text) => `قبِل الموقع الإدخال وذكر عنوانه، لكن ${place.startsWith('the new') ? 'عنوان الإدخال الجديد' : 'صفحة النموذج'} ${url} لا يعرضه (بحث Proov عن "${text}").`,
   },
   {
     rule: 'form-no-confirmation',

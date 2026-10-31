@@ -7,12 +7,14 @@ export { captureToCandidates } from './console-net.js';
 export { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 export { capturePageScreenshots, attachElementShots, type PageShot } from './screenshots.js';
 export { exerciseElements, type ExerciseOptions, type ExerciseResult } from './exercise.js';
+export { checkListSearch, type ListSearchResult } from './list-search.js';
 
 import { runAxe } from './axe.js';
 import type { DetectorCandidate } from './browser-types.js';
 import { checkNonLatinContrast } from './contrast.js';
 import { captureToCandidates } from './console-net.js';
 import { exerciseElements, type ExerciseOptions } from './exercise.js';
+import { checkListSearch } from './list-search.js';
 import { detectLibraries, vulnerableLibraryCandidates, type LibrarySeen } from './libraries.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
@@ -23,7 +25,8 @@ import { BrowserSession, type ConsoleEntry, type ContextOptions, type NetworkEnt
 export interface PageScanOptions extends ContextOptions {
   screenshots?: boolean;
   elementShots?: boolean;
-  /** Element-by-element exercise (dead clicks). Only on verified / local targets. */
+  /** Acting on the page: searching its list, then clicking its controls (dead clicks, errors
+   *  after a click). Only on verified / local targets. */
   exercise?: ExerciseOptions | false;
   /** Hard deadline for the whole page (load + every check). One slow or hostile page must
    *  never stall a scan. Default 150 s (45 s for a light pass). */
@@ -135,8 +138,14 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const finalUrl = page.url();
     let elements: PageScanResult['elements'] = { tested: 0, total: 0, skipped: [] };
     if (opts.exercise) {
-      const exercise = opts.exercise;
-      const ex = await check('element exercise', () => exerciseElements(page, finalUrl, { ...exercise, ...(opts.allowPrivate ? { allowPrivate: true } : {}) }), null);
+      const exercise = { ...opts.exercise, ...(opts.allowPrivate ? { allowPrivate: true } : {}) };
+      const search = await check('list search', () => checkListSearch(page, finalUrl, exercise), null);
+      if (search) {
+        candidates.push(...search.candidates);
+        // The search left the page filtered (or on its results): the controls are clicked on the page as it loads.
+        if (search.typed) await check('reload after list search', () => page.goto(finalUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }), null);
+      }
+      const ex = await check('element exercise', () => exerciseElements(page, finalUrl, exercise), null);
       if (ex) {
         elements = { tested: ex.tested, total: ex.total, skipped: ex.skipped };
         candidates.push(...ex.candidates);

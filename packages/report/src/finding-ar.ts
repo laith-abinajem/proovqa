@@ -202,6 +202,9 @@ const ENTRIES: Entry[] = [
 
   // ---- browser: interaction, layout, resilience ----
   { rule: 'ui-dead-click', re: /^Control does nothing when clicked: "(.*)"$/s, ar: (l) => `العنصر لا يفعل شيئاً عند النقر عليه: "${l}"` },
+  { rule: 'ui-error-after-click', re: /^Clicking "(.*)" ends in an error$/s, ar: (l) => `النقر على "${l}" ينتهي بخطأ` },
+  { rule: 'list-search-misses-row', re: /^Search does not find a row the list shows: "(.*)"$/s, ar: (l) => `البحث لا يجد صفاً تعرضه القائمة: "${l}"` },
+  { rule: 'list-search-does-nothing', re: /^Searching the list does not narrow it: "(.*)"$/s, ar: (l) => `البحث في القائمة لا يضيّقها: "${l}"` },
   { rule: 'responsive-overflow', re: /^Page scrolls sideways on (phones|tablets|desktop screens)$/, ar: (g) => OVERFLOW_AR[g] ?? '' },
   { rule: 'functional-breaks-without-third-party', re: /^The page stops working when (.+) does not load$/s, ar: (h) => `الصفحة تتعطّل عندما لا يُحمَّل ${h}` },
 
@@ -289,6 +292,8 @@ const ENTRIES: Entry[] = [
   },
   { rule: 'form-submit-does-nothing', re: form(/pressing "(.*)" does nothing/), ar: (l, p, b) => `${formAr(l, p)}: الضغط على "${b}" لا يفعل شيئاً` },
   { rule: 'form-no-confirmation', re: form(/saved, but the page does not confirm it/), ar: (l, p) => `${formAr(l, p)}: حُفظ الإدخال لكن الصفحة لا تؤكّد ذلك` },
+  { rule: 'form-saved-text-changed', re: form(/saved text comes back changed/), ar: (l, p) => `${formAr(l, p)}: النص المحفوظ يعود متغيّراً` },
+  { rule: 'form-saved-not-found', re: form(/a saved entry is not at the address the site gave/), ar: (l, p) => `${formAr(l, p)}: الإدخال المحفوظ ليس في العنوان الذي ذكره الموقع` },
   // several users saving at once, and rate limits (pipeline/src/forms.ts)
   { rule: 'conc-write-errors', re: form(/saving fails when several users send it at once/), ar: (l, p) => `${formAr(l, p)}: يفشل الحفظ عندما يرسله عدة مستخدمين في وقت واحد` },
   {
