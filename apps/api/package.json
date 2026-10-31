@@ -10,15 +10,16 @@
     "start": "tsx src/server.ts"
   },
   "dependencies": {
+    "@fastify/static": "7.0.4",
     "@proov/auth-kit": "workspace:*",
     "@proov/browser": "workspace:*",
-    "@proov/replay": "workspace:*",
-    "@fastify/static": "7.0.4",
     "@proov/config": "workspace:*",
     "@proov/core": "workspace:*",
     "@proov/db": "workspace:*",
+    "@proov/mcp": "workspace:*",
     "@proov/notify": "workspace:*",
     "@proov/pipeline": "workspace:*",
+    "@proov/replay": "workspace:*",
     "@proov/report": "workspace:*",
     "@proov/safety": "workspace:*",
     "@proov/storage": "workspace:*",

@@ -81,6 +81,8 @@ claude mcp add proov -e PROOV_API_URL=http://localhost:3001 -e PROOV_API_KEY=pro
 
 Start it directly as above — not through `pnpm run`, which prints a banner on stdout (the protocol channel).
 
+**Remote (for AI app builders and cloud agents):** the API answers MCP itself at `POST /api/mcp` (Streamable HTTP, JSON answers, no event stream), signed in with an API key — `Authorization: Bearer proov_…`, never a browser session. Add it as a custom MCP server in Lovable (Settings → Connectors → Custom), Replit Agent (Integrations → MCP) or v0 (MCP Connections); each tool call runs through the API's own routes with that key. They reach it once Proov is at a public address. One call waits for a scan at most 4 minutes; call `wait_for_scan` again to keep waiting.
+
 Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, `list_flows`, `run_flow`, `get_evidence`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
 
 ## Worker

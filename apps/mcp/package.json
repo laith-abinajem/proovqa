@@ -10,5 +10,10 @@
   },
   "dependencies": {
     "@proov/client": "workspace:*"
+  },
+  "main": "./src/server.ts",
+  "types": "./src/server.ts",
+  "exports": {
+    ".": "./src/server.ts"
   }
 }

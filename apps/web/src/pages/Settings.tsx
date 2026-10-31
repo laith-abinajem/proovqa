@@ -13,6 +13,7 @@ export function SettingsPage() {
   const health = useAsync<Health>(() => api.health(), []);
   const { copy, view } = useCopy();
   const mcp = `claude mcp add proov -e PROOV_API_URL=${origin} -e PROOV_API_KEY=<your key> -- <proov-repo>/node_modules/.bin/tsx <proov-repo>/apps/mcp/src/bin.ts`;
+  const remoteMcp = `${origin}/api/mcp`;
   const cli = `PROOV_API_KEY=<your key> pnpm proov ci https://staging.yoursite.com --api ${origin} --fail-on S2 --junit proov.xml`;
   return (
     <>
@@ -53,6 +54,16 @@ export function SettingsPage() {
           </Block>
           <Block icon={<Plug size={16} />} title={tr('Coding agents (MCP)', 'وكلاء البرمجة (MCP)')} text={tr('Claude Code, Cursor and other MCP clients can start scans, read verified bugs, see their screenshots and fetch fix prompts; an issue is opened by a person, from the finding. Tools: start_scan, wait_for_scan, get_scan, list_findings, get_evidence, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow.', 'يمكن لـ Claude Code وCursor وغيرهما من عملاء MCP بدء الفحوصات وقراءة الأخطاء المؤكدة ورؤية لقطاتها وجلب أوامر الإصلاح؛ أما فتح التذكرة فيقوم به شخص من صفحة النتيجة. الأدوات: start_scan, wait_for_scan, get_scan, list_findings, get_evidence, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow.')}>
             <Snippet text={mcp} onCopy={() => void copy(tr('Command', 'الأمر'), mcp)} />
+          </Block>
+          <Block
+            icon={<Plug size={16} />}
+            title={tr('AI app builders (Lovable, Replit, v0)', 'منشئو التطبيقات بالذكاء الاصطناعي (Lovable وReplit وv0)')}
+            text={tr(
+              'Add Proov as a custom MCP server, so the builder that made your app can scan it, read the verified bugs and fix them: Lovable — Settings → Connectors → Custom; Replit Agent — Integrations → MCP → add a custom server; v0 — MCP Connections → custom. Address below, and the header Authorization: Bearer <an API key> (make one above). The builders reach it once Proov is hosted at a public address.',
+              'أضف Proov كخادم MCP مخصّص، ليتمكن المنشئ الذي صنع تطبيقك من فحصه وقراءة الأخطاء المؤكدة وإصلاحها: Lovable — Settings ← Connectors ← Custom؛ Replit Agent — Integrations ← MCP ← إضافة خادم مخصّص؛ v0 — MCP Connections ← مخصّص. العنوان أدناه، والترويسة Authorization: Bearer <مفتاح API> (أنشئه أعلاه). يصل إليه المنشئون حين يُستضاف Proov على عنوان عام.',
+            )}
+          >
+            <Snippet text={remoteMcp} onCopy={() => void copy(tr('MCP address', 'عنوان MCP'), remoteMcp)} />
           </Block>
           <Block icon={<Bot size={16} />} title="ProovBot" text={tr('Send this page to site owners and IT: what our bot does, its user agent, robots.txt rules and how to allow it through a firewall.', 'أرسل هذه الصفحة إلى أصحاب المواقع وفرق تقنية المعلومات: ما يفعله الروبوت، ووكيل المستخدم الخاص به، وقواعد robots.txt، وكيفية السماح له عبر جدار الحماية.')}>
             <a className="btn sm" href="/bot" target="_blank" rel="noreferrer">

@@ -44,6 +44,7 @@ import { registerLoginRoutes } from './routes/logins.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
 import { registerShareRoutes } from './routes/share.js';
+import { registerMcpRoutes } from './routes/mcp.js';
 import { registerTeamRoutes } from './routes/team.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
 import { sharedBrowser } from './shared-browser.js';
@@ -553,6 +554,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   registerExportRoutes(app, ctx);
   registerKeyRoutes(app, ctx);
   registerTeamRoutes(app, ctx, alerts);
+  registerMcpRoutes(app, ctx);
   registerShareRoutes(app, ctx);
   registerMonitorRoutes(app, ctx, alerts);
   registerPreviewRoutes(app, ctx);

@@ -55,7 +55,7 @@ Updated 2026-10-31. The [plan](docs/) is the source of truth; this maps it to co
 | `apps/api` | Fastify API (serves `apps/web`), embedded worker + monitor scheduler; **accounts** (sign-up, email confirmation, sign-in lock, password reset), every route inside the caller's organization, API keys, plan limits and usage, teams (`app.ts`, `auth.ts`, `routes/auth.ts`, `routes/keys.ts`, `routes/team.ts`) | 19 |
 | `apps/worker` | Queue worker + scheduler; one-off `scan` command writing reports to `out/` | — |
 | `apps/cli` | `proov ci` (exit codes, JUnit, JSON, `--baseline --new-only --summary` for pull-request previews) and `proov preview` | 8 |
-| `apps/mcp` | MCP server: start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow, get_evidence (the screenshot as an image) | 5 |
+| `apps/mcp` | MCP server — on your machine (stdio) and, through the API at `/api/mcp` with an API key, for AI app builders in the cloud (Lovable, Replit Agent, v0): start_scan, wait_for_scan, get_scan, list_findings, get_fix_prompt, preview_plan, list_scans, list_monitors, create_monitor, pause_monitor, run_monitor, list_flows, run_flow, get_evidence (the screenshot as an image) | 5 |
 
 ## Still to build
 

@@ -328,6 +328,46 @@ describe('"Not a bug" teaches the kind of site', () => {
   });
 });
 
+describe('remote MCP (AI app builders and cloud agents)', () => {
+  const rpc = (key: string | undefined, body: unknown, extra: { cookie?: string; origin?: string } = {}) => call('POST', '/api/mcp', { ...(key ? { key } : {}), ...extra, body });
+
+  it("speaks MCP with an API key, inside the key's organization", async () => {
+    const m = await account('maya@mcp.test');
+    const key = ((await call('POST', '/api/keys', { cookie: m, body: { name: 'Lovable' } })).json() as { key: string }).key;
+    const scan = (await call('POST', '/api/scans', { cookie: m, body: { target: 'https://shop.mcp.test/' } })).json() as { scanId: string };
+
+    const init = (await rpc(key, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json() as { result: { protocolVersion: string; serverInfo: { name: string } } };
+    expect(init.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'proov' } });
+    expect((await rpc(key, { jsonrpc: '2.0', method: 'notifications/initialized' })).statusCode).toBe(202);
+    const tools = (await rpc(key, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json() as { result: { tools: { name: string }[] } };
+    expect(tools.result.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['start_scan', 'wait_for_scan', 'list_findings', 'get_fix_prompt']));
+
+    // A tool call goes through the API with the same key: it sees this organization's scan…
+    const mine = (await rpc(key, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_scans', arguments: {} } })).json() as { result: { content: { text: string }[] } };
+    expect(mine.result.content[0]!.text).toContain(scan.scanId);
+    // …and another organization's key does not.
+    const other = await account('omar@other-mcp.test');
+    const otherKey = ((await call('POST', '/api/keys', { cookie: other, body: { name: 'Replit' } })).json() as { key: string }).key;
+    const theirs = (await rpc(otherKey, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'get_scan', arguments: { scanId: scan.scanId } } })).json() as { result: { isError?: boolean } };
+    expect(theirs.result.isError).toBe(true);
+
+    // A batch is answered as a batch.
+    const both = (await rpc(key, [{ jsonrpc: '2.0', id: 5, method: 'ping' }, { jsonrpc: '2.0', id: 6, method: 'ping' }])).json() as { id: number }[];
+    expect(both.map((a) => a.id)).toEqual([5, 6]);
+  });
+
+  it('refuses a browser session, a web page, nonsense, and has no event stream', async () => {
+    const c = await account('carla@mcp2.test');
+    const key = ((await call('POST', '/api/keys', { cookie: c, body: { name: 'v0' } })).json() as { key: string }).key;
+    expect((await rpc(undefined, { jsonrpc: '2.0', id: 1, method: 'ping' }, { cookie: c, origin: 'http://proov.test' })).statusCode).toBe(403);
+    expect((await rpc(key, { jsonrpc: '2.0', id: 1, method: 'ping' }, { origin: 'https://evil.example' })).statusCode).toBe(403);
+    expect((await rpc(undefined, { jsonrpc: '2.0', id: 1, method: 'ping' })).statusCode).toBe(401);
+    expect((await rpc(key, { hello: 'world' })).statusCode).toBe(400);
+    const get = await call('GET', '/api/mcp', { key });
+    expect([get.statusCode, get.headers['allow']]).toEqual([405, 'POST']);
+  });
+});
+
 describe('API keys', () => {
   it('a key works like a member until it is revoked; it is shown once, and cannot manage keys', async () => {
     const d = await account('dana@delta.test');
