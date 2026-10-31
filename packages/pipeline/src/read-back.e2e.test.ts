@@ -81,11 +81,14 @@ describe('reading saved entries back', () => {
     expect(judgeReadBack(sent, at(['Customer']), F).judgement?.ruleId).toBe('form-saved-not-found');
     // Not at the form's page is no proof: many forms keep entries out of sight.
     expect(judgeReadBack(sent, at(['Customers'], false), F).judgement).toBeUndefined();
-    expect(judgeReadBack(sent, at(null), F).note).toContain('was not found to read back');
+    expect(judgeReadBack(sent, at(null), F).note.en).toContain('was not found to read back');
     // An address that answers an error could not be read: no proof either way.
-    expect(judgeReadBack(sent, [{ where: 'the new entry’s address https://a.test/c/1', own: true, texts: null, why: 'HTTP 404' }], F)).toEqual({
-      note: 'The saved entry ("Arabic, emoji and quotes") was not found to read back — looked at the new entry’s address https://a.test/c/1 (HTTP 404); many forms keep entries where a visitor cannot see them.',
-    });
+    const unreadable = judgeReadBack(sent, [{ where: "the new entry's address https://a.test/c/1", own: true, texts: null, why: 'HTTP 404' }], F);
+    expect(unreadable.judgement).toBeUndefined();
+    expect(unreadable.note.en).toBe(
+      'The saved entry ("Arabic, emoji and quotes") was not found to read back — looked at the new entry\'s address https://a.test/c/1 (HTTP 404); many forms keep entries where a visitor cannot see them.',
+    );
+    expect(unreadable.note.ar).toContain('عنوان الإدخال الجديد https://a.test/c/1 (HTTP 404)');
   });
 
   it("an address the site named is the entry's own; one made from a returned id is only a place to look", () => {
@@ -102,7 +105,10 @@ describe('reading saved entries back', () => {
     const r = await run('good');
     expect(r.candidates.filter((c) => c.candidate.ruleId.startsWith('form-saved-'))).toEqual([]);
     expect(r.reports[0]!.note).toContain('The saved entry ("Arabic, emoji and quotes") reads back unchanged from the new entry\'s address');
-    expect(r.reports[0]!.note).toContain('The saved entry ("Complete, correct entry") reads back unchanged');
+    // One read-back per form: the Arabic entry, found at its own address — the form's page is not loaded.
+    expect(r.reports[0]!.note).not.toContain('"Complete, correct entry"');
+    expect(r.reports[0]!.note).not.toContain("the form's page");
+    expect(r.reports[0]!.noteAr).toContain('يُقرأ كما كُتب');
   }, 120_000);
 
   it('text escaped twice is reported with what was typed and what came back, in English and Arabic', async () => {

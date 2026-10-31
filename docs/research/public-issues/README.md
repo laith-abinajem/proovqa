@@ -86,7 +86,7 @@ Built 2026-10-31 — the three largest gaps of round 2 that need no AI:
 |---|---|---|
 | `ui-error-after-click` | While clicking controls: a new failure message on the page ("Something went wrong", a red toast; English and Arabic wording) or an HTTP 5xx from the site's own server is a finding, confirmed on a fresh load. An error after a write Proov blocked is Proov's doing and never reported. | `packages/browser/src/exercise.ts` |
 | `list-search-misses-row`, `list-search-does-nothing` | A page with a search box over a list (table, list, cards) is searched for a word from one of its own rows: the row must still show; rows that all stay as they were mean the search does nothing. Typing, Enter and the search button only; confirmed on a fresh load. | `packages/browser/src/list-search.ts` |
-| `form-saved-text-changed`, `form-saved-not-found` | With "Submit forms with test data", the entries Proov saved (complete entry; Arabic, emoji and quotes) are read back at the address the save named and on the form's page, found by their unique tag: text that came back changed (escaped twice, "?" for Arabic, emoji lost) or an entry missing at its own address is a finding. | `packages/pipeline/src/read-back.ts` |
+| `form-saved-text-changed`, `form-saved-not-found` | With "Submit forms with test data", one entry Proov saved per form (the Arabic, emoji and quotes one, or the complete entry) is read back at the address the save named and on the form's page, found by their unique tag: text that came back changed (escaped twice, "?" for Arabic, emoji lost) or an entry missing at its own address is a finding. | `packages/pipeline/src/read-back.ts` |
 
 Built the same day, the next three:
 

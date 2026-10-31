@@ -494,6 +494,8 @@ Every site we test makes the next scan smarter. Confirmed bugs become reusable *
 
 *Built so far (2026-10-30): the counting part — `issue_patterns` holds per rule only its category, severity, sites seen, times found and people's confirmations and rejections, shared by every organization; the Learning page lists the rules found on the caller's own sites, named by their own findings (a finding's title can carry page text, so it never goes into the shared table).*
 
+*Built 2026-10-31: the AI-free **negative patterns** — `rule_context_stats` counts the same judgements per rule and per kind of site (`platform:<name>`, `profile:P1–P4`, from the scan's profile); a rule marked "Not a bug" at least 5 times on one kind of site, and at least 3 times as often as it was confirmed there, is published on that kind of site under "Needs review" with the counts as its "why this might not be a bug" (`packages/pipeline/src/lessons.ts`, `findings.review_reason`). The first **missed set** is the public bug-tracker study ([public issues](research/public-issues/README.md)).*
+
 | Field | Example |
 |---|---|
 | Category + oracle | permissions · Product oracle |

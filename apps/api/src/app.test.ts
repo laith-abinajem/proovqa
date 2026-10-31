@@ -296,6 +296,38 @@ describe('each organization sees only its own', () => {
   });
 });
 
+describe('"Not a bug" teaches the kind of site', () => {
+  it('a judgement is counted per platform and profile of the scan, and moves when it changes', async () => {
+    const a = await account('ada@lessons.test');
+    const scan = (await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.lessons.test/' } })).json() as { scanId: string };
+    await db.update(schema.scans).set({ profile: { platform: 'Shopify', primary: 'P3' } }).where(eq(schema.scans.id, scan.scanId));
+    const [finding] = await db
+      .insert(schema.findings)
+      .values({ scanId: scan.scanId, fingerprint: 'fp-lesson', ruleId: 'lesson-rule', type: 'bug', title: 'A bug', url: 'https://shop.lessons.test/', category: 'functional', severity: 'S3', confidence: 'high', oracle: 'purpose', env: {}, steps: [], expected: 'x', actual: 'y', reproductions: 2, fixHint: 'z' })
+      .returning({ id: schema.findings.id });
+    const S = schema.ruleContextStats;
+    const counts = async () =>
+      (await db.select({ context: S.context, approved: S.approved, rejected: S.rejected }).from(S).where(eq(S.ruleId, 'lesson-rule'))).sort((x, y) => x.context.localeCompare(y.context));
+
+    expect((await call('PATCH', `/api/findings/${finding!.id}`, { cookie: a, body: { customerStatus: 'disputed' } })).statusCode).toBe(200);
+    expect(await counts()).toEqual([
+      { context: 'platform:shopify', approved: 0, rejected: 1 },
+      { context: 'profile:P3', approved: 0, rejected: 1 },
+    ]);
+    // Changed to "won't fix" (a real bug): the one count moves sides; reopened, it is gone.
+    await call('PATCH', `/api/findings/${finding!.id}`, { cookie: a, body: { customerStatus: 'wont-fix' } });
+    expect((await counts()).map((c) => [c.approved, c.rejected])).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
+    await call('PATCH', `/api/findings/${finding!.id}`, { cookie: a, body: { customerStatus: 'open' } });
+    expect((await counts()).map((c) => [c.approved, c.rejected])).toEqual([
+      [0, 0],
+      [0, 0],
+    ]);
+  });
+});
+
 describe('API keys', () => {
   it('a key works like a member until it is revoked; it is shown once, and cannot manage keys', async () => {
     const d = await account('dana@delta.test');

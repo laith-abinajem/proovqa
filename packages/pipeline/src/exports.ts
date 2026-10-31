@@ -117,7 +117,7 @@ ${(f.actual ?? f.title).replace(/```/g, "'''")}
 ${f.fixHint}
 
 ### Why this might not be a bug
-${doubtFor(f.ruleId ?? '', f.type).en}
+${(f.whyNotBug ?? doubtFor(f.ruleId ?? '', f.type)).en}
 
 ${status?.foot ?? '_Found by [Proov](https://proovqa.com) — reproduced in a fresh browser before reporting._'}
 `;
@@ -151,7 +151,7 @@ export function exportJson(data: ReportData, scanId: string): string {
         steps: f.steps,
         actual: f.actual,
         fixHint: f.fixHint,
-        whyMaybeNotABug: doubtFor(f.ruleId ?? '', f.type),
+        whyMaybeNotABug: f.whyNotBug ?? doubtFor(f.ruleId ?? '', f.type),
       })),
       pages: (data.pages ?? []).map((p) => ({ url: p.url, status: p.status, depth: p.depth, httpStatus: p.httpStatus, findings: p.findings, metrics: p.metrics })),
     },
@@ -188,7 +188,7 @@ export function exportCsv(data: ReportData): string {
     (f.steps ?? []).map((s, i) => `${i + 1}. ${s}`).join('\n'),
     f.actual ?? '',
     f.fixHint,
-    doubtFor(f.ruleId ?? '', f.type).en,
+    (f.whyNotBug ?? doubtFor(f.ruleId ?? '', f.type)).en,
     f.ruleId ?? '',
   ]);
   return '\uFEFF' + [CSV_HEAD, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';

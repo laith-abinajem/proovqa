@@ -150,7 +150,7 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
                 </div>
                 {r.note ? (
                   <div className="faint row" style={{ gap: 6, fontSize: 13 }}>
-                    <AlertTriangle size={13} /> {r.note}
+                    <AlertTriangle size={13} /> {currentLang() === 'ar' && r.noteAr ? <span dir="rtl">{arText(r.noteAr)}</span> : <span dir="auto">{r.note}</span>}
                   </div>
                 ) : null}
                 {r.together ? (

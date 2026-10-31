@@ -176,6 +176,13 @@
       "when": 1793420642788,
       "tag": "0024_row_level_security",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1793442108472,
+      "tag": "0025_rule_context_lessons",
+      "breakpoints": true
     }
   ]
 }

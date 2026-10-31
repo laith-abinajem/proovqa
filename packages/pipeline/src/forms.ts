@@ -17,9 +17,10 @@
 
 import { findForms, inPage, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
+import { arabicCaseName } from '@proov/report';
 import { buildInputs } from '@proov/inputs';
 import { endsSession, isDestructive, isOnSite } from '@proov/safety';
-import { judgeReadBack, placesFor, stringsOf, tagForms, type Place, type Sent } from './read-back.js';
+import { entryNote, judgeReadBack, placesFor, stringsOf, tagForms, type Place, type Sent } from './read-back.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
 type Page = Awaited<ReturnType<BrowserContext['newPage']>>;
@@ -39,6 +40,12 @@ export interface FormCaseResult {
   ms: number;
 }
 
+/** A sentence in both languages: field names, values, addresses and error messages stay as they are. */
+export interface Said {
+  en: string;
+  ar: string;
+}
+
 export interface FormReport {
   pageUrl: string;
   role?: string;
@@ -48,8 +55,9 @@ export interface FormReport {
   openedWith?: string;
   fields: { label: string; type: string; required: boolean }[];
   tested: boolean;
-  /** Why it was not tested, or why nothing was sent. */
+  /** Why it was not tested, why nothing was sent, what was read back — and the same in Arabic. */
   note?: string;
+  noteAr?: string;
   cases: FormCaseResult[];
   /** Screenshot after the correct entry (object-store key). */
   shotKey?: string;
@@ -347,18 +355,33 @@ export function casesFor(form: FoundForm, email: string): CaseSpec[] {
   return out;
 }
 
+/** Adds a sentence to the form's note, in both languages. */
+export function addNote(report: Pick<FormReport, 'note' | 'noteAr'>, said: Said): void {
+  report.note = report.note ? `${report.note} ${said.en}` : said.en;
+  report.noteAr = report.noteAr ? `${report.noteAr} ${said.ar}` : said.ar;
+}
+
 /** Why a form may not be sent, or null when it may (with permission). */
-function noSendReason(form: FoundForm): string | null {
-  if (form.kind === 'account') return 'Account forms (sign-up, password changes) are checked without sending — Proov never creates accounts or changes passwords.';
-  if (form.hasCaptcha) return 'The form has a CAPTCHA: checked without sending (Proov never solves CAPTCHAs).';
+function noSendReason(form: FoundForm): Said | null {
+  if (form.kind === 'account')
+    return {
+      en: 'Account forms (sign-up, password changes) are checked without sending — Proov never creates accounts or changes passwords.',
+      ar: 'نماذج الحساب (التسجيل وتغيير كلمة المرور) تُفحص دون إرسال — Proov لا ينشئ حسابات ولا يغيّر كلمات المرور أبداً.',
+    };
+  if (form.hasCaptcha) return { en: 'The form has a CAPTCHA: checked without sending (Proov never solves CAPTCHAs).', ar: 'في النموذج CAPTCHA: فُحص دون إرسال (Proov لا يحلّ CAPTCHA أبداً).' };
   return null;
 }
 
 /** Why a form is not tested at all, or null. */
-function skipReason(form: FoundForm): string | null {
-  if (form.kind === 'login') return 'Login form — tested through the site’s test logins, never with made-up passwords (accounts may lock).';
-  if (form.kind === 'payment') return 'Payment form — never filled.';
-  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel)) return `"${form.submitLabel}" deletes, cancels or logs out — never pressed.`;
+function skipReason(form: FoundForm): Said | null {
+  if (form.kind === 'login')
+    return {
+      en: 'Login form — tested through the site’s test logins, never with made-up passwords (accounts may lock).',
+      ar: 'نموذج دخول — يُختبر بحسابات الاختبار الخاصة بالموقع، لا بكلمات مرور مختلقة أبداً (قد تُقفل الحسابات).',
+    };
+  if (form.kind === 'payment') return { en: 'Payment form — never filled.', ar: 'نموذج دفع — لا يُملأ أبداً.' };
+  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel))
+    return { en: `"${form.submitLabel}" deletes, cancels or logs out — never pressed.`, ar: `"${form.submitLabel}" يحذف أو يلغي أو يسجّل الخروج — لا يُضغط أبداً.` };
   return null;
 }
 
@@ -662,14 +685,18 @@ const isResetForm = (form: FoundForm) =>
  *  arrives (never in a logged-in session, so no real account is ever tried), never presses a
  *  button that deletes, cancels or logs out, and a "login" must ask for an account as well as a
  *  password (a lone password field confirms a password, it does not sign in). */
-function probeRefusal(loc: Located & { form: FoundForm }, kind: 'login' | 'reset'): string | null {
+function probeRefusal(loc: Located & { form: FoundForm }, kind: 'login' | 'reset'): Said | null {
   const { form } = loc;
-  if (loc.target.role) return 'the page needs a login, and the check runs only where a visitor arrives, so no real account is ever tried';
-  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel)) return `its button "${form.submitLabel}" deletes, cancels or logs out`;
+  if (loc.target.role)
+    return {
+      en: 'the page needs a login, and the check runs only where a visitor arrives, so no real account is ever tried',
+      ar: 'الصفحة تحتاج إلى دخول، والفحص يعمل فقط حيث يصل الزائر، فلا يُجرَّب أي حساب حقيقي أبداً',
+    };
+  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel)) return { en: `its button "${form.submitLabel}" deletes, cancels or logs out`, ar: `زرّه "${form.submitLabel}" يحذف أو يلغي أو يسجّل الخروج` };
   if (kind === 'login') {
     const password = form.fields.some((f) => f.type === 'password');
     const account = form.fields.some((f) => f.type === 'email' || (f.type !== 'password' && /user|login|mail|account|phone|mobile|اسم|بريد|جوال|هاتف/i.test(`${f.name} ${f.label}`)));
-    if (!password || !account) return 'it does not ask for an account and a password, so it is not a sign-in form';
+    if (!password || !account) return { en: 'it does not ask for an account and a password, so it is not a sign-in form', ar: 'لا يطلب حساباً وكلمة مرور، فليس نموذج دخول' };
   }
   return null;
 }
@@ -860,7 +887,8 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
   report.rateLimit = summary;
   const t0 = Date.now();
   const times: number[] = [];
-  let notSent: string | null = null;
+  // Set inside the attempt callbacks, which narrowing does not follow.
+  let notSent = null as Said | null;
   for (let i = 0; i < attempts && Date.now() - t0 < RATE_PROBE.budgetMs && !summary.protection && !notSent; i++) {
     const ctxs: BrowserContext[] = [];
     try {
@@ -881,7 +909,9 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
         // Only an attempt that reached the site and was answered counts: a form the browser would
         // not send (a pattern, a required box) or a server that never answered proves nothing.
         if (!o.attempted || o.stopped || o.status === undefined) {
-          notSent = o.attempted ? 'the site did not answer the attempt' : 'the browser would not send the form with a made-up account';
+          notSent = o.attempted
+            ? { en: 'the site did not answer the attempt', ar: 'لم يُجب الموقع على المحاولة' }
+            : { en: 'the browser would not send the form with a made-up account', ar: 'رفض المتصفح إرسال النموذج بحساب مختلق' };
           return;
         }
         summary.attempts++;
@@ -897,14 +927,15 @@ async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' 
         }
       });
     } catch (e) {
-      report.note = `${report.note ? `${report.note} ` : ''}The rate-limit check stopped: ${(e as Error).message.split('\n')[0]}.`;
+      const why = (e as Error).message.split('\n')[0];
+      addNote(report, { en: `The rate-limit check stopped: ${why}.`, ar: `توقّف فحص حدّ المحاولات: ${why}.` });
       break;
     } finally {
       for (const x of ctxs) await x.close().catch(() => {});
     }
   }
   summary.seconds = Math.round((Date.now() - t0) / 1000);
-  if (notSent) report.note = `${report.note ? `${report.note} ` : ''}The rate-limit check could not run: ${notSent}.`;
+  if (notSent) addNote(report, { en: `The rate-limit check could not run: ${notSent.en}.`, ar: `تعذّر تشغيل فحص حدّ المحاولات: ${notSent.ar}.` });
   if (summary.protection || summary.attempts < attempts) return [];
   const answered = summary.statuses.filter((x): x is number => x !== null);
   const slowest = times.length ? Math.max(...times) / 1000 : 0;
@@ -984,8 +1015,10 @@ const titleOf = (form: FoundForm, url: string) => {
 };
 
 /** Test every distinct form on the targets. Returns the report per form and the candidates. */
-/** The cases whose saved entries are read back: their text carries the entry's tag. */
-const READ_BACK = ['Complete, correct entry', 'Arabic, emoji and quotes'];
+/** The cases whose saved entries may be read back (their text carries the entry's tag), best
+ *  first: one read-back per form — the Arabic, emoji and quotes entry proves both that it was
+ *  saved and that its text survived; the complete entry stands in when the form has no such case. */
+const READ_BACK = ['Arabic, emoji and quotes', 'Complete, correct entry'];
 
 const pageTexts = inPage((): { status: number; json: boolean; texts: string[] } => ({
   // responseStatus: Chromium 109+ (not yet in TypeScript's DOM types); 0 where a browser lacks it.
@@ -1019,22 +1052,28 @@ function taggedTexts(values: FormValues, tag: string): string[] {
 
 /** Step 7: the saved entry, read back where the site shows it. A missing entry at its own address
  *  is read once more a few seconds later (a site that saves in the background) before it counts. */
-async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: string; judgement?: Judgement }> {
+async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: Said; judgement?: Judgement }> {
   const ctxs: BrowserContext[] = [];
   try {
     return await within(opts.caseLimitMs ?? CASE_LIMIT_MS, 'reading the saved entry back', async () => {
       const places: Place[] = [];
-      for (const p of placesFor(resource, named, loc.target.url)) places.push(await readPlace(loc.target, p.url, p.own, opts, ctxs));
+      // Places in order; the first that shows the entry's tag ends the looking.
+      const tags = tagForms(sent.tag);
+      for (const p of placesFor(resource, named, loc.target.url)) {
+        const place = await readPlace(loc.target, p.url, p.own, opts, ctxs);
+        places.push(place);
+        if (place.texts?.some((t) => tags.some((g) => t.includes(g)))) break;
+      }
       const first = judgeReadBack(sent, places, formName);
       if (first.judgement?.ruleId !== 'form-saved-not-found') return first;
       await new Promise((r) => setTimeout(r, 3000));
       const own = places.find((p) => p.own)!;
       const again = judgeReadBack(sent, [await readPlace(loc.target, resource!, true, opts, ctxs)], formName);
-      if (again.judgement?.ruleId !== 'form-saved-not-found') return { note: `The saved entry ("${sent.caseName}") showed at ${own.where} only a few seconds after it was saved.` };
+      if (again.judgement?.ruleId !== 'form-saved-not-found') return { note: entryNote(sent.caseName, 'late', own.where) };
       return { ...first, judgement: { ...first.judgement, reproductions: 2 } };
     });
   } catch (e) {
-    return { note: `The saved entry ("${sent.caseName}") could not be read back: ${(e as Error).message.split('\n')[0]}.` };
+    return { note: entryNote(sent.caseName, 'failed', (e as Error).message.split('\n')[0] ?? '') };
   } finally {
     for (const x of ctxs) await x.close().catch(() => {});
   }
@@ -1071,11 +1110,11 @@ export async function testForms(
     reports.push(report);
     const skip = skipReason(form);
     if (skip) {
-      report.note = skip;
+      addNote(report, skip);
       // A login form is never sent with a real account; the rate-limit probe uses a made-up one.
       if (opts.rateLimits && form.kind === 'login' && loginProbes < 2) {
         const refused = probeRefusal(loc, 'login');
-        if (refused) report.note = `${report.note} The rate-limit check did not run: ${refused}.`;
+        if (refused) addNote(report, { en: `The rate-limit check did not run: ${refused.en}.`, ar: `لم يعمل فحص حدّ المحاولات: ${refused.ar}.` });
         else if (form.hasCaptcha) report.rateLimit = { kind: 'login', attempts: 0, seconds: 0, statuses: [], protection: 'the form has a CAPTCHA' };
         else {
           loginProbes++;
@@ -1088,12 +1127,20 @@ export async function testForms(
     report.tested = true;
     const mayNotSend = noSendReason(form);
     const canSend = opts.submit && !mayNotSend;
-    if (mayNotSend) report.note = mayNotSend;
-    else if (!opts.submit && form.kind !== 'search') report.note = 'Checked without sending: nothing reached the site. Turn on "Submit forms with test data" to test what the server accepts.';
+    if (mayNotSend) addNote(report, mayNotSend);
+    else if (!opts.submit && form.kind !== 'search')
+      addNote(report, {
+        en: 'Checked without sending: nothing reached the site. Turn on "Submit forms with test data" to test what the server accepts.',
+        ar: 'فُحص دون إرسال: لم يصل شيء إلى الموقع. فعّل "إرسال النماذج ببيانات اختبار" لاختبار ما يقبله الخادم.',
+      });
     const noValue = noTestValue(form, opts.email);
     if (noValue.length) {
       const phone = noValue.some((f) => f.type === 'tel' || /phone|mobile|whatsapp|جوال|هاتف/i.test(`${f.name} ${f.label}`));
-      report.note = `${report.note ? `${report.note} ` : ''}No test value fits ${noValue.map(fieldName).join(', ')}${phone ? ' (Proov only uses phone numbers reserved for fiction — a made-up one could be a real person’s)' : ''}: only the empty form was tried.`;
+      const names = noValue.map(fieldName).join(', ');
+      addNote(report, {
+        en: `No test value fits ${names}${phone ? ' (Proov only uses phone numbers reserved for fiction — a made-up one could be a real person’s)' : ''}: only the empty form was tried.`,
+        ar: `لا تناسب أي قيمة اختبار ${names}${phone ? ' (يستخدم Proov فقط أرقام هواتف مخصّصة للخيال — فالرقم المختلق قد يكون لشخص حقيقي)' : ''}: جُرّب النموذج فارغاً فقط.`,
+      });
     }
     const stopAt = Date.now() + (opts.formBudgetMs ?? 90_000);
     let probes = 0;
@@ -1104,7 +1151,7 @@ export async function testForms(
     const saves: { sent: Sent; resource?: string; named: boolean }[] = [];
     for (const c of casesFor(form, opts.email)) {
       if (Date.now() > stopAt) {
-        report.note = `${report.note ? `${report.note} ` : ''}The time for this form ran out; ${c.name} and later cases were not run.`;
+        addNote(report, { en: `The time for this form ran out; ${c.name} and later cases were not run.`, ar: `انتهى الوقت المخصّص لهذا النموذج؛ لم تُشغَّل الحالة "${arabicCaseName(c.name) ?? c.name}" وما بعدها.` });
         break;
       }
       const isLast = c.name === 'Complete, correct entry';
@@ -1174,14 +1221,15 @@ export async function testForms(
         for (const x of ctxs) await x.close().catch(() => {});
       }
       if (frozen) {
-        report.note = `${report.note ? `${report.note} ` : ''}The page stopped responding during "${c.name}", so the later cases were not run.`;
+        addNote(report, { en: `The page stopped responding during "${c.name}", so the later cases were not run.`, ar: `توقّفت الصفحة عن الاستجابة أثناء "${arabicCaseName(c.name) ?? c.name}"، فلم تُشغَّل الحالات التالية.` });
         break;
       }
     }
     // Step 7: the saved entries, read back.
-    for (const s of frozen ? [] : saves) {
+    const best = READ_BACK.map((name) => saves.find((x) => x.sent.caseName === name)).find(Boolean);
+    for (const s of frozen || !best ? [] : [best]) {
       const rb = await readBackEntry(loc, s.sent, s.resource, s.named, formName, opts);
-      report.note = `${report.note ? `${report.note} ` : ''}${rb.note}`;
+      addNote(report, rb.note);
       if (rb.judgement) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${s.sent.caseName}, read back`, ...rb.judgement } as DetectorCandidate });
     }
     // After the cases: several users writing at once, and the reset form's rate limit (both opt-in).
@@ -1193,7 +1241,7 @@ export async function testForms(
       for (const j of await writeTogether(loc, correctCase, sentCorrect, formName, correct.status, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — several users at once`, ...j } as DetectorCandidate });
     }
     const resetRefused = reset ? probeRefusal(loc, 'reset') : null;
-    if (opts.rateLimits && resetRefused) report.note = `${report.note ? `${report.note} ` : ''}The rate-limit check did not run: ${resetRefused}.`;
+    if (opts.rateLimits && resetRefused) addNote(report, { en: `The rate-limit check did not run: ${resetRefused.en}.`, ar: `لم يعمل فحص حدّ المحاولات: ${resetRefused.ar}.` });
     if (opts.rateLimits && reset && !resetRefused && !form.hasCaptcha && !frozen && resetProbes < 1) {
       resetProbes++;
       for (const j of await probeRateLimit(loc, 'reset', formName, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — rate limit`, ...j } as DetectorCandidate });

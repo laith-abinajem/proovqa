@@ -8,6 +8,7 @@
 // Only reads (GET); only Proov's own test entries; only on the site itself.
 
 import type { DetectorCandidate } from '@proov/detectors';
+import { arabicCaseName } from '@proov/report';
 import { isOnSite } from '@proov/safety';
 
 type Judgement = Omit<DetectorCandidate, 'detector' | 'locator'>;
@@ -33,9 +34,40 @@ export interface Sent {
 }
 
 export interface ReadBack {
-  /** For the form's note: where the entry was found, or why it was not. */
-  note: string;
+  /** For the form's note: where the entry was found, or why it was not — in both languages. */
+  note: { en: string; ar: string };
   judgement?: Judgement;
+}
+
+/** "the new entry's address https://…" / "the form's page https://…" in Arabic; the address stays. */
+const whereAr = (where: string) => where.replace(/^the new entry's address /, 'عنوان الإدخال الجديد ').replace(/^the form's page /, 'صفحة النموذج ');
+
+/** One sentence about one read-back, in both languages. */
+export function entryNote(
+  caseName: string,
+  how: 'same' | 'changed' | 'missing' | 'late' | 'failed' | 'nowhere',
+  where: string,
+  looked = '',
+): { en: string; ar: string } {
+  const c = `("${caseName}")`;
+  const cAr = `("${arabicCaseName(caseName) ?? caseName}")`;
+  switch (how) {
+    case 'same':
+      return { en: `The saved entry ${c} reads back unchanged from ${where}.`, ar: `الإدخال المحفوظ ${cAr} يُقرأ كما كُتب من ${whereAr(where)}.` };
+    case 'changed':
+      return { en: `The saved entry ${c} reads back changed from ${where}.`, ar: `الإدخال المحفوظ ${cAr} يُقرأ متغيّراً من ${whereAr(where)}.` };
+    case 'missing':
+      return { en: `The saved entry ${c} is not at ${where}.`, ar: `الإدخال المحفوظ ${cAr} ليس في ${whereAr(where)}.` };
+    case 'late':
+      return { en: `The saved entry ${c} showed at ${where} only a few seconds after it was saved.`, ar: `ظهر الإدخال المحفوظ ${cAr} في ${whereAr(where)} بعد ثوانٍ من حفظه فقط.` };
+    case 'failed':
+      return { en: `The saved entry ${c} could not be read back: ${where}.`, ar: `تعذّرت قراءة الإدخال المحفوظ ${cAr}: ${where}.` };
+    case 'nowhere':
+      return {
+        en: `The saved entry ${c} was not found to read back${looked ? ` — looked at ${looked}` : ''}; many forms keep entries where a visitor cannot see them.`,
+        ar: `لم يُعثر على الإدخال المحفوظ ${cAr} لقراءته${looked ? ` — بحث Proov في ${whereAr(looked)}` : ''}؛ كثير من النماذج تحفظ الإدخالات حيث لا يراها الزائر.`,
+      };
+  }
 }
 
 const norm = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -60,11 +92,11 @@ export function judgeReadBack(sent: Sent, places: Place[], formName: string): Re
     const holding = texts.filter((t) => tags.some((g) => t.includes(g)));
     if (!holding.length) continue;
     const changed = sent.texts.map(norm).filter((s) => !texts.some((t) => t.includes(s)));
-    if (!changed.length) return { note: `The saved entry ("${sent.caseName}") reads back unchanged from ${p.where}.` };
+    if (!changed.length) return { note: entryNote(sent.caseName, 'same', p.where) };
     const typed = changed[0]!;
     const came = cut(holding.find((t) => tags.some((g) => t.includes(g)))!, tags, typed.length);
     return {
-      note: `The saved entry ("${sent.caseName}") reads back changed from ${p.where}.`,
+      note: entryNote(sent.caseName, 'changed', p.where),
       judgement: {
         ruleId: 'form-saved-text-changed',
         category: 'functional',
@@ -81,7 +113,7 @@ export function judgeReadBack(sent: Sent, places: Place[], formName: string): Re
   const own = read.find((p) => p.own);
   if (own) {
     return {
-      note: `The saved entry ("${sent.caseName}") is not at ${own.where}.`,
+      note: entryNote(sent.caseName, 'missing', own.where),
       judgement: {
         ruleId: 'form-saved-not-found',
         category: 'functional',
@@ -95,7 +127,7 @@ export function judgeReadBack(sent: Sent, places: Place[], formName: string): Re
     };
   }
   const looked = places.map((p) => (p.texts === null ? `${p.where} (${p.why ?? 'could not be read'})` : p.where)).join('; ');
-  return { note: `The saved entry ("${sent.caseName}") was not found to read back${looked ? ` — looked at ${looked}` : ''}; many forms keep entries where a visitor cannot see them.` };
+  return { note: entryNote(sent.caseName, 'nowhere', '', looked) };
 }
 
 /** The part of `text` around the tag, about as long as what was typed. */

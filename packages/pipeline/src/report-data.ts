@@ -97,7 +97,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       ...(traceOf.get(r.id) ? { traceSrc: await opts.assetSrc(traceOf.get(r.id)!) } : {}),
       steps: r.steps as string[],
       actual: r.actual,
-      whyNotBug: doubtFor(r.ruleId ?? '', r.type),
+      whyNotBug: doubtFor(r.ruleId ?? '', r.type, r.reviewReason),
       ...(sent.get(r.fingerprint) ? { issue: sent.get(r.fingerprint)! } : {}),
       reproductions: r.reproductions,
       deterministic: r.deterministic,

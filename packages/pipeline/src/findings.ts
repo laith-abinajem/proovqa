@@ -10,6 +10,7 @@ import {
 } from '@proov/core';
 import type { DetectorCandidate } from '@proov/detectors';
 import { fixHintFor } from './fix-hints.js';
+import type { ReviewReason } from './lessons.js';
 
 export interface ScopedCandidate extends DetectorCandidate {
   pageUrl: string;
@@ -25,6 +26,8 @@ export interface ScopedCandidate extends DetectorCandidate {
 export interface GroupedFinding {
   finding: Finding;
   ruleId: string;
+  /** Moved to "Needs review" by a "not a bug here" lesson (lessons.ts). */
+  reviewReason?: ReviewReason;
   pageKeys: string[];
   pageUrls: string[];
   shot?: Uint8Array;

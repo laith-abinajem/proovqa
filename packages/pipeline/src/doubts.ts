@@ -1,6 +1,8 @@
 // "Why this might NOT be a bug" — an honest counter-argument shown with every finding
 // (idea from Testers.ai; we keep it deterministic, per rule, so it can't hallucinate).
 
+import { contextName, type ReviewReason } from './lessons.js';
+
 export interface Doubt {
   en: string;
   ar: string;
@@ -154,8 +156,16 @@ const NOT_PROVEN: Doubt = {
   ar: 'رصد Proov هذا مرة واحدة، أو بفحص قد يخطئ — فهو غير مُثبَت. انظر فيه قبل إصلاحه، وعلّمه "ليس خطأ" إن كان مقصوداً.',
 };
 
-/** The honest counter-argument for a finding; `type` is the finding's type (bug, needs-review…). */
-export function doubtFor(ruleId: string, type?: string): Doubt {
+/** The honest counter-argument for a finding; `type` is the finding's type (bug, needs-review…).
+ *  A finding a "not a bug here" lesson moved to review says so first, with the counts. */
+export function doubtFor(ruleId: string, type?: string, reason?: ReviewReason | null): Doubt {
+  if (reason?.kind === 'rejected-here') {
+    const where = contextName(reason.context);
+    return {
+      en: `On ${where.en}, people marked this check "Not a bug" ${reason.rejected} times (confirmed ${reason.approved}), so Proov shows it here for review, not as a bug. Look at it before you fix it.`,
+      ar: `على ${where.ar}، علّم الناس هذا الفحص "ليس خطأ" ${reason.rejected} مرة (وأكّدوه ${reason.approved})، لذلك يعرضه Proov هنا للمراجعة لا كخطأ. انظر فيه قبل إصلاحه.`,
+    };
+  }
   for (const [re, d] of DOUBTS) if (re.test(ruleId)) return d;
   return type === 'needs-review' ? NOT_PROVEN : FALLBACK;
 }

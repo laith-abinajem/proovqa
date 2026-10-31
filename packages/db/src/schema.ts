@@ -427,6 +427,9 @@ export const findings = pgTable(
     historyStatus: historyStatus('history_status').notNull().default('new'),
     customerStatus: customerStatus('customer_status').notNull().default('open'),
     deterministic: boolean('deterministic').notNull().default(false),
+    /** Why a finding that met the bar for a bug is shown under "Needs review" instead: people
+     *  marked this rule "Not a bug" again and again on this kind of site (pipeline lessons.ts). */
+    reviewReason: jsonb('review_reason').$type<{ kind: 'rejected-here'; context: string; rejected: number; approved: number }>(),
     createdAt: createdAt(),
   },
   (t) => ({
@@ -472,6 +475,21 @@ export const issuePatterns = pgTable('issue_patterns', {
   rejected: integer('rejected').notNull().default(0),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** The same judgements per kind of site ("platform:shopify", "profile:P4"): a rule people keep
+ *  calling "Not a bug" on one kind of site is shown there for review, not as a bug (lessons.ts).
+ *  Shared by every organization, so counts only. */
+export const ruleContextStats = pgTable(
+  'rule_context_stats',
+  {
+    ruleId: text('rule_id').notNull(),
+    context: text('context').notNull(),
+    approved: integer('approved').notNull().default(0),
+    rejected: integer('rejected').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.ruleId, t.context] }) }),
+);
 
 // ---- scheduled monitoring ----
 export const monitors = pgTable(

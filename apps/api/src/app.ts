@@ -27,7 +27,7 @@ import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { buildReportData, cleanupScan, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, cleanupScan, contextsOf, countJudgement, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -337,6 +337,9 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
       const P = schema.issuePatterns;
       if (from && from !== to) await db.update(P).set({ [from]: sql`greatest(${P[from]} - 1, 0)` }).where(eq(P.ruleId, f.ruleId));
       if (to && from !== to) await db.update(P).set({ [to]: sql`${P[to]} + 1` }).where(eq(P.ruleId, f.ruleId));
+      // And per kind of site (platform, profile): what "not a bug here" lessons learn from.
+      const [scanOf] = await db.select({ profile: schema.scans.profile }).from(schema.scans).where(eq(schema.scans.id, f.scanId));
+      await countJudgement(db, f.ruleId, contextsOf(scanOf?.profile as { platform?: string | null; primary?: string | null } | null), from, to);
     }
     await db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'finding.status', target: id, meta: { status } });
     await recomputeVerdict(db, f.scanId);

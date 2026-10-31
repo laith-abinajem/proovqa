@@ -12,7 +12,7 @@ afterAll(() => closeDb(API_TEST_DB_URL));
 
 /** Tables that hold no single organization's data: sign-in tokens and limits (the owner's only),
  *  the job queue, the shared learning counts, first-contact results and the migrations log. */
-const SYSTEM_TABLES = ['email_tokens', 'sign_in_limits', 'jobs', 'issue_patterns', 'gatekeeper_checks'];
+const SYSTEM_TABLES = ['email_tokens', 'sign_in_limits', 'jobs', 'issue_patterns', 'rule_context_stats', 'gatekeeper_checks'];
 
 async function organization(name: string) {
   const [org] = await db.insert(schema.organizations).values({ name }).returning({ id: schema.organizations.id });

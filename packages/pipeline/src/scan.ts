@@ -27,6 +27,7 @@ import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
+import { applyLessons, contextsOf } from './lessons.js';
 import { classify, fixedSince, loadHistory } from './history.js';
 import { loginsForScan, openCredentials, recordLoginResult, type TestInbox } from './logins.js';
 import { pickFullPages } from './plan.js';
@@ -950,6 +951,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     );
     await recheckFailedResources(cands, { userAgent: opts.userAgent, fetchImpl: sf });
     const groups = groupCandidates(cands);
+    // "Not a bug here" lessons: rules people keep rejecting on this kind of site go to review.
+    await applyLessons(db, groups, contextsOf(profile));
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
     const currentFps = new Set(groups.filter((g) => g.finding.type !== 'needs-review').map((g) => g.finding.fingerprint));
     const fixed = fixedSince(currentFps, hist);
@@ -1083,6 +1086,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             historyStatus: g.finding.historyStatus,
             customerStatus: g.finding.customerStatus,
             deterministic: g.finding.deterministic,
+            ...(g.reviewReason ? { reviewReason: g.reviewReason } : {}),
           })),
         )
         .returning({ id: schema.findings.id });
