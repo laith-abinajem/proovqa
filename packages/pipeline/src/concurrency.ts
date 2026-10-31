@@ -62,6 +62,18 @@ export interface ConcurrencyReport {
   targets: TargetResult[];
 }
 
+/** What logging in several times at once showed, for one account: `alone` is one login after
+ *  another, made when some were lost — whether each worked on its own, and whether the second
+ *  ended the first. "Logins fail when made together" needs a lone login that works: when the lone
+ *  logins fail too, nothing can be said about logging in together. */
+export function loginsTogether(r: { shared: boolean; attempted: number; ok: number; still: number; alone?: { works: boolean; endsFirst: boolean } }): { loginFails: boolean; singleSession: boolean } {
+  const oneSession = !!r.alone?.works && r.alone.endsFirst;
+  return {
+    loginFails: !r.shared && r.ok < r.attempted && !oneSession && !!r.alone?.works,
+    singleSession: oneSession || (r.ok > 1 && r.still < r.ok),
+  };
+}
+
 export interface ConcurrencyFinding {
   candidate: DetectorCandidate;
   url: string;
@@ -170,14 +182,16 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
       const at = o.pages.find((p) => p.role === role)?.url ?? o.pages[0]?.url ?? '';
       // Logins lost or sessions dropped: one login after another tells a one-session-per-account
       // site (the second login ends the first) from logins that fail only when made together.
-      let oneSession = false;
+      let alone: { works: boolean; endsFirst: boolean } | undefined;
       if (!many.shared && (okCount < entry.attempted || still < okCount)) {
         const first = await run.loginMany(o.session, 1);
         const second = await run.loginMany(o.session, 1);
         contexts.push(...first.contexts, ...second.contexts);
-        if (first.contexts[0] && second.contexts[0]) oneSession = !(await run.alive(o.session, first.contexts[0]).catch(() => false));
+        const works = !!(first.contexts[0] && second.contexts[0]);
+        alone = { works, endsFirst: works && !(await run.alive(o.session, first.contexts[0]!).catch(() => false)) };
       }
-      if (!many.shared && okCount < entry.attempted && !oneSession) {
+      const seen = loginsTogether({ shared: many.shared, attempted: entry.attempted, ok: okCount, still, ...(alone ? { alone } : {}) });
+      if (seen.loginFails) {
         findings.push({
           url: at,
           role,
@@ -195,7 +209,7 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
           },
         });
       }
-      if (oneSession || (okCount > 1 && still < okCount)) {
+      if (seen.singleSession) {
         findings.push({
           url: at,
           role,
