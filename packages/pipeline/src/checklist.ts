@@ -92,6 +92,7 @@ export function buildChecklist(
   push({ key: 'saved-data', label: 'Saved data reads back as typed', blocking: false, state: has(groups, rule(/^form-saved-/)) ? 'failed' : 'passed' });
   push({ key: 'list-search', label: 'Search finds what the list shows', blocking: false, state: has(groups, rule(/^list-search-/)) ? 'failed' : 'passed' });
   push({ key: 'ui-actions', label: 'Actions finish without errors', blocking: false, state: has(groups, rule('ui-error-after-click')) ? 'failed' : 'passed' });
+  push({ key: 'times', label: 'Times shown in the visitor’s or the site’s own time zone', blocking: false, state: !ctx.browserRan ? 'not-testable' : has(groups, rule('time-shown-in-utc')) ? 'failed' : 'passed' });
   push({
     key: 'phone-touch',
     label: 'Usable by touch on phones (menu, sliders, keyboard, logins, forms)',

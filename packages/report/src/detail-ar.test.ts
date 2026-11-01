@@ -85,6 +85,17 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['engine-controls-missing', '4 of the 12 buttons, links and fields Chrome shows at the same size are not shown in Safari (WebKit): "Add to cart", "Checkout", "Search", "Menu".', ['4', '12', 'Safari (WebKit)', '"Add to cart"', '"Menu"']],
   ['ui-stuck-loading', 'Still showing 23 s after the page started loading: "Loading customers…", "div.spinner".', ['23', '"Loading customers…"', '"div.spinner"']],
   ['ui-page-wont-scroll', 'The page is 3087px tall in a 800px window, but neither the mouse wheel nor the End key moved it.', ['3087px', '800px', 'End']],
+  // browser/src/time-zone.ts
+  [
+    'time-shown-in-utc',
+    `"Mona Haddad — 06:00": the page's own data (li[data-starts]) says 2026-11-02T09:00:00+03:00, which is 09:00 for a visitor in Asia/Riyadh; the page shows 06:00, the UTC time (2 times like this on the page).`,
+    ['"Mona Haddad — 06:00"', 'li[data-starts]', '2026-11-02T09:00:00+03:00', '09:00', 'Asia/Riyadh', '06:00', 'UTC'],
+  ],
+  [
+    'time-shown-in-utc',
+    "The page's API (/api/visits) gives 2026-11-02T06:00:00Z, which is 09:00 for a visitor in Asia/Riyadh; the page shows 06:00, the UTC time (2 times like this on the page).",
+    ['/api/visits', '2026-11-02T06:00:00Z', 'Asia/Riyadh', 'UTC'],
+  ],
   // browser/src/phone.ts, pipeline forms.ts and scan.ts: phones, by touch
   [
     'mobile-nav-missing',

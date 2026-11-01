@@ -231,6 +231,7 @@ export { advisoriesFor, compareVersions, librariesFromUrls, vulnerableLibraryCan
 export { checkResilience, type ResilienceResult } from './resilience.js';
 export { inPage } from './in-page.js';
 export { bounded, TookTooLong } from './bounded.js';
+export { checkTimeZone, STAMP, TZ_VISITORS, type TimeZoneResult } from './time-zone.js';
 export { safeRoute } from './safe-route.js';
 export { closeBrowsers, inBrowserScope } from './session.js';
 export { checkPhone, keyboardFindings, keyboardHides, KEYBOARD_PX, PHONE, type KeyboardProblem, type PhoneResult } from './phone.js';

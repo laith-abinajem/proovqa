@@ -51,16 +51,15 @@
       "where": "/help",
       "ruleId": "mobile-form-cant-send",
       "from": "a bar fixed over a phone screen covers the send button (rulebook § Responsive: core flows at phone width)"
-    }
-  ],
-  "notYetCaught": [
+    },
     {
       "id": "appointment-time-shown-in-utc",
       "where": "/appointments",
-      "from": "time zone / date entered vs shown (20)",
-      "why": "A 09:00 Amman appointment shows as 06:00: the page prints UTC. No check compares a time with the one stored yet."
+      "ruleId": "time-shown-in-utc",
+      "from": "time zone / date entered vs shown (20)"
     }
   ],
+  "notYetCaught": [],
   "cleanTraps": [
     {
       "id": "orders-search-works",
@@ -142,6 +141,13 @@
       "id": "menu-wraps-on-phones",
       "forbid": {
         "ruleId": "mobile-nav-missing"
+      }
+    },
+    {
+      "id": "order-time-as-stated",
+      "forbid": {
+        "ruleId": "time-shown-in-utc",
+        "text": "Last order"
       }
     }
   ]

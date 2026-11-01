@@ -15,7 +15,7 @@ import { analyzeApi, runSpecChecks, type ApiEndpoint, type SpecCheckResult } fro
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
@@ -687,6 +687,41 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         conditionNotes.push(`Dark mode, reduced motion, slow-network and Saudi-visitor checks could not run: ${(e as Error).message.split('\n')[0]}`);
       } finally {
         await cs.close().catch((e: unknown) => console.warn(`[scan] closing the conditions browser failed: ${(e as Error).message}`));
+      }
+    }
+
+    // ---- 4b2b. times for a visitor in another time zone (time-zone.ts) -----------------------
+    // Pages that carry timestamps — in their HTML, or fields named like times in their API
+    // answers — opened again by a visitor in Riyadh (and Dubai to confirm): a time shown as the
+    // UTC clock time instead of the one the page's own data states. Reads only.
+    let timeZone: { pages: number; stamps: number; checked: number; visitor: string } | null = null;
+    const TIME_FIELD = /(?:^|_)(?:at|date|time|datetime|starts?|ends?|scheduled|slot)$|At$|Date$|Time$/;
+    const hasStamp = (p: PageWork) => STAMP.test(p.result?.html ?? '');
+    const hasTimeField = (p: PageWork) => (p.result?.api ?? []).some((c) => Object.keys(c.shape ?? {}).some((k) => TIME_FIELD.test(k.split(/[.[\]]+/).filter(Boolean).pop() ?? '')));
+    const timePages = [...pages.filter((p) => p.tested && !p.result?.error && hasStamp(p)), ...pages.filter((p) => p.tested && !p.result?.error && !hasStamp(p) && hasTimeField(p))].slice(0, 4);
+    if (useBrowser && timePages.length) {
+      const ts = new BrowserSession();
+      try {
+        await ts.open();
+        await progress({ stage: 'browser', percent: 86, message: `Checking the times shown, for a visitor in ${TZ_VISITORS[0]}…` }, true);
+        timeZone = { pages: 0, stamps: 0, checked: 0, visitor: TZ_VISITORS[0] };
+        for (const p of timePages) {
+          const state = p.role ? roles.get(p.role)?.state : undefined;
+          try {
+            const r = await bounded(OUTSIDE_CHECK_MS, 'the time-zone check', () => checkTimeZone(ts, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) }));
+            timeZone.pages++;
+            timeZone.stamps += r.stamps;
+            timeZone.checked += r.checked;
+            for (const c of r.candidates) cands.push(scope(c, p, 'chromium'));
+          } catch (e) {
+            conditionNotes.push(`${p.url} — times for a visitor in another time zone: ${(e as Error).message.split('\n')[0]}`);
+            if (e instanceof TookTooLong) await ts.restart();
+          }
+        }
+      } catch (e) {
+        conditionNotes.push(`The times shown could not be checked for a visitor in another time zone: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await ts.close().catch((e: unknown) => console.warn(`[scan] closing the time-zone browser failed: ${(e as Error).message}`));
       }
     }
 
@@ -1414,6 +1449,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...(concurrency ? { concurrency } : {}),
       ...(conditions ? { conditions } : {}),
       ...(phone ? { phone } : {}),
+      ...(timeZone ? { timeZone } : {}),
       ...(privacy ? { privacy } : {}),
       ...(resilience ? { resilience } : {}),
       ...(flowRuns.length ? { flows: flowRuns } : {}),

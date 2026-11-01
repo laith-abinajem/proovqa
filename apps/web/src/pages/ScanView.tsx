@@ -990,6 +990,7 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
   const notCovered = (cov['notCovered'] as string[] | undefined) ?? [];
   const conditions = cov['conditions'] as { pages: number; darkMode: boolean; slowLcp: number | null; saudi?: { lang: string; sameAsEnglish: boolean } } | undefined;
   const phone = cov['phone'] as PhoneCoverage | undefined;
+  const timeZone = cov['timeZone'] as { pages: number; stamps: number; checked: number; visitor: string } | undefined;
   const privacy = cov['privacy'] as { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | undefined;
   const api = cov['api'] as ApiCoverage | undefined;
   const libraries = cov['libraries'] as { name: string; version: string; advisories: number }[] | undefined;
@@ -1045,6 +1046,15 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
             </div>
             <div>{tr('Phones, by touch', 'الهواتف، باللمس')}</div>
             <div>{phone ? phoneLine(phone) : '—'}</div>
+            <div>{tr('Times shown', 'الأوقات المعروضة')}</div>
+            <div>
+              {timeZone
+                ? tr(
+                    `${plural(timeZone.checked, 'time')} compared with the page's own data, for a visitor in ${timeZone.visitor} (${plural(timeZone.pages, 'page')})`,
+                    `قورن ${timeZone.checked} وقتاً ببيانات الصفحة نفسها، لزائر في ${timeZone.visitor} (${timeZone.pages} صفحة)`,
+                  )
+                : tr('no page with timestamps to compare', 'لا توجد صفحة فيها أوقات للمقارنة')}
+            </div>
             <div>{tr('Visitor in Saudi Arabia', 'زائر من السعودية')}</div>
             <div>
               {conditions?.saudi

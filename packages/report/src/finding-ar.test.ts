@@ -90,6 +90,7 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['ui-page-wont-scroll', 'The page does not scroll', []],
   ['ui-back-button-trapped', 'The Back button does not leave the page', []],
   ['ui-scroll-jumps-back', 'The page jumps back to the top after scrolling', []],
+  ['time-shown-in-utc', 'Times are shown in UTC, not in the visitor’s time', []],
   // phones, by touch (browser/src/phone.ts, pipeline forms.ts and scan.ts)
   ['mobile-nav-missing', 'On phones the menu links are hidden and no button shows them', []],
   ['mobile-menu-wont-open', 'The menu button does nothing on phones', []],
@@ -289,6 +290,7 @@ const RULE_IDS = [
   'sec-vulnerable-library',
   'privacy-tracking-before-consent', 'privacy-tracking-without-consent', 'privacy-policy-link-missing',
   'ui-dead-click', 'ui-error-after-click', 'list-search-misses-row', 'list-search-does-nothing', 'responsive-overflow', 'layout-text-overlap', 'engine-controls-missing', 'ui-stuck-loading', 'ui-page-wont-scroll', 'ui-scroll-jumps-back', 'ui-back-button-trapped',
+  'time-shown-in-utc',
   'mobile-nav-missing', 'mobile-menu-wont-open', 'mobile-menu-covered', 'mobile-menu-wont-close', 'mobile-carousel-no-swipe', 'mobile-carousel-stuck', 'mobile-keyboard-hides-field', 'mobile-keyboard-hides-submit',
   'mobile-form-field-unusable', 'mobile-form-cant-send', 'mobile-form-refuses-entry', 'mobile-login-fails', 'mobile-flow-fails', 'perf-third-party-render-blocking', 'functional-breaks-without-third-party', 'a11y-contrast-non-latin',
   // pipeline

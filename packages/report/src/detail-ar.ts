@@ -576,6 +576,18 @@ const KEYBOARD = (px: string) => `${PHONE_AR} ولوحة المفاتيح ظاه
 
 PHONE_ENTRIES.push(
   {
+    rule: 'time-shown-in-utc',
+    re: /^"(.*)": the page's own data \((.*?)\) says (\S+), which is (\d\d:\d\d) for a visitor in (\S+)(?: and (\d\d:\d\d) where it was stated)?; the page shows (\d\d:\d\d), the UTC time(?: \((\d+) times like this on the page\))?\.$/s,
+    ar: (near, where, iso, visitor, tz, stated, shown, n) =>
+      `"${near}": بيانات الصفحة نفسها (${where}) تذكر ${iso}، أي ${visitor} لزائر في ${tz}${stated ? ` و${stated} في المكان الذي ذُكر فيه` : ''}؛ والصفحة تعرض ${shown}، وهو توقيت UTC${n ? ` (${counted(n, 'أوقات', 'وقتاً')} مثله في الصفحة)` : ''}.`,
+  },
+  {
+    rule: 'time-shown-in-utc',
+    re: /^The page's API \((.*?)\) gives (\S+), which is (\d\d:\d\d) for a visitor in (\S+)(?: and (\d\d:\d\d) where it was stated)?; the page shows (\d\d:\d\d), the UTC time(?: \((\d+) times like this on the page\))?\.$/s,
+    ar: (where, iso, visitor, tz, stated, shown, n) =>
+      `يُعطي API الصفحة (${where}) القيمة ${iso}، أي ${visitor} لزائر في ${tz}${stated ? ` و${stated} في المكان الذي ذُكرت فيه` : ''}؛ والصفحة تعرض ${shown}، وهو توقيت UTC${n ? ` (${counted(n, 'أوقات', 'وقتاً')} مثله في الصفحة)` : ''}.`,
+  },
+  {
     rule: 'mobile-nav-missing',
     re: /^On a 390px phone, (\d+) of the (\d+) links in the site's navigation are hidden \((.*)\), and Proov found no menu button at the top of the page that could show them\.$/s,
     ar: (h, t, l) => `${PHONE_AR}، ${h} من ${t} روابط في قائمة الموقع مخفية (${namesAr(l)})، ولم يجد Proov في أعلى الصفحة زرّ قائمة يمكنه إظهارها.`,

@@ -58,6 +58,13 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
     { en: 'A page that opens on a tab or a step of its own may add one entry on purpose; Back should still leave it in one press.', ar: 'الصفحة التي تفتح على تبويب أو خطوة خاصة بها قد تضيف إدخالاً عن قصد؛ ومع ذلك يجب أن يغادرها زر الرجوع بضغطة واحدة.' },
   ],
   [
+    /^time-shown-in-utc$/,
+    {
+      en: 'A site that shows every time in its own time zone shows them this way when that zone is UTC; then say so next to the times.',
+      ar: 'الموقع الذي يعرض كل الأوقات بتوقيته الخاص يعرضها هكذا إن كان توقيته UTC؛ عندها اذكر ذلك بجانب الأوقات.',
+    },
+  ],
+  [
     /^mobile-nav-missing$/,
     { en: 'Proov looks for a menu button by its name, its aria attributes or a ☰ icon; a custom button without any of them may still be there.', ar: 'يبحث Proov عن زر القائمة باسمه أو خصائص aria أو رمز ☰؛ وقد يوجد زر مخصص بلا أيٍّ منها.' },
   ],
