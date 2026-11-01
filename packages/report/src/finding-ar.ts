@@ -212,6 +212,7 @@ const ENTRIES: Entry[] = [
   { rule: 'layout-text-overlap', re: /^Text is drawn over other text on (phones|tablets|desktop screens)$/, ar: (g) => `نصّ مرسوم فوق نصّ آخر على ${ON_GROUP_AR[g] ?? g}` },
   { rule: 'ui-stuck-loading', re: /^A loading indicator never goes away$/, ar: () => 'مؤشر التحميل لا يختفي أبداً' },
   { rule: 'ui-back-button-trapped', re: /^The Back button does not leave the page$/, ar: () => 'زر الرجوع لا يغادر الصفحة' },
+  { rule: 'engine-looks-different', re: /^The page looks different in (.+) than in Chrome$/, ar: (e) => `تبدو الصفحة في ${e} مختلفة عنها في Chrome` },
   { rule: 'media-wont-play', re: /^A video does not play$/, ar: () => 'فيديو لا يعمل' },
   { rule: 'media-wont-play', re: /^A sound file does not play$/, ar: () => 'ملف صوتي لا يعمل' },
   { rule: 'media-autoplay-not-muted', re: /^A video set to play by itself is not muted, so browsers do not start it$/, ar: () => 'فيديو مضبوط ليعمل تلقائياً وصوته غير مكتوم، فلا تشغّله المتصفحات' },

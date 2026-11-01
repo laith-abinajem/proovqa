@@ -67,7 +67,12 @@ export interface ReportPage {
   role?: string;
   /** Compared with the same page in the previous scan: share of pixels changed per screen size,
    *  with the previous screenshot and a picture marking the change. */
-  visual?: { previousScanId: string; shots: { viewport: string; changedPercent: number; before: string; diff?: string }[] };
+  visual?: {
+    previousScanId: string;
+    shots: { viewport: string; changedPercent: number; before: string; diff?: string }[];
+    /** The page in another engine next to Chrome's picture at the same size. */
+    engines?: { engine: string; viewport: string; differentPercent: number; diff?: string }[];
+  };
 }
 
 export interface ReportChecklistRow {

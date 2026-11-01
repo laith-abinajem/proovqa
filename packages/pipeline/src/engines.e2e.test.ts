@@ -40,7 +40,7 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const ua = req.headers['user-agent'] ?? '';
-    const nav = '<nav><a href="/">Home</a> <a href="/about">About</a> <a href="/fragile">Fragile</a></nav>';
+    const nav = '<nav><a href="/">Home</a> <a href="/about">About</a> <a href="/fragile">Fragile</a> <a href="/layout">Layout</a></nav>';
     const send = (html: string) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
     switch (url.pathname) {
       case '/':
@@ -48,6 +48,12 @@ beforeAll(async () => {
       case '/about':
         // A script that only breaks in Firefox.
         return send(doc('About', `${nav}<h1>About</h1><script>if (navigator.userAgent.includes('Firefox')) { notDefinedInFirefoxOnly(); }</script>`));
+      case '/layout': {
+        // Styles the server sends Chrome only: Firefox gets the page without its layout.
+        const styled = !/Firefox/.test(ua);
+        const css = styled ? '<style>.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:16px}.card{height:220px;background:#1849a9;color:#fff;font:600 28px sans-serif;padding:16px}</style>' : '';
+        return send(doc('Layout', `${css}${nav}<h1>Plans</h1><div class="grid">${['Basic', 'Pro', 'Team', 'Clinic', 'Shop', 'Agency'].map((n) => `<div class="card">${n}</div>`).join('')}</div>`));
+      }
       case '/fragile':
         // The server drops Firefox and Safari; Chrome gets the page.
         if (/Firefox|iPhone/.test(ua)) return void req.socket.destroy();
@@ -67,7 +73,7 @@ afterAll(async () => {
 describe('other browser engines (end to end)', () => {
   it('reports what breaks only in Firefox or Safari, with that engine’s screenshot', async () => {
     expect(engines, 'at least Firefox must be able to start').toContain('firefox');
-    const scanId = await createScan(db, `${base}/`, { maxPages: 5, maxFullPages: 3, envType: 'test', engines });
+    const scanId = await createScan(db, `${base}/`, { maxPages: 5, maxFullPages: 4, envType: 'test', engines });
     const out = await runScan(scanId, { db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 5, maxFullPages: 3 } });
     expect(out.error).toBeUndefined();
     expect(out.status).toBe('done');
@@ -89,6 +95,19 @@ describe('other browser engines (end to end)', () => {
       .where(eq(schema.pageResults.scanId, scanId));
     const home = results.find((r) => r.url === `${base}/`)!;
     expect(home.shots!.map((s) => s.viewport)).toEqual(expect.arrayContaining(engines.map((e) => (e === 'webkit' ? 'webkit-mobile' : 'firefox-desktop'))));
+
+    // Next to Chrome's picture: the home page looks the same in Firefox (shown, not reported); the
+    // plans page without its layout in Firefox is reported for review, with the marked picture.
+    const looks = await db
+      .select({ url: schema.pages.url, visual: schema.pageResults.visual })
+      .from(schema.pageResults)
+      .innerJoin(schema.pages, eq(schema.pages.id, schema.pageResults.pageId))
+      .where(eq(schema.pageResults.scanId, scanId));
+    const firefoxLook = (path: string) => looks.find((r) => r.url === `${base}${path}`)?.visual?.engines?.find((e) => e.engine === 'firefox');
+    expect(firefoxLook('/')!.differentPercent).toBeLessThan(10);
+    expect(firefoxLook('/layout')!.differentPercent).toBeGreaterThanOrEqual(25);
+    const different = (await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId))).filter((f) => f.ruleId === 'engine-looks-different');
+    expect(different.map((f) => [f.url, f.type, f.title])).toEqual([[`${base}/layout`, 'needs-review', 'The page looks different in Firefox than in Chrome']]);
 
     const [done] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
     const cov = done!.coverage as { context: { engines: string[] }; notCovered: string[] };

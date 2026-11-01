@@ -42,7 +42,7 @@ import { testForms, type FormReport } from './forms.js';
 import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
-import { compareShots } from './visual.js';
+import { compareLayouts, compareShots } from './visual.js';
 import { giveScanBack, planForProject } from './plan-limits.js';
 
 export interface RunOptions {
@@ -124,6 +124,8 @@ interface PageWork {
   tested: boolean;
   /** Screenshots already uploaded during the page pass (object-store keys). */
   savedShots?: { viewport: string; key: string }[];
+  /** The page in another engine next to Chrome's at the same size (visual.ts compareLayouts). */
+  engineLooks?: { engine: string; viewport: string; differentPercent: number; diffKey?: string }[];
   /** Raw results this page produced (live feed). */
   issues?: number;
   /** Tested logged in as this saved test account; undefined = as a visitor. */
@@ -162,6 +164,20 @@ export async function failScan(db: Db, scanId: string, msg: string): Promise<voi
 /** Longest the cookie-consent check, or the outage check of one page, may take: Playwright gives
  *  some calls no limit of their own (bounded.ts). */
 const OUTSIDE_CHECK_MS = 300_000;
+
+/** Share of a page (percent) with nothing like it in Chrome's picture, from which another engine's
+ *  picture is reported (for review): below it, the comparison is shown with the page only. */
+export const ENGINE_LOOKS_DIFFERENT = 25;
+
+/** The page's stored picture comparisons: since the last scan, and with other engines. */
+function withEngines(
+  since: { previousScanId: string; shots: { viewport: string; changedPercent: number; previousKey: string; diffKey?: string }[] } | null,
+  p: { engineLooks?: { engine: string; viewport: string; differentPercent: number; diffKey?: string }[] },
+  previousScanId: string | null,
+) {
+  if (!p.engineLooks?.length) return since;
+  return { previousScanId: since?.previousScanId ?? previousScanId ?? '', shots: since?.shots ?? [], engines: p.engineLooks };
+}
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
   const { db, storage } = opts;
@@ -659,6 +675,41 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               const label = `${engine}-${shot.viewport}`;
               const key = `scans/${scanId}/pages/${idx}-${label}.jpg`;
               if (await saveShot(key, shot.body)) (p.savedShots ??= []).push({ viewport: label, key });
+              // Next to Chrome's picture at the same size: what this engine lays out another way.
+              const chromeKey = p.savedShots?.find((x) => x.viewport === shot.viewport)?.key;
+              const chromeShot = chromeKey ? await storage.get(chromeKey).catch(() => null) : null;
+              const look = chromeShot ? compareLayouts(chromeShot.body, shot.body) : null;
+              if (!look) continue;
+              const diffKey = `scans/${scanId}/pages/${idx}-${label}-vs-chrome.jpg`;
+              const keep = look.differentPercent >= 1 && (await saveShot(diffKey, look.diff));
+              (p.engineLooks ??= []).push({ engine, viewport: shot.viewport, differentPercent: look.differentPercent, ...(keep ? { diffKey } : {}) });
+              // Reported for Firefox only: it runs as a desktop browser, as Chrome's picture was
+              // taken. Safari's engine runs as an iPhone (touch, mobile rendering) against a
+              // narrowed desktop Chrome — too different a setting to judge; it is shown, not reported.
+              if (engine === 'firefox' && look.differentPercent >= ENGINE_LOOKS_DIFFERENT) {
+                cands.push(
+                  scope(
+                    {
+                      detector: 'engines',
+                      ruleId: 'engine-looks-different',
+                      category: 'visual',
+                      severity: 'S3',
+                      oracle: 'product',
+                      deterministic: false,
+                      // Pictures differ for good reasons too (a slider at another slide, a banner that came later).
+                      needsReview: true,
+                      title: `The page looks different in ${name} than in Chrome`,
+                      locator: 'page',
+                      viewport: shot.viewport,
+                      detail: `At the same screen size, ${look.differentPercent}% of what is on the page in ${name} has nothing like it in Chrome's picture (allowing for text drawn differently and lines that wrap elsewhere): a section missing, unstyled or laid out another way. The picture marks it.`,
+                      shot: look.diff,
+                    },
+                    p,
+                    engine,
+                    shot.viewport,
+                  ),
+                );
+              }
             }
           }
         }),
@@ -1278,7 +1329,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         // The control labels were only for comparing engines: not stored.
         screens: p.result?.screens.length ? p.result.screens.map(({ controls: _controls, ...x }) => x) : null,
         evidence: p.result && (p.result.evidence.network.length || p.result.evidence.console.length) ? p.result.evidence : null,
-        visual: await compareWithPrevious(pageId, p, i),
+        visual: withEngines(await compareWithPrevious(pageId, p, i), p, hist.previousScanId),
       });
     }
 

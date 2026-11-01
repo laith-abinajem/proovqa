@@ -58,6 +58,10 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
     { en: 'A page that opens on a tab or a step of its own may add one entry on purpose; Back should still leave it in one press.', ar: 'الصفحة التي تفتح على تبويب أو خطوة خاصة بها قد تضيف إدخالاً عن قصد؛ ومع ذلك يجب أن يغادرها زر الرجوع بضغطة واحدة.' },
   ],
   [
+    /^engine-looks-different$/,
+    { en: 'Two pictures also differ for good reasons: a slider at another slide, a banner or an image that came later. Look at the marked part side by side.', ar: 'تختلف صورتان أيضاً لأسباب مقبولة: شريط عرض عند شريحة أخرى، أو شريط إعلان أو صورة ظهرت لاحقاً. انظر إلى الجزء المُبرز جنباً إلى جنب.' },
+  ],
+  [
     /^media-autoplay-not-muted$/,
     { en: 'A video with no sound track may still start in Safari; muted makes sure it starts in every browser.', ar: 'الفيديو الذي لا يحتوي على مسار صوتي قد يبدأ في Safari؛ لكن muted تضمن بدءه في كل المتصفحات.' },
   ],

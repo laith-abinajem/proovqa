@@ -576,6 +576,11 @@ const KEYBOARD = (px: string) => `${PHONE_AR} ولوحة المفاتيح ظاه
 
 PHONE_ENTRIES.push(
   {
+    rule: 'engine-looks-different',
+    re: /^At the same screen size, ([\d.]+)% of what is on the page in (.+?) has nothing like it in Chrome's picture \(allowing for text drawn differently and lines that wrap elsewhere\): a section missing, unstyled or laid out another way\. The picture marks it\.$/s,
+    ar: (n, e) => `على مقاس الشاشة نفسه، ${n}% مما في الصفحة في ${e} لا يشبهه شيء في صورة Chrome (مع مراعاة اختلاف رسم النص والتفاف الأسطر): قسم مفقود، أو بلا تنسيق، أو مرتّب بطريقة أخرى. الصورة تُبرز ذلك.`,
+  },
+  {
     rule: 'media-wont-play',
     re: /^The page's (video|sound file) \((.*?)\) uses (\S+): (.*)\.$/s,
     ar: (kind, name, src, why) => {

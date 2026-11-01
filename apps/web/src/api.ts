@@ -125,7 +125,12 @@ export interface PageResult {
   /** Tested logged in as this saved test account (absent = as a visitor). */
   role?: string;
   /** Compared with the same page in the previous scan. */
-  visual?: { previousScanId: string; shots: { viewport: string; changedPercent: number; before: string; diff?: string }[] };
+  visual?: {
+    previousScanId: string;
+    shots: { viewport: string; changedPercent: number; before: string; diff?: string }[];
+    /** The page in Safari's engine or Firefox next to Chrome's picture at the same size. */
+    engines?: { engine: string; viewport: string; differentPercent: number; diff?: string }[];
+  };
 }
 
 /** The biggest visual change of a page since the previous scan, in percent (null: not compared). */

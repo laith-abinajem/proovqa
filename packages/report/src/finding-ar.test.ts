@@ -91,6 +91,7 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['ui-back-button-trapped', 'The Back button does not leave the page', []],
   ['ui-scroll-jumps-back', 'The page jumps back to the top after scrolling', []],
   ['time-shown-in-utc', 'Times are shown in UTC, not in the visitor’s time', []],
+  ['engine-looks-different', 'The page looks different in Safari (WebKit) than in Chrome', ['Safari (WebKit)', 'Chrome']],
   ['media-wont-play', 'A video does not play', []],
   ['media-wont-play', 'A sound file does not play', []],
   ['media-autoplay-not-muted', 'A video set to play by itself is not muted, so browsers do not start it', []],
@@ -294,7 +295,7 @@ const RULE_IDS = [
   'sec-vulnerable-library',
   'privacy-tracking-before-consent', 'privacy-tracking-without-consent', 'privacy-policy-link-missing',
   'ui-dead-click', 'ui-error-after-click', 'list-search-misses-row', 'list-search-does-nothing', 'responsive-overflow', 'layout-text-overlap', 'engine-controls-missing', 'ui-stuck-loading', 'ui-page-wont-scroll', 'ui-scroll-jumps-back', 'ui-back-button-trapped',
-  'time-shown-in-utc', 'media-wont-play', 'media-autoplay-not-muted', 'media-embed-unavailable',
+  'engine-looks-different', 'time-shown-in-utc', 'media-wont-play', 'media-autoplay-not-muted', 'media-embed-unavailable',
   'mobile-nav-missing', 'mobile-menu-wont-open', 'mobile-menu-covered', 'mobile-menu-wont-close', 'mobile-carousel-no-swipe', 'mobile-carousel-stuck', 'mobile-keyboard-hides-field', 'mobile-keyboard-hides-submit',
   'mobile-form-field-unusable', 'mobile-form-cant-send', 'mobile-form-refuses-entry', 'mobile-login-fails', 'mobile-flow-fails', 'perf-third-party-render-blocking', 'functional-breaks-without-third-party', 'a11y-contrast-non-latin',
   // pipeline

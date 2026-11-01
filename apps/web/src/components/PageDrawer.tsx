@@ -71,6 +71,7 @@ export function PageDrawer({ page, findings, onClose, onOpenFinding }: { page: P
       )}
 
       {page.visual?.shots.length ? <SinceLastScan page={page} /> : null}
+      {page.visual?.engines?.length ? <OtherEngines page={page} /> : null}
 
       {screens.length ? (
         <>
@@ -182,6 +183,54 @@ function SinceLastScan({ page }: { page: PageResult }) {
       {src ? (
         <div className="shot-frame" style={{ maxWidth: v.viewport === 'mobile' ? 320 : '100%', maxHeight: 420, overflow: 'auto' }}>
           <img src={src} alt={tr(`${show} — ${VIEW_LABEL[v.viewport] ?? v.viewport}`, `${{ before: 'قبل', now: 'الآن', diff: 'الفرق' }[show]} — ${VIEW_LABEL[v.viewport] ?? v.viewport}`)} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+const ENGINE_LABEL_OF: Record<string, string> = { webkit: 'Safari (WebKit)', firefox: 'Firefox' };
+
+/** The page in Safari's engine or Firefox next to Chrome's picture at the same size, with what
+ *  has nothing like it in Chrome's marked. */
+function OtherEngines({ page }: { page: PageResult }) {
+  const looks = page.visual!.engines!;
+  const [pick, setPick] = useState(0);
+  const [show, setShow] = useState<'chrome' | 'other' | 'diff'>('diff');
+  const e = looks[pick] ?? looks[0]!;
+  const chrome = page.shots.find((s) => s.viewport === e.viewport)?.src;
+  const other = page.shots.find((s) => s.viewport === `${e.engine}-${e.viewport}`)?.src;
+  const src = show === 'chrome' ? chrome : show === 'other' ? other : (e.diff ?? other);
+  const name = ENGINE_LABEL_OF[e.engine] ?? e.engine;
+  return (
+    <>
+      <h2 className="sec">
+        {tr('Other browsers', 'متصفحات أخرى')} ·{' '}
+        <span style={{ color: e.differentPercent >= 15 ? 'var(--verdict-risks)' : 'inherit' }}>
+          {e.differentPercent < 1 ? tr(`looks like Chrome in ${name}`, `يبدو كما في Chrome على ${name}`) : tr(`${e.differentPercent}% looks different in ${name}`, `اختلاف بنسبة ${e.differentPercent}% على ${name}`)}
+        </span>
+      </h2>
+      <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
+        {looks.length > 1 ? (
+          <span className="seg">
+            {looks.map((l, k) => (
+              <button key={`${l.engine}-${l.viewport}`} className={k === pick ? 'on' : ''} onClick={() => setPick(k)}>
+                {ENGINE_LABEL_OF[l.engine] ?? l.engine} · {l.differentPercent}%
+              </button>
+            ))}
+          </span>
+        ) : null}
+        <span className="seg">
+          {(['chrome', 'other', 'diff'] as const).map((k) => (
+            <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)} disabled={(k === 'diff' && !e.diff) || (k === 'chrome' && !chrome) || (k === 'other' && !other)}>
+              {{ chrome: 'Chrome', other: name, diff: tr('What differs', 'ما الذي يختلف') }[k]}
+            </button>
+          ))}
+        </span>
+      </div>
+      {src ? (
+        <div className="shot-frame" style={{ maxWidth: e.viewport === 'mobile' ? 320 : '100%', maxHeight: 420, overflow: 'auto' }}>
+          <img src={src} alt={tr(`${show === 'chrome' ? 'Chrome' : name} — ${VIEW_LABEL[e.viewport] ?? e.viewport}`, `${show === 'chrome' ? 'Chrome' : name} — ${VIEW_LABEL[e.viewport] ?? e.viewport}`)} />
         </div>
       ) : null}
     </>

@@ -149,6 +149,13 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
                   ...(v.diffKey ? { diff: await opts.assetSrc(v.diffKey) } : {}),
                 })),
               ),
+              ...(x.r.visual.engines?.length
+                ? {
+                    engines: await Promise.all(
+                      x.r.visual.engines.map(async (e) => ({ engine: e.engine, viewport: e.viewport, differentPercent: e.differentPercent, ...(e.diffKey ? { diff: await opts.assetSrc(e.diffKey) } : {}) })),
+                    ),
+                  }
+                : {}),
             },
           }
         : {}),
