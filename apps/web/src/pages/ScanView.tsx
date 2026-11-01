@@ -990,6 +990,7 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
   const notCovered = (cov['notCovered'] as string[] | undefined) ?? [];
   const conditions = cov['conditions'] as { pages: number; darkMode: boolean; slowLcp: number | null; saudi?: { lang: string; sameAsEnglish: boolean } } | undefined;
   const phone = cov['phone'] as PhoneCoverage | undefined;
+  const embeds = cov['embeds'] as { videos: number; checked: number } | undefined;
   const timeZone = cov['timeZone'] as { pages: number; stamps: number; checked: number; visitor: string } | undefined;
   const privacy = cov['privacy'] as { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | undefined;
   const api = cov['api'] as ApiCoverage | undefined;
@@ -1046,6 +1047,8 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
             </div>
             <div>{tr('Phones, by touch', 'الهواتف، باللمس')}</div>
             <div>{phone ? phoneLine(phone) : '—'}</div>
+            <div>{tr('Embedded videos', 'الفيديوهات المضمَّنة')}</div>
+            <div>{embeds ? tr(`${plural(embeds.videos, 'YouTube / Vimeo video')} — ${embeds.checked} checked with the video service`, `${embeds.videos} فيديو YouTube / Vimeo — تحقّقت خدمة الفيديو من ${embeds.checked}`) : tr('none on the tested pages', 'لا يوجد في الصفحات المختبَرة')}</div>
             <div>{tr('Times shown', 'الأوقات المعروضة')}</div>
             <div>
               {timeZone

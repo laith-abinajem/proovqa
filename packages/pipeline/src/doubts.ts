@@ -58,6 +58,10 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
     { en: 'A page that opens on a tab or a step of its own may add one entry on purpose; Back should still leave it in one press.', ar: 'الصفحة التي تفتح على تبويب أو خطوة خاصة بها قد تضيف إدخالاً عن قصد؛ ومع ذلك يجب أن يغادرها زر الرجوع بضغطة واحدة.' },
   ],
   [
+    /^media-autoplay-not-muted$/,
+    { en: 'A video with no sound track may still start in Safari; muted makes sure it starts in every browser.', ar: 'الفيديو الذي لا يحتوي على مسار صوتي قد يبدأ في Safari؛ لكن muted تضمن بدءه في كل المتصفحات.' },
+  ],
+  [
     /^time-shown-in-utc$/,
     {
       en: 'A site that shows every time in its own time zone shows them this way when that zone is UTC; then say so next to the times.',

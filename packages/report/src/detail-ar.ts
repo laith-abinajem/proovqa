@@ -576,6 +576,43 @@ const KEYBOARD = (px: string) => `${PHONE_AR} ولوحة المفاتيح ظاه
 
 PHONE_ENTRIES.push(
   {
+    rule: 'media-wont-play',
+    re: /^The page's (video|sound file) \((.*?)\) uses (\S+): (.*)\.$/s,
+    ar: (kind, name, src, why) => {
+      const thing = kind === 'video' ? 'الفيديو' : 'الملف الصوتي';
+      const meaning: Record<string, string> = {
+        'a network error while loading it': 'خطأ في الشبكة أثناء تحميله',
+        'the file is damaged (it could not be decoded)': 'الملف تالف (تعذّر فكّ ترميزه)',
+        'the address or the format is not supported': 'العنوان أو الصيغة غير مدعومين',
+        unknown: 'غير معروف',
+      };
+      let m = /^the address answers HTTP (\d+)$/.exec(why);
+      if (m) return `${thing} في الصفحة (${name}) يستخدم ${src}: يُجيب العنوان بالرمز HTTP ${m[1]}.`;
+      m = /^the address answers with a web page \(text\/html, HTTP (\d+)\), not the (?:video|sound file)$/.exec(why);
+      if (m) return `${thing} في الصفحة (${name}) يستخدم ${src}: يُجيب العنوان بصفحة ويب (text/html، HTTP ${m[1]}) لا بـ${thing}.`;
+      m = /^the browser could not play it — error (\d+): (.*) \(it says it plays (.*)\)$/.exec(why);
+      if (m && meaning[m[2]!]) return `${thing} في الصفحة (${name}) يستخدم ${src}: لم يستطع المتصفح تشغيله — الخطأ ${m[1]}: ${meaning[m[2]!]} (مع أنه يقول إنه يشغّل ${m[3]}).`;
+      return '';
+    },
+  },
+  {
+    rule: 'media-autoplay-not-muted',
+    re: /^(.*) has autoplay but is not muted\. Chrome, Safari and Firefox start a video by itself only when it is muted, until the visitor has used the site; add muted \(and playsinline for iPhones\)\.$/s,
+    ar: (name) => `${name} مضبوط على autoplay لكن صوته غير مكتوم. لا يبدأ Chrome وSafari وFirefox تشغيل فيديو تلقائياً إلا إن كان مكتوم الصوت، ما لم يكن الزائر قد تفاعل مع الموقع؛ أضف muted (وplaysinline لأجهزة iPhone).`,
+  },
+  {
+    rule: 'media-embed-unavailable',
+    re: /^The page embeds the (YouTube|Vimeo) video (\S+) \((\S+)\); (?:YouTube|Vimeo) answers HTTP (\d+) for it: (.*)\. Visitors see "Video unavailable" in its place\.$/s,
+    ar: (p, id, src, status, why) => {
+      const whyAr: Record<string, string> = {
+        'there is no such video (it was deleted, or the address is wrong)': 'لا يوجد فيديو بهذا المعرّف (حُذف، أو العنوان خاطئ)',
+        'the video is private, or its owner turned off embedding': 'الفيديو خاص، أو أوقف صاحبه السماح بتضمينه',
+        'the video was deleted or made private': 'حُذف الفيديو أو جُعل خاصاً',
+      };
+      return whyAr[why] ? `تضمّن الصفحة فيديو ${p} ذا المعرّف ${id} (${src})؛ ويُجيب ${p} عنه بالرمز HTTP ${status}: ${whyAr[why]}. يرى الزوار "Video unavailable" مكانه.` : '';
+    },
+  },
+  {
     rule: 'time-shown-in-utc',
     re: /^"(.*)": the page's own data \((.*?)\) says (\S+), which is (\d\d:\d\d) for a visitor in (\S+)(?: and (\d\d:\d\d) where it was stated)?; the page shows (\d\d:\d\d), the UTC time(?: \((\d+) times like this on the page\))?\.$/s,
     ar: (near, where, iso, visitor, tz, stated, shown, n) =>

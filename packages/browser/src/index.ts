@@ -11,6 +11,7 @@ export { checkBackButton } from './back-button.js';
 export { checkListSearch, type ListSearchResult } from './list-search.js';
 export { checkScrolling } from './scrolling.js';
 export { checkStuckLoading } from './stuck-loading.js';
+export { checkMedia } from './media.js';
 
 import { runAxe } from './axe.js';
 import type { DetectorCandidate } from './browser-types.js';
@@ -21,6 +22,7 @@ import { checkBackButton } from './back-button.js';
 import { checkListSearch } from './list-search.js';
 import { checkScrolling } from './scrolling.js';
 import { checkStuckLoading } from './stuck-loading.js';
+import { checkMedia } from './media.js';
 import { detectLibraries, vulnerableLibraryCandidates, type LibrarySeen } from './libraries.js';
 import { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 import { checkResponsive, type ScreenResult } from './responsive.js';
@@ -146,6 +148,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
     const html = await check('read html', () => page.content(), '');
     const finalUrl = page.url();
+    // Videos and sound files: after the screenshots, as loading them changes the page.
+    candidates.push(...(await check('media', () => checkMedia(page, { allowPrivate: !!opts.allowPrivate }), [] as DetectorCandidate[])));
     // Scrolling moves the page (and may reload it): after the screenshots and the HTML.
     candidates.push(...(await check('scrolling', () => checkScrolling(page, finalUrl), [] as DetectorCandidate[])));
     let elements: PageScanResult['elements'] = { tested: 0, total: 0, skipped: [] };

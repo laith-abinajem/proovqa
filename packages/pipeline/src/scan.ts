@@ -39,6 +39,7 @@ import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
 import { testForms, type FormReport } from './forms.js';
+import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { compareShots } from './visual.js';
@@ -51,6 +52,9 @@ export interface RunOptions {
   trustTargets: boolean;
   userAgent: string;
   defaults: { maxPages: number; maxFullPages: number };
+  /** How Proov asks YouTube and Vimeo whether an embedded video still plays (tests pass their
+   *  own: a scan must not depend on the internet in a test). Default: fetch. */
+  videoFetch?: typeof fetch;
   /** Pages tested at the same time, each in its own browser (default 3). */
   pageConcurrency?: number;
   /** Opens saved site logins. Without it, logged-in testing is skipped (and the report says so). */
@@ -687,6 +691,20 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         conditionNotes.push(`Dark mode, reduced motion, slow-network and Saudi-visitor checks could not run: ${(e as Error).message.split('\n')[0]}`);
       } finally {
         await cs.close().catch((e: unknown) => console.warn(`[scan] closing the conditions browser failed: ${(e as Error).message}`));
+      }
+    }
+
+    // ---- 4b2a. embedded YouTube and Vimeo videos that no longer play (media-embeds.ts) ----------
+    let embedsSeen: { videos: number; checked: number } | null = null;
+    const embeds = isFile ? [] : pages.filter((p) => p.tested).flatMap((p) => embedsIn(p.result?.html || p.html || '', p.url));
+    if (embeds.length) {
+      const r = await checkEmbeds(embeds, opts.videoFetch ?? fetch);
+      embedsSeen = { videos: new Set(embeds.map((e) => `${e.provider}:${e.id}`)).size, checked: r.checked };
+      for (const f of r.findings) {
+        for (const url of f.pages) {
+          const p = pages.find((x) => x.url === url);
+          if (p) cands.push(scope(f.candidate, p, 'http'));
+        }
       }
     }
 
@@ -1450,6 +1468,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...(conditions ? { conditions } : {}),
       ...(phone ? { phone } : {}),
       ...(timeZone ? { timeZone } : {}),
+      ...(embedsSeen ? { embeds: embedsSeen } : {}),
       ...(privacy ? { privacy } : {}),
       ...(resilience ? { resilience } : {}),
       ...(flowRuns.length ? { flows: flowRuns } : {}),

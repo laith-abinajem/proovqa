@@ -212,6 +212,10 @@ const ENTRIES: Entry[] = [
   { rule: 'layout-text-overlap', re: /^Text is drawn over other text on (phones|tablets|desktop screens)$/, ar: (g) => `نصّ مرسوم فوق نصّ آخر على ${ON_GROUP_AR[g] ?? g}` },
   { rule: 'ui-stuck-loading', re: /^A loading indicator never goes away$/, ar: () => 'مؤشر التحميل لا يختفي أبداً' },
   { rule: 'ui-back-button-trapped', re: /^The Back button does not leave the page$/, ar: () => 'زر الرجوع لا يغادر الصفحة' },
+  { rule: 'media-wont-play', re: /^A video does not play$/, ar: () => 'فيديو لا يعمل' },
+  { rule: 'media-wont-play', re: /^A sound file does not play$/, ar: () => 'ملف صوتي لا يعمل' },
+  { rule: 'media-autoplay-not-muted', re: /^A video set to play by itself is not muted, so browsers do not start it$/, ar: () => 'فيديو مضبوط ليعمل تلقائياً وصوته غير مكتوم، فلا تشغّله المتصفحات' },
+  { rule: 'media-embed-unavailable', re: /^An embedded (YouTube|Vimeo) video is unavailable$/, ar: (p) => `فيديو ${p} مضمَّن غير متاح` },
   { rule: 'time-shown-in-utc', re: /^Times are shown in UTC, not in the visitor’s time$/, ar: () => 'الأوقات تظهر بتوقيت UTC لا بتوقيت الزائر' },
   // phones, by touch (browser/src/phone.ts, pipeline forms.ts and scan.ts)
   { rule: 'mobile-nav-missing', re: /^On phones the menu links are hidden and no button shows them$/, ar: () => 'على الهاتف تختفي روابط القائمة ولا يوجد زر يُظهرها' },

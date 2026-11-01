@@ -57,6 +57,12 @@
       "where": "/appointments",
       "ruleId": "time-shown-in-utc",
       "from": "time zone / date entered vs shown (20)"
+    },
+    {
+      "id": "clinic-tour-video-missing",
+      "where": "/offers",
+      "ruleId": "media-wont-play",
+      "from": "videos that do not play (rulebook § media)"
     }
   ],
   "notYetCaught": [],
@@ -148,6 +154,13 @@
       "forbid": {
         "ruleId": "time-shown-in-utc",
         "text": "Last order"
+      }
+    },
+    {
+      "id": "welcome-sound-plays",
+      "forbid": {
+        "ruleId": "media-wont-play",
+        "text": "welcome"
       }
     }
   ]

@@ -85,6 +85,13 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['engine-controls-missing', '4 of the 12 buttons, links and fields Chrome shows at the same size are not shown in Safari (WebKit): "Add to cart", "Checkout", "Search", "Menu".', ['4', '12', 'Safari (WebKit)', '"Add to cart"', '"Menu"']],
   ['ui-stuck-loading', 'Still showing 23 s after the page started loading: "Loading customers…", "div.spinner".', ['23', '"Loading customers…"', '"div.spinner"']],
   ['ui-page-wont-scroll', 'The page is 3087px tall in a 800px window, but neither the mouse wheel nor the End key moved it.', ['3087px', '800px', 'End']],
+  // browser/src/media.ts, pipeline media-embeds.ts
+  ['media-wont-play', "The page's video (video.hero) uses https://shop.test/clips/intro.mp4: the address answers HTTP 404.", ['video.hero', 'https://shop.test/clips/intro.mp4', 'HTTP 404']],
+  ['media-wont-play', "The page's video (video.hero) uses https://shop.test/clips/promo.webm: the address answers with a web page (text/html, HTTP 200), not the video.", ['video.hero', 'text/html', 'HTTP 200']],
+  ['media-wont-play', "The page's sound file (audio.jingle) uses https://shop.test/a.wav: the browser could not play it — error 4: the address or the format is not supported (it says it plays audio/wav).", ['audio.jingle', 'audio/wav']],
+  ['media-autoplay-not-muted', 'video.bg has autoplay but is not muted. Chrome, Safari and Firefox start a video by itself only when it is muted, until the visitor has used the site; add muted (and playsinline for iPhones).', ['video.bg', 'Chrome', 'Safari', 'Firefox', 'muted', 'playsinline', 'iPhone']],
+  ['media-embed-unavailable', 'The page embeds the YouTube video abcdefghijk (https://www.youtube.com/embed/abcdefghijk); YouTube answers HTTP 401 for it: the video is private, or its owner turned off embedding. Visitors see "Video unavailable" in its place.', ['abcdefghijk', 'HTTP 401', '"Video unavailable"', 'YouTube']],
+  ['media-embed-unavailable', 'The page embeds the Vimeo video 123 (https://player.vimeo.com/video/123); Vimeo answers HTTP 404 for it: the video was deleted or made private. Visitors see "Video unavailable" in its place.', ['Vimeo', 'HTTP 404']],
   // browser/src/time-zone.ts
   [
     'time-shown-in-utc',
