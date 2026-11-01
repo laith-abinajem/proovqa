@@ -16,6 +16,7 @@
 // Chromium only (the swipe uses its touch input). AI-free.
 
 import type { BrowserContext, Page } from 'playwright';
+import { bounded, TookTooLong } from './bounded.js';
 import type { DetectorCandidate } from './browser-types.js';
 import type { FoundForm } from './forms.js';
 import { inPage } from './in-page.js';
@@ -35,7 +36,12 @@ export interface PhoneResult {
   /** Sliders found that hide some slides, and those that moved by themselves (not judged). */
   sliders: { tested: number; autoplay: number };
   checkErrors: string[];
+  /** A step ran past its time limit: the browser may be stuck — restart it before reusing it. */
+  stalled?: boolean;
 }
+
+/** Longest the menu, or the sliders, may take on one page (fresh loads and a second look included). */
+export const PHONE_STEP_MS = 180_000;
 
 export interface PhoneOptions extends ContextOptions {
   envType?: 'production' | 'test';
@@ -478,10 +484,14 @@ export async function checkPhone(session: BrowserSession, url: string, opts: Pho
   const out: PhoneResult = { candidates: [], menu: null, sliders: { tested: 0, autoplay: 0 }, checkErrors: [] };
   const guard = { envType: opts.envType ?? 'production', ...(opts.allowPrivate ? { allowPrivate: true } : {}) };
   const { envType: _env, ...ctxOpts } = opts;
+  // Each step has a time limit: a browser that stops answering ends this page's phone checks
+  // (the scan then restarts it) instead of holding the scan.
   const step = async (name: string, run: () => Promise<void>) => {
+    if (out.stalled) return;
     try {
-      await run();
+      await bounded(PHONE_STEP_MS, name, run);
     } catch (e) {
+      if (e instanceof TookTooLong) out.stalled = true;
       out.checkErrors.push(`${name}: ${firstLine(e)}`);
     }
   };

@@ -15,7 +15,7 @@ import { analyzeApi, runSpecChecks, type ApiEndpoint, type SpecCheckResult } fro
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { advisoriesFor, BrowserSession, checkConditions, checkPhone, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
@@ -154,6 +154,10 @@ export async function failScan(db: Db, scanId: string, msg: string): Promise<voi
     .returning({ id: schema.scans.id });
   if (failed) await giveScanBack(db, scanId);
 }
+
+/** Longest the cookie-consent check, or the outage check of one page, may take: Playwright gives
+ *  some calls no limit of their own (bounded.ts). */
+const OUTSIDE_CHECK_MS = 300_000;
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
   const { db, storage } = opts;
@@ -677,6 +681,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           if (r.saudi && p === conditionPages[0]) conditions.saudi = r.saudi;
           for (const c of r.candidates) cands.push(scope(c, p, 'chromium', c.viewport ?? 'desktop'));
           for (const e of r.checkErrors) conditionNotes.push(`${p.url} — ${e}`);
+          if (r.stalled) await cs.restart();
         }
       } catch (e) {
         conditionNotes.push(`Dark mode, reduced motion, slow-network and Saudi-visitor checks could not run: ${(e as Error).message.split('\n')[0]}`);
@@ -692,7 +697,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       const ps = new BrowserSession();
       try {
         await ps.open();
-        const r = await checkPrivacy(ps, firstPage.url, { allowPrivate: allowPrivate || isFile, ...siteOpt });
+        const r = await bounded(OUTSIDE_CHECK_MS, 'the cookie-consent check', () => checkPrivacy(ps, firstPage.url, { allowPrivate: allowPrivate || isFile, ...siteOpt }));
         privacy = { trackers: r.trackers, cookies: r.cookies, banner: r.banner, privacyLink: r.privacyLink };
         for (const c of r.candidates) cands.push(scope(c, firstPage, 'chromium'));
       } catch (e) {
@@ -712,7 +717,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         await progress({ stage: 'browser', percent: 86, message: 'Checking what happens when a third-party service is down…' }, true);
         resilience = { pages: 0, hosts: [] };
         for (const p of resiliencePages) {
-          const r = await checkResilience(rs, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt });
+          const r = await bounded(OUTSIDE_CHECK_MS, 'the third-party outage check', () => checkResilience(rs, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt }));
           resilience.pages++;
           for (const h of r.hosts) if (!resilience.hosts.some((x) => x.host === h.host)) resilience.hosts.push(h);
           for (const c of r.candidates) cands.push(scope(c, p, 'chromium'));
@@ -757,6 +762,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           phone.sliders.autoplay += r.sliders.autoplay;
           for (const c of r.candidates) cands.push(scope(c, p, 'chromium', c.viewport ?? 'mobile'));
           for (const e of r.checkErrors) conditionNotes.push(`${p.url} — ${e}`);
+          if (r.stalled) await ph.restart();
         }
         if (phone.sliders.autoplay) conditionNotes.push(`${phone.sliders.autoplay} slider(s) move by themselves, so swiping them on a phone was not judged.`);
       } catch (e) {

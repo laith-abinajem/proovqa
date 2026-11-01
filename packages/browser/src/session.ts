@@ -323,11 +323,26 @@ export class BrowserSession {
     return { page, capture };
   }
 
+  /** Closes the browser. One that does not close within 15 s (wedged) is left behind rather than
+   *  holding the scan; the worker's process ends it with the scan. */
   async close(): Promise<void> {
     this.scope?.delete(this);
     const b = this.browser;
     this.browser = null;
-    await b?.close();
+    if (!b) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const closing = b.close();
+    await Promise.race([
+      closing,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          console.warn(`[browser] a ${this.engine} browser did not close within 15 s; going on without waiting for it`);
+          closing.catch(() => {});
+          resolve();
+        }, 15_000);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   /** Replace a wedged browser with a fresh one. The old one gets 15 s to close; the new one

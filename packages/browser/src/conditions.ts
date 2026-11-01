@@ -9,6 +9,7 @@ import { contrastFailures } from './axe.js';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
 import { measurePerformance } from './perf.js';
+import { bounded, TookTooLong } from './bounded.js';
 import { attachElementShots } from './screenshots.js';
 import type { BrowserSession, ContextOptions } from './session.js';
 
@@ -22,7 +23,12 @@ export interface ConditionsResult {
    *  whether it is the same language as with English settings. Null when it could not load. */
   saudi: { lang: string; sameAsEnglish: boolean } | null;
   checkErrors: string[];
+  /** A step ran past its time limit: the browser may be stuck — restart it before reusing it. */
+  stalled?: boolean;
 }
+
+/** Longest one condition (dark mode, reduce motion, the Saudi visitor, 4G) may take on a page. */
+export const STEP_LIMIT_MS = 180_000;
 
 /** Mid-range phone on 4G: Lighthouse-like mobile throttling. */
 export const SLOW_4G = { latency: 150, downloadThroughput: (1.6 * 1024 * 1024) / 8, uploadThroughput: (750 * 1024) / 8, cpuSlowdown: 4 };
@@ -140,10 +146,14 @@ async function open(session: BrowserSession, url: string, opts: ContextOptions, 
 
 export async function checkConditions(session: BrowserSession, url: string, opts: ContextOptions = {}): Promise<ConditionsResult> {
   const out: ConditionsResult = { candidates: [], darkMode: false, slowLcp: null, saudi: null, checkErrors: [] };
+  // Each step has a time limit: a browser that stops answering ends this page's checks (the scan
+  // then restarts it) instead of holding the scan.
   const step = async (name: string, run: () => Promise<void>) => {
+    if (out.stalled) return;
     try {
-      await run();
+      await bounded(STEP_LIMIT_MS, name, run);
     } catch (e) {
+      if (e instanceof TookTooLong) out.stalled = true;
       out.checkErrors.push(`${name}: ${((e as Error).message ?? String(e)).split('\n')[0]}`);
     }
   };
