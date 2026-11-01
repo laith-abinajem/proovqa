@@ -75,6 +75,9 @@ beforeAll(async () => {
         return ok(await body(req)) ? res.writeHead(200).end('{}') : res.writeHead(401).end('{}');
       case 'GET /dialog':
         return html(`<button id="open">Log in</button><div id="d" hidden>${form('/classic')}</div><script>document.getElementById('open').onclick = () => (document.getElementById('d').hidden = false)</script>`);
+      case 'GET /hidden':
+        // The login form is in the page but never shown (a phone-only layout that hides it).
+        return html(`<div style="display:none">${form('/classic')}</div>`);
       case 'GET /captcha':
         return html(`<form method="post" action="/captcha"><input type="email" name="email"><input type="password" name="password"><div class="g-recaptcha"></div><button>Log in</button></form>`);
       case 'POST /captcha':
@@ -210,6 +213,16 @@ describe('performLogin', () => {
   it('opens a login form that sits behind a "Log in" button', async () => {
     const { out } = await login('/dialog');
     expect(out.ok).toBe(true);
+  }, 60_000);
+
+  it('a login form that is on the page but not shown (a phone layout that hides it) is no form: said at once, nothing typed', async () => {
+    const t0 = Date.now();
+    posts.length = 0;
+    const { out } = await login('/hidden');
+    expect(out).toMatchObject({ ok: false, failure: 'no-form' });
+    expect(out.message).toContain('No login form found');
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    expect(posts).toEqual([]);
   }, 60_000);
 
   it('names a CAPTCHA instead of trying to solve it', async () => {

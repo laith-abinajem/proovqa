@@ -5,7 +5,7 @@
 // pasted session instead: it is checked, used as it is, and cannot be renewed by Proov.
 
 import { checkSession, hasPasswordField, looksLikeSignIn, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
-import type { BrowserSession, ContextOptions, RenderedPage, SessionState } from '@proov/browser';
+import { PHONE, type BrowserSession, type ContextOptions, type RenderedPage, type SessionState } from '@proov/browser';
 import { crawlSite, sameSite, type CrawlResult } from '@proov/crawler';
 import { loggedInUrlRisk } from '@proov/safety';
 
@@ -50,9 +50,33 @@ export class RoleSession {
     return this.outcome?.formUrl ?? this.entryUrl;
   }
 
+  /** When Proov last logged in with this account (an authenticator code is accepted once). */
+  private lastLoginAt = 0;
+
+  /** Logs in once more on a phone (390 × 844, touch), in a context of its own that is then
+   *  closed: the session the scan uses is kept. Password logins only (a pasted session has no
+   *  login to try); null for those. */
+  async loginOnPhone(session: BrowserSession): Promise<LoginOutcome | null> {
+    const creds = this.creds;
+    if (creds.kind !== 'password') return null;
+    if (creds.input.totp) {
+      // The code of the last login may still be current: wait for the next one.
+      const wait = 31_000 - (Date.now() - this.lastLoginAt);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    }
+    const ctx = await session.newContext({ ...this.ctxOpts, viewport: PHONE, mobile: true });
+    try {
+      return await performLogin(ctx, creds.input);
+    } finally {
+      this.lastLoginAt = Date.now();
+      await ctx.close().catch(() => {});
+    }
+  }
+
   private async attempt(session: BrowserSession): Promise<LoginOutcome> {
     const creds = this.creds;
     const ctx = await session.newContext({ ...this.ctxOpts, ...(creds.kind === 'session' ? { storageState: creds.state } : {}) });
+    this.lastLoginAt = Date.now();
     try {
       const out = creds.kind === 'password' ? await performLogin(ctx, creds.input) : await checkSession(ctx, creds.checkUrl);
       if (out.ok) {

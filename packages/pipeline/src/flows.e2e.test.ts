@@ -46,6 +46,14 @@ beforeAll(async () => {
             const a = document.getElementById('add'); if (a) a.onclick = async () => { try { const r = await fetch('/api/cart', { method: 'POST' }); document.getElementById('msg').textContent = r.ok ? 'Added to cart' : 'Could not add'; } catch { document.getElementById('msg').textContent = 'Could not add'; } };</script>`,
           ),
         );
+      case '/offer':
+        // The button exists on a computer only: on a phone the flow cannot take its first step.
+        return html(
+          doc(
+            'Offer',
+            `<style>@media (max-width:600px){#show{display:none}}</style><button id="show">Show offer</button><p id="o" role="status"></p><script>document.getElementById('show').onclick = () => (document.getElementById('o').textContent = '20% off mugs');</script>`,
+          ),
+        );
       default:
         return res.writeHead(404).end();
     }
@@ -76,6 +84,7 @@ describe('recorded flows in a scan (end to end)', () => {
     const target = (name: string) => ({ role: 'button', name, css: name === 'Add to cart' ? '#add' : '#view' });
     await saveFlow(db, first.projectId, { name: 'Look at the basket', startUrl: `${base}/shop`, steps: [{ kind: 'click', target: target('View basket') }, { kind: 'expect-text', text: 'Your basket is empty' }] });
     await saveFlow(db, first.projectId, { name: 'Buy a mug', startUrl: `${base}/shop`, steps: [{ kind: 'click', target: target('Add to cart') }, { kind: 'expect-text', text: 'Added to cart' }] });
+    await saveFlow(db, first.projectId, { name: 'See the offer', startUrl: `${base}/offer`, steps: [{ kind: 'click', target: { role: 'button', name: 'Show offer', css: '#show' } }, { kind: 'expect-text', text: '20% off mugs' }] });
 
     // Without permission to send test data: the basket flow passes; the cart flow cannot save,
     // so it stops (a note), and nothing reached the server.
@@ -89,6 +98,11 @@ describe('recorded flows in a scan (end to end)', () => {
       ]),
     );
     expect(ok.findings.filter((f) => f.ruleId === 'flow-failed')).toEqual([]);
+    // On a phone (never writing): the basket flow runs; the offer's button is not there — for a
+    // person to review (the flow was recorded on a computer), seen twice.
+    const onPhone = ok.findings.filter((f) => f.ruleId === 'mobile-flow-fails');
+    expect(onPhone.map((f) => [f.title, f.type, f.reproductions])).toEqual([['Recorded flow "See the offer" stops on a phone at step 1: Click button "Show offer"', 'needs-review', 2]]);
+    expect((ok.cov as { phone?: { flows?: { replayed: number; failed: number } } }).phone?.flows).toEqual({ replayed: 2, failed: 1 });
     expect(ok.cov.notCovered.some((n) => n.startsWith('Flow "Buy a mug" stopped at step 2'))).toBe(true);
 
     // With permission, the cart flow passes too.
@@ -106,7 +120,12 @@ describe('recorded flows in a scan (end to end)', () => {
     ]);
     expect(failed.every((f) => f.type === 'bug' && f.severity === 'S2' && f.reproductions === 2)).toBe(true);
     const saved = await listFlows(db, bad.projectId);
-    expect(saved.every((f) => f.lastResult?.outcome === 'failed')).toBe(true);
+    // The two whose buttons went are saved as failed; the offer page did not change.
+    expect(saved.map((f) => [f.name, f.lastResult?.outcome]).sort()).toEqual([
+      ['Buy a mug', 'failed'],
+      ['Look at the basket', 'failed'],
+      ['See the offer', 'passed'],
+    ]);
     broken = false;
   }, 400_000);
 });

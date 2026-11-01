@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, Lock, Send, SquarePen, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, Lock, Send, Smartphone, SquarePen, Trash2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { api, type CreatedRecord, type FormReport, type FormsCoverage } from '../api.js';
 import { arText, plural, shortUrl } from '../format.js';
@@ -131,6 +131,14 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
               {r.openedWith ? <span className="badge">{tr(`opens with “${r.openedWith}”`, `يُفتح عبر “${r.openedWith}”`)}</span> : null}
               <span className="sp" />
               {!r.tested ? <span className="badge">{tr('not tested', 'لم يُختبر')}</span> : bugs ? <span className="badge v-not-ready">{tr(plural(bugs, 'problem'), `مشكلات: ${bugs}`)}</span> : review ? <span className="badge v-ready-with-risks">{tr(`${review} to review`, `للمراجعة: ${review}`)}</span> : <span className="badge v-ready">{tr('all as expected', 'الكل كما هو متوقع')}</span>}
+              {r.phone && r.phone.result !== 'not-found' ? (
+                <span
+                  className={`badge${r.phone.result === 'problem' ? ' v-not-ready' : ''}`}
+                  title={tr('Also opened on a phone: the on-screen keyboard over each field, and the correct entry once more (not sent)', 'فُتح أيضاً على هاتف: لوحة المفاتيح فوق كل حقل، والإدخال الصحيح مرة أخرى (دون إرسال)')}
+                >
+                  <Smartphone size={10} /> {r.phone.result === 'ok' ? tr('works on a phone', 'يعمل على الهاتف') : tr('phone problem', 'مشكلة على الهاتف')}
+                </span>
+              ) : null}
               {r.created ? (
                 <span className="badge" title={tr('Test records this form created on the site', 'سجلات الاختبار التي أنشأها هذا النموذج على الموقع')}>
                   <Send size={10} /> {tr(`${r.created} sent`, `أُرسل ${r.created}`)}

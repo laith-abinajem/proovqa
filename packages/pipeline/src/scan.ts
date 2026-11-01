@@ -15,7 +15,7 @@ import { analyzeApi, runSpecChecks, type ApiEndpoint, type SpecCheckResult } fro
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { advisoriesFor, BrowserSession, checkConditions, checkPrivacy, checkResilience, ENGINE_NAME, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { advisoriesFor, BrowserSession, checkConditions, checkPhone, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
@@ -724,6 +724,48 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
+    // ---- 4b5. phones, by touch: the menu and sliders on the key pages (phone.ts) ---------------
+    // Two visitor pages and the first page of each test login (an app's side bar folds into a
+    // menu button on phones). Pressing menu buttons and swiping is acting on the page: verified
+    // sites only, as for clicking controls. Forms on a phone are checked with the forms (4c),
+    // recorded flows with the flows (4c2), and logins last (4e2).
+    let phone: {
+      pages: number;
+      menu: string[];
+      sliders: { tested: number; autoplay: number };
+      forms?: { checked: number; problems: number; notFound: number };
+      flows?: { replayed: number; failed: number };
+      logins?: { role: string; ok: boolean }[];
+    } | null = null;
+    const phonePages = [
+      ...pages.filter((p) => !p.role && p.full && p.tested && !p.result?.error).slice(0, 2),
+      ...[...roles.keys()].slice(0, 2).flatMap((role) => pages.filter((p) => p.role === role && p.full && p.tested && !p.result?.error).slice(0, 1)),
+    ];
+    if (useBrowser && phonePages.length && !verified) conditionNotes.push('The phone menu and sliders were not tried — tapping and swiping need a verified site, as clicking controls does.');
+    if (useBrowser && phonePages.length && verified) {
+      const ph = new BrowserSession();
+      try {
+        await ph.open();
+        await progress({ stage: 'browser', percent: 86, message: 'Trying the menu and sliders on a phone, by touch…' }, true);
+        phone = { pages: 0, menu: [], sliders: { tested: 0, autoplay: 0 } };
+        for (const p of phonePages) {
+          const state = p.role ? roles.get(p.role)?.state : undefined;
+          const r = await checkPhone(ph, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt, envType, ...(state ? { storageState: state } : {}) });
+          phone.pages++;
+          if (r.menu) phone.menu.push(r.menu);
+          phone.sliders.tested += r.sliders.tested;
+          phone.sliders.autoplay += r.sliders.autoplay;
+          for (const c of r.candidates) cands.push(scope(c, p, 'chromium', c.viewport ?? 'mobile'));
+          for (const e of r.checkErrors) conditionNotes.push(`${p.url} — ${e}`);
+        }
+        if (phone.sliders.autoplay) conditionNotes.push(`${phone.sliders.autoplay} slider(s) move by themselves, so swiping them on a phone was not judged.`);
+      } catch (e) {
+        conditionNotes.push(`The phone menu and sliders could not be checked: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await ph.close().catch((e: unknown) => console.warn(`[scan] closing the phone browser failed: ${(e as Error).message}`));
+      }
+    }
+
     // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
     let formReports: FormReport[] = [];
     const formNotes: string[] = [];
@@ -764,7 +806,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             maxForms: Math.max(5, Math.ceil(maxFull * 1.5)),
             contextFor: (t) => {
               const state = t.role ? roles.get(t.role)?.state : undefined;
-              return fs.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
+              return fs.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}), ...(t.phone ? { viewport: PHONE, mobile: true } : {}) });
             },
             // The site may end the session while forms are tested: log in again, as for pages.
             checkSession: async (t, finalUrl, html) => {
@@ -796,6 +838,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
     const formsTested = formReports.filter((f) => f.tested);
+    const onPhone = formReports.filter((f) => f.phone);
+    if (onPhone.length) {
+      phone ??= { pages: 0, menu: [], sliders: { tested: 0, autoplay: 0 } };
+      phone.forms = { checked: onPhone.filter((f) => f.phone!.result !== 'not-found').length, problems: onPhone.filter((f) => f.phone!.result === 'problem').length, notFound: onPhone.filter((f) => f.phone!.result === 'not-found').length };
+    }
     if (formsTested.length && !sendForms && formsTested.some((f) => f.kind !== 'search')) {
       formNotes.push(`${formsTested.length} form(s) were checked without sending: what the server accepts or rejects was not tested. Tick "Submit forms with test data" to test it (it creates test records).`);
     }
@@ -834,6 +881,57 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           if (again && again.outcome !== 'failed') r = { ...r, message: `${r.message ?? ''} (It worked on a second try.)` };
           const summary = await recordFlowRun(db, f.id, again && confirmed ? again : r);
           flowRuns.push({ id: f.id, name: f.name, ...(f.role ? { role: f.role } : {}), ...summary });
+          // A flow that runs to the end on a computer, once more on a phone — never writing (a
+          // stopped save ends the replay as "stopped", not failed). Recorded on a computer, a
+          // phone may reach a step another way (through the menu): for a person to review.
+          if (r.outcome === 'passed') {
+            const onPhone = async () => {
+              const ctx = await fl.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}), viewport: PHONE, mobile: true });
+              try {
+                return await replayFlow(ctx, f, { allowWrites: false });
+              } finally {
+                await ctx.close().catch(() => {});
+              }
+            };
+            let ph = await onPhone();
+            let phoneConfirmed = false;
+            if (ph.outcome === 'failed') {
+              const twice = await onPhone();
+              phoneConfirmed = twice.outcome === 'failed' && twice.at === ph.at;
+              if (phoneConfirmed) ph = twice;
+            }
+            phone ??= { pages: 0, menu: [], sliders: { tested: 0, autoplay: 0 } };
+            phone.flows ??= { replayed: 0, failed: 0 };
+            phone.flows.replayed++;
+            const pp = pages.find((x) => x.url === f.startUrl && x.role === f.role) ?? pages.find((x) => x.tested && x.role === f.role) ?? pages.find((x) => x.tested);
+            if (ph.outcome === 'failed' && pp) {
+              phone.flows.failed++;
+              const at = ph.at !== undefined && ph.at >= 0 ? ph.at : -1;
+              cands.push(
+                scope(
+                  {
+                    detector: 'flows',
+                    ruleId: 'mobile-flow-fails',
+                    category: 'responsive',
+                    severity: 'S3',
+                    oracle: 'purpose',
+                    deterministic: false,
+                    reproductions: phoneConfirmed ? 2 : 1,
+                    needsReview: true,
+                    viewport: 'mobile',
+                    setup: 'Use a phone (390 × 844, touch)',
+                    title: `Recorded flow "${f.name}" stops on a phone at step ${at + 1}: ${at >= 0 && f.steps[at] ? describeStep(f.steps[at]!) : 'Open the start page'}`,
+                    locator: `flow:${f.id}:phone`,
+                    detail: `It runs to the end on a computer. On a 390px phone: ${ph.message ?? 'the step did not work'}`,
+                    ...(ph.shot ? { shot: ph.shot } : {}),
+                  },
+                  pp,
+                  'chromium',
+                  'mobile',
+                ),
+              );
+            }
+          }
           if (r.outcome !== 'failed') continue;
           const at = r.at !== undefined && r.at >= 0 ? r.at : -1;
           const stepText = at >= 0 && f.steps[at] ? describeStep(f.steps[at]!) : 'Open the start page';
@@ -954,6 +1052,61 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       } finally {
         await ls.close().catch((e: unknown) => console.warn(`[scan] closing the many-users browser failed: ${(e as Error).message}`));
       }
+    }
+
+    // ---- 4e2. each test login once more on a phone (role-session.ts) ------------------------
+    // Last of the browser steps: on a site that allows one session per account, a new login
+    // ends the one the scan used. Only a refusal or a missing form counts against the site; a
+    // CAPTCHA or an unreachable page on the phone is noted, not reported.
+    const phoneLogins: { role: string; ok: boolean }[] = [];
+    const tryLogins = [...roles].filter(([role]) => logins.find((l) => l.role === role)?.ok);
+    if (useBrowser && tryLogins.length) {
+      const lb = new BrowserSession();
+      try {
+        await lb.open();
+        await progress({ stage: 'browser', percent: 89, message: 'Logging in once more on a phone…' }, true);
+        for (const [role, run] of tryLogins) {
+          const first = await run.loginOnPhone(lb);
+          if (!first) continue;
+          phoneLogins.push({ role, ok: first.ok });
+          if (first.ok) continue;
+          if (first.failure !== 'no-form' && first.failure !== 'rejected') {
+            loginNotes.push(`Logging in as "${role}" on a phone could not be checked: ${first.message}`);
+            continue;
+          }
+          const again = await run.loginOnPhone(lb);
+          const p = pages.find((x) => x.role === role && x.tested) ?? home;
+          cands.push(
+            scope(
+              {
+                detector: 'logins',
+                ruleId: 'mobile-login-fails',
+                category: 'responsive',
+                severity: 'S2',
+                oracle: 'purpose',
+                deterministic: false,
+                reproductions: again && !again.ok ? 2 : 1,
+                viewport: 'mobile',
+                setup: 'Use a phone (390 × 844, touch)',
+                title: `Logging in as "${role}" fails on a phone`,
+                locator: `login:${role}`,
+                detail: `The same test account logs in on a computer. On a 390px phone: ${first.message}`,
+              },
+              p,
+              'chromium',
+              'mobile',
+            ),
+          );
+        }
+      } catch (e) {
+        loginNotes.push(`Logging in on a phone could not be checked: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await lb.close().catch((e: unknown) => console.warn(`[scan] closing the phone-login browser failed: ${(e as Error).message}`));
+      }
+    }
+    if (phoneLogins.length) {
+      phone ??= { pages: 0, menu: [], sliders: { tested: 0, autoplay: 0 } };
+      phone.logins = phoneLogins;
     }
 
     // ---- 5. group, 6. history ------------------------------------------------------------
@@ -1254,6 +1407,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       libraries,
       ...(concurrency ? { concurrency } : {}),
       ...(conditions ? { conditions } : {}),
+      ...(phone ? { phone } : {}),
       ...(privacy ? { privacy } : {}),
       ...(resilience ? { resilience } : {}),
       ...(flowRuns.length ? { flows: flowRuns } : {}),

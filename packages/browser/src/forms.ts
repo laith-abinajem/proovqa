@@ -10,6 +10,7 @@
 
 import type { Frame, Page, Request, Response, Route } from 'playwright';
 import { inPage } from './in-page.js';
+import { interceptedBy } from './phone.js';
 import { safeRoute } from './safe-route.js';
 
 export interface FormField {
@@ -250,6 +251,8 @@ export interface CaseOutcome {
   navigated: boolean;
   /** Fields Proov could not fill (gone, or not editable). */
   notFilled: string[];
+  /** The submit button could not be pressed: what was on top of it, or why. */
+  pressFailed?: string;
   /** The page after submitting (JPEG). */
   shot?: Uint8Array;
   /** With `evidence`: the screen that shows what was entered — the page after submitting when
@@ -514,8 +517,11 @@ export async function runFormCase(
     const pressed = Date.now();
     if ((await submit.count()) > 0) {
       // Twice: the second press comes right after the first, as a double click does.
-      if (opts.twice) await submit.dblclick({ timeout: 3000 }).catch(() => {});
-      else await submit.click({ timeout: 3000 }).catch(() => {});
+      const failed = (e: unknown) => {
+        out.pressFailed = interceptedBy(e) ?? ((e as Error)?.message ?? '').split('\n')[0]?.slice(0, 160) ?? 'the button could not be pressed';
+      };
+      if (opts.twice) await submit.dblclick({ timeout: 3000 }).catch(failed);
+      else await submit.click({ timeout: 3000 }).catch(failed);
     } else {
       const last = form.fields.filter((f) => !['checkbox', 'radio', 'select', 'file'].includes(f.type)).at(-1);
       if (last) await page.locator(`[data-proov-field="${last.key}"]`).press('Enter').catch(() => {});

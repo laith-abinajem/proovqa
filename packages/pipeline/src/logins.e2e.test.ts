@@ -154,6 +154,10 @@ beforeAll(async () => {
         if (!loggedIn()) return send(200, doc('Board', `${nav}<div id="app">Loading…</div>`));
         return send(200, doc('Board', `${nav}<h1>Board</h1><div style="width:900px;background:#eee">Columns</div>`));
       }
+      case 'GET /login-wide':
+        // The login form is there on a computer only: on a phone the page hides it, and (unlike the
+        // other pages) no "Log in" link leads to a form a phone shows.
+        return send(200, doc('Log in', `<style>@media (max-width:600px){form{display:none}}</style><h1>Log in</h1><form method="post" action="/login"><label>Email <input type="email" name="email" autocomplete="username"></label><label>Password <input type="password" name="password" autocomplete="current-password"></label><button type="submit">Log in</button></form>`));
       case 'GET /logout':
         if (sid) sessions.delete(sid);
         return redirect('/');
@@ -215,7 +219,10 @@ describe('scanning behind a test login (end to end)', () => {
     expect(cov.logins).toHaveLength(1);
     expect(cov.logins[0]).toMatchObject({ role: 'customer', ok: true, pages: 3 });
     expect(cov.logins[0]!.relogins).toBeGreaterThanOrEqual(1);
-    expect(logins).toBe(1 + cov.logins[0]!.relogins);
+    // One login, a new one each time the site ended the session, and one more on a phone.
+    expect(logins).toBe(1 + cov.logins[0]!.relogins + 1);
+    expect((done!.coverage as { phone?: { logins?: { role: string; ok: boolean }[] } }).phone?.logins).toEqual([{ role: 'customer', ok: true }]);
+    expect(findings.filter((f) => f.ruleId === 'mobile-login-fails')).toEqual([]);
     expect(cov.context.loggedInAs).toEqual(['customer']);
     expect(cov.notCovered.some((n) => n.includes('not opened while logged in as "customer"'))).toBe(true);
 
@@ -272,6 +279,17 @@ describe('scanning behind a test login (end to end)', () => {
     expect(results.filter((r) => !r.role).map((r) => r.url)).toEqual([`${base}/app/board`]);
     const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
     expect(findings.some((f) => f.ruleId === 'responsive-overflow' && f.url === `${base}/app/board`)).toBe(true);
+  }, 300_000);
+
+  it('a login form a phone does not show: logging in fails on a phone, confirmed', async () => {
+    const { scanId, projectId } = await freshScan({ maxPages: 4, maxFullPages: 1 });
+    await saveLogin(db, vaultKey, projectId, { role: 'customer', loginUrl: `${base}/login-wide`, username: USER, password: PASS, keepDays: 30 });
+    expect((await run(scanId)).error).toBeUndefined();
+    const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
+    const f = findings.find((x) => x.ruleId === 'mobile-login-fails');
+    expect(f).toMatchObject({ type: 'bug', severity: 'S2', reproductions: 2, title: 'Logging in as "customer" fails on a phone' });
+    const [done] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+    expect((done!.coverage as { phone?: { logins?: { role: string; ok: boolean }[] } }).phone?.logins).toEqual([{ role: 'customer', ok: false }]);
   }, 300_000);
 
   it('logs in an account with two-step login using its authenticator setup key', async () => {

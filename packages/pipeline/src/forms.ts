@@ -15,7 +15,7 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { findForms, inPage, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
 import { arabicCaseName } from '@proov/report';
 import { buildInputs } from '@proov/inputs';
@@ -67,6 +67,8 @@ export interface FormReport {
   created: number;
   /** The ledger of those records, for cleanup. */
   records?: CreatedRecord[];
+  /** The form on a phone: the keyboard, and the correct entry (never sent). */
+  phone?: { result: 'ok' | 'problem' | 'not-found'; detail?: string };
   /** Several users writing at once: the answers to the same correct entry sent twice in a row,
    *  by several sessions at the same moment (one list per round), and by a double click. */
   together?: { sessions: number; inARow: (number | null)[]; atOnce: (number | null)[][]; doubleClick: number[] };
@@ -119,6 +121,8 @@ export function markerOf(values: FormValues): string[] {
 export interface FormTarget {
   url: string;
   role?: string;
+  /** Open it on a phone (390 × 844, touch) instead of a computer. */
+  phone?: boolean;
 }
 
 export interface FormTestOptions {
@@ -143,6 +147,9 @@ export interface FormTestOptions {
   together?: number;
   /** Check that login and password-reset forms limit repeated attempts (made-up accounts only). */
   rateLimits?: boolean;
+  /** Also open each form on a phone: the on-screen keyboard, and the correct entry once more,
+   *  never sent (default on). */
+  phone?: boolean;
   saveShot: (name: string, body: Uint8Array) => Promise<string | null>;
   onProgress?: (done: number, total: number) => void;
 }
@@ -637,6 +644,93 @@ async function openDialog(page: Page, label: string, block: boolean): Promise<vo
   await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(800);
   await page.unroute('**/*', guard).catch(() => {});
+}
+
+type PhoneLook = { missing: string } | { kb: Awaited<ReturnType<typeof keyboardHides>>; o: CaseOutcome; form: FoundForm };
+
+/** The form on a phone (390 × 844, touch): with the on-screen keyboard open, is a field or the
+ *  submit button hidden; and can the correct entry be made and sent as it was on a computer?
+ *  Nothing is sent — every request the form makes is stopped. What fails is looked at again on
+ *  a fresh load before it counts as a bug. */
+async function checkOnPhone(loc: Located, desk: FoundForm, formName: string, correct: { values: FormValues; o: CaseOutcome }, report: FormReport, opts: FormTestOptions): Promise<Omit<DetectorCandidate, 'detector' | 'locator'>[]> {
+  const look = async (): Promise<PhoneLook> => {
+    const ctxs: BrowserContext[] = [];
+    try {
+      return await within(opts.caseLimitMs ?? CASE_LIMIT_MS, 'the phone check', async () => {
+        const opened = await reopen({ ...loc, target: { ...loc.target, phone: true } }, opts, true, ctxs);
+        if ('missing' in opened) return { missing: opened.missing };
+        const kb = await keyboardHides(opened.page, opened.form);
+        const o = await runFormCase(opened.page, opened.form, phoneValues(desk, opened.form, correct.values), { send: false, evidence: true, ...UPLOADS });
+        return { kb, o, form: opened.form };
+      });
+    } catch (e) {
+      return { missing: (e as Error).message.split('\n')[0] ?? 'the phone check could not run' };
+    } finally {
+      for (const x of ctxs) await x.close().catch(() => {});
+    }
+  };
+  const judgePhone = (r: Exclude<PhoneLook, { missing: string }>, reproductions: number) => {
+    const out: Omit<DetectorCandidate, 'detector' | 'locator'>[] = keyboardFindings(formName, r.kb.problems, reproductions);
+    const d = correct.o;
+    const p = r.o;
+    const base = { category: 'responsive' as const, oracle: 'purpose' as const, deterministic: false, reproductions, viewport: 'mobile', setup: 'Use a phone (390 × 844, touch)', ...(p.evidence ? { shot: p.evidence } : {}) };
+    const label = (form: FoundForm, k: string) => fieldName(form.fields.find((f) => f.key === k) ?? { key: k, label: k, name: k } as FormField);
+    const deskMissed = new Set(d.notFilled.map((k) => label(desk, k)));
+    const lost = p.notFilled.map((k) => label(r.form, k)).filter((l) => !deskMissed.has(l));
+    if (lost.length) {
+      out.push({
+        ...base,
+        ruleId: 'mobile-form-field-unusable',
+        severity: 'S2',
+        title: `${formName}: "${lost[0]}" cannot be filled in on a phone`,
+        detail: `On a 390px phone Proov could not type into ${lost.map((l) => `"${l}"`).join(', ')} (hidden, covered or not editable); on a computer the same form takes the entry.`,
+      });
+    } else if (d.attempted && !p.attempted && !p.invalid.length) {
+      const why = p.pressFailed ? (p.pressFailed.startsWith('<') ? `: ${p.pressFailed} is on top of it` : ` (${p.pressFailed})`) : ', and nothing was sent';
+      out.push({
+        ...base,
+        ruleId: 'mobile-form-cant-send',
+        severity: 'S2',
+        title: `${formName}: the form cannot be sent on a phone`,
+        detail: `On a computer the correct entry is sent. On a 390px phone the same entry was typed, but pressing "${r.form.submitLabel}" did not send it${why}.`,
+      });
+    } else if (!d.invalid.length && p.invalid.length) {
+      const wrong = p.invalid.map((k) => label(r.form, k));
+      out.push({
+        ...base,
+        ruleId: 'mobile-form-refuses-entry',
+        severity: 'S3',
+        title: `${formName}: on a phone the form marks "${wrong[0]}" as wrong`,
+        detail: `The same correct entry is accepted by the form on a computer; on a 390px phone the form marks ${wrong.map((l) => `"${l}"`).join(', ')} as wrong.`,
+      });
+    }
+    return out;
+  };
+
+  const first = await look();
+  if ('missing' in first) {
+    report.phone = { result: 'not-found', detail: first.missing };
+    addNote(report, { en: `On a phone the form was not checked: ${first.missing}`, ar: `لم يُفحص النموذج على الهاتف: ${first.missing}` });
+    return [];
+  }
+  const found = judgePhone(first, 1);
+  report.phone = found.length ? { result: 'problem' } : { result: 'ok' };
+  if (!found.length) return [];
+  // Seen once: looked at again on a fresh load. What shows twice is proven; the rest stays for review.
+  const again = await look();
+  const twice = 'missing' in again ? [] : judgePhone(again, 2).map((c) => c.ruleId);
+  return found.map((c) => (twice.includes(c.ruleId) ? { ...c, reproductions: 2 } : c));
+}
+
+/** The correct entry, keyed by the phone page's fields: the same field by name (and type), else
+ *  by its place in the form (the form was found by the same signature, so the fields line up). */
+function phoneValues(desk: FoundForm, phone: FoundForm, values: FormValues): FormValues {
+  const out: FormValues = {};
+  phone.fields.forEach((f, i) => {
+    const twin = desk.fields.find((d) => d.name && d.name === f.name && d.type === f.type) ?? desk.fields[i];
+    if (twin && values[twin.key] !== undefined) out[f.key] = values[twin.key]!;
+  });
+  return out;
 }
 
 /** Load the page (and open the dialog) fresh, and find the form again. */
@@ -1149,6 +1243,8 @@ export async function testForms(
     let frozen = false;
     let caseNo = 0;
     let sentCorrect: FormValues | undefined;
+    /** The correct entry as it ran on a computer: the phone check compares with it. */
+    let correctRun = null as { values: FormValues; o: CaseOutcome } | null;
     /** Entries saved by the cases whose text is read back afterwards (step 7). */
     const saves: { sent: Sent; resource?: string; named: boolean }[] = [];
     for (const c of casesFor(form, opts.email)) {
@@ -1215,6 +1311,7 @@ export async function testForms(
             if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts }, named: !!r?.location, ...(resource ? { resource } : {}) });
           }
           if (isLast && o.shot) formShot = o.shot;
+          if (isLast) correctRun = { values, o };
           if (j.candidate) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${c.name}`, ...j.candidate, ...(o.evidence ? { shot: o.evidence } : {}) } as DetectorCandidate });
         });
         if (formShot) {
@@ -1245,6 +1342,11 @@ export async function testForms(
       const rb = await readBackEntry(loc, s.sent, s.resource, s.named, formName, opts);
       addNote(report, rb.note);
       if (rb.judgement) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${s.sent.caseName}, read back`, ...rb.judgement } as DetectorCandidate });
+    }
+    // On a phone: the on-screen keyboard over each field, and the correct entry once more.
+    if (opts.phone !== false && correctRun && form.kind !== 'search' && !frozen) {
+      if (Date.now() > stopAt) addNote(report, { en: 'The phone check of this form did not run: the time for this form ran out.', ar: 'لم يُشغَّل فحص هذا النموذج على الهاتف: انتهى الوقت المخصّص له.' });
+      else for (const j of await checkOnPhone(loc, form, formName, correctRun, report, opts)) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — on a phone`, ...j } as DetectorCandidate });
     }
     // After the cases: several users writing at once, and the reset form's rate limit (both opt-in).
     const correct = report.cases.find((x) => x.name === 'Complete, correct entry');

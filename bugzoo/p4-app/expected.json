@@ -39,6 +39,18 @@
       "where": "/offers",
       "ruleId": "ui-back-button-trapped",
       "from": "the back button traps (12)"
+    },
+    {
+      "id": "offers-slider-arrows-only",
+      "where": "/",
+      "ruleId": "mobile-carousel-no-swipe",
+      "from": "sliders that do not follow the finger (rulebook § Responsive: touch, swipe carousels)"
+    },
+    {
+      "id": "question-form-covered-on-phones",
+      "where": "/help",
+      "ruleId": "mobile-form-cant-send",
+      "from": "a bar fixed over a phone screen covers the send button (rulebook § Responsive: core flows at phone width)"
     }
   ],
   "notYetCaught": [
@@ -104,6 +116,32 @@
       "forbid": {
         "ruleId": "ui-back-button-trapped",
         "text": "/help"
+      }
+    },
+    {
+      "id": "offers-row-swipes",
+      "forbid": {
+        "text": "promo-snap"
+      }
+    },
+    {
+      "id": "patient-form-works-on-phones",
+      "forbid": {
+        "ruleId": "mobile-form-cant-send",
+        "text": "/customers"
+      }
+    },
+    {
+      "id": "patient-form-keyboard-fine",
+      "forbid": {
+        "ruleId": "mobile-keyboard-hides-field",
+        "text": "/customers"
+      }
+    },
+    {
+      "id": "menu-wraps-on-phones",
+      "forbid": {
+        "ruleId": "mobile-nav-missing"
       }
     }
   ]

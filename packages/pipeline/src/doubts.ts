@@ -58,6 +58,25 @@ const DOUBTS: Array<[RegExp, Doubt]> = [
     { en: 'A page that opens on a tab or a step of its own may add one entry on purpose; Back should still leave it in one press.', ar: 'الصفحة التي تفتح على تبويب أو خطوة خاصة بها قد تضيف إدخالاً عن قصد؛ ومع ذلك يجب أن يغادرها زر الرجوع بضغطة واحدة.' },
   ],
   [
+    /^mobile-nav-missing$/,
+    { en: 'Proov looks for a menu button by its name, its aria attributes or a ☰ icon; a custom button without any of them may still be there.', ar: 'يبحث Proov عن زر القائمة باسمه أو خصائص aria أو رمز ☰؛ وقد يوجد زر مخصص بلا أيٍّ منها.' },
+  ],
+  [
+    /^mobile-keyboard-hides-(field|submit)$/,
+    {
+      en: 'iPhones and recent Chrome lay the keyboard over the page instead of making it shorter; this shows on Samsung Internet, in-app browsers and pages that ask the browser to resize.',
+      ar: 'أجهزة iPhone وإصدارات Chrome الحديثة تضع لوحة المفاتيح فوق الصفحة بدل تقصيرها؛ يظهر هذا في Samsung Internet والمتصفحات داخل التطبيقات والصفحات التي تطلب من المتصفح تغيير مقاسها.',
+    },
+  ],
+  [
+    /^mobile-flow-fails$/,
+    { en: 'The flow was recorded on a computer; a phone may reach the same step another way (through the menu). If so, record it on a phone too.', ar: 'سُجِّل المسار على كمبيوتر؛ وقد يصل الهاتف إلى الخطوة نفسها بطريقة أخرى (عبر القائمة). إن كان كذلك فسجّله على هاتف أيضاً.' },
+  ],
+  [
+    /^mobile-carousel-(no-swipe|stuck)$/,
+    { en: 'A slider that shows one item at a time on purpose and moves only with its arrows is a choice; most phone visitors expect to swipe.', ar: 'شريط العرض الذي يُظهر عنصراً واحداً عن قصد ويتحرك بأسهمه فقط هو اختيار تصميمي؛ لكن معظم زوار الهاتف يتوقعون السحب.' },
+  ],
+  [
     /^ui-page-wont-scroll$/,
     { en: 'A full-screen app that scrolls inside its own panels does not scroll the page itself; check the panels scroll.', ar: 'التطبيق الذي يملأ الشاشة ويتمرّر داخل لوحاته لا يُمرّر الصفحة نفسها؛ تأكّد أن اللوحات تتمرّر.' },
   ],

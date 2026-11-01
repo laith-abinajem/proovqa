@@ -454,6 +454,19 @@ export interface FormReport {
   together?: { sessions: number; inARow: (number | null)[]; atOnce: (number | null)[][]; doubleClick: number[] };
   /** The rate-limit probe of a login or password-reset form. */
   rateLimit?: { kind: 'login' | 'reset'; attempts: number; seconds: number; statuses: (number | null)[]; protection: string | null };
+  /** The form on a phone: the on-screen keyboard, and the correct entry (never sent). */
+  phone?: { result: 'ok' | 'problem' | 'not-found'; detail?: string };
+}
+
+/** Phones, by touch (scan coverage.phone). */
+export interface PhoneCoverage {
+  pages: number;
+  /** Per page: the menu shown as it is, behind a button that works, a problem, or no menu to compare. */
+  menu: string[];
+  sliders: { tested: number; autoplay: number };
+  forms?: { checked: number; problems: number; notFound: number };
+  flows?: { replayed: number; failed: number };
+  logins?: { role: string; ok: boolean }[];
 }
 /** A test record a form created, and what cleanup did with it. */
 export interface CreatedRecord {

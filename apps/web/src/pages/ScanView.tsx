@@ -6,7 +6,7 @@ import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, type ApiCoverage, type ConcurrencyReport, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, type ApiCoverage, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MissedDialog, MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -989,6 +989,7 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
   const ssl = (facts['ssl'] ?? {}) as Record<string, unknown>;
   const notCovered = (cov['notCovered'] as string[] | undefined) ?? [];
   const conditions = cov['conditions'] as { pages: number; darkMode: boolean; slowLcp: number | null; saudi?: { lang: string; sameAsEnglish: boolean } } | undefined;
+  const phone = cov['phone'] as PhoneCoverage | undefined;
   const privacy = cov['privacy'] as { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | undefined;
   const api = cov['api'] as ApiCoverage | undefined;
   const libraries = cov['libraries'] as { name: string; version: string; advisories: number }[] | undefined;
@@ -1042,6 +1043,8 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
                 ? `${conditions.darkMode ? tr('has a dark mode', 'يدعم الوضع الداكن') : tr('no dark mode', 'لا يدعم الوضع الداكن')} · ${tr('reduce motion checked', 'تم فحص تقليل الحركة')}${conditions.slowLcp !== null ? tr(` · phone on 4G: main content at ${(conditions.slowLcp / 1000).toFixed(1)} s`, ` · هاتف على شبكة 4G: يظهر المحتوى الرئيسي خلال ${(conditions.slowLcp / 1000).toFixed(1)} ث`) : ''}`
                 : '—'}
             </div>
+            <div>{tr('Phones, by touch', 'الهواتف، باللمس')}</div>
+            <div>{phone ? phoneLine(phone) : '—'}</div>
             <div>{tr('Visitor in Saudi Arabia', 'زائر من السعودية')}</div>
             <div>
               {conditions?.saudi
@@ -1077,4 +1080,20 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
       <SiteMap pages={detail.pages} onOpen={onOpenPage} />
     </div>
   );
+}
+
+/** "menu opens on 3 pages · 2 sliders swiped · 5 forms: 1 with a problem · login works" — what the
+ *  phone checks did, in one line. */
+function phoneLine(p: PhoneCoverage): string {
+  const parts: string[] = [];
+  const menu = p.menu.filter((m) => m !== 'none');
+  if (menu.length) {
+    const bad = menu.filter((m) => m === 'problem').length;
+    parts.push(bad ? tr(`menu: a problem on ${plural(bad, 'page')}`, `القائمة: مشكلة في ${bad} صفحة`) : tr(`menu reachable on ${plural(menu.length, 'page')}`, `القائمة متاحة في ${menu.length} صفحة`));
+  }
+  if (p.sliders.tested) parts.push(tr(`${plural(p.sliders.tested, 'slider')} swiped`, `سُحب ${p.sliders.tested} شريط عرض`));
+  if (p.forms) parts.push(p.forms.problems ? tr(`${plural(p.forms.checked, 'form')}: ${p.forms.problems} with a problem`, `${p.forms.checked} نموذج: ${p.forms.problems} فيها مشكلة`) : tr(`${plural(p.forms.checked, 'form')} work`, `${p.forms.checked} نموذج تعمل`));
+  if (p.flows) parts.push(tr(`${plural(p.flows.replayed, 'flow')} replayed${p.flows.failed ? `, ${p.flows.failed} stop` : ''}`, `أُعيد ${p.flows.replayed} مسار${p.flows.failed ? `، يتوقف ${p.flows.failed}` : ''}`));
+  for (const l of p.logins ?? []) parts.push(l.ok ? tr(`login "${l.role}" works`, `الدخول بحساب "${l.role}" يعمل`) : tr(`login "${l.role}" fails`, `الدخول بحساب "${l.role}" يفشل`));
+  return parts.join(' · ') || tr('nothing to try (no menu, sliders or forms)', 'لا شيء للتجربة (لا قائمة ولا أشرطة عرض ولا نماذج)');
 }

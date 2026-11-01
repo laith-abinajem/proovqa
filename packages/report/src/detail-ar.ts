@@ -565,8 +565,98 @@ const ENTRIES: Entry[] = [
   },
 ];
 
+const PHONE_ENTRIES: Entry[] = [];
+
+// ---- phones, by touch (browser/src/phone.ts, pipeline forms.ts and scan.ts) ----
+
+/** `"Home", "Pricing" and 3 more` → `"Home"، "Pricing" و3 غيرها`; the link texts stay. */
+const namesAr = (l: string) => l.replace(/", "/g, '"، "').replace(/ and (\d+) more$/, ' و$1 غيرها');
+const PHONE_AR = 'على هاتف بعرض 390px';
+const KEYBOARD = (px: string) => `${PHONE_AR} ولوحة المفاتيح ظاهرة على الشاشة (${px}px منها)`;
+
+PHONE_ENTRIES.push(
+  {
+    rule: 'mobile-nav-missing',
+    re: /^On a 390px phone, (\d+) of the (\d+) links in the site's navigation are hidden \((.*)\), and Proov found no menu button at the top of the page that could show them\.$/s,
+    ar: (h, t, l) => `${PHONE_AR}، ${h} من ${t} روابط في قائمة الموقع مخفية (${namesAr(l)})، ولم يجد Proov في أعلى الصفحة زرّ قائمة يمكنه إظهارها.`,
+  },
+  {
+    rule: 'mobile-menu-wont-open',
+    re: /^On a 390px phone, (\d+) of the (\d+) links in the site's navigation are hidden \((.*)\)\. Tapping (.*) did not show them\.$/s,
+    ar: (h, t, l, tried) => `${PHONE_AR}، ${h} من ${t} روابط في قائمة الموقع مخفية (${namesAr(l)}). النقر على ${namesAr(tried)} لم يُظهرها.`,
+  },
+  {
+    rule: 'mobile-menu-covered',
+    re: /^On a 390px phone, tapping "(.*)" opens the menu, but the page stays on top of its links \((.*)\): a tap lands on the page, not on the link\.$/s,
+    ar: (t, l) => `${PHONE_AR}، النقر على "${t}" يفتح القائمة، لكن الصفحة تبقى فوق روابطها (${namesAr(l)}): النقرة تقع على الصفحة لا على الرابط.`,
+  },
+  {
+    rule: 'mobile-menu-wont-close',
+    re: /^On a 390px phone, "(.*)" opens the menu, but neither tapping it again, a close button in the menu, nor the Escape key closes it\.$/s,
+    ar: (t) => `${PHONE_AR}، "${t}" يفتح القائمة، لكن لا النقر عليه مرة أخرى ولا زر إغلاق في القائمة ولا مفتاح Escape يُغلقها.`,
+  },
+  {
+    rule: 'mobile-carousel-no-swipe',
+    re: /^The slider \((.*)\) shows (\d+) of its (\d+) slides on a 390px phone\. Swiping across it, either way, did nothing; its ("next" arrow moves|dots move) it\.$/s,
+    ar: (n, shown, all, by) => `شريط العرض (${n}) يُظهر ${shown} من ${counted(all, 'شرائح', 'شريحة')} ${PHONE_AR}. السحب عليه في الاتجاهين لم يفعل شيئاً؛ ${by === 'dots move' ? 'نقاطه تحرّكه' : 'سهم "التالي" يحرّكه'}.`,
+  },
+  {
+    rule: 'mobile-carousel-stuck',
+    re: /^The slider \((.*)\) shows (\d+) of its (\d+) slides on a 390px phone\. Swiping across it, either way, did nothing, and it has no arrow or dot that moves it: the other slides cannot be reached\.$/s,
+    ar: (n, shown, all) => `شريط العرض (${n}) يُظهر ${shown} من ${counted(all, 'شرائح', 'شريحة')} ${PHONE_AR}. السحب عليه في الاتجاهين لم يفعل شيئاً، ولا يوجد سهم أو نقطة تحرّكه: لا يمكن الوصول إلى بقية الشرائح.`,
+  },
+  {
+    rule: 'mobile-keyboard-hides-field',
+    re: /^On a 390px phone with the on-screen keyboard open \((\d+)px of the screen\), the field "(.*)", once focused, is under (.*), which stays fixed on the screen\.$/s,
+    ar: (px, f, by) => `${KEYBOARD(px)}، الحقل "${f}" بعد التركيز عليه يقع تحت ${by}، وهو ثابت على الشاشة.`,
+  },
+  {
+    rule: 'mobile-keyboard-hides-field',
+    re: /^On a 390px phone with the on-screen keyboard open \((\d+)px of the screen\), the field "(.*)" stays out of view once focused, and scrolling does not bring it up\.$/s,
+    ar: (px, f) => `${KEYBOARD(px)}، يبقى الحقل "${f}" خارج المنظور بعد التركيز عليه، والتمرير لا يُظهره.`,
+  },
+  {
+    rule: 'mobile-keyboard-hides-submit',
+    re: /^On a 390px phone with the on-screen keyboard open \((\d+)px of the screen\), the "(.*)" button is under (.*), which stays fixed on the screen\.$/s,
+    ar: (px, b, by) => `${KEYBOARD(px)}، زر "${b}" يقع تحت ${by}، وهو ثابت على الشاشة.`,
+  },
+  {
+    rule: 'mobile-keyboard-hides-submit',
+    re: /^On a 390px phone with the on-screen keyboard open \((\d+)px of the screen\), scrolling does not bring the "(.*)" button into view\.$/s,
+    ar: (px, b) => `${KEYBOARD(px)}، التمرير لا يُظهر زر "${b}".`,
+  },
+  {
+    rule: 'mobile-form-field-unusable',
+    re: /^On a 390px phone Proov could not type into (.*) \(hidden, covered or not editable\); on a computer the same form takes the entry\.$/s,
+    ar: (f) => `${PHONE_AR} لم يستطع Proov الكتابة في ${namesAr(f)} (مخفي أو مغطّى أو غير قابل للتعديل)؛ وعلى الكمبيوتر يقبل النموذج نفسه الإدخال.`,
+  },
+  {
+    rule: 'mobile-form-cant-send',
+    re: /^On a computer the correct entry is sent\. On a 390px phone the same entry was typed, but pressing "(.*)" did not send it(: (.*) is on top of it|, and nothing was sent| \((.*)\))\.$/s,
+    ar: (b, tail, top, why) => {
+      const how = tail.startsWith(':') ? `: ${top} فوقه` : tail.startsWith(',') ? '، ولم يُرسَل شيء' : ` (${why})`;
+      return `على الكمبيوتر يُرسَل الإدخال الصحيح. ${PHONE_AR} كُتب الإدخال نفسه، لكن الضغط على "${b}" لم يُرسله${how}.`;
+    },
+  },
+  {
+    rule: 'mobile-form-refuses-entry',
+    re: /^The same correct entry is accepted by the form on a computer; on a 390px phone the form marks (.*) as wrong\.$/s,
+    ar: (f) => `يقبل النموذج الإدخال الصحيح نفسه على الكمبيوتر؛ و${PHONE_AR} يَعُدّ النموذج ${namesAr(f)} خاطئاً.`,
+  },
+  {
+    rule: 'mobile-login-fails',
+    re: /^The same test account logs in on a computer\. On a 390px phone: (.*)$/s,
+    ar: (m) => `حساب الاختبار نفسه يسجّل الدخول على الكمبيوتر. ${PHONE_AR}: ${m}`,
+  },
+  {
+    rule: 'mobile-flow-fails',
+    re: /^It runs to the end on a computer\. On a 390px phone: (.*)$/s,
+    ar: (m) => `يكتمل حتى النهاية على الكمبيوتر. ${PHONE_AR}: ${m}`,
+  },
+);
+
 const BY_RULE = new Map<string, Entry[]>();
-for (const e of ENTRIES) BY_RULE.set(e.rule, [...(BY_RULE.get(e.rule) ?? []), e]);
+for (const e of [...ENTRIES, ...PHONE_ENTRIES]) BY_RULE.set(e.rule, [...(BY_RULE.get(e.rule) ?? []), e]);
 
 /** Rules with an Arabic detail (for tests and coverage). */
 export const DETAIL_RULES: readonly string[] = [...new Set([...AS_IS, ...BY_RULE.keys()])];
