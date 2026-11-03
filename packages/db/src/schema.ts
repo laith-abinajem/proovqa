@@ -481,6 +481,19 @@ export const issuePatterns = pgTable('issue_patterns', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Runtime experience library: anonymous lessons the AI curator abstracted and auto-accepted, shared by
+// every org. status: accepted / pending (needs founder) / rejected; simhash + exactKey dedup new candidates.
+export const learnedLessons = pgTable('learned_lessons', {
+  id: text('id').primaryKey(),
+  lesson: jsonb('lesson').$type<Record<string, unknown>>().notNull(),
+  simhash: text('simhash').notNull(),
+  exactKey: text('exact_key').notNull(),
+  status: text('status').notNull().default('pending'),
+  seen: integer('seen').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** The same judgements per kind of site ("platform:shopify", "profile:P4"): a rule people keep
  *  calling "Not a bug" on one kind of site is shown there for review, not as a bug (lessons.ts).
  *  Shared by every organization, so counts only. */

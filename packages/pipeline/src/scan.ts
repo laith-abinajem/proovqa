@@ -43,6 +43,7 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
+import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { aiTriage, type ModelGateway } from './triage.js';
 import { compareLayouts, compareShots } from './visual.js';
 import { giveScanBack, planForProject } from './plan-limits.js';
@@ -1243,12 +1244,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       try {
         const kindHint = [profile?.platform, profile?.primary].filter(Boolean).join(' ') || 'any';
         const { lessons } = await abstractFindings(gateway, groups, kindHint);
-        if (lessons.length) {
-          const body = lessons.map((l) => JSON.stringify(l)).join('\n') + '\n';
-          await storage.put(`scans/${scanId}/candidate-lessons.jsonl`, Buffer.from(body), 'application/x-ndjson');
-        }
+        if (lessons.length) await curate(dbLessonStore(db), lessons, makeGrader(gateway));
       } catch (e) {
-        console.warn(`[scan] AI lesson abstraction skipped: ${(e as Error).message.split('\n')[0]}`);
+        console.warn(`[scan] AI lesson learning skipped: ${(e as Error).message.split('\n')[0]}`);
       }
     }
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
