@@ -3,3 +3,19 @@ export { bitsApart, Deduper, exactKey, NEAR_BITS, normalise, simHash, type Dedup
 export { notABug } from './triage.js';
 export { GroupCounter, type GroupStat } from './rank.js';
 export { AUDIT, auditSample, judgeBatch, wilsonLow, type AuditVerdict } from './audit.js';
+export {
+  anonymityHits,
+  AREAS,
+  assertAnonymous,
+  CHECKS,
+  COVERAGE,
+  KINDS,
+  LIBRARY_PATH,
+  loadLessons,
+  SAFETY,
+  SEVERITIES,
+  winnableFor,
+  type Area,
+  type Kind,
+  type Lesson,
+} from './lessons.js';

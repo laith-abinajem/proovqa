@@ -24,3 +24,7 @@ data/
 
 # generated Playwright projects run by the export test (packages/pipeline)
 .pw-export-*/
+
+# Private source material for the lessons library — never committed (only anonymous lessons ship)
+X-recurring-issues-review.*
+*:Zone.Identifier
