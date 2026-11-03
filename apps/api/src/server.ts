@@ -2,8 +2,9 @@
 // app.ts (buildApp); this file loads the config, builds the app, starts the embedded worker and
 // monitor scheduler, and listens.
 
+import { scanAi } from '@proov/ai-gateway';
 import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
-import { inboxUrl, loadConfig } from '@proov/config';
+import { hasAiKey, inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
 import { shutDownWithin, startMonitorScheduler, startWorker } from '@proov/pipeline';
@@ -35,6 +36,7 @@ const runOpts = {
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
   vaultKey,
   ...(inbox ? { inbox } : {}),
+  ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY) } : {}),
 };
 
 const { app, close } = await buildApp(ctx, alerts);

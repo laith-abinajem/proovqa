@@ -4,7 +4,7 @@
 // Results go to Postgres + object storage; `scan` also writes reports to ./out/.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { AiGateway, BudgetLedger, makeModelClient, MemoryAllowance } from '@proov/ai-gateway';
+import { scanAi } from '@proov/ai-gateway';
 import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { hasAiKey, inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
@@ -14,9 +14,6 @@ import { renderReportHtml } from '@proov/report';
 import { createStorage } from '@proov/storage';
 
 const cfg = loadConfig();
-// Hard per-scan AI cap; the org monthly allowance is layered on in a later phase.
-const AI_SCAN_BUDGET_USD = 0.5;
-const aiClient = hasAiKey(cfg) ? makeModelClient(cfg.ANTHROPIC_API_KEY) : null;
 const db = createDb(cfg.DATABASE_URL);
 const storage = createStorage({
   driver: cfg.STORAGE_DRIVER,
@@ -32,15 +29,7 @@ const runOpts = {
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
   vaultKey: vaultKeyFrom(cfg.VAULT_KEY),
   ...(inboxUrl(cfg) ? { inbox: { inbox: new MailpitInbox(inboxUrl(cfg)!), domain: cfg.INBOX_DOMAIN } } : {}),
-  // AI on when a key is set; one shared client, a fresh per-scan budget via makeGateway.
-  ...(aiClient
-    ? {
-        ai: {
-          makeGateway: () =>
-            new AiGateway({ ledger: new BudgetLedger({ usd: AI_SCAN_BUDGET_USD }), allowance: new MemoryAllowance(null), client: aiClient }),
-        },
-      }
-    : {}),
+  ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY) } : {}),
 };
 
 const [cmd, ...rest] = process.argv.slice(2);
