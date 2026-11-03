@@ -45,6 +45,7 @@ import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { aiTriage, type ModelGateway } from './triage.js';
+import { aiVerify } from './verify.js';
 import { compareLayouts, compareShots } from './visual.js';
 import { giveScanBack, planForProject } from './plan-limits.js';
 
@@ -1236,6 +1237,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // AI steps share one per-scan gateway (one budget), and never break the scan.
     if (opts.ai) {
       const gateway = opts.ai.makeGateway();
+      try {
+        await aiVerify(gateway, groups);
+      } catch (e) {
+        console.warn(`[scan] AI verification skipped: ${(e as Error).message.split('\n')[0]}`);
+      }
       try {
         await aiTriage(gateway, groups);
       } catch (e) {
