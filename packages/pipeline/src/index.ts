@@ -23,4 +23,5 @@ export { playwrightProject, playwrightProjectZip } from './playwright-export.js'
 export { deleteFlow, getFlow, listFlows, recordFlowRun, runSummary, saveFlow, signedInState, siteContext, type FlowRow, type FlowRunSummary, type SiteContext } from './flows.js';
 export { cleanupScan, namesOneRecord, type CleanupResult, type CleanupSummary } from './cleanup.js';
 export type { CreatedRecord } from './forms.js';
-export { aiTriage, parseVerdict, type TriageResult } from './triage.js';
+export { aiTriage, parseVerdict, type ModelGateway, type TriageResult } from './triage.js';
+export { abstractFindings, lessonFrom, type AbstractResult } from './abstract.js';

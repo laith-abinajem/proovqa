@@ -42,6 +42,7 @@ import { testForms, type FormReport } from './forms.js';
 import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
+import { abstractFindings } from './abstract.js';
 import { aiTriage, type ModelGateway } from './triage.js';
 import { compareLayouts, compareShots } from './visual.js';
 import { giveScanBack, planForProject } from './plan-limits.js';
@@ -1231,12 +1232,23 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const groups = groupCandidates(cands);
     // "Not a bug here" lessons: rules people keep rejecting on this kind of site go to review.
     await applyLessons(db, groups, contextsOf(profile));
-    // AI triage of the needs-review pile; a fresh per-scan budget, never allowed to break the scan.
+    // AI steps share one per-scan gateway (one budget), and never break the scan.
     if (opts.ai) {
+      const gateway = opts.ai.makeGateway();
       try {
-        await aiTriage(opts.ai.makeGateway(), groups);
+        await aiTriage(gateway, groups);
       } catch (e) {
         console.warn(`[scan] AI triage skipped: ${(e as Error).message.split('\n')[0]}`);
+      }
+      try {
+        const kindHint = [profile?.platform, profile?.primary].filter(Boolean).join(' ') || 'any';
+        const { lessons } = await abstractFindings(gateway, groups, kindHint);
+        if (lessons.length) {
+          const body = lessons.map((l) => JSON.stringify(l)).join('\n') + '\n';
+          await storage.put(`scans/${scanId}/candidate-lessons.jsonl`, Buffer.from(body), 'application/x-ndjson');
+        }
+      } catch (e) {
+        console.warn(`[scan] AI lesson abstraction skipped: ${(e as Error).message.split('\n')[0]}`);
       }
     }
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);

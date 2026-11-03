@@ -19,12 +19,13 @@
     "@proov/crawler": "workspace:*",
     "@proov/db": "workspace:*",
     "@proov/detectors": "workspace:*",
+    "@proov/experience": "workspace:*",
     "@proov/gatekeeper": "workspace:*",
     "@proov/inputs": "workspace:*",
     "@proov/profiler": "workspace:*",
+    "@proov/replay": "workspace:*",
     "@proov/report": "workspace:*",
     "@proov/safety": "workspace:*",
-    "@proov/replay": "workspace:*",
     "@proov/storage": "workspace:*",
     "drizzle-orm": "0.36.0",
     "fflate": "0.8.2",
@@ -34,7 +35,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.10.0",
     "@playwright/test": "1.62.1",
-    "playwright-core": "1.62.1",
-    "@types/pixelmatch": "5.2.6"
+    "@types/pixelmatch": "5.2.6",
+    "playwright-core": "1.62.1"
   }
 }

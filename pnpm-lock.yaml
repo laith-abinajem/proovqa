@@ -305,6 +305,9 @@ importers:
       '@proov/detectors':
         specifier: workspace:*
         version: link:../detectors
+      '@proov/experience':
+        specifier: workspace:*
+        version: link:../experience
       '@proov/gatekeeper':
         specifier: workspace:*
         version: link:../gatekeeper
