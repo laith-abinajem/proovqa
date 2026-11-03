@@ -9,6 +9,7 @@
     "start": "tsx src/cli.ts start"
   },
   "dependencies": {
+    "@proov/ai-gateway": "workspace:*",
     "@proov/auth-kit": "workspace:*",
     "@proov/config": "workspace:*",
     "@proov/db": "workspace:*",

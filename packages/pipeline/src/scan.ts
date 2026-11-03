@@ -42,6 +42,7 @@ import { testForms, type FormReport } from './forms.js';
 import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
+import { aiTriage, type ModelGateway } from './triage.js';
 import { compareLayouts, compareShots } from './visual.js';
 import { giveScanBack, planForProject } from './plan-limits.js';
 
@@ -61,6 +62,8 @@ export interface RunOptions {
   vaultKey?: VaultKey;
   /** The test inbox for logins that get their sign-in codes or links by email. */
   inbox?: TestInbox;
+  /** AI step: a fresh per-scan gateway (own budget) from the composition root. Absent = AI off. */
+  ai?: { makeGateway: () => ModelGateway };
 }
 
 /** How logging in as one saved test account went, for the report. */
@@ -1228,6 +1231,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const groups = groupCandidates(cands);
     // "Not a bug here" lessons: rules people keep rejecting on this kind of site go to review.
     await applyLessons(db, groups, contextsOf(profile));
+    // AI triage of the needs-review pile; a fresh per-scan budget, never allowed to break the scan.
+    if (opts.ai) {
+      try {
+        await aiTriage(opts.ai.makeGateway(), groups);
+      } catch (e) {
+        console.warn(`[scan] AI triage skipped: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
     const currentFps = new Set(groups.filter((g) => g.finding.type !== 'needs-review').map((g) => g.finding.fingerprint));
     const fixed = fixedSince(currentFps, hist);
