@@ -73,6 +73,9 @@ const Schema = z
     /** Domain of the test accounts' inbox addresses (qa-<site>-<role>@INBOX_DOMAIN). */
     INBOX_DOMAIN: z.string().default('inbox.proovqa.com'),
     ANTHROPIC_API_KEY: z.string().optional(),
+    /** Comma-separated emails of Proov's founders: the only people who settle a learned lesson the
+     *  AI was unsure about, since the lessons library is shared by every customer. */
+    FOUNDER_EMAILS: z.string().default(''),
     SCANNER_USER_AGENT: z.string().default('ProovBot/0.1 (+https://proovqa.com/bot)'),
     API_PORT: z.coerce.number().default(3001),
     /** Run the scan worker inside the API process (one crash then stops both; `pnpm dev` and the
@@ -129,6 +132,13 @@ export function loadConfig(env?: NodeJS.ProcessEnv): Config {
 /** Where the test inbox is, or null when email sign-in is off. */
 export function inboxUrl(cfg: Config): string | null {
   return cfg.INBOX_URL ?? (cfg.NODE_ENV === 'production' ? null : 'http://localhost:8025');
+}
+
+/** True when this email is one of Proov's founders (FOUNDER_EMAILS), compared without case. */
+export function isFounder(cfg: Config, email: string | null | undefined): boolean {
+  const want = email?.trim().toLowerCase();
+  if (!want) return false;
+  return cfg.FOUNDER_EMAILS.split(',').some((e) => e.trim().toLowerCase() === want);
 }
 
 /** True when a real Claude key is present (otherwise the stub model client is used). */

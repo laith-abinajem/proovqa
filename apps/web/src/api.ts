@@ -317,6 +317,24 @@ export interface MissedReport {
   site: string | null;
 }
 
+/** A lesson Proov learned from scans, anonymous and shared by every customer. */
+export interface LearnedLesson {
+  id: string;
+  status: 'accepted' | 'pending';
+  seen: number;
+  title: string;
+  area: string;
+  severity: string;
+  symptom: string;
+  how: string;
+  proov: string;
+}
+/** Founders also get the lessons the AI was unsure about (status "pending"). */
+export interface LearnedLessons {
+  founder: boolean;
+  lessons: LearnedLesson[];
+}
+
 export interface PlanPreview {
   ok: boolean;
   reason?: string;
@@ -651,6 +669,8 @@ export const api = {
   missed: () => request<MissedReport[]>('/api/missed'),
   reportMissed: (scanId: string, description: string, pageUrl: string) => request<{ id: string }>(`/api/scans/${scanId}/missed`, json('POST', { description, ...(pageUrl ? { pageUrl } : {}) })),
   deleteMissed: (id: string) => request<{ ok: true }>(`/api/missed/${id}`, json('DELETE')),
+  lessons: () => request<LearnedLessons>('/api/lessons'),
+  settleLesson: (id: string, status: 'accepted' | 'rejected') => request<{ ok: true }>(`/api/lessons/${id}`, json('POST', { status })),
   issues: () => request<SiteFinding[]>('/api/issues'),
   evidence: (pageResultId: string) => request<Evidence>(`/api/page-results/${pageResultId}/evidence`),
 };

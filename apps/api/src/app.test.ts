@@ -23,7 +23,7 @@ import { API_TEST_DB_URL } from './test-db.js';
 const db = createDb(API_TEST_DB_URL);
 const mail: EmailMessage[] = [];
 const alerts: Notifier = { email: async (m) => void mail.push(m), slack: async () => {}, teams: async () => {} };
-const cfg = { ...loadConfig(), PUBLIC_BASE_URL: 'http://proov.test', LOCAL_DEV_TRUST_TARGETS: true };
+const cfg = { ...loadConfig(), PUBLIC_BASE_URL: 'http://proov.test', LOCAL_DEV_TRUST_TARGETS: true, FOUNDER_EMAILS: 'Founder@Lessons.test' };
 const ctx: Parameters<typeof buildApp>[0] = {
   cfg,
   db,
@@ -353,6 +353,47 @@ describe('"Proov missed this"', () => {
     expect((await call('DELETE', `/api/missed/${list[0]!.id}`, { cookie: b, origin: 'http://proov.test' })).statusCode).toBe(404);
     expect((await call('DELETE', `/api/missed/${list[0]!.id}`, { cookie: a, origin: 'http://proov.test' })).statusCode).toBe(200);
     expect((await call('GET', '/api/missed', { cookie: a })).json()).toEqual([]);
+  });
+});
+
+describe('lessons Proov learned', () => {
+  it('every member reads the accepted lessons; only a founder sees and settles the unsure ones', async () => {
+    const lesson = (title: string) => ({ title, area: 'forms', severity: 'S2', symptom: `${title} happens`, catch: `check ${title}`, proov: 'no' });
+    const L = schema.learnedLessons;
+    await db.delete(L);
+    await db.insert(L).values([
+      { id: 'kept-lesson', lesson: lesson('Kept lesson'), simhash: '1', exactKey: 'a', status: 'accepted', seen: 3 },
+      { id: 'unsure-lesson', lesson: lesson('Unsure lesson'), simhash: '2', exactKey: 'b', status: 'pending' },
+      { id: 'dropped-lesson', lesson: lesson('Dropped lesson'), simhash: '3', exactKey: 'c', status: 'rejected' },
+    ]);
+    type Listed = { founder: boolean; lessons: { id: string; status: string; title: string; how: string; seen: number }[] };
+    const ids = (r: Listed) => r.lessons.map((l) => l.id);
+
+    const customer = await account('casey@lessons-customer.test');
+    const asCustomer = (await call('GET', '/api/lessons', { cookie: customer })).json() as Listed;
+    expect(asCustomer.founder).toBe(false);
+    expect(ids(asCustomer)).toEqual(['kept-lesson']);
+    expect(asCustomer.lessons[0]).toMatchObject({ title: 'Kept lesson', how: 'check Kept lesson', seen: 3 });
+
+    // A customer, even an owner of their own organization, cannot settle a lesson for everyone.
+    const refused = await call('POST', '/api/lessons/unsure-lesson', { cookie: customer, origin: 'http://proov.test', body: { status: 'accepted' } });
+    expect(refused.statusCode).toBe(403);
+    expect((await db.select({ status: L.status }).from(L).where(eq(L.id, 'unsure-lesson')))[0]!.status).toBe('pending');
+
+    const founder = await account('founder@lessons.test');
+    const asFounder = (await call('GET', '/api/lessons', { cookie: founder })).json() as Listed;
+    expect(asFounder.founder).toBe(true);
+    expect(ids(asFounder).sort()).toEqual(['kept-lesson', 'unsure-lesson']);
+
+    const settle = (id: string, body: unknown) => call('POST', `/api/lessons/${id}`, { cookie: founder, origin: 'http://proov.test', body });
+    expect((await settle('unsure-lesson', { status: 'maybe' })).statusCode).toBe(400);
+    expect((await settle('Bad Id!', { status: 'accepted' })).statusCode).toBe(400);
+    expect((await settle('no-such-lesson', { status: 'accepted' })).statusCode).toBe(404);
+    expect((await settle('unsure-lesson', { status: 'accepted' })).json()).toEqual({ ok: true });
+    expect(ids((await call('GET', '/api/lessons', { cookie: customer })).json() as Listed).sort()).toEqual(['kept-lesson', 'unsure-lesson']);
+    const audit = await db.select({ action: schema.auditLog.action }).from(schema.auditLog).where(eq(schema.auditLog.target, 'unsure-lesson'));
+    expect(audit.map((a) => a.action)).toEqual(['lesson.accepted']);
+    await db.delete(L);
   });
 });
 

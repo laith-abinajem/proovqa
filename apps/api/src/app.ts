@@ -45,6 +45,7 @@ import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPreviewRoutes } from './routes/preview.js';
 import { registerShareRoutes } from './routes/share.js';
 import { registerMcpRoutes } from './routes/mcp.js';
+import { registerLessonRoutes } from './routes/lessons.js';
 import { registerMissedRoutes } from './routes/missed.js';
 import { registerTeamRoutes } from './routes/team.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
@@ -562,6 +563,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   registerTeamRoutes(app, ctx, alerts);
   registerMcpRoutes(app, ctx);
   registerMissedRoutes(app, ctx);
+  registerLessonRoutes(app, ctx);
   registerShareRoutes(app, ctx);
   registerMonitorRoutes(app, ctx, alerts);
   registerPreviewRoutes(app, ctx);

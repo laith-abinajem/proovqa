@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasAiKey, inboxUrl, loadConfig, parseDotEnv } from './index.js';
+import { hasAiKey, inboxUrl, isFounder, loadConfig, parseDotEnv } from './index.js';
 
 describe('parseDotEnv', () => {
   it('parses KEY=VALUE lines, skips comments, strips quotes', () => {
@@ -40,5 +40,17 @@ describe('loadConfig', () => {
 describe('hasAiKey', () => {
   it('detects a real key vs the stub', () => {
     expect(hasAiKey({ ...loadConfig({}), ANTHROPIC_API_KEY: 'sk-ant-abcdefghijklmnop' })).toBe(true);
+  });
+});
+
+describe('isFounder', () => {
+  it('matches a listed email without case or spaces; nobody is a founder by default', () => {
+    const cfg = { ...loadConfig({}), FOUNDER_EMAILS: ' Ada@Proov.test , sam@proov.test' };
+    expect(isFounder(cfg, 'ada@proov.test')).toBe(true);
+    expect(isFounder(cfg, 'SAM@proov.test ')).toBe(true);
+    expect(isFounder(cfg, 'eve@proov.test')).toBe(false);
+    expect(isFounder(cfg, '')).toBe(false);
+    expect(isFounder(cfg, null)).toBe(false);
+    expect(isFounder(loadConfig({}), 'ada@proov.test')).toBe(false);
   });
 });
