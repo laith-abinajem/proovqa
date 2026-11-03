@@ -397,6 +397,27 @@ describe('lessons Proov learned', () => {
   });
 });
 
+describe('testing a change', () => {
+  it('a scan takes a change (summary, ticket, pages, diff), checked; another site or a local file is refused', async () => {
+    const a = await account('cara@change.test');
+    const ok = await call('POST', '/api/scans', {
+      cookie: a,
+      body: { target: 'https://shop.change.test/', change: { summary: 'Invoices export as PDF', ticket: 'WEB-12', pages: ['/invoices'], files: [{ path: 'src/export.ts', additions: 3 }] } },
+    });
+    expect(ok.statusCode).toBe(200);
+    const { scanId } = ok.json() as { scanId: string };
+    const [row] = await db.select({ options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, scanId));
+    expect(row!.options?.['change']).toEqual({ summary: 'Invoices export as PDF', refTexts: ['WEB-12'], pages: ['https://shop.change.test/invoices'], files: [{ path: 'src/export.ts', additions: 3 }] });
+
+    const other = await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.change.test/', change: { pages: ['https://elsewhere.test/'] } } });
+    expect([other.statusCode, (other.json() as { error: string }).error]).toEqual([400, 'every page must be an address on https://shop.change.test']);
+    const empty = await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.change.test/', change: {} } });
+    expect(empty.statusCode).toBe(400);
+    const file = await call('POST', '/api/scans', { cookie: a, body: { target: '/tmp/page.html', change: { summary: 'x' } } });
+    expect([file.statusCode, (file.json() as { error: string }).error]).toEqual([400, 'a change can be tested on a website address only']);
+  });
+});
+
 describe('remote MCP (AI app builders and cloud agents)', () => {
   const rpc = (key: string | undefined, body: unknown, extra: { cookie?: string; origin?: string } = {}) => call('POST', '/api/mcp', { ...(key ? { key } : {}), ...extra, body });
 

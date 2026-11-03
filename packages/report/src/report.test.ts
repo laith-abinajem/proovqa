@@ -93,6 +93,33 @@ describe('report renderer', () => {
     expect(escapeHtml(`<a href="x" & 'y'>`)).toBe('&lt;a href=&quot;x&quot; &amp; &#39;y&#39;&gt;');
   });
 
+  it('shows the change a scan tested: ticket, each check and how it went, escaped, in both languages', () => {
+    const withChange: ReportData = {
+      ...data,
+      change: {
+        ticket: { key: 'WEB-12', title: 'Export <invoices>', url: 'https://acme.atlassian.net/browse/WEB-12' },
+        branch: 'feature/WEB-12',
+        files: 3,
+        pages: ['https://e.com/invoices'],
+        notes: [],
+        results: [
+          { name: 'Export an invoice', verify: 'The page says Exported', startUrl: 'https://e.com/invoices', outcome: 'passed', steps: ['1. Click button "Export PDF"'] },
+          { name: 'Apply a code', verify: 'Discount applied', startUrl: 'https://e.com/invoices', outcome: 'failed', steps: [], reason: '"Discount applied" is not shown on the page.', shotSrc: 'javascript:alert(1)' },
+        ],
+      },
+    };
+    const html = renderReportHtml(withChange, 'en');
+    expect(html).toContain('The change tested');
+    expect(html).toContain('<a href="https://acme.atlassian.net/browse/WEB-12" rel="noopener noreferrer">WEB-12</a> — Export &lt;invoices&gt;');
+    expect(html).toContain('feature/WEB-12 · 3 files changed');
+    expect(html).toContain('>Works<');
+    expect(html).toContain('>Does not work<');
+    expect(html).toContain('<li>Click button &quot;Export PDF&quot;</li>');
+    expect(html).not.toContain('javascript:alert');
+    expect(renderReportHtml(withChange, 'ar')).toContain('التغيير المُختبَر');
+    expect(renderReportHtml(data, 'en')).not.toContain('The change tested');
+  });
+
   it('shows learned recommended checks when present, and nothing when absent, escaped', () => {
     const withRec: ReportData = { ...data, recommendedChecks: [{ title: 'Read a record back after an edit <x>', how: 'Edit, save, reopen, compare', why: 'seen elsewhere', severity: 'S2' }] };
     const html = renderReportHtml(withRec, 'en');

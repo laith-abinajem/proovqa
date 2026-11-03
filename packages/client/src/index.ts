@@ -41,6 +41,30 @@ export interface FindingSummary {
   issue?: { tracker: string; key: string; url: string };
 }
 
+/** A change to test with a scan: what it is meant to do, the ticket, and the git diff. */
+export interface ChangeInput {
+  summary?: string;
+  /** A ticket key or link, read from the site's connected tracker. */
+  ticket?: string;
+  /** Texts that may name the ticket: branch, pull-request title and body, commit subjects. */
+  refTexts?: string[];
+  pages?: string[];
+  files?: { path: string; status?: string; additions?: number; deletions?: number; patch?: string }[];
+  branch?: string;
+  commit?: string;
+  title?: string;
+}
+
+/** How each check of a tested change went (scan.coverage.change). */
+export interface ChangeOutcome {
+  ticket?: { key: string; title: string; url?: string };
+  title?: string;
+  branch?: string;
+  files?: string[];
+  notes?: string[];
+  results?: { name: string; verify: string; outcome: 'passed' | 'failed' | 'not-verified'; reason?: string }[];
+}
+
 export interface ScanDetail {
   scan: ScanSummary;
   findings: FindingSummary[];
@@ -131,7 +155,7 @@ export class ProovClient {
     return res;
   }
 
-  async startScan(target: string, opts: { preset?: Preset; maxPages?: number; maxFullPages?: number; envType?: 'production' | 'test' } = {}): Promise<string> {
+  async startScan(target: string, opts: { preset?: Preset; maxPages?: number; maxFullPages?: number; envType?: 'production' | 'test'; change?: ChangeInput } = {}): Promise<string> {
     const p = PRESETS[opts.preset ?? 'standard'];
     const body = {
       target,
@@ -141,6 +165,7 @@ export class ProovClient {
       engines: p.engines,
       ...('onlyPage' in p ? { onlyPage: true } : {}),
       ...(opts.envType ? { envType: opts.envType } : {}),
+      ...(opts.change ? { change: opts.change } : {}),
     };
     const r = (await (await this.req('/api/scans', { method: 'POST', body: JSON.stringify(body) })).json()) as { scanId: string };
     return r.scanId;
@@ -298,11 +323,27 @@ function isWebAddress(u: string): boolean {
   }
 }
 
+const OUTCOME_MARK = { passed: '✅', failed: '❌', 'not-verified': '⚪' } as const;
+const OUTCOME_WORDS = { passed: 'works', failed: 'does not work', 'not-verified': 'not verified' } as const;
+
+/** The "Change tested" lines of a pull-request comment: the ticket, then each check and how it went. */
+export function changeSection(c: ChangeOutcome | undefined): string[] {
+  if (!c) return [];
+  const ticket = c.ticket ? (c.ticket.url && /^https?:\/\//.test(c.ticket.url) ? `[${inertMarkdown(c.ticket.key)}](${c.ticket.url})` : inertMarkdown(c.ticket.key)) : '';
+  const about = [ticket && c.ticket ? `${ticket} ${inertMarkdown(c.ticket.title)}` : '', c.files?.length ? `${c.files.length} file(s) changed` : ''].filter(Boolean).join(' · ');
+  const lines = ['**Change tested**' + (about ? ` — ${about}` : '')];
+  for (const r of c.results ?? []) lines.push(`- ${OUTCOME_MARK[r.outcome]} ${inertMarkdown(r.name)} — ${OUTCOME_WORDS[r.outcome]}${r.outcome !== 'passed' && r.reason ? `: ${inertMarkdown(r.reason)}` : ''}`);
+  if (!c.results?.length) lines.push('- No checks were run for the change.');
+  for (const n of c.notes ?? []) lines.push(`> ${inertMarkdown(n)}`);
+  return [...lines, ''];
+}
+
 export function prSummary(d: ScanDetail, o: { reportUrl: string; gate: { failed: boolean; reason: string }; compare?: ReturnType<typeof compareScans> | null; baseline?: string }): string {
   const line = (f: FindingSummary) => `- **${f.severity}** ${inertMarkdown(f.title)} — ${f.url}`;
   const bugs = openBugs(d);
   const head = `### Proov: ${o.gate.failed ? '❌ failed' : '✅ passed'} — verdict \`${d.scan.verdict ?? d.scan.status}\``;
   const parts = [PR_SUMMARY_MARK, head, '', `${inertMarkdown(o.gate.reason)}. [Full report](${o.reportUrl})`, ''];
+  parts.push(...changeSection(d.scan.coverage?.['change'] as ChangeOutcome | undefined));
   if (o.compare) {
     parts.push(`Compared with the latest scan of ${o.baseline ?? 'the baseline'}: **${o.compare.added.length} new**, ${o.compare.fixed.length} fixed, ${o.compare.kept.length} already there.`, '');
     if (o.compare.added.length) parts.push('**New in this change**', ...o.compare.added.slice(0, 15).map(line), '');

@@ -252,6 +252,50 @@ export async function stepsForCheck(gateway: ModelGateway, check: ChangeCheck, o
   }
 }
 
+const MAX_FILES = 300;
+const PATCH_TOTAL = 20_000;
+
+/** A change from a request (dashboard, CI, an agent), checked and trimmed; null when none was sent.
+ *  It must say something: a summary, a ticket, changed files or a page. */
+export function changeContextFrom(input: unknown, origin: string): ChangeContext | { error: string } | null {
+  if (input === undefined || input === null) return null;
+  if (typeof input !== 'object' || Array.isArray(input)) return { error: 'change must be an object: { summary, ticket, pages, files, … }' };
+  const o = input as Record<string, unknown>;
+  const text = (k: string, max: number) => (typeof o[k] === 'string' ? (o[k] as string).trim().slice(0, max) : '');
+  const ctx: ChangeContext = {};
+  const summary = text('summary', 4000);
+  if (summary) ctx.summary = summary;
+  const refs = [text('ticket', 300), ...(Array.isArray(o['refTexts']) ? o['refTexts'] : []).filter((t): t is string => typeof t === 'string').map((t) => t.trim().slice(0, 2000))].filter(Boolean).slice(0, 25);
+  if (refs.length) ctx.refTexts = refs;
+  for (const k of ['branch', 'commit', 'title'] as const) {
+    const v = text(k, 300);
+    if (v) ctx[k] = v;
+  }
+  const pages = (Array.isArray(o['pages']) ? o['pages'] : []).slice(0, 20).map((p) => sameSite(p, origin));
+  if (pages.some((p) => p === null)) return { error: `every page must be an address on ${origin}` };
+  if (pages.length) ctx.pages = pages as string[];
+  let patchLeft = PATCH_TOTAL;
+  const files: ChangeFile[] = [];
+  for (const f of (Array.isArray(o['files']) ? o['files'] : []).slice(0, MAX_FILES)) {
+    if (!f || typeof f !== 'object') continue;
+    const r = f as Record<string, unknown>;
+    const path = typeof r['path'] === 'string' ? r['path'].trim().slice(0, 300) : '';
+    if (!path) continue;
+    const file: ChangeFile = { path };
+    if (typeof r['status'] === 'string') file.status = r['status'].slice(0, 20);
+    if (Number.isFinite(r['additions'])) file.additions = Math.max(0, Math.round(r['additions'] as number));
+    if (Number.isFinite(r['deletions'])) file.deletions = Math.max(0, Math.round(r['deletions'] as number));
+    if (typeof r['patch'] === 'string' && patchLeft > 0) {
+      file.patch = r['patch'].slice(0, Math.min(4000, patchLeft));
+      patchLeft -= file.patch.length;
+    }
+    files.push(file);
+  }
+  if (files.length) ctx.files = files;
+  if (!ctx.summary && !ctx.refTexts && !ctx.files && !ctx.pages) return { error: 'say what changed: a summary, a ticket, the changed files or a page' };
+  return ctx;
+}
+
 /** A failed replay is the change's fault only when an expect step failed; a step Proov could not do is not a verdict. */
 export function outcomeOf(steps: FlowStep[], r: { outcome: 'passed' | 'failed' | 'stopped'; at?: number }): CheckOutcome {
   if (r.outcome === 'passed') return 'passed';

@@ -143,9 +143,35 @@ export interface ScanDetail {
   fixed: { title: string }[];
   securityHidden: number;
   todos: { key: string; en: string; ar: string }[];
+  /** The change this scan tested, when it was asked to (summary, ticket, diff), and its checks. */
+  change: ChangeTest | null;
   history: { id: string; verdict: Verdict | null; score: number | null; createdAt: string }[];
   /** The site's issue tracker (GitHub, Jira, Linear), if connected. */
   tracker: Tracker | null;
+}
+
+/** One check of a tested change: what proves it works, and how the run went. */
+export interface ChangeCheck {
+  name: string;
+  verify: string;
+  startUrl: string;
+  role?: string;
+  outcome: 'passed' | 'failed' | 'not-verified';
+  steps: string[];
+  reason?: string;
+  shotSrc?: string | null;
+}
+
+export interface ChangeTest {
+  summary?: string;
+  ticket?: { key: string; title: string; url?: string };
+  title?: string;
+  branch?: string;
+  commit?: string;
+  files: number;
+  pages: string[];
+  notes: string[];
+  results: ChangeCheck[];
 }
 
 export interface Evidence {
@@ -584,6 +610,8 @@ export interface ScanRequest {
   concurrency?: { sessions: number };
   writeTogether?: boolean;
   rateLimits?: boolean;
+  /** Test a change: what it should now do, and the ticket (key or link) it comes from. */
+  change?: { summary?: string; ticket?: string };
 }
 
 export const api = {

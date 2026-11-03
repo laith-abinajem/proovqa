@@ -1,6 +1,6 @@
 import type { FlowStep } from '@proov/replay';
 import { describe, expect, it } from 'vitest';
-import { diffText, MAX_CHECKS, outcomeOf, planChange, planFrom, sameSite, stepsForCheck, stepsFrom, type ChangeContext } from './change.js';
+import { changeContextFrom, diffText, MAX_CHECKS, outcomeOf, planChange, planFrom, sameSite, stepsForCheck, stepsFrom, type ChangeContext } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://shop.test';
@@ -116,6 +116,29 @@ describe('outcomeOf', () => {
     expect(outcomeOf(steps, { outcome: 'failed', at: 0 })).toBe('not-verified');
     expect(outcomeOf(steps, { outcome: 'failed', at: -1 })).toBe('not-verified');
     expect(outcomeOf(steps, { outcome: 'stopped', at: 1 })).toBe('not-verified');
+  });
+});
+
+describe('changeContextFrom', () => {
+  it('keeps what was sent, trimmed and capped; a ticket key or link becomes a reference to read', () => {
+    const c = changeContextFrom(
+      { summary: '  Export invoices  ', ticket: 'WEB-12', refTexts: ['feature/WEB-12-export'], branch: 'feature/WEB-12-export', pages: ['/invoices'], files: [{ path: 'src/export.ts', additions: 5, deletions: 1, patch: '+x' }, { nope: 1 }] },
+      O,
+    );
+    expect(c).toEqual({
+      summary: 'Export invoices',
+      refTexts: ['WEB-12', 'feature/WEB-12-export'],
+      branch: 'feature/WEB-12-export',
+      pages: ['https://shop.test/invoices'],
+      files: [{ path: 'src/export.ts', additions: 5, deletions: 1, patch: '+x' }],
+    });
+  });
+
+  it('none sent is null; an empty change, another site or a wrong shape is refused', () => {
+    expect(changeContextFrom(undefined, O)).toBeNull();
+    expect(changeContextFrom({}, O)).toEqual({ error: 'say what changed: a summary, a ticket, the changed files or a page' });
+    expect(changeContextFrom({ pages: ['https://evil.test/'] }, O)).toEqual({ error: 'every page must be an address on https://shop.test' });
+    expect(changeContextFrom('fix', O)).toMatchObject({ error: expect.stringMatching(/must be an object/) });
   });
 });
 

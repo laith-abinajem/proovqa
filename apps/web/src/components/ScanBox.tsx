@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, Eye, Loader2, Lock, SlidersHorizontal, Users } from 'lucide-react';
+import { ArrowRight, ChevronDown, Eye, GitPullRequest, Loader2, Lock, SlidersHorizontal, Users } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project, type Usage } from '../api.js';
 import { shortUrl, siteFor, plural } from '../format.js';
@@ -29,6 +29,11 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   };
   const advancedOn = [submitForms, writeTogether && env === 'test' && submitForms, rateLimits, users > 0].filter(Boolean).length;
   const [advanced, setAdvanced] = useState(false);
+  // Test a change: what it should now do, and the ticket it comes from (read from the site's tracker).
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [changeSummary, setChangeSummary] = useState('');
+  const [changeTicket, setChangeTicket] = useState('');
+  const change = changeOpen && (changeSummary.trim() || changeTicket.trim()) ? { ...(changeSummary.trim() ? { summary: changeSummary.trim() } : {}), ...(changeTicket.trim() ? { ticket: changeTicket.trim() } : {}) } : null;
   const toggleEngine = (e: Engine) => setEngines((list) => (list.includes(e) ? list.filter((x) => x !== e) : [...list, e]));
   const sites = useAsync<Project[]>(() => api.projects(), []);
   // The plan's pages per scan, shown beside a size that asks for more (the scan is brought down to it).
@@ -83,6 +88,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
       ...(rateLimits ? { rateLimits: true } : {}),
       ...(users ? { concurrency: { sessions: env === 'test' ? users : Math.min(users, 10) } } : {}),
       ...(roles.length && !loggedIn ? { logins: false } : {}),
+      ...(change ? { change } : {}),
     };
   };
 
@@ -173,6 +179,11 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             </label>
           ) : null}
           <span className="sp" />
+          <button type="button" className={`chip${changeOpen ? ' on' : ''}`} aria-expanded={changeOpen} onClick={() => setChangeOpen(!changeOpen)}>
+            <GitPullRequest size={12} /> {tr('Test a change', 'اختبر تغييرًا')}
+            {change ? <span className="mini-tag hl">1</span> : null}
+            <ChevronDown size={12} style={{ transform: changeOpen ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
+          </button>
           <button type="button" className={`chip${advanced ? ' on' : ''}`} aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
             <SlidersHorizontal size={12} /> {tr('Advanced tests', 'اختبارات متقدمة')}
             {advancedOn ? <span className="mini-tag hl">{advancedOn}</span> : null}
@@ -186,6 +197,32 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             </select>
           </label>
         </div>
+        {changeOpen ? (
+          <div className="opts-advanced stack" style={{ gap: 8 }}>
+            <label className="stack" style={{ gap: 4 }}>
+              <span>{tr('What changed — what should the site do now?', 'ما الذي تغيّر — ماذا يجب أن يفعل الموقع الآن؟')}</span>
+              <textarea
+                className="input"
+                rows={3}
+                dir="auto"
+                maxLength={4000}
+                value={changeSummary}
+                onChange={(e) => setChangeSummary(e.target.value)}
+                placeholder={tr('e.g. Invoices can now be exported as PDF from the invoice page; the discount code field applies 10% at checkout.', 'مثال: يمكن الآن تصدير الفواتير بصيغة PDF من صفحة الفاتورة؛ وحقل رمز الخصم يطبّق 10% عند الدفع.')}
+              />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span>{tr('Ticket (optional): a key or link', 'التذكرة (اختياري): رمز أو رابط')}</span>
+              <input className="input" dir="ltr" maxLength={300} value={changeTicket} onChange={(e) => setChangeTicket(e.target.value)} placeholder="WEB-123 · #45 · https://…/browse/WEB-123" />
+            </label>
+            <div className="faint" style={{ fontSize: 12 }}>
+              {tr(
+                'Proov reads the ticket from the site’s connected tracker (GitHub, GitLab, Jira or Linear), plans checks for the change, and runs each in a real browser — the affected pages are tested first. Clicking through a site needs its owner verified. In CI, “proov ci --change” sends the git diff too.',
+                'يقرأ Proov التذكرة من أداة التتبّع المتصلة بالموقع (GitHub أو GitLab أو Jira أو Linear)، ويخطّط فحوصًا للتغيير، ويشغّل كلًّا منها في متصفح حقيقي — وتُختبر الصفحات المتأثرة أولًا. يتطلب التنقّل في الموقع توثيق مالكه. وفي CI يرسل الأمر «proov ci --change» تغييرات git أيضًا.',
+              )}
+            </div>
+          </div>
+        ) : null}
         {advanced ? (
           <div className="opts-advanced">
             <Option

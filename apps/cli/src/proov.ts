@@ -1,18 +1,12 @@
-// proov — command line for CI pipelines and terminals. Talks to a Proov API (no database needed).
-//
-//   proov ci <url> [--api URL] [--preset page|quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
-//                  [--junit FILE] [--json FILE] [--timeout MINUTES] [--env production|test]
-//                  [--baseline URL] [--new-only] [--summary FILE]
-//   (a pull-request preview: --baseline compares with the latest scan of production / main,
-//    --new-only fails only on bugs the change introduced, --summary writes a PR comment)
-//   proov preview <url> [--api URL] [--preset …]
-//
-// Exit codes: 0 passed · 1 gate failed · 2 scan failed or bad input · 3 timed out.
-// The API URL can also come from PROOV_API_URL (default http://localhost:3001), and the API key
-// from PROOV_API_KEY (Integrations → API keys in the dashboard).
+// proov — command line for CI pipelines and terminals; it talks to a Proov API (no database needed).
+// Every flag, the environment and the exit codes are in USAGE, the text the command prints.
 
-import { writeFileSync } from 'node:fs';
-import { ciGate, compareScans, PRESETS, prSummary, ProovApiError, ProovClient, type FailOn, type Preset, type ScanDetail } from '@proov/client';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { ciGate, compareScans, PRESETS, prSummary, ProovApiError, ProovClient, type ChangeInput, type FailOn, type Preset, type ScanDetail } from '@proov/client';
+import { gitChange, type Run } from './git-change.js';
+
+const runGit: Run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 
 export interface CliArgs {
   cmd: string;
@@ -29,6 +23,11 @@ export interface CliArgs {
   baseline?: string;
   newOnly?: boolean;
   summary?: string;
+  /** Test the change itself (also implied by --change-summary or --ticket). */
+  change?: boolean;
+  base?: string;
+  changeSummary?: string;
+  ticket?: string;
 }
 
 const FAIL_ON = new Set(['not-ready', 'S1', 'S2', 'S3', 'S4', 'never']);
@@ -56,6 +55,11 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   const newOnly = rest.includes('--new-only');
   if (newOnly && !baseline) return { error: '--new-only needs --baseline (the site to compare with)' };
   const summary = opt('summary');
+  const base = opt('base');
+  const changeSummary = opt('change-summary');
+  const ticket = opt('ticket');
+  const change = rest.includes('--change') || !!changeSummary || !!ticket;
+  if (base !== undefined && !change) return { error: '--base is for --change (the branch or commit to compare the change with)' };
   return {
     cmd,
     target,
@@ -70,7 +74,20 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     ...(baseline ? { baseline } : {}),
     ...(newOnly ? { newOnly } : {}),
     ...(summary ? { summary } : {}),
+    ...(change ? { change } : {}),
+    ...(base ? { base } : {}),
+    ...(changeSummary ? { changeSummary } : {}),
+    ...(ticket ? { ticket } : {}),
   };
+}
+
+/** The change to send with the scan: from git and the CI; when git cannot compare, what was typed. */
+function changeFor(a: CliArgs, env: Record<string, string | undefined>, run: Run): ChangeInput | { error: string } {
+  const c = gitChange(env, run, { ...(a.base ? { base: a.base } : {}), ...(a.changeSummary ? { summary: a.changeSummary } : {}), ...(a.ticket ? { ticket: a.ticket } : {}), readFile: (p) => readFileSync(p, 'utf8') });
+  if (!('error' in c)) return c;
+  if (!a.changeSummary && !a.ticket) return c;
+  console.warn(`proov: ${c.error} — testing the change from --change-summary / --ticket alone.`);
+  return { ...(a.changeSummary ? { summary: a.changeSummary } : {}), ...(a.ticket ? { ticket: a.ticket } : {}) };
 }
 
 /** The latest finished scan of the whole site at `url` (same origin), or null. A "This page"
@@ -89,9 +106,18 @@ const USAGE = `usage:
   proov ci <url> [--api URL] [--preset page|quick|standard|deep] [--fail-on not-ready|S1|S2|S3|S4|never]
                  [--junit FILE] [--json FILE] [--timeout MINUTES] [--env production|test]
                  [--baseline URL] [--new-only] [--summary FILE]
-  proov preview <url> [--api URL] [--preset page|quick|standard|deep]`;
+                 [--change] [--base REF] [--change-summary TEXT] [--ticket KEY]
+  proov preview <url> [--api URL] [--preset page|quick|standard|deep]
 
-export async function main(argv: string[], env: Record<string, string | undefined>, client?: ProovClient): Promise<number> {
+A pull-request preview: --baseline compares with the latest scan of production / main, --new-only
+fails only on bugs the change introduced, --summary writes a PR comment. --change tests the change
+itself: git's diff against --base (default: the pull request's target branch), the pull request and
+the ticket it names; --change-summary and --ticket say it in your words.
+
+Environment: PROOV_API_URL (default http://localhost:3001), PROOV_API_KEY (Integrations → API keys).
+Exit codes: 0 passed · 1 gate failed · 2 scan failed or bad input · 3 timed out.`;
+
+export async function main(argv: string[], env: Record<string, string | undefined>, client?: ProovClient, run: Run = runGit): Promise<number> {
   const a = parseArgs(argv, env);
   if ('error' in a) {
     console.error(`proov: ${a.error}\n\n${USAGE}`);
@@ -103,8 +129,13 @@ export async function main(argv: string[], env: Record<string, string | undefine
       console.log(JSON.stringify(await c.preview(a.target, a.preset), null, 2));
       return 0;
     }
-    const scanId = await c.startScan(a.target, { preset: a.preset, ...(a.env ? { envType: a.env } : {}) });
-    console.log(`proov: scan ${scanId} started (${a.preset}) for ${a.target}`);
+    const change = a.change ? changeFor(a, env, run) : null;
+    if (change && 'error' in change) {
+      console.error(`proov: ${change.error}`);
+      return 2;
+    }
+    const scanId = await c.startScan(a.target, { preset: a.preset, ...(a.env ? { envType: a.env } : {}), ...(change ? { change } : {}) });
+    console.log(`proov: scan ${scanId} started (${a.preset}) for ${a.target}${change ? ` — testing the change (${change.files?.length ?? 0} file(s)${change.branch ? `, ${change.branch}` : ''})` : ''}`);
     let last = '';
     const d = await c.waitForScan(scanId, {
       timeoutMs: a.timeoutMin * 60_000,

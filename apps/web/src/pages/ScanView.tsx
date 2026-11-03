@@ -6,7 +6,7 @@ import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, type ApiCoverage, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, type ApiCoverage, type ChangeTest, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MissedDialog, MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -480,6 +480,104 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
   );
 }
 
+const OUTCOME = {
+  passed: { cls: 'badge v-ready', icon: <CheckCircle2 size={12} />, label: () => tr('Works', 'يعمل') },
+  failed: { cls: 'badge v-not-ready', icon: <XCircle size={12} />, label: () => tr('Does not work', 'لا يعمل') },
+  'not-verified': { cls: 'badge', icon: <CircleDashed size={12} />, label: () => tr('Not verified', 'لم يُتحقَّق منه') },
+} as const;
+
+/** The change this scan tested: its ticket and branch, then each check and how it went. */
+function ChangeTestPanel({ change }: { change: ChangeTest }) {
+  const passed = change.results.filter((r) => r.outcome === 'passed').length;
+  const ticketUrl = change.ticket?.url && /^https?:\/\//i.test(change.ticket.url) ? change.ticket.url : null;
+  const about = [change.branch, change.files ? tr(`${change.files} files changed`, `${change.files} ملفات تغيّرت`) : ''].filter(Boolean).join(' · ');
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <ListChecks size={15} />
+        <span className="title">{tr('The change tested', 'التغيير المُختبَر')}</span>
+        {change.results.length ? (
+          <span className="faint" style={{ fontSize: 12 }}>
+            {tr(`${passed} of ${change.results.length} checks work`, `${passed} من ${change.results.length} فحوص تعمل`)}
+          </span>
+        ) : null}
+      </div>
+      <div className="panel-pad stack" style={{ gap: 6 }}>
+        {change.ticket ? (
+          <div dir="auto">
+            {ticketUrl ? (
+              <a href={ticketUrl} target="_blank" rel="noopener noreferrer">
+                {change.ticket.key}
+              </a>
+            ) : (
+              <b>{change.ticket.key}</b>
+            )}{' '}
+            — {change.ticket.title}
+          </div>
+        ) : null}
+        {change.title && change.title !== change.ticket?.title ? <div dir="auto">{change.title}</div> : null}
+        {about ? (
+          <div className="faint mono" style={{ fontSize: 12 }} dir="ltr">
+            {about}
+          </div>
+        ) : null}
+        {change.summary ? (
+          <div className="muted" dir="auto" style={{ whiteSpace: 'pre-wrap' }}>
+            {change.summary}
+          </div>
+        ) : null}
+      </div>
+      <div className="list">
+        {change.results.map((r, i) => {
+          const o = OUTCOME[r.outcome];
+          return (
+            <div key={i} className="item" style={{ alignItems: 'flex-start' }}>
+              <span className={o.cls} style={{ flex: 'none' }}>
+                {o.icon} {o.label()}
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div dir="auto">
+                  <b>{r.name}</b>
+                </div>
+                <div className="faint" style={{ fontSize: 12 }} dir="auto">
+                  {tr('When it works: ', 'عندما يعمل: ')}
+                  {r.verify}
+                </div>
+                {r.reason && r.outcome !== 'passed' ? (
+                  <div className="muted" style={{ fontSize: 12.5 }} dir="auto">
+                    {r.reason}
+                  </div>
+                ) : null}
+                {r.steps.length ? (
+                  <details style={{ fontSize: 12.5 }}>
+                    <summary className="faint">{tr(`${r.steps.length} steps`, `${r.steps.length} خطوات`)}</summary>
+                    <ol style={{ margin: '4px 0 0', paddingInlineStart: 18 }} dir="ltr">
+                      {r.steps.map((st, k) => (
+                        <li key={k}>{st.replace(/^\d+\.\s*/, '')}</li>
+                      ))}
+                    </ol>
+                  </details>
+                ) : null}
+              </div>
+              {r.shotSrc ? (
+                <a href={r.shotSrc} target="_blank" rel="noopener noreferrer" style={{ flex: 'none' }}>
+                  <img src={r.shotSrc} alt="" style={{ width: 120, borderRadius: 6, border: '1px solid var(--border)' }} />
+                </a>
+              ) : null}
+            </div>
+          );
+        })}
+        {!change.results.length ? <div className="item muted">{tr('No checks were run for the change.', 'لم تُشغَّل فحوص للتغيير.')}</div> : null}
+        {change.notes.map((n) => (
+          <div key={n} className="item faint" style={{ fontSize: 12.5 }} dir="auto">
+            {n}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; findings: Finding[]; verdict: { verdict: string; reasons: string[] } }) {
   const s = detail.scan;
   const open = findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open');
@@ -493,6 +591,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
   return (
     <div className="two-col">
       <div className="stack" style={{ gap: 16 }}>
+        {detail.change ? <ChangeTestPanel change={detail.change} /> : null}
         <div className="panel">
           <div className="panel-head">
             <VerdictBadge value={verdict.verdict} />

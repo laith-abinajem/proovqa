@@ -27,7 +27,7 @@ import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { buildReportData, cleanupScan, contextsOf, countJudgement, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, changeContextFrom, cleanupScan, contextsOf, countJudgement, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -154,11 +154,16 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
 
   // ---- scans ---------------------------------------------------------------------------------
   app.post('/api/scans', async (req, reply) => {
-    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean; onlyPage?: boolean };
+    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean; onlyPage?: boolean; change?: unknown };
     const t = cleanTarget(b.target);
     if ('error' in t) return reply.code(400).send(t);
     const target = t.target;
     const options: ScanOptions = {};
+    // A change to test (a summary, a ticket, the diff): the scan plans and runs checks for it.
+    if (b.change !== undefined && !/^https?:\/\//i.test(target)) return reply.code(400).send({ error: 'a change can be tested on a website address only' });
+    const change = /^https?:\/\//i.test(target) ? changeContextFrom(b.change, new URL(target).origin) : null;
+    if (change && 'error' in change) return reply.code(400).send(change);
+    if (change) options.change = change;
     if (b.maxPages) options.maxPages = Math.min(Math.max(1, Number(b.maxPages)), 500);
     if (b.maxFullPages) options.maxFullPages = Math.min(Math.max(0, Number(b.maxFullPages)), 50);
     if (b.onlyPage === true) {
@@ -257,7 +262,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
       .reverse()
       .map((h) => ({ id: h.id, verdict: h.verdict, score: overallScore(h.scores), createdAt: h.createdAt }));
     const tracker = await trackerFor(db, scan.projectId);
-    return { scan: { ...scan, coverage: withArabicForms(scan.coverage) }, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], history, tracker };
+    return { scan: { ...scan, coverage: withArabicForms(scan.coverage) }, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], change: data?.change ?? null, history, tracker };
   });
 
   /** A report; for the PDF the screenshots are embedded, since the browser printing it is not signed in. */

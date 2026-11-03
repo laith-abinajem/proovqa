@@ -57,6 +57,29 @@ describe('ProovClient', () => {
 });
 
 describe('prSummary', () => {
+  it('a tested change gets its own section: the ticket and each check, the reason when it did not pass', () => {
+    const d = detail('ready-with-risks', []);
+    d.scan.coverage = {
+      change: {
+        ticket: { key: 'WEB-12', title: 'Export invoices', url: 'https://acme.atlassian.net/browse/WEB-12' },
+        files: ['a.ts', 'b.ts'],
+        notes: ['The ticket was read from Jira.'],
+        results: [
+          { name: 'Export an invoice', verify: 'Exported', outcome: 'passed' },
+          { name: 'Apply a code', verify: 'Discount applied', outcome: 'failed', reason: '"Discount applied" is not shown on the page.' },
+          { name: 'Print', verify: 'Print view', outcome: 'not-verified', reason: 'a step named no element' },
+        ],
+      },
+    };
+    const md = prSummary(d, { reportUrl: 'http://proov.local/r', gate: ciGate(d, 'S2') });
+    expect(md).toContain('**Change tested** — [WEB-12](https://acme.atlassian.net/browse/WEB-12) Export invoices · 2 file(s) changed');
+    expect(md).toContain('- ✅ Export an invoice — works\n');
+    expect(md).toContain('- ❌ Apply a code — does not work: "Discount applied" is not shown on the page.');
+    expect(md).toContain('- ⚪ Print — not verified: a step named no element');
+    expect(md).toContain('> The ticket was read from Jira.');
+    expect(prSummary(detail('ready', []), { reportUrl: 'r', gate: ciGate(detail('ready', []), 'S2') })).not.toContain('Change tested');
+  });
+
   it('starts with its mark, and what the page wrote cannot mention people or link issues', () => {
     const d = detail('not-ready', [{ severity: 'S2', title: 'Control does nothing when clicked: "Ask @octocat about #1"', type: 'bug' }]);
     const md = prSummary(d, { reportUrl: 'http://proov.local/r', gate: ciGate(d, 'S2') });

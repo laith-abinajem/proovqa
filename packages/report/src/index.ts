@@ -109,6 +109,8 @@ export interface ReportData {
   todos?: { key: string; en: string; ar: string }[];
   /** Extra checks worth running on this kind of site, learned from other scans (step 7b). */
   recommendedChecks?: ReportRecommendedCheck[];
+  /** The change this scan tested (its summary, ticket and diff), and how each of its checks went. */
+  change?: ReportChange;
 }
 
 export interface ReportRecommendedCheck {
@@ -116,6 +118,29 @@ export interface ReportRecommendedCheck {
   how: string;
   why: string;
   severity: string;
+}
+
+export interface ReportChangeCheck {
+  name: string;
+  verify: string;
+  startUrl: string;
+  role?: string;
+  outcome: 'passed' | 'failed' | 'not-verified';
+  steps: string[];
+  reason?: string;
+  shotSrc?: string | null;
+}
+
+export interface ReportChange {
+  summary?: string;
+  ticket?: { key: string; title: string; url?: string };
+  title?: string;
+  branch?: string;
+  commit?: string;
+  files: number;
+  pages: string[];
+  notes: string[];
+  results: ReportChangeCheck[];
 }
 
 export type ReportLang = 'en' | 'ar';
@@ -184,6 +209,13 @@ const T = {
     todos: 'What we need from you',
     checksFailed: 'Checks that could not run',
     learned: 'Also worth checking (learned from other scans)',
+    change: 'The change tested',
+    ticket: 'Ticket',
+    branch: 'Branch',
+    filesChanged: 'files changed',
+    whenItWorks: 'When it works',
+    outcome: { passed: 'Works', failed: 'Does not work', 'not-verified': 'Not verified' } as Record<string, string>,
+    noChecks: 'No checks were run for the change.',
   },
   ar: {
     verdict: { ready: 'جاهز', 'ready-with-risks': 'جاهز مع مخاطر', 'not-ready': 'غير جاهز' } as Record<Verdict, string>,
@@ -224,6 +256,13 @@ const T = {
     todos: 'ما نحتاجه منك',
     checksFailed: 'فحوص لم تكتمل',
     learned: 'يستحق الفحص أيضاً (مما تعلّمناه من فحوص أخرى)',
+    change: 'التغيير المُختبَر',
+    ticket: 'التذكرة',
+    branch: 'الفرع',
+    filesChanged: 'ملفات تغيّرت',
+    whenItWorks: 'عندما يعمل',
+    outcome: { passed: 'يعمل', failed: 'لا يعمل', 'not-verified': 'لم يُتحقَّق منه' } as Record<string, string>,
+    noChecks: 'لم تُشغَّل فحوص للتغيير.',
   },
 };
 
@@ -331,6 +370,33 @@ function findingCard(f: ReportFinding, lang: ReportLang, withDetail: boolean): s
     <div class="fx"><b>${t.fix}:</b> ${escapeHtml(fixIn(f, lang))}</div>${why}${steps}${img}</div></div></div>`;
 }
 
+const OUTCOME_COLOR: Record<string, string> = { passed: 'var(--ok, #16a34a)', failed: 'var(--bad, #dc2626)', 'not-verified': 'var(--muted, #6b7280)' };
+
+/** The change a scan tested: what it was (ticket, branch, summary), then each check and how it went. */
+function changeHtml(c: ReportChange, lang: ReportLang): string {
+  const t = T[lang];
+  const ticketUrl = c.ticket?.url && /^https?:\/\//i.test(c.ticket.url) ? escapeHtml(c.ticket.url) : null;
+  const ticket = c.ticket
+    ? `<div class="meta"><b>${t.ticket}:</b> ${ticketUrl ? `<a href="${ticketUrl}" rel="noopener noreferrer">${escapeHtml(c.ticket.key)}</a>` : escapeHtml(c.ticket.key)} — ${escapeHtml(c.ticket.title)}</div>`
+    : '';
+  const where = [c.title ? escapeHtml(c.title) : '', c.branch ? `${t.branch}: ${escapeHtml(c.branch)}` : '', c.files ? `${c.files} ${t.filesChanged}` : ''].filter(Boolean).join(' · ');
+  const checks = c.results.length
+    ? c.results
+        .map((r) => {
+          const src = safeSrc(r.shotSrc);
+          const steps = r.steps.length ? `<ol class="steps">${r.steps.map((s) => `<li>${escapeHtml(s.replace(/^\d+\.\s*/, ''))}</li>`).join('')}</ol>` : '';
+          return `<div class="f"><div class="fh"><span class="tag" style="color:${OUTCOME_COLOR[r.outcome]};border-color:${OUTCOME_COLOR[r.outcome]}">${escapeHtml(t.outcome[r.outcome] ?? r.outcome)}</span><div style="flex:1;min-width:0">
+    <div class="ft">${escapeHtml(r.name)}</div>
+    <div class="fm">${escapeHtml(r.startUrl)}${r.role ? ` · ${escapeHtml(r.role)}` : ''}</div>
+    <div class="fx"><b>${t.whenItWorks}:</b> ${escapeHtml(r.verify)}</div>${r.reason ? `<div class="why">${escapeHtml(r.reason)}</div>` : ''}${steps}${src ? `<img class="shot" src="${src}" alt="">` : ''}</div></div></div>`;
+        })
+        .join('')
+    : `<div class="meta">${t.noChecks}</div>`;
+  return `<div class="sec">${t.change}</div>${ticket}${where ? `<div class="meta">${where}</div>` : ''}${c.summary ? `<div class="reasons">${escapeHtml(c.summary)}</div>` : ''}${checks}${
+    c.notes.length ? `<ul class="nc">${c.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''
+  }`;
+}
+
 /** A finding's title and fix hint in the report's language (English when no Arabic exists). */
 const titleIn = (f: ReportFinding, lang: ReportLang) => (lang === 'ar' ? (f.titleAr ?? f.title) : f.title);
 const fixIn = (f: ReportFinding, lang: ReportLang) => (lang === 'ar' ? (f.fixHintAr ?? f.fixHint) : f.fixHint);
@@ -359,7 +425,7 @@ body{font-family:${fam}}${CSS}</style></head><body><div class="wrap">
   }</div>
 <div class="verdict" style="color:${vColor};border-color:${vColor}">● ${t.verdict[data.verdict]}</div>
 <div class="reasons">${data.verdictReasons.map((r) => escapeHtml(r)).join('<br>')}</div>
-${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}${
+${data.change ? changeHtml(data.change, lang) : ''}${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}${
     data.todos?.length ? `<div class="sec">${t.todos}</div><ul class="todo">${data.todos.map((x) => `<li>${escapeHtml(x[lang])}</li>`).join('')}</ul>` : ''
   }`;
 

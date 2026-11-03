@@ -99,3 +99,54 @@ describe('proov ci on a pull-request preview', () => {
     expect(parseArgs(['ci', 'https://a.b', '--new-only'])).toHaveProperty('error');
   });
 });
+
+describe('proov ci --change', () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  /** A fake API that keeps the body the scan was started with. */
+  function capture() {
+    const sent: Record<string, unknown>[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/scans')) {
+        sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ scanId: 'scan-1' }));
+      }
+      return new Response(JSON.stringify({ scan: { id: 'scan-1', status: 'done', verdict: 'ready', verdictReasons: [], target: 'x', error: null, progress: null, scores: null, coverage: null }, findings: [], pages: [] }));
+    }) as unknown as typeof fetch;
+    return { sent, client: new ProovClient('http://proov.test', f) };
+  }
+
+  it('sends what git says changed with the scan', async () => {
+    const { sent, client } = capture();
+    const run = (_cmd: string, args: string[]) => {
+      const k = args.join(' ');
+      if (k === 'diff --numstat origin/main...HEAD') return '3\t1\tsrc/a.ts\n';
+      if (k === 'diff --name-status origin/main...HEAD') return 'M\tsrc/a.ts\n';
+      if (k.startsWith('diff -U2')) return '+x';
+      if (k === 'rev-parse --abbrev-ref HEAD') return 'WEB-3-fix\n';
+      if (k === 'rev-parse HEAD') return 'abc\n';
+      return '';
+    };
+    expect(await main(['ci', 'https://staging.shop.test', '--change', '--fail-on', 'never'], {}, client, run)).toBe(0);
+    expect(sent[0]!['change']).toEqual({ refTexts: ['WEB-3-fix'], files: [{ path: 'src/a.ts', status: 'modified', additions: 3, deletions: 1, patch: '+x' }], branch: 'WEB-3-fix', commit: 'abc' });
+  });
+
+  it('when git cannot compare: what was typed is enough; with nothing typed it stops', async () => {
+    const fails = () => {
+      throw new Error('fatal: bad revision');
+    };
+    const typed = capture();
+    expect(await main(['ci', 'https://staging.shop.test', '--ticket', 'WEB-9', '--fail-on', 'never'], {}, typed.client, fails)).toBe(0);
+    expect(typed.sent[0]!['change']).toEqual({ ticket: 'WEB-9' });
+    const bare = capture();
+    expect(await main(['ci', 'https://staging.shop.test', '--change'], {}, bare.client, fails)).toBe(2);
+    expect(bare.sent).toEqual([]);
+  });
+
+  it('--base is only for --change', () => {
+    expect(parseArgs(['ci', 'https://a.b', '--base', 'dev'])).toHaveProperty('error');
+    expect(parseArgs(['ci', 'https://a.b', '--change', '--base', 'dev'])).toMatchObject({ change: true, base: 'dev' });
+  });
+});
