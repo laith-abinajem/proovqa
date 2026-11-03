@@ -197,6 +197,13 @@
       "when": 1793720649733,
       "tag": "0027_sweet_harrier",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1793723048485,
+      "tag": "0028_learned_lessons_grant",
+      "breakpoints": true
     }
   ]
 }

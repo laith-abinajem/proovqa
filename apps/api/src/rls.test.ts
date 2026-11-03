@@ -3,6 +3,7 @@
 // whatever the query forgets to say. Runs on the API's test database (proov_api_test).
 
 import { closeDb, createDb, orgScoped, schema } from '@proov/db';
+import { loadLibrary } from '@proov/pipeline';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 import { API_TEST_DB_URL } from './test-db.js';
@@ -11,8 +12,8 @@ const db = createDb(API_TEST_DB_URL);
 afterAll(() => closeDb(API_TEST_DB_URL));
 
 /** Tables that hold no single organization's data: sign-in tokens and limits (the owner's only),
- *  the job queue, the shared learning counts, first-contact results and the migrations log. */
-const SYSTEM_TABLES = ['email_tokens', 'sign_in_limits', 'jobs', 'issue_patterns', 'rule_context_stats', 'gatekeeper_checks'];
+ *  the job queue, the shared learning counts and anonymous lessons, first-contact results and the migrations log. */
+const SYSTEM_TABLES = ['email_tokens', 'sign_in_limits', 'jobs', 'issue_patterns', 'rule_context_stats', 'learned_lessons', 'gatekeeper_checks'];
 
 async function organization(name: string) {
   const [org] = await db.insert(schema.organizations).values({ name }).returning({ id: schema.organizations.id });
@@ -57,5 +58,11 @@ describe('row-level security', () => {
     const rows = (await db.execute(sql`select c.relname as name, c.relrowsecurity as rls from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r'`)) as unknown as { name: string; rls: boolean }[];
     const open = rows.filter((r) => !r.rls).map((r) => r.name).sort();
     expect(open).toEqual([...SYSTEM_TABLES].sort());
+  });
+
+  it('a signed-in report can read the shared lessons library through the organization handle', async () => {
+    const a = await organization('lessons');
+    const lessons = await loadLibrary(orgScoped(db, a.org));
+    expect(lessons.length).toBeGreaterThan(0);
   });
 });
