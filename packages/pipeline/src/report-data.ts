@@ -7,6 +7,7 @@ import { arabicCaseDetail, arabicCaseName, arabicDetail, arabicTitle, type Repor
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
 import { fixHintArFor } from './fix-hints.js';
+import { loadLibrary, recommendedChecks } from './experience-round.js';
 import { customerTodos } from './todos.js';
 
 export interface BuildOptions {
@@ -164,6 +165,8 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
 
   const cov = (scan.coverage ?? {}) as Record<string, unknown>;
   const profile = (scan.profile ?? null) as ReportData['profile'];
+  const recommended = recommendedChecks(await loadLibrary(db), (scan.profile as { platform?: string | null } | null) ?? null);
+
   return {
     target: project?.name ?? scan.target ?? scanId,
     scanDate: (scan.finishedAt ?? scan.createdAt).toISOString().slice(0, 16).replace('T', ' '),
@@ -190,6 +193,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       isFile: !/^https?:/i.test(scan.target ?? ''),
     }),
     ...(hidden ? { securityHidden: hidden } : {}),
+    ...(recommended.length ? { recommendedChecks: recommended } : {}),
   } as ReportData;
 }
 

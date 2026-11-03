@@ -107,6 +107,15 @@ export interface ReportData {
   securityHidden?: number;
   /** Coverage gaps the customer can close ("What we need from you"). */
   todos?: { key: string; en: string; ar: string }[];
+  /** Extra checks worth running on this kind of site, learned from other scans (step 7b). */
+  recommendedChecks?: ReportRecommendedCheck[];
+}
+
+export interface ReportRecommendedCheck {
+  title: string;
+  how: string;
+  why: string;
+  severity: string;
 }
 
 export type ReportLang = 'en' | 'ar';
@@ -174,6 +183,7 @@ const T = {
     whyNot: 'Why this might not be a bug',
     todos: 'What we need from you',
     checksFailed: 'Checks that could not run',
+    learned: 'Also worth checking (learned from other scans)',
   },
   ar: {
     verdict: { ready: 'جاهز', 'ready-with-risks': 'جاهز مع مخاطر', 'not-ready': 'غير جاهز' } as Record<Verdict, string>,
@@ -213,6 +223,7 @@ const T = {
     whyNot: 'لماذا قد لا يكون خطأً',
     todos: 'ما نحتاجه منك',
     checksFailed: 'فحوص لم تكتمل',
+    learned: 'يستحق الفحص أيضاً (مما تعلّمناه من فحوص أخرى)',
   },
 };
 
@@ -360,6 +371,13 @@ ${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHi
   }</div>
 ${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCovered}:</b></div><ul class="nc">${cov.notCovered.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}`;
 
+  const rec = data.recommendedChecks ?? [];
+  const learnedHtml = rec.length
+    ? `<div class="sec">${t.learned}</div><ul class="nc">${rec
+        .map((c) => `<li><b>${escapeHtml(c.title)}</b> — ${escapeHtml(c.how)}${c.why ? `<br><span class="meta">${escapeHtml(c.why)}</span>` : ''}</li>`)
+        .join('')}</ul>`
+    : '';
+
   const foot = `<div class="note">${t.disclaimer} · Proov · proovqa.com</div></div></body></html>`;
 
   if (mode === 'owner') {
@@ -374,7 +392,7 @@ ${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCo
           )
           .join('')
       : `<div class="meta">${t.noBugs}</div>`;
-    return `${head}${scores}<div class="sec">${t.top}</div>${topHtml}${coverageHtml}${foot}`;
+    return `${head}${scores}<div class="sec">${t.top}</div>${topHtml}${coverageHtml}${learnedHtml}${foot}`;
   }
 
   const checklist = data.checklist?.length
@@ -417,5 +435,5 @@ ${p.notTestedReason ? `<div class="fm">${escapeHtml(p.notTestedReason)}</div>` :
 
   return `${head}${scores}${checklist}${history}${
     bugs.length ? list(t.bugs, bugs, true) : `<div class="sec">${t.bugs}</div><div class="meta">${t.noBugs}</div>`
-  }${list(t.review, review, true)}${list(t.notes, notes, false)}${pagesHtml}${coverageHtml}${foot}`;
+  }${list(t.review, review, true)}${list(t.notes, notes, false)}${pagesHtml}${coverageHtml}${learnedHtml}${foot}`;
 }

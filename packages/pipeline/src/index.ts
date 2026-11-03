@@ -26,3 +26,4 @@ export type { CreatedRecord } from './forms.js';
 export { aiTriage, parseVerdict, type ModelGateway, type TriageResult } from './triage.js';
 export { abstractFindings, lessonFrom, type AbstractResult } from './abstract.js';
 export { curate, dbLessonStore, lessonText, makeGrader, type CurateResult, type LessonStore, type Verdict } from './curate.js';
+export { inferKinds, loadLibrary, recommendedChecks, type RecommendedCheck } from './experience-round.js';

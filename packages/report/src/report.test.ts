@@ -92,4 +92,13 @@ describe('report renderer', () => {
   it('escapeHtml handles the dangerous characters', () => {
     expect(escapeHtml(`<a href="x" & 'y'>`)).toBe('&lt;a href=&quot;x&quot; &amp; &#39;y&#39;&gt;');
   });
+
+  it('shows learned recommended checks when present, and nothing when absent, escaped', () => {
+    const withRec: ReportData = { ...data, recommendedChecks: [{ title: 'Read a record back after an edit <x>', how: 'Edit, save, reopen, compare', why: 'seen elsewhere', severity: 'S2' }] };
+    const html = renderReportHtml(withRec, 'en');
+    expect(html).toContain('learned from other scans');
+    expect(html).toContain('Read a record back after an edit &lt;x&gt;');
+    expect(html).toContain('Edit, save, reopen, compare');
+    expect(renderReportHtml(data, 'en')).not.toContain('learned from other scans');
+  });
 });
