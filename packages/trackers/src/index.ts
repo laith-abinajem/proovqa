@@ -3,6 +3,10 @@
 // customer's own token; nothing here stores or logs the token. Errors come back as plain
 // sentences ("the token was refused") that the dashboard can show as they are.
 
+import { privateTrackerHost, type ResolveHost } from './host.js';
+
+export { privateTrackerHost, type ResolveHost } from './host.js';
+
 export type TrackerKind = 'github' | 'gitlab' | 'jira' | 'linear';
 
 export interface GithubTracker {
@@ -301,4 +305,157 @@ export async function issueFoundAgain(t: TrackerConfig, key: string, comment: st
   if (after(issue.completedAt ?? issue.canceledAt)) return 'closed-after';
   await linear(t, 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: issue.id, body: comment } }, f);
   return 'commented';
+}
+
+/** A ticket as text, for testing the change it asks for: title, description and the first comments. */
+export interface Ticket {
+  key: string;
+  title: string;
+  body: string;
+  url: string;
+  labels: string[];
+  state: string;
+}
+
+const BODY_MAX = 6000;
+const COMMENT_MAX = 1000;
+const COMMENTS = 8;
+const clip = (s: string | null | undefined, n: number) => ((s ?? '').length > n ? `${(s ?? '').slice(0, n)} …` : (s ?? ''));
+const withComments = (body: string, comments: string[]) =>
+  [clip(body, BODY_MAX), ...comments.filter((c) => c.trim()).slice(0, COMMENTS).map((c) => `Comment: ${clip(c, COMMENT_MAX)}`)].filter(Boolean).join('\n\n');
+
+/** Plain text out of Jira Cloud's document format: one line per block, "- " before list items. */
+export function fromJiraDoc(doc: unknown): string {
+  const lines: string[] = [];
+  const walk = (n: unknown, prefix: string): string => {
+    if (!n || typeof n !== 'object') return '';
+    const node = n as { type?: string; text?: string; content?: unknown[] };
+    if (node.type === 'text') return node.text ?? '';
+    if (node.type === 'hardBreak') return '\n';
+    const kids = node.content ?? [];
+    if (['paragraph', 'heading', 'codeBlock', 'blockquote'].includes(node.type ?? '')) {
+      const text = kids.map((k) => walk(k, prefix)).join('');
+      if (text.trim()) lines.push(prefix + text.trim());
+      return '';
+    }
+    if (node.type === 'listItem') {
+      for (const k of kids) walk(k, '- ');
+      return '';
+    }
+    return kids.map((k) => walk(k, prefix)).join('');
+  };
+  walk(doc, '');
+  return lines.join('\n');
+}
+
+/** Read a ticket (an issue's title, description and first comments) with the team's own token. */
+export async function readIssue(t: TrackerConfig, key: string, f: typeof fetch = fetch): Promise<Ticket> {
+  if (t.kind === 'github') {
+    const n = key.replace(/^#/, '');
+    const issue = (await github(t, `/issues/${n}`, f)) as { title?: string; body?: string | null; html_url?: string; state?: string; labels?: ({ name?: string } | string)[] };
+    const comments = (await github(t, `/issues/${n}/comments?per_page=${COMMENTS}`, f)) as { body?: string }[];
+    return {
+      key: `#${n}`,
+      title: issue.title ?? '',
+      body: withComments(issue.body ?? '', comments.map((c) => c.body ?? '')),
+      url: issue.html_url ?? '',
+      labels: (issue.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+      state: issue.state ?? '',
+    };
+  }
+  if (t.kind === 'gitlab') {
+    const n = key.replace(/^#/, '');
+    const issue = (await gitlab(t, `/issues/${n}`, f)) as { title?: string; description?: string | null; web_url?: string; state?: string; labels?: string[] };
+    const notes = (await gitlab(t, `/issues/${n}/notes?per_page=${COMMENTS}&sort=asc`, f)) as { body?: string; system?: boolean }[];
+    return {
+      key: `#${n}`,
+      title: issue.title ?? '',
+      body: withComments(issue.description ?? '', notes.filter((x) => !x.system).map((x) => x.body ?? '')),
+      url: issue.web_url ?? '',
+      labels: issue.labels ?? [],
+      state: issue.state ?? '',
+    };
+  }
+  if (t.kind === 'jira') {
+    const issue = (await jira(t, `/issue/${encodeURIComponent(key)}?fields=summary,description,status,labels,comment`, f)) as {
+      key?: string;
+      fields?: { summary?: string; description?: unknown; status?: { name?: string }; labels?: string[]; comment?: { comments?: { body?: unknown }[] } };
+    };
+    const k = issue.key ?? key;
+    return {
+      key: k,
+      title: issue.fields?.summary ?? '',
+      body: withComments(fromJiraDoc(issue.fields?.description), (issue.fields?.comment?.comments ?? []).map((c) => fromJiraDoc(c.body))),
+      url: `${t.site.replace(/\/+$/, '')}/browse/${k}`,
+      labels: issue.fields?.labels ?? [],
+      state: issue.fields?.status?.name ?? '',
+    };
+  }
+  const data = await linear(
+    t,
+    `query Issue($id: String!) { issue(id: $id) { identifier title description url state { name } labels { nodes { name } } comments(first: ${COMMENTS}) { nodes { body } } } }`,
+    { id: key },
+    f,
+  );
+  const issue = data['issue'] as
+    | { identifier?: string; title?: string; description?: string | null; url?: string; state?: { name?: string }; labels?: { nodes?: { name: string }[] }; comments?: { nodes?: { body?: string }[] } }
+    | undefined;
+  if (!issue?.identifier) throw new TrackerError(`Linear could not find ${key}`);
+  return {
+    key: issue.identifier,
+    title: issue.title ?? '',
+    body: withComments(issue.description ?? '', (issue.comments?.nodes ?? []).map((c) => c.body ?? '')),
+    url: issue.url ?? '',
+    labels: (issue.labels?.nodes ?? []).map((l) => l.name),
+    state: issue.state?.name ?? '',
+  };
+}
+
+// Words shaped like a ticket key that are names of standards (the UTF, ISO and SHA families), not tickets.
+const NOT_A_KEY = new Set(['UTF', 'ISO', 'SHA', 'RFC', 'CVE', 'AES', 'RSA', 'HTTP', 'TLS', 'SSL', 'ES', 'ECMA', 'WCAG', 'MD', 'IPV']);
+
+/** The tickets a branch name, pull-request title or commit message names, for this tracker: a hash
+ *  number or a number-led branch for GitHub and GitLab, the tracker's own key and number otherwise. */
+export function ticketRefs(t: TrackerConfig, texts: string[]): string[] {
+  const out: string[] = [];
+  const add = (k: string) => {
+    if (!out.includes(k)) out.push(k);
+  };
+  for (const text of texts) {
+    if (t.kind === 'github' || t.kind === 'gitlab') {
+      for (const m of text.matchAll(/(?:^|[\s(\[])#(\d{1,7})\b|\/issues\/(\d{1,7})\b/g)) add(`#${m[1] ?? m[2]}`);
+      const branch = /^(?:[\w.-]+\/)?(\d{1,7})-[a-z0-9]/i.exec(text.trim());
+      if (branch && !/\s/.test(text.trim())) add(`#${branch[1]}`);
+      continue;
+    }
+    const prefix = (t.kind === 'jira' ? t.project : t.team).toUpperCase();
+    for (const m of text.matchAll(/\b([A-Za-z][A-Za-z0-9]{1,9})-(\d{1,7})\b/g)) {
+      const p = m[1]!.toUpperCase();
+      if (p === prefix && !NOT_A_KEY.has(p)) add(`${p}-${m[2]}`);
+    }
+  }
+  return out;
+}
+
+/** findTicket, after checking again that the team's own tracker address leads to the internet. */
+export async function findTicketChecked(t: TrackerConfig, texts: string[], o: { resolve?: ResolveHost; f?: typeof fetch } = {}): Promise<Ticket | null> {
+  const closed = await privateTrackerHost(t, o.resolve);
+  if (closed) throw new TrackerError(closed);
+  return findTicket(t, texts, o.f);
+}
+
+/** The first ticket these texts name that the tracker can open, or null when they name none. A
+ *  named ticket the tracker refuses is reported, not skipped, so a wrong key is noticed. */
+export async function findTicket(t: TrackerConfig, texts: string[], f: typeof fetch = fetch): Promise<Ticket | null> {
+  const refs = ticketRefs(t, texts).slice(0, 3);
+  let lastError: Error | null = null;
+  for (const key of refs) {
+    try {
+      return await readIssue(t, key, f);
+    } catch (e) {
+      lastError = e as Error;
+    }
+  }
+  if (lastError) throw lastError;
+  return null;
 }

@@ -9,6 +9,7 @@ import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
 import { shutDownWithin, startMonitorScheduler, startWorker } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
+import { findTicketChecked, type TrackerConfig } from '@proov/trackers';
 import { buildApp } from './app.js';
 import { breachCount } from './auth.js';
 import type { ApiContext } from './context.js';
@@ -37,6 +38,7 @@ const runOpts = {
   vaultKey,
   ...(inbox ? { inbox } : {}),
   ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY) } : {}),
+  findTicket: (config: unknown, texts: string[]) => findTicketChecked(config as TrackerConfig, texts),
 };
 
 const { app, close } = await buildApp(ctx, alerts);

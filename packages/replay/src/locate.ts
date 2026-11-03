@@ -87,7 +87,7 @@ export function candidates(page: Page, t: Target): Locator[] {
   if (t.label) out.push(page.getByLabel(t.label, { exact: true }));
   if (t.placeholder) out.push(page.getByPlaceholder(t.placeholder, { exact: true }));
   if (t.text) out.push(page.getByText(t.text, { exact: true }));
-  out.push(page.locator(t.css));
+  if (t.css) out.push(page.locator(t.css));
   return out;
 }
 

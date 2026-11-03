@@ -160,6 +160,7 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['conc-rate-limited', 'The site refuses requests (HTTP 429) when several users are active at once', ['HTTP 429']],
   ['conc-sessions-ended', 'Sessions ended while several users were using the site', []],
   ['flow-failed', 'Recorded flow "Buy a mug" fails at step 2: Click button "Add to cart"', ['"Buy a mug"', '2', 'Click button "Add to cart"']],
+  ['change-check-failed', 'The change does not work: Export an invoice as PDF', ['Export an invoice as PDF']],
   // api-testing/src/index.ts
   ['api-slow', 'Slow API endpoint: GET /api/products', ['API', 'GET /api/products']],
   ['api-error-details', 'API error answer shows internal details: POST /api/orders', ['API', 'POST /api/orders']],
@@ -306,7 +307,7 @@ const RULE_IDS = [
   'form-valid-refused', 'form-submit-does-nothing', 'form-no-confirmation', 'form-saved-text-changed', 'form-saved-not-found',
   'conc-write-errors', 'conc-write-duplicates', 'form-double-submit', 'sec-no-login-rate-limit', 'sec-no-reset-rate-limit',
   'perf-slower-than-usual', 'perf-heavier-than-usual',
-  'conc-login-fails', 'conc-single-session', 'conc-errors', 'conc-slow', 'conc-rate-limited', 'conc-sessions-ended', 'flow-failed',
+  'conc-login-fails', 'conc-single-session', 'conc-errors', 'conc-slow', 'conc-rate-limited', 'conc-sessions-ended', 'flow-failed', 'change-check-failed',
   // api-testing
   'api-slow', 'api-error-details', 'api-secret-fields', 'api-credential-in-url', 'api-contract-changed', 'api-auth-not-enforced', 'api-spec-server-error', 'api-spec-mismatch',
   // axe (browser/src/axe.ts): violations and "needs review"

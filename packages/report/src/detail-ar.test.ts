@@ -203,6 +203,7 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ],
   ['flow-failed', 'The address is https://shop.example.sa/login, which does not contain "/account".\nSteps: 1. Open https://shop.example.sa/ · 2. Click #go', ['https://shop.example.sa/login', '"/account"', '#go']],
   ['flow-failed', 'locator.click: Element is outside of the viewport\nSteps: 1. Click link "Sale"', ['locator.click: Element is outside of the viewport', '"Sale"']],
+  ['change-check-failed', '"Discount applied" is not shown on the page.\nSteps: 1. Click button "Apply code" · 2. Check "Discount applied" is shown', ['"Discount applied"', '"Apply code"']],
   // pipeline/src/forms.ts (judge)
   ['form-server-error', 'Entered: Email: proov+test@proovqa.com. The server answered HTTP 500. The page said: "Something went wrong.".', ['Email: proov+test@proovqa.com', 'HTTP 500', '"Something went wrong."']],
   ['form-error-not-shown', 'Entered: Enter your note: "   ". The form did not send, but no field was marked and no message appeared — a person would not know what to fix.', ['Enter your note: "   "']],

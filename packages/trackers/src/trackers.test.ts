@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkTracker, createIssue, issueFoundAgain, toJiraDoc, trackerLabel, trackerProblem, type TrackerConfig } from './index.js';
+import { checkTracker, createIssue, findTicket, fromJiraDoc, issueFoundAgain, readIssue, ticketRefs, toJiraDoc, trackerLabel, trackerProblem, type TrackerConfig } from './index.js';
 
 interface Call {
   url: string;
@@ -191,5 +191,82 @@ describe('a problem found again whose issue the team closed', () => {
 
   it('Jira gets the issue text without the backslashes that keep site text inert in Markdown', () => {
     expect(JSON.stringify(toJiraDoc('Look at: \\*\\*bold\\*\\* \\<b\\>'))).toContain('Look at: **bold** <b>');
+  });
+});
+
+describe('reading a ticket, to test the change it asks for', () => {
+  it('GitHub: title, body and comments, with the number as the key', async () => {
+    const { f, calls } = fake(
+      [200, { title: 'Export invoices as PDF', body: 'Users can export an invoice.\n\n- [ ] The PDF opens', html_url: 'https://github.com/acme/shop/issues/45', state: 'open', labels: [{ name: 'feature' }] }],
+      [200, [{ body: 'Also for multi-page invoices.' }]],
+    );
+    const t = await readIssue(gh, '#45', f);
+    expect(t).toMatchObject({ key: '#45', title: 'Export invoices as PDF', url: 'https://github.com/acme/shop/issues/45', labels: ['feature'], state: 'open' });
+    expect(t.body).toContain('The PDF opens');
+    expect(t.body).toContain('Comment: Also for multi-page invoices.');
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ['GET', 'https://api.github.com/repos/acme/shop/issues/45'],
+      ['GET', 'https://api.github.com/repos/acme/shop/issues/45/comments?per_page=8'],
+    ]);
+  });
+
+  it('GitLab: skips system notes; Jira: reads its document format; Linear: by identifier', async () => {
+    const gitlabT = await readIssue(
+      gl,
+      '7',
+      fake([200, { title: 'Fix login', description: 'Login fails on Safari', web_url: 'https://gitlab.com/acme/web/shop/-/issues/7', state: 'opened', labels: ['bug'] }], [200, [{ body: 'changed the label', system: true }, { body: 'Repro on iPhone' }]]).f,
+    );
+    expect(gitlabT.body).toBe('Login fails on Safari\n\nComment: Repro on iPhone');
+
+    const jiraDoc = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Apply a code at checkout' }] },
+        { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Total drops by 10%' }] }] }] },
+      ],
+    };
+    const jiraT = await readIssue(jr, 'WEB-12', fake([200, { key: 'WEB-12', fields: { summary: 'Discount code', description: jiraDoc, status: { name: 'In Review' }, labels: [], comment: { comments: [] } } }]).f);
+    expect(jiraT).toMatchObject({ key: 'WEB-12', title: 'Discount code', url: 'https://acme.atlassian.net/browse/WEB-12', state: 'In Review' });
+    expect(jiraT.body).toBe('Apply a code at checkout\n- Total drops by 10%');
+
+    const linearIssue = { identifier: 'ENG-5', title: 'Dark mode', description: 'Add a toggle', url: 'https://linear.app/acme/issue/ENG-5', state: { name: 'Todo' }, labels: { nodes: [] }, comments: { nodes: [] } };
+    const linearT = await readIssue(ln, 'ENG-5', fake([200, { data: { issue: linearIssue } }]).f);
+    expect(linearT).toMatchObject({ key: 'ENG-5', title: 'Dark mode', body: 'Add a toggle' });
+  });
+
+  it('a missing ticket says so in plain words', async () => {
+    await expect(readIssue(gh, '#999', fake([404, { message: 'Not Found' }]).f)).rejects.toThrow(/GitHub could not find it/);
+  });
+
+  it('fromJiraDoc keeps one line per block and marks list items', () => {
+    expect(fromJiraDoc(null)).toBe('');
+    const doc = { type: 'doc', content: [{ type: 'heading', content: [{ type: 'text', text: 'Steps' }] }, { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Open cart' }] }] }] }] };
+    expect(fromJiraDoc(doc)).toBe('Steps\n- Open cart');
+  });
+});
+
+describe('finding the ticket a change names', () => {
+  it('GitHub and GitLab: hash numbers and number-led branch names', () => {
+    expect(ticketRefs(gh, ['45-export-invoices', 'Export invoices (fixes #45, see #46)', 'merged #45'])).toEqual(['#45', '#46']);
+    expect(ticketRefs(gl, ['feature/12-login-fix'])).toEqual(['#12']);
+    expect(ticketRefs(gh, ['release 2026', 'v1.2.3'])).toEqual([]);
+  });
+
+  it("Jira and Linear: only the tracker's own key, never standards like UTF-8", () => {
+    expect(ticketRefs(jr, ['feature/WEB-123-discounts', 'web-124: copy', 'Use UTF-8 and OPS-9'])).toEqual(['WEB-123', 'WEB-124']);
+    expect(ticketRefs(ln, ['ENG-5 dark mode', 'eng-6'])).toEqual(['ENG-5', 'ENG-6']);
+  });
+
+  it('a pasted issue link works too', () => {
+    expect(ticketRefs(gh, ['https://github.com/acme/shop/issues/45'])).toEqual(['#45']);
+    expect(ticketRefs(gl, ['https://gitlab.com/acme/web/shop/-/issues/7'])).toEqual(['#7']);
+    expect(ticketRefs(jr, ['https://acme.atlassian.net/browse/WEB-12'])).toEqual(['WEB-12']);
+  });
+
+  it('findTicket reads the first named ticket, says when a named one cannot be read, null when none is named', async () => {
+    const ok = fake([200, { title: 'Export', body: 'x', html_url: 'u', state: 'open', labels: [] }], [200, []]);
+    expect((await findTicket(gh, ['45-export'], ok.f))?.key).toBe('#45');
+    expect(await findTicket(gh, ['no ticket here'], fake().f)).toBeNull();
+    await expect(findTicket(gh, ['#9'], fake([404, {}]).f)).rejects.toThrow(/could not find it/);
   });
 });

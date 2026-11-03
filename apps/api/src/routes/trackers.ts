@@ -9,12 +9,9 @@
 //                                                had closed it). There is no bulk send: a ticket is never created for
 //                                                a finding nobody chose.
 
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 import { schema } from '@proov/db';
-import { isPrivateOrReservedHost } from '@proov/safety';
 import { removeTracker, saveTracker, sendFindingIssue, trackerFor, type FoundAgainIssue, type PublishIssue } from '@proov/pipeline';
-import { checkTracker, createIssue, issueFoundAgain, trackerLabel, trackerProblem, type TrackerConfig } from '@proov/trackers';
+import { checkTracker, createIssue, issueFoundAgain, privateTrackerHost, trackerLabel, trackerProblem, type TrackerConfig } from '@proov/trackers';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { hideSecurityFor, isUuid, memberOf, orgFinding, orgProject, type ApiContext } from '../context.js';
@@ -38,25 +35,6 @@ function configFrom(b: Record<string, unknown>): TrackerConfig | { error: string
   const problem = trackerProblem(t);
   return problem ? { error: problem } : t;
 }
-
-/** Why the team's own tracker address may not be called: it must lead to public machines only, or
- *  a token-carrying request could be sent into Proov's own network. Null when it may. */
-export async function privateTrackerHost(t: TrackerConfig, resolve: (host: string) => Promise<string[]> = defaultResolve): Promise<string | null> {
-  const address = t.kind === 'gitlab' ? t.host : t.kind === 'jira' ? t.site : null;
-  if (!address) return null;
-  const host = new URL(address).hostname.replace(/^\[|\]$/g, '');
-  if (isPrivateOrReservedHost(host)) return 'that address is on a private network — Proov can only reach a tracker on the internet';
-  if (isIP(host)) return null;
-  let addrs: string[];
-  try {
-    addrs = await resolve(host);
-  } catch {
-    return `${host} could not be found — check the address`;
-  }
-  return addrs.some(isPrivateOrReservedHost) ? 'that address leads to a private network — Proov can only reach a tracker on the internet' : null;
-}
-
-const defaultResolve = async (host: string) => (await lookup(host, { all: true })).map((a) => a.address);
 
 const publish: PublishIssue = (config, issue) => createIssue(config as TrackerConfig, issue);
 const foundAgain: FoundAgainIssue = (config, key, comment, seenAt) => issueFoundAgain(config as TrackerConfig, key, comment, seenAt);

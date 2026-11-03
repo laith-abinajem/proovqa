@@ -359,6 +359,7 @@ const ENTRIES: Entry[] = [
     re: /^Recorded flow "(.*)" fails at step (\d+): (.+)$/s,
     ar: (name, step, what) => `المسار المسجَّل "${name}" يفشل عند الخطوة ${step}: ${what}`,
   },
+  { rule: 'change-check-failed', re: /^The change does not work: (.+)$/s, ar: (name) => `التغيير لا يعمل: ${name}` },
   {
     rule: 'conc-sessions-ended',
     re: /^Sessions ended while several users were using the site$/,

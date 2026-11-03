@@ -154,6 +154,9 @@ importers:
       '@proov/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@proov/trackers':
+        specifier: workspace:*
+        version: link:../../packages/trackers
 
   packages/ai-gateway:
     dependencies:
@@ -399,7 +402,11 @@ importers:
 
   packages/tokens: {}
 
-  packages/trackers: {}
+  packages/trackers:
+    dependencies:
+      '@proov/safety':
+        specifier: workspace:*
+        version: link:../safety
 
   packages/verify:
     dependencies:

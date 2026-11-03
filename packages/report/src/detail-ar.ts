@@ -373,6 +373,7 @@ const ENTRIES: Entry[] = [
   // ---- pipeline/src/scan.ts: other engines, recorded flows ----
   { rule: 'browser-page-fails', re: /^It loads in Chrome, but in (.+?) it failed twice: (.*)$/s, ar: (engine, err) => `تفتح في Chrome، لكنها فشلت مرتين في ${engine}: ${err}` },
   { rule: 'flow-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
+  { rule: 'change-check-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
   // ---- pipeline/src/forms.ts (judge) ----
   {
     rule: 'form-server-error',

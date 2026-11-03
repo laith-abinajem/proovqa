@@ -3,8 +3,11 @@
 import { resolve } from 'node:path';
 import { schema, type Db } from '@proov/db';
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import type { ChangeContext } from './change.js';
 
 export interface ScanOptions {
+  /** Test a change: what it is (summary, ticket, diff); the scan plans and runs checks for it. */
+  change?: ChangeContext;
   maxPages?: number;
   /** Test the given address and nothing else: one page as a visitor, and with each test login
    *  that same address (not the page the site opens after logging in). */

@@ -17,7 +17,7 @@ import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
 import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow } from '@proov/replay';
-import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawlResult } from '@proov/crawler';
+import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawledPage, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
 import { gatekeeperCheck } from '@proov/gatekeeper';
@@ -43,7 +43,9 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
+import { MAX_PAGES, outcomeOf, planChange, stepsForCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
+import { ticketForProject, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
 import { aiVerify } from './verify.js';
 import { compareLayouts, compareShots } from './visual.js';
@@ -67,6 +69,8 @@ export interface RunOptions {
   inbox?: TestInbox;
   /** AI step: a fresh per-scan gateway (own budget) from the composition root. Absent = AI off. */
   ai?: { makeGateway: () => ModelGateway };
+  /** Reads the ticket a change names from the site's tracker (trackers' findTicket). Absent = not read. */
+  findTicket?: FindTicket;
 }
 
 /** How logging in as one saved test account went, for the report. */
@@ -138,6 +142,27 @@ interface PageWork {
   role?: string;
 }
 
+/** A crawled page, as work for the page pass. */
+function workOf(p: CrawledPage, key: string): PageWork {
+  return {
+    key,
+    url: p.url,
+    status: p.status,
+    html: p.html,
+    headers: p.headers,
+    title: p.title,
+    pattern: p.pattern,
+    skeleton: p.skeleton,
+    critical: p.critical,
+    representative: p.representative,
+    depth: p.depth,
+    foundBy: p.foundBy,
+    locale: 'en',
+    full: false,
+    tested: false,
+  };
+}
+
 const langOf = (html: string | null, fallback: string) =>
   (html?.match(/<html[^>]*\blang=["']?([a-zA-Z-]+)/i)?.[1]?.toLowerCase().split('-')[0]) ?? fallback;
 
@@ -199,6 +224,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   const lightBrowser = useBrowser && so.lightBrowser !== false;
   const envType = so.envType ?? 'production';
   const isFile = !/^https?:\/\//i.test(target);
+  // One gateway, so every AI step of this scan draws on the same budget.
+  const gateway = opts.ai ? opts.ai.makeGateway() : null;
 
   let lastWrite = 0;
   let stage = 'start';
@@ -300,23 +327,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         onProgress: (d, t) =>
           void progress({ stage: 'crawl', percent: 5 + Math.round((25 * d) / Math.max(t, 1)), message: `Discovering pages… ${d} found`, pagesDone: d, pagesTotal: t }),
       });
-      pages = crawl.pages.map((p, i) => ({
-        key: `p${i}`,
-        url: p.url,
-        status: p.status,
-        html: p.html,
-        headers: p.headers,
-        title: p.title,
-        pattern: p.pattern,
-        skeleton: p.skeleton,
-        critical: p.critical,
-        representative: p.representative,
-        depth: p.depth,
-        foundBy: p.foundBy,
-        locale: 'en',
-        full: false,
-        tested: false,
-      }));
+      pages = crawl.pages.map((p, i) => workOf(p, `p${i}`));
     }
     if (crawl?.robots.blocksProov) return await fail("The site's robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /). Remove that rule to scan it.");
     if (pages.length === 0) {
@@ -332,8 +343,41 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     for (const p of pages) p.locale = langOf(p.html, profile.primaryLocale);
     await db.update(schema.scans).set({ profile: profile as unknown as Record<string, unknown>, profiles: profile.profiles }).where(eq(schema.scans.id, scanId));
 
-    // Which pages get the full browser pass: home, then critical, then template representatives.
-    const fullKeys = new Set(pickFullPages(pages, home, useBrowser ? maxFull : 0).map((p) => p.key));
+    // ---- 2b. a change to test: the pages and checks that prove it (change.ts) -------------
+    let change: { ctx: ChangeContext; plan: ChangePlan; notes: string[] } | null = null;
+    if (so.change && !isFile) {
+      await progress({ stage: 'plan', percent: 31, message: 'Reading the change and planning its checks…' }, true);
+      const ctx: ChangeContext = { ...so.change };
+      const notes: string[] = [];
+      if (!ctx.ticket && ctx.refTexts?.length && opts.findTicket && opts.vaultKey) {
+        const found = await ticketForProject(db, opts.vaultKey, scan.projectId, ctx.refTexts, opts.findTicket);
+        if (found && 'ticket' in found) ctx.ticket = found.ticket;
+        else if (found) notes.push(found.note);
+      }
+      const roleNames = (await db.select({ role: schema.siteLogins.role }).from(schema.siteLogins).where(eq(schema.siteLogins.projectId, scan.projectId))).map((r) => r.role);
+      const origin = new URL(startUrl).origin;
+      const plan = gateway
+        ? await planChange(gateway, ctx, { origin, pages: pages.map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}) })), roles: roleNames })
+        : { pages: (ctx.pages ?? []).filter((u) => u.startsWith(origin)), checks: [], note: 'AI is off (no Claude key), so the change was not read or planned; only the pages you named were tested.' };
+      if (plan.note) notes.push(plan.note);
+      // The crawler's form of each address, so the plan's pages match the pages found.
+      plan.pages = plan.pages.map((u) => normalizeUrl(u) ?? u);
+      for (const c of plan.checks) c.startUrl = normalizeUrl(c.startUrl) ?? c.startUrl;
+      // A page the plan needs that the crawl did not reach is opened on its own.
+      for (const url of plan.pages.slice(0, MAX_PAGES * 2)) {
+        if (pages.some((p) => p.url === url)) continue;
+        const one = await crawlSite(url, { fetchImpl: sf, maxPages: 1, userAgent: opts.userAgent }).catch(() => null);
+        const p0 = one?.pages[0];
+        if (p0 && !pages.some((p) => p.url === p0.url)) pages.push({ ...workOf(p0, `p${pages.length}`), locale: langOf(p0.html, profile.primaryLocale) });
+        else if (!p0) notes.push(`${url} could not be opened for the change test.`);
+      }
+      change = { ctx, plan, notes };
+    }
+
+    // Which pages get the full browser pass: a change's own pages first, then home, critical pages
+    // and template representatives.
+    const changeKeys = change && useBrowser ? pages.filter((p) => change.plan.pages.includes(p.url) && p.status === 200).map((p) => p.key) : [];
+    const fullKeys = new Set([...changeKeys, ...pickFullPages(pages, home, useBrowser ? Math.max(0, maxFull - changeKeys.length) : 0).map((p) => p.key)]);
     for (const p of pages) p.full = fullKeys.has(p.key);
 
     const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
@@ -1083,6 +1127,103 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     for (const run of flowRuns) if (run.outcome === 'stopped') flowNotes.push(`Flow "${run.name}" stopped at step ${(run.at ?? 0) + 1}: ${run.message ?? ''}`);
 
+    // ---- 4c3. the change's checks: each written as steps from its page's outline, then replayed ----
+    const changeResults: ChangeCheckResult[] = [];
+    if (change && gateway && change.plan.checks.length) {
+      const n = change.plan.checks.length;
+      if (!useBrowser) change.notes.push(`The ${n} change check(s) need the browser pass, so they did not run.`);
+      else if (!verified) change.notes.push(`The ${n} change check(s) were not run: Proov clicks through a site only after its owner is verified (Sites → Verify).`);
+      else {
+        // Writes as for forms and flows: with the owner's permission, or on a test site.
+        const allowWrites = sendForms || envType === 'test';
+        const origin = new URL(startUrl).origin;
+        const cb = new BrowserSession();
+        try {
+          await cb.open();
+          await progress({ stage: 'browser', percent: 90, message: `Testing the change: ${n} check(s)…` }, true);
+          for (const [i, check] of change.plan.checks.entries()) {
+            const state = check.role ? roles.get(check.role)?.state : undefined;
+            if (check.role && !state) {
+              changeResults.push({ ...check, outcome: 'not-verified', steps: [], reason: `the "${check.role}" test login did not work in this scan` });
+              continue;
+            }
+            const context = () => cb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            // The start page's accessibility outline: the only elements the steps may use.
+            let outline = '';
+            let openProblem = 'the start page did not open';
+            const look = await context();
+            try {
+              const page = await look.newPage();
+              await page.goto(check.startUrl, { waitUntil: 'load', timeout: 30_000 });
+              outline = await page.locator('body').ariaSnapshot({ timeout: 10_000 });
+            } catch (e) {
+              openProblem = `the start page did not open: ${(e as Error).message.split('\n')[0]}`;
+            } finally {
+              await look.close().catch(() => {});
+            }
+            if (!outline.trim()) {
+              changeResults.push({ ...check, outcome: 'not-verified', steps: [], reason: openProblem });
+              continue;
+            }
+            const planned = await stepsForCheck(gateway, check, outline, origin);
+            if (!('steps' in planned)) {
+              changeResults.push({ ...check, outcome: 'not-verified', steps: [], reason: planned.reason });
+              continue;
+            }
+            const flow = { name: check.name, startUrl: check.startUrl, steps: planned.steps, ...(check.role ? { role: check.role } : {}) };
+            const replay = async () => {
+              const ctx = await context();
+              try {
+                return await replayFlow(ctx, flow, { allowWrites });
+              } finally {
+                await ctx.close().catch(() => {});
+              }
+            };
+            let r = await replay();
+            let outcome = outcomeOf(flow.steps, r);
+            let reason = outcome === 'passed' ? undefined : r.message;
+            // A failure is run once more before it is reported; a pass on the second try is a pass.
+            if (outcome === 'failed') {
+              const again = await replay();
+              const second = outcomeOf(flow.steps, again);
+              if (second === 'passed') [outcome, reason] = ['passed', 'It failed once and worked on a second try.'];
+              else if (second !== 'failed' || again.at !== r.at) [outcome, reason] = ['not-verified', `It failed once, then ${again.message ?? 'stopped elsewhere'} — not the same failure twice.`];
+              r = again;
+            }
+            const shotKey = `scans/${scanId}/change/${i}.jpg`;
+            const saved = !!r.shot && (await saveShot(shotKey, r.shot));
+            const steps = flow.steps.map((s, k) => `${k + 1}. ${describeStep(s)}`);
+            changeResults.push({ ...check, outcome, steps, ...(reason ? { reason } : {}), ...(saved ? { shotKey } : {}) });
+            if (outcome !== 'failed') continue;
+            const p = pages.find((x) => x.url === check.startUrl && (x.role ?? undefined) === check.role) ?? pages.find((x) => x.url === check.startUrl) ?? home;
+            cands.push(
+              scope(
+                {
+                  detector: 'change',
+                  ruleId: 'change-check-failed',
+                  category: 'functional',
+                  severity: 'S2',
+                  oracle: 'purpose',
+                  deterministic: false,
+                  reproductions: 2,
+                  title: `The change does not work: ${check.name}`,
+                  locator: `change:${i}`,
+                  detail: `${r.message ?? 'The expected result did not appear.'}\nSteps: ${steps.join(' · ')}`,
+                  ...(r.shot ? { shot: r.shot } : {}),
+                },
+                p,
+                'chromium',
+              ),
+            );
+          }
+        } catch (e) {
+          change.notes.push(`The change checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await cb.close().catch((e: unknown) => console.warn(`[scan] closing the change-check browser failed: ${(e as Error).message}`));
+        }
+      }
+    }
+
     // ---- 4d. the site's own API calls: inventory + passive checks (see api-testing) --------
     const hist = await loadHistory(db, scan.projectId, scanId);
     let apiBefore: ApiEndpoint[] = [];
@@ -1235,8 +1376,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // "Not a bug here" lessons: rules people keep rejecting on this kind of site go to review.
     await applyLessons(db, groups, contextsOf(profile));
     // AI steps share one per-scan gateway (one budget), and never break the scan.
-    if (opts.ai) {
-      const gateway = opts.ai.makeGateway();
+    if (gateway) {
       try {
         await aiVerify(gateway, groups);
       } catch (e) {
@@ -1546,6 +1686,21 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...(conditions ? { conditions } : {}),
       ...(phone ? { phone } : {}),
       ...(timeZone ? { timeZone } : {}),
+      ...(change
+        ? {
+            change: {
+              ...(change.ctx.summary ? { summary: change.ctx.summary.slice(0, 2000) } : {}),
+              ...(change.ctx.ticket ? { ticket: { key: change.ctx.ticket.key, title: change.ctx.ticket.title, ...(change.ctx.ticket.url ? { url: change.ctx.ticket.url } : {}) } } : {}),
+              ...(change.ctx.title ? { title: change.ctx.title } : {}),
+              ...(change.ctx.branch ? { branch: change.ctx.branch } : {}),
+              ...(change.ctx.commit ? { commit: change.ctx.commit } : {}),
+              files: (change.ctx.files ?? []).map((f) => f.path).slice(0, 200),
+              pages: change.plan.pages,
+              notes: change.notes,
+              results: changeResults,
+            },
+          }
+        : {}),
       ...(embedsSeen ? { embeds: embedsSeen } : {}),
       ...(privacy ? { privacy } : {}),
       ...(resilience ? { resilience } : {}),

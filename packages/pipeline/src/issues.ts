@@ -45,6 +45,27 @@ export async function trackerFor(db: Db, projectId: string): Promise<{ kind: str
   return t ?? null;
 }
 
+/** Reads the first ticket the texts name from the tracker in `config` (trackers' findTicket); null when none is named. */
+export type FindTicket = (config: unknown, texts: string[]) => Promise<{ key: string; title: string; body: string; url: string } | null>;
+
+/** The ticket a change names, read from the site's own tracker — or why it could not be. */
+export async function ticketForProject(
+  db: Db,
+  vk: VaultKey,
+  projectId: string,
+  texts: string[],
+  find: FindTicket,
+): Promise<{ ticket: { key: string; title: string; body: string; url: string } } | { note: string } | null> {
+  const [tracker] = await db.select().from(schema.issueTrackers).where(eq(schema.issueTrackers.projectId, projectId));
+  if (!tracker) return { note: 'A ticket was named, but no issue tracker is connected for this site (Sites → Issue tracker), so it was not read.' };
+  try {
+    const ticket = await find(JSON.parse(unseal(tracker.config, vk, projectId)), texts);
+    return ticket ? { ticket } : null;
+  } catch (e) {
+    return { note: `The ticket could not be read from ${tracker.label}: ${(e as Error).message.split('\n')[0]}` };
+  }
+}
+
 /** Send one finding. `hideSecurity` must match what the requester may see (unverified sites). */
 export async function sendFindingIssue(
   db: Db,
