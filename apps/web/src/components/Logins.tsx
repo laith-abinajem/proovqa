@@ -354,7 +354,9 @@ function LoginForm({
   const address = inboxFor && draft.role.trim() ? inboxFor(draft.role.trim()) : null;
   const ref = useRef<HTMLFormElement>(null);
   // The form opens under the list: bring it into view inside the scrolling dialog.
-  useEffect(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
+  useEffect(() => {
+    void ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, []);
   const set = (k: keyof Draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
   // A site that signs in by email only has no password.
   const ready =
