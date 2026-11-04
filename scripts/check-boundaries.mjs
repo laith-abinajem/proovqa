@@ -24,7 +24,7 @@ const POLICY = {
   crawler: ['core', 'safety'],
   storage: [],
   notify: [],
-  trackers: [],
+  trackers: ['safety'],
   client: [],
   gatekeeper: ['core', 'safety'],
   detectors: ['core', 'browser'],
@@ -36,7 +36,7 @@ const POLICY = {
   replay: ['core', 'browser', 'safety', 'inputs'],
   experience: ['core', 'ai-gateway'],
   report: ['core', 'tokens', 'ai-gateway'],
-  pipeline: ['core', 'db', 'detectors', 'browser', 'report', 'crawler', 'gatekeeper', 'profiler', 'safety', 'storage', 'auth-kit', 'inputs', 'api-testing', 'replay'],
+  pipeline: ['core', 'db', 'detectors', 'browser', 'report', 'crawler', 'gatekeeper', 'profiler', 'safety', 'storage', 'auth-kit', 'inputs', 'api-testing', 'replay', 'experience'],
   ui: ['tokens'],
 };
 const APP_POLICY = {

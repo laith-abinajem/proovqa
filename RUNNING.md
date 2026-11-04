@@ -54,6 +54,21 @@ For the CLI, CI and MCP: Integrations → **API keys** → name it → *Create k
 - **Protected sites:** Sites → **Access**. *Firewall bypass header*: create it and paste the shown expression into a Cloudflare WAF custom rule with action *Skip* (other firewalls: allow requests whose `x-proov-bypass` header has the value). *Staging password*: for sites behind a browser username/password prompt. Sites that sign in only with **Google / Microsoft**: Logins → *Google / Microsoft sign-in* → paste the test account's session (Cookie-Editor JSON or the Cookie header) and a page only that account can open.
 - **Reports ▾ / Export ▾ / Share / Monitor / Run again** on every scan. *Export ▾ → Playwright tests (.zip)* gives the developers a test project for their repo: every tested page as a smoke test and a regression test per open bug (fails until fixed); `BASE_URL=… npx playwright test` points it at a local or staging copy. **Ctrl/⌘+K** jumps anywhere. **Issues** lists open bugs across all sites.
 
+## Testing a change
+
+One engine, four ways in. Proov reads the ticket from the site's connected tracker (with the acceptance criteria Jira keeps in custom fields), plans checks for what the change should now do — the pages it touches first — works each one out step by step on the live page, then replays it fresh for the verdict (twice before calling it broken). Each check ends **works**, **does not work** (a bug) or **not verified** (Proov could not take a step — never counted against the change), with the reason. Needs `ANTHROPIC_API_KEY`; clicking through a site needs its owner verified (`LOCAL_DEV_TRUST_TARGETS=true` counts locally); forms are sent only on a test site or with *Submit forms with test data*.
+
+- **Dashboard:** scan box → *Test a change* → what changed, and/or the ticket (`WEB-123`, `#45` or its link). The result is the *Change* panel on the scan.
+- **CI:** `pnpm proov ci https://pr-12.example.vercel.app --change` sends git's diff against `--base` (default: the pull request's target branch), the pull request and the ticket it names; `--change-summary "…"` and `--ticket WEB-123` say it in your words. The pull-request comment gets a *Change tested* section.
+- **From the ticket:** Sites → *Issue tracker* (connect it first) → *Test tickets automatically*: the label (GitHub, GitLab) or the status or label (Jira, Linear) that means "ready to test", the address to test (a staging site; default the site itself), whether it is a test site, and *Post the result on the ticket*. Saving shows the webhook address **once** — add it in the tracker:
+  - GitHub: repository → Settings → Webhooks → Add webhook; Payload URL = the address, Content type `application/json`, events: Issues only.
+  - GitLab: project → Settings → Webhooks; URL = the address, Issues events only.
+  - Jira: ⚙ → System → WebHooks → Create a WebHook; URL = the address, Issue created and updated (a Jira admin).
+  - Linear: Settings → API → Webhooks → New webhook; URL = the address, Issues.
+
+  When a ticket of the connected repository, project or team gets there, Proov tests it and comments on it: how many checks work, each check, and a link to the report. A ticket is not tested again while its test waits or runs, nor within 10 minutes; each test counts as a scan of the plan. The address is the webhook's password: *New webhook address* replaces a lost one and stops the old. The tracker must reach Proov at `PUBLIC_BASE_URL` — a public address once hosted; locally, a tunnel.
+- **Coding agents (MCP):** `test_change`, then `wait_for_scan` (below).
+
 ## CLI
 
 ```bash
@@ -83,7 +98,7 @@ Start it directly as above — not through `pnpm run`, which prints a banner on 
 
 **Remote (for AI app builders and cloud agents):** the API answers MCP itself at `POST /api/mcp` (Streamable HTTP, JSON answers, no event stream), signed in with an API key — `Authorization: Bearer proov_…`, never a browser session. Add it as a custom MCP server in Lovable (Settings → Connectors → Custom), Replit Agent (Integrations → MCP) or v0 (MCP Connections); each tool call runs through the API's own routes with that key. They reach it once Proov is at a public address. One call waits for a scan at most 4 minutes; call `wait_for_scan` again to keep waiting.
 
-Tools: `start_scan`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, `list_flows`, `run_flow`, `get_evidence`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again.
+Tools: `start_scan`, `test_change`, `wait_for_scan`, `get_scan`, `list_findings`, `get_fix_prompt`, `preview_plan`, `list_scans`, `list_monitors`, `create_monitor`, `pause_monitor`, `run_monitor`, `list_flows`, `run_flow`, `get_evidence`. Typical loop: start a scan of your staging site → wait → fetch the fix prompt of each bug → fix → scan again. After a fix, `test_change` (the site's address, what the change should do and/or its ticket, the changed files with their patches) → `wait_for_scan` says which checks of the change work.
 
 ## Worker
 
@@ -102,4 +117,8 @@ The pipeline tests include an end-to-end run of the bug zoo over HTTP: every pla
 
 ## AI
 
-The AI flow agent (logins, checkout, feature tests) needs `ANTHROPIC_API_KEY` in `.env`. Without it, Proov runs every deterministic check and lists the flows as "not tested".
+`ANTHROPIC_API_KEY` in `.env` turns on the AI steps (`packages/ai-gateway`: Claude Haiku 5.5 for the many small calls, Sonnet 5.5 for the few that need judgement; each scan stops its AI at $0.50, and it draws on the plan's monthly AI allowance — Free has none). Without it, Proov runs every deterministic check and says what the AI would have done.
+
+- **Verify and triage:** a reported bug is checked again by the stronger model — a confident "not a bug" moves to *Needs review*, never deleted; clearly not-user-facing review items become observations. Code still decides the verdict.
+- **Learning:** each confirmed bug becomes one anonymous, general lesson (no company, site, person or address — a lesson that names one is dropped). The library dedupes and grades new lessons itself; only the unsure ones wait for a founder (*Learning → Needs you*, the addresses in `FOUNDER_EMAILS`). Every report then lists the lessons that fit the site as recommended checks.
+- **Testing a change:** below.
