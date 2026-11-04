@@ -27,6 +27,11 @@ export interface ChangeContext {
   branch?: string;
   commit?: string;
   title?: string;
+  /** Server-set only (a ticket's webhook), never from a request: the site whose tracker holds the
+   *  ticket, when the test runs on another site of the same organization (a staging address). */
+  trackerProjectId?: string;
+  /** Server-set only: the ticket to post the result on when the scan ends. */
+  reportTo?: string;
 }
 
 export interface ChangeCheck {
@@ -347,6 +352,30 @@ export function changeContextFrom(input: unknown, origin: string): ChangeContext
   if (files.length) ctx.files = files;
   if (!ctx.summary && !ctx.refTexts && !ctx.files && !ctx.pages) return { error: 'say what changed: a summary, a ticket, the changed files or a page' };
   return ctx;
+}
+
+/** Text the model or a page wrote, made inert for a ticket comment: it cannot mention people, link
+ *  issues or add formatting. */
+export function inert(text: string): string {
+  return text
+    .replace(/[\\`*_{}[\]<>|~]/g, (c) => `\\${c}`)
+    .replace(/@(?=[\w-])/g, '@⁠')
+    .replace(/#(?=\d)/g, '#⁠')
+    .replace(/\b([A-Z][A-Z0-9]{1,9})-(?=\d)/g, '$1-⁠');
+}
+
+const MARK: Record<CheckOutcome, string> = { passed: '✅', failed: '❌', 'not-verified': '⚪' };
+const WORDS: Record<CheckOutcome, string> = { passed: 'works', failed: 'does not work', 'not-verified': 'not verified' };
+
+/** The comment a tested ticket gets: how many checks work, each check, and the full report when its address is known. */
+export function changeComment(results: ChangeCheckResult[], notes: string[], reportUrl?: string): string {
+  const works = results.filter((r) => r.outcome === 'passed').length;
+  const head = results.length
+    ? `**Proov tested this change:** ${works} of ${results.length} check(s) work.`
+    : '**Proov tested this change:** no checks could be run.';
+  const lines = results.map((r) => `- ${MARK[r.outcome]} ${inert(r.name)} — ${WORDS[r.outcome]}${r.outcome !== 'passed' && r.reason ? `: ${inert(r.reason)}` : ''}`);
+  const sections = [head, lines.join('\n'), notes.map((n) => `> ${inert(n)}`).join('\n'), reportUrl ? `[Full report](${reportUrl})` : ''];
+  return sections.filter(Boolean).join('\n\n');
 }
 
 /** A failed replay is the change's fault only when an expect step failed; a step Proov could not do is not a verdict. */

@@ -580,6 +580,23 @@ export const issueTrackers = pgTable('issue_trackers', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// When a ticket in the site's tracker reaches the team's "ready to test" status or label, its change
+// is tested at test_url; the webhook proves itself with a secret whose hash alone is kept.
+export const ticketTriggers = pgTable('ticket_triggers', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(true),
+  status: text('status'),
+  label: text('label'),
+  testUrl: text('test_url').notNull(),
+  envType: text('env_type').notNull().default('production'),
+  commentBack: boolean('comment_back').notNull().default(true),
+  secretHash: text('secret_hash').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Findings already sent to a tracker — by fingerprint, so the same problem found again in a
  *  later scan links to the existing issue instead of opening a duplicate. */
 /** Recorded flows (packages/replay): steps with locator chains, replayed in every scan. */

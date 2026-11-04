@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, TRACKER_NAME, type Tracker } from '../api.js';
 import { tr } from '../i18n.js';
 import { Modal, Skeleton, useAsync, useToast } from '../ui.js';
+import { TicketTests } from './TicketTests.js';
 
 type Kind = Tracker['kind'];
 
@@ -85,15 +86,18 @@ export function TrackerDialog({ projectId, onClose }: { projectId: string; onClo
       {res.loading && !res.data ? (
         <Skeleton h={120} />
       ) : connected ? (
-        <div className="panel panel-pad row" style={{ gap: 10 }}>
-          <Send size={16} />
-          <span style={{ flex: 1 }}>
-            {tr('Connected to', 'متصل بـ')} <b>{connected.label}</b>
-          </span>
-          <button className="btn ghost sm danger" onClick={() => void disconnect()}>
-            <Trash2 size={13} /> {confirm ? tr('Disconnect?', 'قطع الاتصال؟') : tr('Disconnect', 'قطع الاتصال')}
-          </button>
-        </div>
+        <>
+          <div className="panel panel-pad row" style={{ gap: 10 }}>
+            <Send size={16} />
+            <span style={{ flex: 1 }}>
+              {tr('Connected to', 'متصل بـ')} <b>{connected.label}</b>
+            </span>
+            <button className="btn ghost sm danger" onClick={() => void disconnect()}>
+              <Trash2 size={13} /> {confirm ? tr('Disconnect?', 'قطع الاتصال؟') : tr('Disconnect', 'قطع الاتصال')}
+            </button>
+          </div>
+          <TicketTests projectId={projectId} tracker={connected} />
+        </>
       ) : (
         <form
           className="stack"

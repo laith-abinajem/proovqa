@@ -4,8 +4,11 @@
 // sentences ("the token was refused") that the dashboard can show as they are.
 
 import { privateTrackerHost, type ResolveHost } from './host.js';
+import { ticketKey } from './keys.js';
 
 export { privateTrackerHost, type ResolveHost } from './host.js';
+export { fromTracker, ticketEvent, triggers, type TicketEvent, type TicketTrigger } from './events.js';
+export { ticketKey } from './keys.js';
 
 export type TrackerKind = 'github' | 'gitlab' | 'jira' | 'linear';
 
@@ -108,6 +111,13 @@ export function trackerProblem(t: TrackerConfig): string | null {
 
 class TrackerError extends Error {}
 
+/** The key in its tracker's shape, or a refusal before any request is sent. */
+function checkedKey(t: TrackerConfig, key: string): string {
+  const k = ticketKey(t.kind, key);
+  if (!k) throw new TrackerError(`"${key.slice(0, 40)}" is not a ticket of ${trackerLabel(t)}`);
+  return k;
+}
+
 async function call(f: typeof fetch, url: string, init: RequestInit, what: string): Promise<unknown> {
   let res: Response;
   try {
@@ -189,15 +199,27 @@ export function toJiraDoc(markdown: string): Record<string, unknown> {
       return;
     }
     for (const line of block.split('\n')) {
-      const text = line
-        .replace(/^#+\s*/, '')
-        .replace(/\*\*/g, '')
-        .replace(/\\([\\`*_{}[\]<>!|~])/g, '$1')
-        .trim();
-      if (text) content.push({ type: 'paragraph', content: [{ type: 'text', text }] });
+      const text = line.replace(/^#+\s*/, '').replace(/\*\*/g, '').trim();
+      if (text) content.push({ type: 'paragraph', content: jiraInline(text) });
     }
   });
   return { type: 'doc', version: 1, content };
+}
+
+// Only a link the Markdown itself wrote: site text is escaped (a bracket after a backslash), so stays text.
+const MD_LINK = /(?<!\\)\[((?:[^\]\\]|\\.)+)\]\((https?:\/\/[^)\s]+)\)/g;
+const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]<>!|~])/g, '$1');
+
+function jiraInline(line: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  let at = 0;
+  for (const m of line.matchAll(MD_LINK)) {
+    if (m.index > at) out.push({ type: 'text', text: unescapeMd(line.slice(at, m.index)) });
+    out.push({ type: 'text', text: unescapeMd(m[1]!), marks: [{ type: 'link', attrs: { href: m[2] } }] });
+    at = m.index + m[0].length;
+  }
+  if (at < line.length) out.push({ type: 'text', text: unescapeMd(line.slice(at)) });
+  return out;
 }
 
 /** Check the token and the target (repository, project, team) without creating anything. */
@@ -272,7 +294,8 @@ export type FoundAgain = 'open' | 'reopened' | 'commented' | 'closed-after';
 /** Proov found a problem again whose issue the team had closed: GitHub and GitLab reopen the
  *  issue; Jira and Linear get a comment (reopening there goes through each team's own workflow). An issue
  *  that is still open is left as it is. */
-export async function issueFoundAgain(t: TrackerConfig, key: string, comment: string, seenAt: Date, f: typeof fetch = fetch): Promise<FoundAgain> {
+export async function issueFoundAgain(t: TrackerConfig, raw: string, comment: string, seenAt: Date, f: typeof fetch = fetch): Promise<FoundAgain> {
+  const key = checkedKey(t, raw);
   const after = (closed: string | null | undefined) => !!closed && new Date(closed).getTime() > seenAt.getTime();
   if (t.kind === 'github') {
     const n = key.replace(/^#/, '');
@@ -362,7 +385,8 @@ export function jiraFieldText(v: unknown): string {
 }
 
 /** Read a ticket (an issue's title, description and first comments) with the team's own token. */
-export async function readIssue(t: TrackerConfig, key: string, f: typeof fetch = fetch): Promise<Ticket> {
+export async function readIssue(t: TrackerConfig, raw: string, f: typeof fetch = fetch): Promise<Ticket> {
+  const key = checkedKey(t, raw);
   if (t.kind === 'github') {
     const n = key.replace(/^#/, '');
     const issue = (await github(t, `/issues/${n}`, f)) as { title?: string; body?: string | null; html_url?: string; state?: string; labels?: ({ name?: string } | string)[] };
@@ -457,6 +481,34 @@ export function ticketRefs(t: TrackerConfig, texts: string[]): string[] {
     }
   }
   return out;
+}
+
+/** Adds a comment (Markdown; Jira gets its document format) to an existing ticket. */
+export async function commentOnIssue(t: TrackerConfig, raw: string, markdown: string, f: typeof fetch = fetch): Promise<void> {
+  const key = checkedKey(t, raw);
+  if (t.kind === 'github') {
+    await github(t, `/issues/${key.replace(/^#/, '')}/comments`, f, { method: 'POST', body: JSON.stringify({ body: markdown }) });
+    return;
+  }
+  if (t.kind === 'gitlab') {
+    await gitlab(t, `/issues/${key.replace(/^#/, '')}/notes`, f, { method: 'POST', body: JSON.stringify({ body: markdown }) });
+    return;
+  }
+  if (t.kind === 'jira') {
+    await jira(t, `/issue/${encodeURIComponent(key)}/comment`, f, { method: 'POST', body: JSON.stringify({ body: toJiraDoc(markdown) }) });
+    return;
+  }
+  const data = await linear(t, 'query Issue($id: String!) { issue(id: $id) { id } }', { id: key }, f);
+  const id = (data['issue'] as { id?: string } | undefined)?.id;
+  if (!id) throw new TrackerError(`Linear could not find ${key}`);
+  await linear(t, 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: id, body: markdown } }, f);
+}
+
+/** commentOnIssue, after checking again that the team's own tracker address leads to the internet. */
+export async function commentOnIssueChecked(t: TrackerConfig, key: string, markdown: string, o: { resolve?: ResolveHost; f?: typeof fetch } = {}): Promise<void> {
+  const closed = await privateTrackerHost(t, o.resolve);
+  if (closed) throw new TrackerError(closed);
+  await commentOnIssue(t, key, markdown, o.f);
 }
 
 /** findTicket, after checking again that the team's own tracker address leads to the internet. */

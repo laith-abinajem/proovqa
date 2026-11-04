@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkTracker, createIssue, findTicket, fromJiraDoc, issueFoundAgain, readIssue, ticketRefs, toJiraDoc, trackerLabel, trackerProblem, type TrackerConfig } from './index.js';
+import { checkTracker, commentOnIssue, commentOnIssueChecked, createIssue, findTicket, fromJiraDoc, issueFoundAgain, readIssue, ticketKey, ticketRefs, toJiraDoc, trackerLabel, trackerProblem, type TrackerConfig } from './index.js';
 
 interface Call {
   url: string;
@@ -192,6 +192,23 @@ describe('a problem found again whose issue the team closed', () => {
   it('Jira gets the issue text without the backslashes that keep site text inert in Markdown', () => {
     expect(JSON.stringify(toJiraDoc('Look at: \\*\\*bold\\*\\* \\<b\\>'))).toContain('Look at: **bold** <b>');
   });
+
+  it('a key in another shape is refused before anything is sent', async () => {
+    const { f, calls } = fake([200, {}]);
+    await expect(commentOnIssue(gh, '1/../../user', 'x', f)).rejects.toThrow(/is not a ticket of GitHub · acme\/shop/);
+    await expect(readIssue(jr, '../../myself', f)).rejects.toThrow(/is not a ticket/);
+    await expect(issueFoundAgain(gl, '#7/notes', 'x', SEEN, f)).rejects.toThrow(/is not a ticket/);
+    expect(calls).toHaveLength(0);
+    expect([ticketKey('github', '45'), ticketKey('gitlab', '#7'), ticketKey('jira', 'web-12'), ticketKey('linear', 'ENG-5'), ticketKey('jira', '#3')]).toEqual(['#45', '#7', 'WEB-12', 'ENG-5', null]);
+  });
+
+  it('Jira gets a link the Markdown wrote as a link; one in site text stays text', () => {
+    expect(toJiraDoc('See [Full report](https://proov.test/#/scan/1) now').content).toEqual([
+      { type: 'paragraph', content: [{ type: 'text', text: 'See ' }, { type: 'text', text: 'Full report', marks: [{ type: 'link', attrs: { href: 'https://proov.test/#/scan/1' } }] }, { type: 'text', text: ' now' }] },
+    ]);
+    expect(toJiraDoc('Click \\[here\\](https://evil.test/)').content).toEqual([{ type: 'paragraph', content: [{ type: 'text', text: 'Click [here](https://evil.test/)' }] }]);
+    expect(toJiraDoc('[x](javascript:alert(1))').content).toEqual([{ type: 'paragraph', content: [{ type: 'text', text: '[x](javascript:alert(1))' }] }]);
+  });
 });
 
 describe('reading a ticket, to test the change it asks for', () => {
@@ -268,6 +285,29 @@ describe('reading a ticket, to test the change it asks for', () => {
     expect(fromJiraDoc(null)).toBe('');
     const doc = { type: 'doc', content: [{ type: 'heading', content: [{ type: 'text', text: 'Steps' }] }, { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Open cart' }] }] }] }] };
     expect(fromJiraDoc(doc)).toBe('Steps\n- Open cart');
+  });
+});
+
+describe('posting a result on a ticket', () => {
+  it('GitHub and GitLab take Markdown, Jira its document format, Linear by the issue id', async () => {
+    const g = fake([201, {}]);
+    await commentOnIssue(gh, '#45', '**Proov** tested this', g.f);
+    expect(g.calls[0]).toMatchObject({ url: 'https://api.github.com/repos/acme/shop/issues/45/comments', method: 'POST', body: { body: '**Proov** tested this' } });
+    const l = fake([201, {}]);
+    await commentOnIssue(gl, '#7', 'ok', l.f);
+    expect(l.calls[0]).toMatchObject({ url: 'https://gitlab.com/api/v4/projects/acme%2Fweb%2Fshop/issues/7/notes', method: 'POST' });
+    const j = fake([201, {}]);
+    await commentOnIssue(jr, 'WEB-12', 'Proov tested this', j.f);
+    expect(j.calls[0]).toMatchObject({ url: 'https://acme.atlassian.net/rest/api/3/issue/WEB-12/comment', method: 'POST', body: { body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Proov tested this' }] }] } } });
+    const n = fake([200, { data: { issue: { id: 'uuid-5' } } }], [200, { data: { commentCreate: { success: true } } }]);
+    await commentOnIssue(ln, 'ENG-5', 'ok', n.f);
+    expect((n.calls[1]!.body as { variables: unknown }).variables).toEqual({ input: { issueId: 'uuid-5', body: 'ok' } });
+  });
+
+  it('the checked form refuses a private address before sending anything', async () => {
+    const g = fake();
+    await expect(commentOnIssueChecked({ ...gl, host: 'https://10.0.0.8' } as TrackerConfig, '#7', 'x', { f: g.f })).rejects.toThrow(/private network/);
+    expect(g.calls).toEqual([]);
   });
 });
 

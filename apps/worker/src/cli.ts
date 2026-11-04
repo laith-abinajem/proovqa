@@ -12,7 +12,7 @@ import { createNotifier } from '@proov/notify';
 import { buildReportData, createScan, runScan, shutDownWithin, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml } from '@proov/report';
 import { createStorage } from '@proov/storage';
-import { findTicketChecked, type TrackerConfig } from '@proov/trackers';
+import { commentOnIssueChecked, findTicketChecked, type TrackerConfig } from '@proov/trackers';
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
@@ -32,6 +32,8 @@ const runOpts = {
   ...(inboxUrl(cfg) ? { inbox: { inbox: new MailpitInbox(inboxUrl(cfg)!), domain: cfg.INBOX_DOMAIN } } : {}),
   ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY) } : {}),
   findTicket: (config: unknown, texts: string[]) => findTicketChecked(config as TrackerConfig, texts),
+  commentOnTicket: (config: unknown, key: string, markdown: string) => commentOnIssueChecked(config as TrackerConfig, key, markdown),
+  reportUrl: (scanId: string) => `${cfg.PUBLIC_BASE_URL}/#/scan/${scanId}`,
 };
 
 const [cmd, ...rest] = process.argv.slice(2);

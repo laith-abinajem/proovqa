@@ -1,6 +1,6 @@
 import type { FlowStep } from '@proov/replay';
 import { describe, expect, it } from 'vitest';
-import { changeContextFrom, diffText, exploreCheck, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, type ChangeContext, type CheckPage } from './change.js';
+import { changeComment, changeContextFrom, diffText, inert, exploreCheck, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, type ChangeContext, type CheckPage } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://shop.test';
@@ -212,3 +212,35 @@ describe('diffText', () => {
     expect(t).toBe('added a.ts (+3/-0)\n+const a = 1;\nmodified b.css (+0/-4)');
   });
 });
+
+describe('the comment a tested ticket gets', () => {
+  const check = (name: string, outcome: 'passed' | 'failed' | 'not-verified', reason?: string) => ({ name, verify: 'x', startUrl: `${O}/`, outcome, steps: [], ...(reason ? { reason } : {}) });
+
+  it('counts what works, marks each check, quotes the notes and links the report', () => {
+    const md = changeComment([check('Discount applies', 'passed'), check('Total updates', 'failed', '"10% off" is not shown on the page.'), check('Login', 'not-verified', 'no test login')], ['The ticket was read from GitHub · acme/shop.'], 'https://proov.test/#/scan/1');
+    expect(md).toBe(
+      [
+        '**Proov tested this change:** 1 of 3 check(s) work.',
+        '',
+        '- ✅ Discount applies — works',
+        '- ❌ Total updates — does not work: "10% off" is not shown on the page.',
+        '- ⚪ Login — not verified: no test login',
+        '',
+        '> The ticket was read from GitHub · acme/shop.',
+        '',
+        '[Full report](https://proov.test/#/scan/1)',
+      ].join('\n'),
+    );
+    expect(changeComment([], [], 'https://proov.test/#/scan/2')).toBe('**Proov tested this change:** no checks could be run.\n\n[Full report](https://proov.test/#/scan/2)');
+    expect(changeComment([], ['AI is off.'])).toBe('**Proov tested this change:** no checks could be run.\n\n> AI is off.');
+  });
+
+  it('text from the site or the model cannot format, link, mention or reference anything', () => {
+    const md = changeComment([check('[Win](https://evil.test) @team #12 WEB-7 <b>', 'failed', '**x**')], [], 'https://proov.test/#/scan/3');
+    expect(md).not.toContain('[Win](');
+    expect(md).not.toMatch(/@team|#12|WEB-7|<b>|\*\*x\*\*/);
+    expect(inert('see #4, WEB-12 and @ana')).toBe('see #\u20604, WEB-\u206012 and @\u2060ana');
+    expect(inert('a_b *c* `d`')).toBe('a\\_b \\*c\\* \\`d\\`');
+  });
+});
+

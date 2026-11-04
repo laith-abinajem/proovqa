@@ -11,7 +11,7 @@ import { loadConfig } from '@proov/config';
 import { periodStart } from '@proov/core';
 import { closeDb, createDb, schema } from '@proov/db';
 import type { EmailMessage, Notifier } from '@proov/notify';
-import { giveScanBack, orgAllowance } from '@proov/pipeline';
+import { giveScanBack, orgAllowance, saveTracker } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
 import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -262,6 +262,9 @@ describe('each organization sees only its own', () => {
       ['GET', `/api/projects/${site.id}/verification`],
       ['GET', `/api/projects/${site.id}/access`],
       ['GET', `/api/projects/${site.id}/tracker`],
+      ['GET', `/api/projects/${site.id}/ticket-trigger`],
+      ['PUT', `/api/projects/${site.id}/ticket-trigger`, { label: 'x' }],
+      ['POST', `/api/projects/${site.id}/ticket-trigger/secret`, {}],
       ['GET', `/api/projects/${site.id}/flows`],
       ['PATCH', `/api/findings/${finding!.id}`, { customerStatus: 'disputed' }],
       ['GET', `/api/findings/${finding!.id}/fix-prompt`],
@@ -293,6 +296,70 @@ describe('each organization sees only its own', () => {
     await db.update(schema.memberships).set({ role: 'viewer' }).where(eq(schema.memberships.userId, vUser!.id));
     expect((await call('GET', '/api/projects', { cookie: v })).statusCode).toBe(200);
     expect((await call('POST', '/api/sites', { cookie: v, body: { target: 'https://x.test/' } })).statusCode).toBe(403);
+  });
+});
+
+describe('a ticket that reaches "ready to test" starts a change test', () => {
+  /** The tracker calling its webhook: a GitHub issue event. */
+  const hook = (path: string, payload: unknown, event = 'issues') =>
+    app.inject({ method: 'POST', url: path, remoteAddress: '10.9.9.9', headers: { 'content-type': 'application/json', 'x-github-event': event }, payload: payload as object });
+  const labeled = (n: number, label: string, repo = 'acme/shop') => ({ action: 'labeled', label: { name: label }, issue: { number: n }, repository: { full_name: repo } });
+
+  it('is set up per site with its connected tracker, and the webhook address is shown once', async () => {
+    const t = await account('tess@tickets.test');
+    const site = (await call('POST', '/api/sites', { cookie: t, body: { target: 'https://shop.tickets.test/' } })).json() as { id: string };
+    const url = `/api/projects/${site.id}/ticket-trigger`;
+    expect((await call('GET', url, { cookie: t })).json()).toEqual({ trigger: null });
+    expect((await call('PUT', url, { cookie: t, body: { label: 'ready-for-qa' } })).json()).toEqual({ error: 'connect an issue tracker for this site first (Sites → Issue tracker)' });
+
+    await saveTracker(db, ctx.vaultKey, site.id, 'github', 'GitHub · acme/shop', { kind: 'github', token: 'x'.repeat(30), repo: 'acme/shop' });
+    expect((await call('PUT', url, { cookie: t, body: { status: 'Ready for QA' } })).statusCode).toBe(400);
+    expect((await call('PUT', url, { cookie: t, body: { label: 'ready-for-qa', testUrl: 'ftp://shop.tickets.test/' } })).statusCode).toBe(400);
+    const saved = (await call('PUT', url, { cookie: t, body: { label: 'ready-for-qa' } })).json() as { trigger: { testUrl: string; commentBack: boolean }; hookUrl: string };
+    expect(saved.trigger).toMatchObject({ testUrl: 'https://shop.tickets.test/', commentBack: true, envType: 'production', enabled: true });
+    expect(saved.hookUrl).toMatch(new RegExp(`^http://proov\\.test/api/hooks/tickets/${site.id}/[\\w-]{40,}$`));
+    // Saved again: the same address keeps working and is not shown again; reading never shows it.
+    expect((await call('PUT', url, { cookie: t, body: { testUrl: 'https://staging.tickets.test/' } })).json()).toEqual({ trigger: expect.objectContaining({ label: 'ready-for-qa', testUrl: 'https://staging.tickets.test/' }) });
+    const read = await call('GET', url, { cookie: t });
+    expect(read.body).not.toContain(saved.hookUrl.split('/').pop()!);
+    expect(read.json()).toEqual({ trigger: { enabled: true, status: null, label: 'ready-for-qa', testUrl: 'https://staging.tickets.test/', envType: 'production', commentBack: true } });
+  });
+
+  it('the webhook tests only the connected repository’s ticket that got the label, once at a time', async () => {
+    const t = await account('tom@tickets2.test');
+    const site = (await call('POST', '/api/sites', { cookie: t, body: { target: 'https://shop.tickets2.test/' } })).json() as { id: string };
+    await saveTracker(db, ctx.vaultKey, site.id, 'github', 'GitHub · acme/shop', { kind: 'github', token: 'x'.repeat(30), repo: 'acme/shop' });
+    const url = `/api/projects/${site.id}/ticket-trigger`;
+    const path = new URL(((await call('PUT', url, { cookie: t, body: { label: 'ready-for-qa' } })).json() as { hookUrl: string }).hookUrl).pathname;
+
+    // A wrong secret, or another site's id with this secret: "not found", nothing else said.
+    expect((await hook(`/api/hooks/tickets/${site.id}/wrong`, labeled(45, 'ready-for-qa'))).statusCode).toBe(404);
+    expect((await hook(path.replace(site.id, '00000000-0000-4000-8000-000000000000'), labeled(45, 'ready-for-qa'))).statusCode).toBe(404);
+    // GitHub's ping, another repository's issue, another label: nothing starts.
+    expect((await hook(path, { zen: 'hi' }, 'ping')).json()).toEqual({ ignored: 'not a ticket event' });
+    expect((await hook(path, labeled(45, 'ready-for-qa', 'someone/else'))).json()).toEqual({ ignored: 'the ticket is not in the connected tracker' });
+    expect((await hook(path, labeled(45, 'bug'))).json()).toEqual({ ignored: 'the ticket did not reach the status or label' });
+
+    const started = await hook(path, labeled(45, 'Ready-For-QA'));
+    expect(started.statusCode).toBe(202);
+    const { scanId } = started.json() as { scanId: string };
+    const [scan] = await db.select({ target: schema.scans.target, options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, scanId));
+    expect(scan).toMatchObject({ target: 'https://shop.tickets2.test/', options: { change: { refTexts: ['#45'], trackerProjectId: site.id, reportTo: '#45' } } });
+    // The tracker sends it again (or the label is put back): the same ticket is not tested twice at once.
+    expect((await hook(path, labeled(45, 'ready-for-qa'))).json()).toEqual({ ignored: '#45 is already being tested' });
+
+    // A new address: the old one stops.
+    const fresh = new URL(((await call('POST', `${url}/secret`, { cookie: t, body: {} })).json() as { hookUrl: string }).hookUrl).pathname;
+    expect((await hook(path, labeled(46, 'ready-for-qa'))).statusCode).toBe(404);
+    // Results not posted back when the team said so; a stopped setting starts nothing.
+    await call('PUT', url, { cookie: t, body: { commentBack: false } });
+    const quiet = (await hook(fresh, labeled(46, 'ready-for-qa'))).json() as { scanId: string };
+    const [q] = await db.select({ options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, quiet.scanId));
+    expect(q!.options).toEqual({ change: { refTexts: ['#46'], trackerProjectId: site.id } });
+    await call('PUT', url, { cookie: t, body: { enabled: false } });
+    expect((await hook(fresh, labeled(47, 'ready-for-qa'))).statusCode).toBe(404);
+    expect((await call('DELETE', url, { cookie: t })).json()).toEqual({ ok: true });
+    expect((await call('GET', url, { cookie: t })).json()).toEqual({ trigger: null });
   });
 });
 

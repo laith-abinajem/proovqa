@@ -247,6 +247,15 @@ export interface Tracker {
   kind: 'github' | 'gitlab' | 'jira' | 'linear';
   label: string;
 }
+/** Test a ticket when it reaches the team's "ready to test" status or label (the tracker's webhook). */
+export interface TicketTrigger {
+  enabled: boolean;
+  status: string | null;
+  label: string | null;
+  testUrl: string;
+  envType: 'production' | 'test';
+  commentBack: boolean;
+}
 export const TRACKER_NAME: Record<Tracker['kind'], string> = { github: 'GitHub', gitlab: 'GitLab', jira: 'Jira', linear: 'Linear' };
 
 export interface SentIssue {
@@ -672,6 +681,10 @@ export const api = {
   tracker: (projectId: string) => request<{ tracker: Tracker | null }>(`/api/projects/${projectId}/tracker`),
   connectTracker: (projectId: string, b: Record<string, string>) => request<{ tracker: Tracker }>(`/api/projects/${projectId}/tracker`, json('PUT', b)),
   disconnectTracker: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/tracker`, json('DELETE')),
+  ticketTrigger: (projectId: string) => request<{ trigger: TicketTrigger | null }>(`/api/projects/${projectId}/ticket-trigger`),
+  saveTicketTrigger: (projectId: string, b: Partial<TicketTrigger>) => request<{ trigger: TicketTrigger; hookUrl?: string }>(`/api/projects/${projectId}/ticket-trigger`, json('PUT', b)),
+  newTicketHook: (projectId: string) => request<{ hookUrl: string }>(`/api/projects/${projectId}/ticket-trigger/secret`, json('POST')),
+  removeTicketTrigger: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/ticket-trigger`, json('DELETE')),
   sendIssue: (findingId: string) => request<SentIssue>(`/api/findings/${findingId}/issue`, json('POST')),
   flows: (projectId: string) => request<SavedFlow[]>(`/api/projects/${projectId}/flows`),
   startRecorder: (projectId: string, role?: string) => request<RecorderState & { id: string }>(`/api/projects/${projectId}/recorder`, json('POST', role ? { role } : {})),

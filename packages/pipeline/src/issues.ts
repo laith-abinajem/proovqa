@@ -6,7 +6,7 @@
 
 import { seal, unseal, type VaultKey } from '@proov/auth-kit';
 import { schema, type Db } from '@proov/db';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { markdownIssue, noRefs } from './exports.js';
 import { buildReportData } from './report-data.js';
 
@@ -45,6 +45,12 @@ export async function trackerFor(db: Db, projectId: string): Promise<{ kind: str
   return t ?? null;
 }
 
+/** The site's connected tracker with its setting unsealed, or null. */
+export async function connectedTracker(db: Db, vk: VaultKey, projectId: string): Promise<{ kind: string; label: string; config: unknown } | null> {
+  const [t] = await db.select().from(schema.issueTrackers).where(eq(schema.issueTrackers.projectId, projectId));
+  return t ? { kind: t.kind, label: t.label, config: JSON.parse(unseal(t.config, vk, projectId)) } : null;
+}
+
 /** Reads the first ticket the texts name from the tracker in `config` (trackers' findTicket); null when none is named. */
 export type FindTicket = (config: unknown, texts: string[]) => Promise<{ key: string; title: string; body: string; url: string } | null>;
 
@@ -56,14 +62,38 @@ export async function ticketForProject(
   texts: string[],
   find: FindTicket,
 ): Promise<{ ticket: { key: string; title: string; body: string; url: string } } | { note: string } | null> {
-  const [tracker] = await db.select().from(schema.issueTrackers).where(eq(schema.issueTrackers.projectId, projectId));
+  const tracker = await connectedTracker(db, vk, projectId);
   if (!tracker) return { note: 'A ticket was named, but no issue tracker is connected for this site (Sites → Issue tracker), so it was not read.' };
   try {
-    const ticket = await find(JSON.parse(unseal(tracker.config, vk, projectId)), texts);
+    const ticket = await find(tracker.config, texts);
     return ticket ? { ticket } : null;
   } catch (e) {
     return { note: `The ticket could not be read from ${tracker.label}: ${(e as Error).message.split('\n')[0]}` };
   }
+}
+
+/** Adds a comment to a ticket in the tracker in `config` (trackers' commentOnIssueChecked). */
+export type CommentOnTicket = (config: unknown, key: string, markdown: string) => Promise<void>;
+
+/** Posts a change test's result on its ticket, in the site's own tracker; says what happened. */
+export async function postTicketComment(db: Db, vk: VaultKey, projectId: string, key: string, markdown: string, post: CommentOnTicket): Promise<string> {
+  const tracker = await connectedTracker(db, vk, projectId);
+  if (!tracker) return `The result was not posted on ${key}: the issue tracker is no longer connected.`;
+  try {
+    await post(tracker.config, key, markdown);
+    return `The result was posted on ${key} in ${tracker.label}.`;
+  } catch (e) {
+    return `The result could not be posted on ${key}: ${(e as Error).message.split('\n')[0]}`;
+  }
+}
+
+/** The site whose tracker holds a change's ticket: the one the server named, only when it belongs to
+ *  the same organization as the site tested; otherwise the tested site itself. */
+export async function trackerSiteFor(db: Db, testedProjectId: string, named: string | undefined): Promise<string> {
+  if (!named || named === testedProjectId) return testedProjectId;
+  const rows = await db.select({ id: schema.projects.id, orgId: schema.projects.orgId }).from(schema.projects).where(inArray(schema.projects.id, [testedProjectId, named]));
+  const org = (id: string) => rows.find((r) => r.id === id)?.orgId;
+  return org(named) && org(named) === org(testedProjectId) ? named : testedProjectId;
 }
 
 /** Send one finding. `hideSecurity` must match what the requester may see (unverified sites). */
@@ -80,7 +110,7 @@ export async function sendFindingIssue(
     .innerJoin(schema.scans, eq(schema.scans.id, schema.findings.scanId))
     .where(eq(schema.findings.id, findingId));
   if (!row) throw new Error('finding not found');
-  const [tracker] = await db.select().from(schema.issueTrackers).where(eq(schema.issueTrackers.projectId, row.projectId));
+  const tracker = await connectedTracker(db, vk, row.projectId);
   if (!tracker) throw new Error('connect an issue tracker for this site first (Sites → Issue tracker)');
 
   const [already] = await db
@@ -101,7 +131,7 @@ export async function sendFindingIssue(
       .limit(1);
     if (latest?.id !== row.scanId) return sent;
     const when = latest.createdAt.toISOString().slice(0, 10);
-    const state = await opts.foundAgain(JSON.parse(unseal(tracker.config, vk, row.projectId)), already.key, `Proov found this again in the scan of ${when}, so it is not fixed yet. ${link(row.scanId)}`.trim(), latest.createdAt);
+    const state = await opts.foundAgain(tracker.config, already.key, `Proov found this again in the scan of ${when}, so it is not fixed yet. ${link(row.scanId)}`.trim(), latest.createdAt);
     return state === 'reopened' || state === 'commented' ? { ...sent, followUp: state } : sent;
   }
 
@@ -109,7 +139,7 @@ export async function sendFindingIssue(
   const f = data?.findings.find((x) => x.id === findingId);
   if (!data || !f) throw new Error('this finding is not visible — verify the site to see and send security details');
 
-  const created = await publish(JSON.parse(unseal(tracker.config, vk, row.projectId)), {
+  const created = await publish(tracker.config, {
     title: noRefs(f.title),
     body: markdownIssue(f, data.target) + (opts.reportUrl ? `\n${link(row.scanId)}\n` : ''),
     labels: ['proov', f.severity, f.category, ...(f.type && f.type !== 'bug' ? [f.type] : [])],

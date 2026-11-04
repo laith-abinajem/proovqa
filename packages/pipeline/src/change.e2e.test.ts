@@ -6,11 +6,13 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { vaultKeyFrom } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChangeCheckResult } from './change.js';
+import { saveTracker } from './issues.js';
 import { createScan } from './project.js';
 import { runScan } from './scan.js';
 import { TEST_DB_URL } from './test-db.js';
@@ -115,6 +117,39 @@ describe('testing a change (end to end)', () => {
     const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));
     const failed = findings.filter((f) => f.ruleId === 'change-check-failed');
     expect(failed.map((f) => [f.title, f.type])).toEqual([['The change does not work: Apply a discount code', 'bug']]);
+  }, 300_000);
+
+  it('a ticket that reached "ready to test": read from the site’s tracker, tested, and the result posted on it', async () => {
+    const vaultKey = vaultKeyFrom('unit-vault-key-0123456789abcdef0123');
+    const model = scripted();
+    const planned: string[] = [];
+    const watched: ModelGateway = { run: (req) => (req.system.includes('planning how to test one code change') && planned.push(req.prompt), model.run(req)) };
+    const scanId = await createScan(db, `${base}/`, { maxPages: 3, maxFullPages: 2, envType: 'production', change: { refTexts: ['#45'], reportTo: '#45' } });
+    const [{ projectId }] = (await db.select({ projectId: schema.scans.projectId }).from(schema.scans).where(eq(schema.scans.id, scanId))) as [{ projectId: string }];
+    await db.update(schema.scans).set({ options: { maxPages: 3, maxFullPages: 2, envType: 'production', change: { refTexts: ['#45'], reportTo: '#45', trackerProjectId: projectId } } }).where(eq(schema.scans.id, scanId));
+    await saveTracker(db, vaultKey, projectId, 'github', 'GitHub · acme/shop', { kind: 'github', token: 'x'.repeat(30), repo: 'acme/shop' });
+    const comments: { key: string; markdown: string }[] = [];
+    const out = await runScan(scanId, {
+      db,
+      storage,
+      vaultKey,
+      trustTargets: true,
+      userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)',
+      defaults: { maxPages: 3, maxFullPages: 2 },
+      ai: { makeGateway: () => watched },
+      findTicket: async (_config, texts) => (texts.includes('#45') ? { key: '#45', title: 'Export invoices as PDF', body: 'An invoice can be exported; a discount code applies 10%.', url: 'https://github.com/acme/shop/issues/45' } : null),
+      commentOnTicket: async (_config, key, markdown) => void comments.push({ key, markdown }),
+      reportUrl: (id) => `https://proov.test/#/scan/${id}`,
+    });
+    expect(out.status).toBe('done');
+    expect(planned[0]).toContain('Export invoices as PDF');
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.key).toBe('#45');
+    expect(comments[0]!.markdown).toMatch(/^\*\*Proov tested this change:\*\* 1 of 3 check\(s\) work\./);
+    expect(comments[0]!.markdown).toContain('- ❌ Apply a discount code — does not work');
+    expect(comments[0]!.markdown).toContain(`[Full report](https://proov.test/#/scan/${scanId})`);
+    const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+    expect((row!.coverage as ChangeCov).change!.notes).toContain('The result was posted on #45 in GitHub · acme/shop.');
   }, 300_000);
 
   it('without AI, the change is not planned: it says so, and runs no checks', async () => {

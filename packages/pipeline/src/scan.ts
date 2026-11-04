@@ -43,9 +43,9 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
-import { exploreCheck, MAX_PAGES, outcomeOf, planChange, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
+import { changeComment, exploreCheck, MAX_PAGES, outcomeOf, planChange, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
-import { ticketForProject, type FindTicket } from './issues.js';
+import { postTicketComment, ticketForProject, trackerSiteFor, type CommentOnTicket, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
 import { aiVerify } from './verify.js';
 import { compareLayouts, compareShots } from './visual.js';
@@ -71,6 +71,10 @@ export interface RunOptions {
   ai?: { makeGateway: () => ModelGateway };
   /** Reads the ticket a change names from the site's tracker (trackers' findTicket). Absent = not read. */
   findTicket?: FindTicket;
+  /** Posts a change test's result on its ticket (trackers' commentOnIssueChecked). Absent = not posted. */
+  commentOnTicket?: CommentOnTicket;
+  /** The dashboard address of a scan's report, for links sent outside Proov. */
+  reportUrl?: (scanId: string) => string;
 }
 
 /** How logging in as one saved test account went, for the report. */
@@ -349,8 +353,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       await progress({ stage: 'plan', percent: 31, message: 'Reading the change and planning its checks…' }, true);
       const ctx: ChangeContext = { ...so.change };
       const notes: string[] = [];
+      // A ticket's webhook may test a staging site while the ticket lives in another site's tracker.
+      ctx.trackerProjectId = await trackerSiteFor(db, scan.projectId, ctx.trackerProjectId);
       if (!ctx.ticket && ctx.refTexts?.length && opts.findTicket && opts.vaultKey) {
-        const found = await ticketForProject(db, opts.vaultKey, scan.projectId, ctx.refTexts, opts.findTicket);
+        const found = await ticketForProject(db, opts.vaultKey, ctx.trackerProjectId, ctx.refTexts, opts.findTicket);
         if (found && 'ticket' in found) ctx.ticket = found.ticket;
         else if (found) notes.push(found.note);
       }
@@ -1648,6 +1654,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }));
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
+    // A ticket that asked for this test (its webhook) gets the result as a comment.
+    if (change?.ctx.reportTo && opts.commentOnTicket && opts.vaultKey) {
+      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId));
+      change.notes.push(await postTicketComment(db, opts.vaultKey, change.ctx.trackerProjectId ?? scan.projectId, change.ctx.reportTo, comment, opts.commentOnTicket));
+    }
     const coverage = {
       // What this run was, so a report can be reproduced: engine, screens, languages, mode.
       context: {

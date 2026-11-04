@@ -48,6 +48,7 @@ import { registerMcpRoutes } from './routes/mcp.js';
 import { registerLessonRoutes } from './routes/lessons.js';
 import { registerMissedRoutes } from './routes/missed.js';
 import { registerTeamRoutes } from './routes/team.js';
+import { registerTicketTriggerRoutes, TICKET_HOOK_ROUTE } from './routes/ticket-triggers.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
 import { sharedBrowser } from './shared-browser.js';
 import { readCappedText } from '@proov/safety';
@@ -58,6 +59,7 @@ export const PUBLIC_ROUTES = new Set([
   '/api/health',
   ...['signup', 'verify', 'signin', 'signout', 'forgot', 'reset', 'me', 'invite', 'join', 'two-step/verify'].map((r) => `/api/auth/${r}`),
   '/api/projects/:id/badge.svg',
+  TICKET_HOOK_ROUTE,
 ]);
 
 /** A person's own changes — joining a team, switching organization, leaving — which a viewer may
@@ -575,6 +577,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   registerLoginRoutes(app, ctx);
   registerAccessRoutes(app, ctx);
   registerTrackerRoutes(app, ctx);
+  registerTicketTriggerRoutes(app, ctx);
   registerFlowRoutes(app, ctx);
 
   return {
