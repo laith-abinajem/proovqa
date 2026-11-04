@@ -238,6 +238,32 @@ describe('reading a ticket, to test the change it asks for', () => {
     await expect(readIssue(gh, '#999', fake([404, { message: 'Not Found' }]).f)).rejects.toThrow(/GitHub could not find it/);
   });
 
+  it('Jira: acceptance criteria kept in custom fields are read with the description, other fields are not', async () => {
+    const para = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+    const { f, calls } = fake([
+      200,
+      {
+        key: 'WEB-30',
+        names: { summary: 'Summary', customfield_10050: 'Acceptance Criteria', customfield_10060: 'How to test', customfield_10070: 'Story points' },
+        fields: {
+          summary: 'Export invoices',
+          description: { type: 'doc', content: [para('Users can export an invoice as a PDF.')] },
+          customfield_10050: { type: 'doc', content: [para('The export button is on the invoice page'), para('The page says Exported')] },
+          customfield_10060: ['Open an invoice', { value: 'Press Export PDF' }],
+          customfield_10070: 5,
+          status: { name: 'Ready for QA' },
+          labels: [],
+          comment: { comments: [] },
+        },
+      },
+    ]);
+    const t = await readIssue(jr, 'WEB-30', f);
+    expect(calls[0]!.url).toBe('https://acme.atlassian.net/rest/api/3/issue/WEB-30?fields=*all&expand=names');
+    expect(t.body).toBe(
+      'Users can export an invoice as a PDF.\n\nAcceptance Criteria:\nThe export button is on the invoice page\nThe page says Exported\n\nHow to test:\n- Open an invoice\n- Press Export PDF',
+    );
+  });
+
   it('fromJiraDoc keeps one line per block and marks list items', () => {
     expect(fromJiraDoc(null)).toBe('');
     const doc = { type: 'doc', content: [{ type: 'heading', content: [{ type: 'text', text: 'Steps' }] }, { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Open cart' }] }] }] }] };

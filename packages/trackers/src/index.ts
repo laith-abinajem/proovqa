@@ -348,6 +348,19 @@ export function fromJiraDoc(doc: unknown): string {
   return lines.join('\n');
 }
 
+// Custom fields a team uses to say what "done" means for a ticket.
+const CRITERIA_FIELD = /acceptance|criteria|definition of done|steps to reproduce|expected (result|behaviou?r)|test (steps|cases)|how to test/i;
+
+/** A Jira field's value as text: plain text, a document, a list, or a chosen option. */
+export function jiraFieldText(v: unknown): string {
+  if (typeof v === 'string') return v.trim();
+  if (Array.isArray(v)) return v.map((x) => jiraFieldText(x)).filter(Boolean).map((x) => `- ${x}`).join('\n');
+  if (!v || typeof v !== 'object') return '';
+  const o = v as { type?: string; value?: unknown; name?: unknown };
+  if (o.type === 'doc') return fromJiraDoc(o);
+  return typeof o.value === 'string' ? o.value.trim() : typeof o.name === 'string' ? o.name.trim() : '';
+}
+
 /** Read a ticket (an issue's title, description and first comments) with the team's own token. */
 export async function readIssue(t: TrackerConfig, key: string, f: typeof fetch = fetch): Promise<Ticket> {
   if (t.kind === 'github') {
@@ -377,15 +390,24 @@ export async function readIssue(t: TrackerConfig, key: string, f: typeof fetch =
     };
   }
   if (t.kind === 'jira') {
-    const issue = (await jira(t, `/issue/${encodeURIComponent(key)}?fields=summary,description,status,labels,comment`, f)) as {
+    // Every field with its name, so acceptance criteria kept in a custom field are read too.
+    const issue = (await jira(t, `/issue/${encodeURIComponent(key)}?fields=*all&expand=names`, f)) as {
       key?: string;
-      fields?: { summary?: string; description?: unknown; status?: { name?: string }; labels?: string[]; comment?: { comments?: { body?: unknown }[] } };
+      names?: Record<string, string>;
+      fields?: { summary?: string; description?: unknown; status?: { name?: string }; labels?: string[]; comment?: { comments?: { body?: unknown }[] } } & Record<string, unknown>;
     };
     const k = issue.key ?? key;
+    const criteria = Object.entries(issue.names ?? {})
+      .filter(([id, name]) => id.startsWith('customfield_') && CRITERIA_FIELD.test(name))
+      .map(([id, name]) => {
+        const text = jiraFieldText(issue.fields?.[id]);
+        return text ? `${name}:\n${text}` : '';
+      })
+      .filter(Boolean);
     return {
       key: k,
       title: issue.fields?.summary ?? '',
-      body: withComments(fromJiraDoc(issue.fields?.description), (issue.fields?.comment?.comments ?? []).map((c) => fromJiraDoc(c.body))),
+      body: withComments([fromJiraDoc(issue.fields?.description), ...criteria].filter(Boolean).join('\n\n'), (issue.fields?.comment?.comments ?? []).map((c) => fromJiraDoc(c.body))),
       url: `${t.site.replace(/\/+$/, '')}/browse/${k}`,
       labels: issue.fields?.labels ?? [],
       state: issue.fields?.status?.name ?? '',
