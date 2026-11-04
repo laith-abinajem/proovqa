@@ -32,6 +32,31 @@ beforeAll(async () => {
           <form action="/login" method="post"><label>Password <input type="password" name="pw"></label></form>
           <label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
           <script>document.getElementById('add').onclick = async () => { try { const r = await fetch('/api/cart', { method: 'POST' }); document.getElementById('msg').textContent = r.ok ? 'Added to cart' : 'Could not add'; } catch { document.getElementById('msg').textContent = 'Could not add'; } };</script>`);
+      case '/checkout':
+        return html(`<h1>Checkout</h1><button data-testid="go">Place order</button> <button data-testid="bye">Delete account</button> <button>Create account</button>
+          <form action="/signup" method="post"><label>Email <input name="email"></label><button>Sign up</button></form>
+          <form action="/find"><label>Find <input name="q"></label></form>
+          <button id="lone">Buy now</button> <label for="paybtn">Continue</label><button id="paybtn" hidden>Place order</button>
+          <button><img alt="Checkout and pay" src="data:,"></button> <button role="link">Order now</button>
+          <form id="ship" action="/ship"><label>Note <input name="note"></label><label>Speed <select name="speed"><option>Normal</option><option>Fast</option></select></label><button type="button">Place order</button></form>
+          <form id="far" action="/far"><label>Gift <input name="gift"></label></form><button form="far">Pay now</button>`);
+      case '/lone':
+        return html(`<h1>Lone</h1><button autofocus>Buy now</button> <a onclick="fetch('/api/buy', { method: 'POST' })">Complete purchase</a>
+          <form action="/order/place" method="post"><label>Name <input name="n"></label><button>Continue</button></form>
+          <proov-box></proov-box>
+          <script>customElements.define('proov-box', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<form action="/join"><label>Inner email <input name="e"></label><button>Sign up</button></form>'; } });</script>`);
+      case '/edit':
+        return html(`<h1>Edit</h1><form action="/save" method="post"><label>Title <input name="t"></label><button>Save</button><button formaction="/remove">Delete</button></form>`);
+      case '/tools':
+        return html(`<h1>Tools</h1><form id="signoff" action="/tools/remove-background"><label>Image <input name="i"></label><label>Mode <select name="m"><option>A</option><option>B</option></select></label><button>Go</button></form>
+          <a href="/plans" title="Cancel anytime">Plans</a> <div role="tab" tabindex="0">Report <button aria-label="Remove"></button></div>
+          <form action="/save"><button>Log out</button><label>Bio <input name="b"></label><label>Size <select name="s"><option>S</option><option>L</option></select></label></form>
+          <form action="/cart"><button>Remove</button><button>Update cart</button><label>Quantity <input name="q"></label></form>`);
+      case '/rich':
+        return html(`<h1>Rich</h1><button title="Register now">Continue</button> <label for="b2">Create account</label><button id="b2">Next</button> <button formaction="/place-order">Go on</button>
+          <form id="register-form" action="/enter"><label>Your name <input name="n"></label></form>
+          <form action="/gift"><label>Message <input name="m"></label><button type="button">Add note</button><button type="button">Pay by card</button></form>
+          <form action="/coupon"><label>Coupon <input name="c"></label><input type="image" alt="Pay now" src="data:,"></form>`);
       case '/results':
         return html(`<h1>Results</h1><p>${url.searchParams.get('q') === 'mug' ? '1 result' : 'No results'}</p>`);
       default:
@@ -169,6 +194,170 @@ describe('replaying a flow', () => {
   }, 60_000);
 });
 
+describe('the control pressed, judged on the page itself', () => {
+  const refuse = (p: { role: string; name: string }) => (p.role !== 'link' && /place order|sign up|create account/i.test(p.name) ? `"${p.name}" is refused` : null);
+
+  it('a step that names only a test id, or calls a button a link, is judged by the element it presses', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/checkout`, { allowWrites: true, stepTimeoutMs: 2000, refuse });
+      if ('problem' in s) throw new Error(s.problem);
+      expect(await s.run({ kind: 'click', target: { css: '', testId: 'go' } })).toEqual({ ok: false, problem: '"Place order" is refused', stopped: false });
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'link', name: 'Create account', text: 'Create account' } })).toEqual({ ok: false, problem: '"Create account" is refused', stopped: false });
+      // Deleting is never pressed, with or without the caller's own rule.
+      expect(await s.run({ kind: 'click', target: { css: '', testId: 'bye' } })).toMatchObject({ ok: false, problem: expect.stringContaining('deletes, cancels or logs out'), stopped: false });
+      await s.close();
+      const writesBefore = writes.length;
+      const r = await replayFlow(ctx, { name: 'x', startUrl: `${base}/checkout`, steps: [{ kind: 'click', target: { css: '', testId: 'go' } }] }, { allowWrites: true, refuse });
+      expect(r).toMatchObject({ outcome: 'stopped', at: 0, message: '"Place order" is refused' });
+      expect(writes.slice(writesBefore)).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('what is really pressed is judged: a label for a hidden button, an image button, a button that says it is a link', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/checkout`, { allowWrites: true, stepTimeoutMs: 2000, refuse: (p) => (p.role !== 'link' && /place order|buy now|order now|checkout and pay/i.test(p.name) ? `"${p.name}" is refused` : null) });
+      if ('problem' in s) throw new Error(s.problem);
+      // The label stands for its control: the hidden "Place order" button is what the click presses.
+      expect(await s.run({ kind: 'click', target: { css: '', text: 'Continue' } })).toEqual({ ok: false, problem: '"Place order" is refused', stopped: false });
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Checkout and pay' } })).toEqual({ ok: false, problem: '"Checkout and pay" is refused', stopped: false });
+      expect(await s.run({ kind: 'click', target: { css: '', text: 'Order now' } })).toEqual({ ok: false, problem: '"Order now" is refused', stopped: false });
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('Enter on a lone button, in a form whose only button is type=button, or tied to a button outside it; and a choice in a form', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/checkout`, { allowWrites: true, stepTimeoutMs: 2000, refuse: (p) => (p.role !== 'link' && /place order|buy now|pay now/i.test(p.name) ? `"${p.name}" is refused` : null) });
+      if ('problem' in s) throw new Error(s.problem);
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Note' }, value: 'x' })).toEqual({ ok: false, problem: 'Typing here could send a form: "Place order" is refused', stopped: false });
+      expect(await s.run({ kind: 'select', target: { css: '', role: 'combobox', name: 'Speed' }, value: 'Fast' })).toEqual({ ok: false, problem: 'Choosing here could send a form: "Place order" is refused', stopped: false });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Gift' }, value: 'y' })).toEqual({ ok: false, problem: 'Typing here could send a form: "Pay now" is refused', stopped: false });
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('Enter on a focused lone button, a link without an address, a submit judged by its form, and a form in a shadow root', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const refuse = (p: { role: string; name: string }) => (p.role !== 'link' && /buy now|complete purchase|sign up|\/order\/place/i.test(p.name) ? `"${p.name}" is refused` : null);
+      const s = await openStepSession(ctx, `${base}/lone`, { allowWrites: true, stepTimeoutMs: 2000, refuse });
+      if ('problem' in s) throw new Error(s.problem);
+      const writesBefore = writes.length;
+      expect(await s.run({ kind: 'press', key: 'Enter' })).toEqual({ ok: false, problem: 'Enter would press or send it: "Buy now" is refused', stopped: false });
+      expect(await s.run({ kind: 'click', target: { css: '', text: 'Complete purchase' } })).toEqual({ ok: false, problem: '"Complete purchase" is refused', stopped: false });
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Continue' } })).toEqual({ ok: false, problem: '"/order/place" is refused', stopped: false });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Inner email' }, value: 'qa@example.test' })).toEqual({ ok: false, problem: 'Typing here could send a form: "Sign up" is refused', stopped: false });
+      expect(writes.slice(writesBefore)).toEqual([]);
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('a caller sees everything that describes a control, from the page: tooltip, label, a button\'s address, the form, its other buttons', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const seen: { role: string; name: string; more?: string; also?: true }[] = [];
+      const refuse = (p: { role: string; name: string; more?: string; also?: true }) => (seen.push(p), /register|create account|place-order|pay /i.test(`${p.name} ${p.more ?? ''}`) ? `"${p.name}" is refused` : null);
+      const s = await openStepSession(ctx, `${base}/rich`, { allowWrites: true, stepTimeoutMs: 2000, refuse });
+      if ('problem' in s) throw new Error(s.problem);
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Continue' } })).toEqual({ ok: false, problem: '"Continue" is refused', stopped: false });
+      expect(seen.at(-1)).toEqual({ role: 'button', name: 'Continue', more: 'Register now' });
+      expect(await s.run({ kind: 'click', target: { css: '', text: 'Next' } })).toEqual({ ok: false, problem: '"Next" is refused', stopped: false });
+      expect(seen.at(-1)).toEqual({ role: 'button', name: 'Next', more: 'Create account' });
+      expect(await s.run({ kind: 'click', target: { css: '', text: 'Go on' } })).toEqual({ ok: false, problem: '"Go on" is refused', stopped: false });
+      expect(seen.at(-1)).toEqual({ role: 'button', name: 'Go on', more: '/place-order' });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Your name' }, value: 'x' })).toEqual({ ok: false, problem: 'Typing here could send a form: "register-form /enter" is refused', stopped: false });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Message' }, value: 'x' })).toEqual({ ok: false, problem: 'Typing here could send a form: "Pay by card" is refused', stopped: false });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Coupon' }, value: 'x' })).toEqual({ ok: false, problem: 'Typing here could send a form: "Pay now" is refused', stopped: false });
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('with no rule of the caller, a control that deletes is refused even when the step named only its test id', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/checkout`, { allowWrites: true, stepTimeoutMs: 2000 });
+      if ('problem' in s) throw new Error(s.problem);
+      expect(await s.run({ kind: 'click', target: { css: '', testId: 'bye' } })).toEqual({ ok: false, problem: '"Delete account" deletes, cancels or logs out — never pressed.', stopped: false });
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('ordinary actions on a site are not refused: a form address or a tooltip that says "remove" or "cancel" is not a delete', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/tools`, { allowWrites: false, stepTimeoutMs: 2000 });
+      if ('problem' in s) throw new Error(s.problem);
+      const back = () => s.run({ kind: 'goto', url: `${base}/tools` });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Image' }, value: 'cat.png' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'select', target: { css: '', role: 'combobox', name: 'Mode' }, value: 'B' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Go' } })).toEqual({ ok: true });
+      await back();
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'link', name: 'Plans' } })).toEqual({ ok: true });
+      await back();
+      expect(await s.run({ kind: 'click', target: { css: '', text: 'Report' } })).toEqual({ ok: true });
+      // A page-wide form whose first submit is "Log out": typing and choosing are fine; Enter would really press it.
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Bio' }, value: 'hello' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'select', target: { css: '', role: 'combobox', name: 'Size' }, value: 'L' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Bio' }, value: 'hello again' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'press', key: 'Enter' })).toMatchObject({ ok: false, problem: expect.stringContaining('"Log out" deletes, cancels or logs out'), stopped: false });
+      // "Remove" first, "Update cart" second: typing a quantity is fine; Enter would press Remove.
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Quantity' }, value: '2' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'press', key: 'Enter' })).toMatchObject({ ok: false, problem: expect.stringContaining('"Remove" deletes, cancels or logs out'), stopped: false });
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('an edit form with Save and Delete: typing and Enter go on (Enter presses Save); Delete itself is never pressed', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/edit`, { allowWrites: false, stepTimeoutMs: 2000 });
+      if ('problem' in s) throw new Error(s.problem);
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Title' }, value: 'New title' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'press', key: 'Enter' })).toEqual({ ok: true });
+      await s.close();
+      const r = await openStepSession(ctx, `${base}/edit`, { allowWrites: false, stepTimeoutMs: 2000 });
+      if ('problem' in r) throw new Error(r.problem);
+      expect(await r.run({ kind: 'click', target: { css: '', role: 'button', name: 'Delete' } })).toMatchObject({ ok: false, problem: expect.stringContaining('deletes, cancels or logs out'), stopped: false });
+      await r.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
+  it('Enter in a form is judged by what it would submit: a sign-up form is refused, a search is not', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/checkout`, { allowWrites: true, stepTimeoutMs: 2000, refuse });
+      if ('problem' in s) throw new Error(s.problem);
+      const writesBefore = writes.length;
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Email' }, value: 'qa@example.test' })).toEqual({ ok: false, problem: 'Typing here could send a form: "Sign up" is refused', stopped: false });
+      expect(writes.slice(writesBefore)).toEqual([]);
+      expect(await s.run({ kind: 'fill', target: { css: '', label: 'Find' }, value: 'mug' })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'press', key: 'Enter' })).toEqual({ ok: true });
+      await s.close();
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+});
+
 describe('a step session (one step at a time, for a tester that looks before each step)', () => {
   it('follows a link, shows the page outline, stops writes, never presses delete, and says what it could not find', async () => {
     const ctx = await session.newContext({ allowPrivate: true });
@@ -185,8 +374,9 @@ describe('a step session (one step at a time, for a tester that looks before eac
       expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Add to cart' } })).toEqual({ ok: true });
       expect(await s.run({ kind: 'expect-text', text: 'Added to cart' })).toEqual({ ok: false, problem: '"Added to cart" is not shown on the page.', stopped: true });
       expect(writes.slice(writesBefore)).toEqual([]);
+      // Told to the tester, who can try another way: a delete is never pressed, it is not "sending was off".
       const del = await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Delete account' } });
-      expect(del).toMatchObject({ ok: false, stopped: true });
+      expect(del).toEqual({ ok: false, problem: '"Delete account" deletes, cancels or logs out — never pressed in a replay.', stopped: false });
       await s.close();
       expect(await openStepSession(ctx, 'http://127.0.0.1:1/', { allowWrites: false })).toMatchObject({ problem: expect.stringMatching(/The start page did not open/) });
     } finally {

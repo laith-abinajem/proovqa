@@ -4,9 +4,9 @@
 // "stopped", not failed — sending was off), and a step that deletes, cancels or logs out is
 // never pressed in a replay.
 
-import { safeRoute } from '@proov/browser';
+import { inPage, safeRoute } from '@proov/browser';
 import { endsSession, isDestructive, isOnSite } from '@proov/safety';
-import type { BrowserContext, Page, Route } from 'playwright';
+import type { BrowserContext, ElementHandle, Page, Route } from 'playwright';
 import { describeStep, type Flow, type FlowStep } from './flow.js';
 import { locate } from './locate.js';
 
@@ -14,6 +14,9 @@ export interface ReplayOptions {
   /** Let the flow write to the site (the owner allowed sending test data, or a test site). */
   allowWrites: boolean;
   stepTimeoutMs?: number;
+  /** Controls the caller never lets be pressed (a journey never pays or makes an account), judged
+   *  on the element itself; deleting, cancelling and logging out are never pressed in any case. */
+  refuse?: (pressed: Pressed) => string | null;
 }
 
 export interface StepResult {
@@ -51,6 +54,18 @@ async function act(page: Page, action: () => Promise<unknown>) {
   await settle(page);
 }
 
+/** What a step would press or send, read from the page itself — never from how the step named it. */
+export interface Pressed {
+  role: string;
+  /** The name a person reads on it. */
+  name: string;
+  /** What else describes it: its label, its tooltip, what is inside it, a button's own address. */
+  more?: string;
+  /** Not what this step itself presses (typing presses nothing; Enter presses the form's default
+   *  button): the deleting, cancelling and logging-out rule leaves it alone; a caller's rule sees it. */
+  also?: true;
+}
+
 /** Why a step is never replayed (it deletes, cancels or logs out), or null. */
 export function neverReplayed(step: FlowStep): string | null {
   if (step.kind !== 'click') return null;
@@ -58,7 +73,87 @@ export function neverReplayed(step: FlowStep): string | null {
   return label && (isDestructive(label) || endsSession(label)) ? `"${label}" deletes, cancels or logs out — never pressed in a replay.` : null;
 }
 
-async function runStep(page: Page, step: FlowStep, timeout: number): Promise<string | null> {
+/** Why this element is never pressed: it deletes, cancels or logs out, or the caller refuses it. */
+function neverPressed(p: Pressed, refuse?: (p: Pressed) => string | null): string | null {
+  if (!p.also && p.name && (isDestructive(p.name) || endsSession(p.name))) return `"${p.name.slice(0, 80)}" deletes, cancels or logs out — never pressed.`;
+  return refuse?.(p) ?? null;
+}
+
+/** In the page: what a step on `node` would set off. A click: the control pressed, and the form it
+ *  submits by its name and address (`also`). Enter: the control itself when it is one, and its form's
+ *  default button. Typing or a choice presses nothing. Those three also list the rest (`also`): the
+ *  form's other buttons, and the form itself. A label stands for its control; only an <a href> is a
+ *  link. Runs in the browser. */
+const inspect = inPage((node: Element, step: 'click' | 'enter' | 'edit'): Pressed[] => {
+  const CONTROL = 'a[href], a[onclick], button, input[type=submit], input[type=button], input[type=image], input[type=reset], [role=button], [role=link], [role=menuitem], [role=tab], [role=option]';
+  const SUBMITS = 'button:not([type=button]):not([type=reset]), input[type=submit], input[type=image]';
+  const home = node.getRootNode() as Document | ShadowRoot;
+  const byId = (id: string) => home.getElementById?.(id) ?? document.getElementById(id);
+  const words = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const resolve = (at: Element): HTMLElement => {
+    const direct = at.closest(CONTROL);
+    if (direct) return direct as HTMLElement;
+    const control = at.closest('label')?.control;
+    return (control?.closest(CONTROL) ?? control ?? at) as HTMLElement;
+  };
+  const describe = (e: HTMLElement): Pressed => {
+    const tag = e.tagName.toLowerCase();
+    const own = e.getAttribute('role');
+    const role = tag === 'a' && e.hasAttribute('href') && (!own || own === 'link') ? 'link' : tag === 'button' || tag === 'input' || tag === 'a' || own === 'link' ? 'button' : (own ?? tag);
+    const labelled = (e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id ? (byId(id)?.textContent ?? '') : '')).join(' ');
+    const pictures = Array.from(e.querySelectorAll('img[alt]')).map((i) => i.getAttribute('alt')).join(' ');
+    const name = words([e.getAttribute('aria-label'), labelled]) || words([e.innerText, tag === 'input' ? (e as HTMLInputElement).value : '', e.getAttribute('alt'), pictures]);
+    const inside = Array.from(e.querySelectorAll('[aria-label]')).map((i) => i.getAttribute('aria-label')).join(' ');
+    const labels = Array.from((e as HTMLInputElement).labels ?? []).map((l) => l.innerText).join(' ');
+    const more = words([labels, e.getAttribute('title'), inside, e.getAttribute('formaction')]);
+    return { role, name, ...(more ? { more } : {}) };
+  };
+  const formOf = (e: Element): HTMLFormElement | null => (e as HTMLInputElement).form ?? e.closest('form');
+  const itself = (form: HTMLFormElement): Pressed[] => {
+    const own = words([form.getAttribute('aria-label'), form.getAttribute('name'), form.id, form.getAttribute('action')]);
+    return own ? [{ role: 'form', name: own, also: true }] : [];
+  };
+  const e = resolve(node);
+  if (step === 'click') {
+    const form = e.matches(SUBMITS) ? formOf(e) : null;
+    return [describe(e), ...(form ? itself(form) : [])];
+  }
+  const pressed = (c: HTMLElement): Pressed => (step === 'enter' ? describe(c) : { ...describe(c), also: true });
+  const out: Pressed[] = e.matches(CONTROL) ? [pressed(e)] : [];
+  const form = formOf(e);
+  if (form) {
+    // form.elements leaves out image inputs (the HTML standard's old exception).
+    const listed = [...Array.from(form.elements), ...Array.from(form.querySelectorAll('input[type=image]'))];
+    const buttons = listed.filter((c) => c.matches('button, input[type=submit], input[type=image], input[type=button]')) as HTMLElement[];
+    const first = buttons.find((c) => c.matches(SUBMITS));
+    for (const c of buttons) out.push(c === first ? pressed(c) : { ...describe(c), also: true });
+    out.push(...itself(form));
+  }
+  return out;
+});
+
+/** The first of `pressed` Proov never presses, as the step's problem, or null. */
+function refusedOf(pressed: Pressed[], refuse: ((p: Pressed) => string | null) | undefined, what = ''): StepProblem {
+  for (const p of pressed) {
+    const never = neverPressed(p, refuse);
+    if (never) return { problem: `${what}${never}`, never: true };
+  }
+  return null;
+}
+
+const focusedElement = inPage((): Element | null => {
+  let a: Element | null = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a && a !== document.body ? a : null;
+});
+
+/** The focused element, inside open shadow roots too; null on the page itself. */
+const focused = async (page: Page): Promise<ElementHandle | null> => (await page.evaluateHandle(focusedElement)).asElement();
+
+/** A step's problem, or null when it ran; `never` when Proov refused to press it. */
+type StepProblem = { problem: string; never?: true } | null;
+
+async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p: Pressed) => string | null): Promise<StepProblem> {
   switch (step.kind) {
     case 'goto':
       await page.goto(step.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -67,16 +162,44 @@ async function runStep(page: Page, step: FlowStep, timeout: number): Promise<str
     case 'click':
     case 'fill':
     case 'select': {
-      const el = await locate(page, step.target, timeout);
-      if (!el) return `Could not find ${describeStep(step).replace(/^(Click|Type "[^"]*" into|Choose "[^"]*" in) /, '')} on the page.`;
-      if (step.kind === 'click') await act(page, () => el.click({ timeout }));
-      else if (step.kind === 'fill') await el.fill(step.value, { timeout });
-      else await act(page, () => el.selectOption(step.value, { timeout }));
-      return null;
+      const found = await locate(page, step.target, timeout);
+      // The element itself, held: the one judged is the one pressed, even if the page changes.
+      const el = found ? await found.elementHandle({ timeout }).catch(() => null) : null;
+      if (!el) return { problem: `Could not find ${describeStep(step).replace(/^(Click|Type "[^"]*" into|Choose "[^"]*" in) /, '')} on the page.` };
+      try {
+        if (step.kind === 'click') {
+          const refused = refusedOf(await el.evaluate(inspect, 'click' as const), refuse);
+          if (refused) return refused;
+          await act(page, () => el.click({ timeout }));
+        } else {
+          // Typing or a choice presses nothing, but can send its form (a code field, a select that
+          // submits on change): only a caller's own rule judges the form it is in.
+          const refused = refusedOf(await el.evaluate(inspect, 'edit' as const), refuse, step.kind === 'fill' ? 'Typing here could send a form: ' : 'Choosing here could send a form: ');
+          if (refused) return refused;
+          if (step.kind === 'fill') await el.fill(step.value, { timeout });
+          else await act(page, () => el.selectOption(step.value, { timeout }));
+        }
+        return null;
+      } finally {
+        await el.dispose().catch(() => {});
+      }
     }
-    case 'press':
-      await act(page, () => page.keyboard.press(step.key));
-      return null;
+    case 'press': {
+      const at = step.key === 'Enter' ? await focused(page) : null;
+      if (!at) {
+        await act(page, () => page.keyboard.press(step.key));
+        return null;
+      }
+      // Enter goes to the element judged, not to whatever holds the focus a moment later.
+      try {
+        const refused = refusedOf(await at.evaluate(inspect, 'enter' as const), refuse, 'Enter would press or send it: ');
+        if (refused) return refused;
+        await act(page, () => at.press('Enter', { timeout }));
+        return null;
+      } finally {
+        await at.dispose().catch(() => {});
+      }
+    }
     case 'expect-text': {
       const shown = await page
         .getByText(step.text, { exact: false })
@@ -86,12 +209,12 @@ async function runStep(page: Page, step: FlowStep, timeout: number): Promise<str
           () => true,
           () => false,
         );
-      return shown ? null : `"${step.text}" is not shown on the page.`;
+      return shown ? null : { problem: `"${step.text}" is not shown on the page.` };
     }
     case 'expect-url': {
       const deadline = Date.now() + timeout;
       while (!page.url().includes(step.contains)) {
-        if (Date.now() > deadline) return `The address is ${page.url()}, which does not contain "${step.contains}".`;
+        if (Date.now() > deadline) return { problem: `The address is ${page.url()}, which does not contain "${step.contains}".` };
         await page.waitForTimeout(250);
       }
       return null;
@@ -142,17 +265,18 @@ export async function openStepSession(ctx: BrowserContext, startUrl: string, o: 
   }
   return {
     async run(step) {
+      // A step Proov never takes is told to the tester, who can then try another way.
       const never = neverReplayed(step);
-      if (never) return { ok: false, problem: never, stopped: true };
-      let problem: string | null;
+      if (never) return { ok: false, problem: never, stopped: false };
+      let r: StepProblem;
       try {
-        problem = await runStep(page, step, timeout);
+        r = await runStep(page, step, timeout, o.refuse);
       } catch (e) {
-        problem = (e as Error).message.split('\n')[0] ?? 'the step could not run';
+        r = { problem: (e as Error).message.split('\n')[0] ?? 'the step could not run' };
       }
-      if (!problem) return { ok: true };
+      if (!r) return { ok: true };
       // As in a replay: once a write was stopped, a later failure is explained by sending being off.
-      return { ok: false, problem, stopped: blocked() > 0 };
+      return { ok: false, problem: r.problem, stopped: !r.never && blocked() > 0 };
     },
     outline: () => page.locator('body').ariaSnapshot({ timeout: 10_000 }),
     url: () => page.url(),
@@ -187,17 +311,19 @@ export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptio
       return end('stopped', index, never);
     }
     const t0 = Date.now();
-    let problem: string | null;
+    let r: StepProblem;
     try {
-      problem = await runStep(page, step, timeout);
+      r = await runStep(page, step, timeout, o.refuse);
     } catch (e) {
-      problem = (e as Error).message.split('\n')[0] ?? 'the step could not run';
+      r = { problem: (e as Error).message.split('\n')[0] ?? 'the step could not run' };
     }
-    result.steps.push({ index, step: describeStep(step), ok: !problem, ms: Date.now() - t0, ...(problem ? { note: problem } : {}) });
-    if (problem) {
+    result.steps.push({ index, step: describeStep(step), ok: !r, ms: Date.now() - t0, ...(r ? { note: r.problem } : {}) });
+    if (r) {
+      // A control Proov never presses stops the replay; it is not the site's failure.
+      if (r.never) return end('stopped', index, r.problem);
       // After a stopped write the page could not go on: sending was off, not a site failure.
-      if (blocked()) return end('stopped', index, `${problem} The flow needed to save something, and sending was off.`);
-      return end('failed', index, problem);
+      if (blocked()) return end('stopped', index, `${r.problem} The flow needed to save something, and sending was off.`);
+      return end('failed', index, r.problem);
     }
   }
   return end('passed');
