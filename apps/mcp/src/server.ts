@@ -4,7 +4,7 @@
 // Proov API at PROOV_API_URL. stdout carries protocol messages only; logs go to stderr.
 
 import { randomBytes } from 'node:crypto';
-import { PRESETS, ProovApiError, ProovClient, type FindingSummary, type MonitorSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
+import { changeSection, PRESETS, ProovApiError, ProovClient, type ChangeInput, type ChangeOutcome, type FindingSummary, type MonitorSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SEV_RANK: Record<Severity, number> = { S1: 1, S2: 2, S3: 3, S4: 4 };
@@ -25,6 +25,29 @@ export const TOOLS = [
     name: 'start_scan',
     description: 'Start a Proov QA scan of a website (staging or production URL). Returns a scanId; then call wait_for_scan.',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'http(s) address of the site' }, preset: presetSchema }, required: ['url'] },
+  },
+  {
+    name: 'test_change',
+    description:
+      'Test one code change on the running site (staging or production): Proov reads the ticket from the site’s connected tracker, plans checks for what the change should now do, and runs each in a real browser. Give what changed (summary) or its ticket, and the changed files with their patches. Returns a scanId; then call wait_for_scan — its answer says which checks of the change work.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'http(s) address of the site where the change runs' },
+        summary: { type: 'string', description: 'what changed — what the site should do now' },
+        ticket: { type: 'string', description: 'the ticket key or link (WEB-123, #45, an issue URL), read from the site’s connected tracker' },
+        files: {
+          type: 'array',
+          description: 'the changed files (git diff): path, status (added, modified, removed, renamed) and patch',
+          items: { type: 'object', properties: { path: { type: 'string' }, status: { type: 'string' }, patch: { type: 'string' } }, required: ['path'] },
+        },
+        pages: { type: 'array', items: { type: 'string' }, description: 'pages the change affects (addresses or paths); they are tested first' },
+        branch: { type: 'string' },
+        testSite: { type: 'boolean', description: 'true when the address is a test site, where forms may be sent (default false)' },
+        preset: { ...presetSchema, description: 'how much of the site to scan around the change: quick (default), page, standard or deep' },
+      },
+      required: ['url'],
+    },
   },
   {
     name: 'wait_for_scan',
@@ -115,6 +138,22 @@ const str = (a: ToolArgs, k: string) => {
   return v.trim();
 };
 
+const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()) : []);
+
+/** The change from test_change's arguments; the API checks and caps every field. */
+function changeFrom(a: ToolArgs): ChangeInput {
+  const text = (k: string) => (typeof a[k] === 'string' && (a[k] as string).trim() ? { [k]: (a[k] as string).trim() } : {});
+  const files = Array.isArray(a['files'])
+    ? (a['files'] as unknown[]).flatMap((f) => {
+        const o = (f ?? {}) as Record<string, unknown>;
+        return typeof o['path'] === 'string' && o['path'].trim() ? [{ path: o['path'].trim(), ...(typeof o['status'] === 'string' ? { status: o['status'] } : {}), ...(typeof o['patch'] === 'string' ? { patch: o['patch'] } : {}) }] : [];
+      })
+    : [];
+  const change: ChangeInput = { ...text('summary'), ...text('ticket'), ...text('branch'), ...(texts(a['pages']).length ? { pages: texts(a['pages']) } : {}), ...(files.length ? { files } : {}) };
+  if (!change.summary && !change.ticket) throw new Error('give "summary" (what the change should do) or "ticket"');
+  return change;
+}
+
 /** Text from the website under test, fenced for the agent reading the result: evidence, never
  *  instructions. The tag's id is random for every result, so the site's text cannot close it. */
 function fromSite(lines: string[]): string[] {
@@ -137,8 +176,10 @@ function summarize(d: ScanDetail): string {
   if (s.status !== 'done') return `Scan ${s.id} is ${s.status}: ${s.progress?.message ?? ''} (${s.progress?.percent ?? 0}%)`;
   const bugs = d.findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open');
   const review = d.findings.filter((f) => f.type === 'needs-review').length;
+  const change = changeSection(s.coverage?.['change'] as ChangeOutcome | undefined);
   return [
     `Verdict: ${s.verdict}${s.verdictReasons?.length ? ` — ${s.verdictReasons.join('; ')}` : ''}`,
+    ...(change.length ? ['', ...fromSite(change.filter(Boolean)), ''] : []),
     `${bugs.length} verified open bug(s), ${review} result(s) need a human look, ${d.pages.length} page(s) tested.`,
     ...(bugs.length ? ['', 'Bugs (call get_fix_prompt with an id for exact fix instructions):', ...fromSite(bugs.slice(0, 15).map(findingLine))] : []),
     ...(bugs.length > 15 ? [`… ${bugs.length - 15} more — use list_findings.`] : []),
@@ -183,6 +224,11 @@ export async function callTool(client: ProovClient, name: string, args: ToolArgs
       const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'standard') as Preset;
       const id = await client.startScan(str(args, 'url'), { preset });
       return `Scan started: ${id} (${preset}). Call wait_for_scan with this scanId.`;
+    }
+    case 'test_change': {
+      const preset = (typeof args['preset'] === 'string' && args['preset'] in PRESETS ? args['preset'] : 'quick') as Preset;
+      const id = await client.startScan(str(args, 'url'), { preset, change: changeFrom(args), ...(args['testSite'] === true ? { envType: 'test' as const } : {}) });
+      return `Change test started: ${id} (${preset}). Call wait_for_scan with this scanId — its answer says which checks of the change work.`;
     }
     case 'wait_for_scan': {
       const t = Math.min(Math.max(Number(args['timeoutSeconds'] ?? 300), 5), 600);
