@@ -99,6 +99,8 @@ describe('testing a change (end to end)', () => {
     const change = (row!.coverage as ChangeCov).change!;
 
     expect(change.summary).toMatch(/exported as PDF/);
+    // A change test stays on the change: the main journeys are not walked.
+    expect((row!.coverage as { journeys?: unknown }).journeys).toBeUndefined();
     expect(change.pages).toContain(`${base}/invoices`);
     expect(change.results.map((r) => [r.name, r.outcome])).toEqual([
       ['Export an invoice', 'passed'],

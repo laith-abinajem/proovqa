@@ -111,6 +111,8 @@ export interface ReportData {
   recommendedChecks?: ReportRecommendedCheck[];
   /** The change this scan tested (its summary, ticket and diff), and how each of its checks went. */
   change?: ReportChange;
+  /** The main journeys walked across pages (the money tour, a logged-in app's main area). */
+  journeys?: ReportJourneys;
 }
 
 export interface ReportRecommendedCheck {
@@ -141,6 +143,11 @@ export interface ReportChange {
   pages: string[];
   notes: string[];
   results: ReportChangeCheck[];
+}
+
+export interface ReportJourneys {
+  results: ReportChangeCheck[];
+  notes: string[];
 }
 
 export type ReportLang = 'en' | 'ar';
@@ -216,6 +223,8 @@ const T = {
     whenItWorks: 'When it works',
     outcome: { passed: 'Works', failed: 'Does not work', 'not-verified': 'Not verified' } as Record<string, string>,
     noChecks: 'No checks were run for the change.',
+    journeys: 'Main journeys',
+    noJourneys: 'No journey could be walked.',
   },
   ar: {
     verdict: { ready: 'جاهز', 'ready-with-risks': 'جاهز مع مخاطر', 'not-ready': 'غير جاهز' } as Record<Verdict, string>,
@@ -263,6 +272,8 @@ const T = {
     whenItWorks: 'عندما يعمل',
     outcome: { passed: 'يعمل', failed: 'لا يعمل', 'not-verified': 'لم يُتحقَّق منه' } as Record<string, string>,
     noChecks: 'لم تُشغَّل فحوص للتغيير.',
+    journeys: 'الرحلات الرئيسية',
+    noJourneys: 'لم يُمكن السير في أي رحلة.',
   },
 };
 
@@ -380,8 +391,19 @@ function changeHtml(c: ReportChange, lang: ReportLang): string {
     ? `<div class="meta"><b>${t.ticket}:</b> ${ticketUrl ? `<a href="${ticketUrl}" rel="noopener noreferrer">${escapeHtml(c.ticket.key)}</a>` : escapeHtml(c.ticket.key)} — ${escapeHtml(c.ticket.title)}</div>`
     : '';
   const where = [c.title ? escapeHtml(c.title) : '', c.branch ? `${t.branch}: ${escapeHtml(c.branch)}` : '', c.files ? `${c.files} ${t.filesChanged}` : ''].filter(Boolean).join(' · ');
-  const checks = c.results.length
-    ? c.results
+  return `<div class="sec">${t.change}</div>${ticket}${where ? `<div class="meta">${where}</div>` : ''}${c.summary ? `<div class="reasons">${escapeHtml(c.summary)}</div>` : ''}${checksHtml(c.results, c.notes, t.noChecks, lang)}`;
+}
+
+/** The main journeys walked across pages, each with how it went. */
+function journeysHtml(j: ReportJourneys, lang: ReportLang): string {
+  return `<div class="sec">${T[lang].journeys}</div>${checksHtml(j.results, j.notes, T[lang].noJourneys, lang)}`;
+}
+
+/** Checks a scan walked in the browser (a change's or a journey): outcome, proof, reason, steps, picture. */
+function checksHtml(results: ReportChangeCheck[], notes: string[], none: string, lang: ReportLang): string {
+  const t = T[lang];
+  const checks = results.length
+    ? results
         .map((r) => {
           const src = safeSrc(r.shotSrc);
           const steps = r.steps.length ? `<ol class="steps">${r.steps.map((s) => `<li>${escapeHtml(s.replace(/^\d+\.\s*/, ''))}</li>`).join('')}</ol>` : '';
@@ -391,10 +413,8 @@ function changeHtml(c: ReportChange, lang: ReportLang): string {
     <div class="fx"><b>${t.whenItWorks}:</b> ${escapeHtml(r.verify)}</div>${r.reason ? `<div class="why">${escapeHtml(r.reason)}</div>` : ''}${steps}${src ? `<img class="shot" src="${src}" alt="">` : ''}</div></div></div>`;
         })
         .join('')
-    : `<div class="meta">${t.noChecks}</div>`;
-  return `<div class="sec">${t.change}</div>${ticket}${where ? `<div class="meta">${where}</div>` : ''}${c.summary ? `<div class="reasons">${escapeHtml(c.summary)}</div>` : ''}${checks}${
-    c.notes.length ? `<ul class="nc">${c.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''
-  }`;
+    : `<div class="meta">${none}</div>`;
+  return `${checks}${notes.length ? `<ul class="nc">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}`;
 }
 
 /** A finding's title and fix hint in the report's language (English when no Arabic exists). */
@@ -425,7 +445,7 @@ body{font-family:${fam}}${CSS}</style></head><body><div class="wrap">
   }</div>
 <div class="verdict" style="color:${vColor};border-color:${vColor}">● ${t.verdict[data.verdict]}</div>
 <div class="reasons">${data.verdictReasons.map((r) => escapeHtml(r)).join('<br>')}</div>
-${data.change ? changeHtml(data.change, lang) : ''}${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}${
+${data.change ? changeHtml(data.change, lang) : ''}${data.journeys ? journeysHtml(data.journeys, lang) : ''}${data.securityHidden ? `<div class="warn">${escapeHtml(t.hidden(data.securityHidden))}</div>` : ''}${
     data.todos?.length ? `<div class="sec">${t.todos}</div><ul class="todo">${data.todos.map((x) => `<li>${escapeHtml(x[lang])}</li>`).join('')}</ul>` : ''
   }`;
 

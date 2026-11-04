@@ -120,6 +120,28 @@ describe('report renderer', () => {
     expect(renderReportHtml(data, 'en')).not.toContain('The change tested');
   });
 
+  it('shows the main journeys walked, escaped, in both languages; nothing when none ran', () => {
+    const withJourneys: ReportData = {
+      ...data,
+      journeys: {
+        notes: ['Some journeys stopped where the site saves something <cart>.'],
+        results: [
+          { name: 'Money tour <b>', verify: 'The checkout opens', startUrl: 'https://shop.test/', outcome: 'passed', steps: ['1. Click link "Phone case"'], shotSrc: 'javascript:alert(1)' },
+          { name: 'Search', verify: 'Results list the case', startUrl: 'https://shop.test/search', outcome: 'failed', steps: [], reason: '"Phone case" is not shown on the page.' },
+        ],
+      },
+    };
+    const html = renderReportHtml(withJourneys, 'en');
+    expect(html).toContain('Main journeys');
+    expect(html).toContain('Money tour &lt;b&gt;');
+    expect(html).toContain('<li>Click link &quot;Phone case&quot;</li>');
+    expect(html).toContain('&quot;Phone case&quot; is not shown on the page.');
+    expect(html).toContain('Some journeys stopped where the site saves something &lt;cart&gt;.');
+    expect(html).not.toContain('javascript:alert');
+    expect(renderReportHtml(withJourneys, 'ar')).toContain('الرحلات الرئيسية');
+    expect(renderReportHtml(data, 'en')).not.toContain('Main journeys');
+  });
+
   it('shows learned recommended checks when present, and nothing when absent, escaped', () => {
     const withRec: ReportData = { ...data, recommendedChecks: [{ title: 'Read a record back after an edit <x>', how: 'Edit, save, reopen, compare', why: 'seen elsewhere', severity: 'S2' }] };
     const html = renderReportHtml(withRec, 'en');

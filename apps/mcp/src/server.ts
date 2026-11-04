@@ -4,7 +4,7 @@
 // Proov API at PROOV_API_URL. stdout carries protocol messages only; logs go to stderr.
 
 import { randomBytes } from 'node:crypto';
-import { changeSection, PRESETS, ProovApiError, ProovClient, type ChangeInput, type ChangeOutcome, type FindingSummary, type MonitorSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
+import { changeSection, journeysSection, PRESETS, ProovApiError, ProovClient, type ChangeInput, type ChangeOutcome, type FindingSummary, type MonitorSummary, type Preset, type ScanDetail, type Severity } from '@proov/client';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SEV_RANK: Record<Severity, number> = { S1: 1, S2: 2, S3: 3, S4: 4 };
@@ -176,7 +176,7 @@ function summarize(d: ScanDetail): string {
   if (s.status !== 'done') return `Scan ${s.id} is ${s.status}: ${s.progress?.message ?? ''} (${s.progress?.percent ?? 0}%)`;
   const bugs = d.findings.filter((f) => (f.type ?? 'bug') === 'bug' && (f.customerStatus ?? 'open') === 'open');
   const review = d.findings.filter((f) => f.type === 'needs-review').length;
-  const change = changeSection(s.coverage?.['change'] as ChangeOutcome | undefined);
+  const change = [...changeSection(s.coverage?.['change'] as ChangeOutcome | undefined), ...journeysSection(s.coverage?.['journeys'] as ChangeOutcome | undefined)];
   return [
     `Verdict: ${s.verdict}${s.verdictReasons?.length ? ` — ${s.verdictReasons.join('; ')}` : ''}`,
     ...(change.length ? ['', ...fromSite(change.filter(Boolean)), ''] : []),

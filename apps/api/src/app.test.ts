@@ -480,6 +480,12 @@ describe('testing a change', () => {
     expect([other.statusCode, (other.json() as { error: string }).error]).toEqual([400, 'every page must be an address on https://shop.change.test']);
     const empty = await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.change.test/', change: {} } });
     expect(empty.statusCode).toBe(400);
+    // The main journeys are on unless the request turns them off.
+    const plain = (await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.change.test/' } })).json() as { scanId: string };
+    const off = (await call('POST', '/api/scans', { cookie: a, body: { target: 'https://shop.change.test/', journeys: false } })).json() as { scanId: string };
+    const opts = async (id: string) => (await db.select({ options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, id)))[0]!.options as Record<string, unknown>;
+    expect((await opts(plain.scanId))['journeys']).toBeUndefined();
+    expect((await opts(off.scanId))['journeys']).toBe(false);
     const file = await call('POST', '/api/scans', { cookie: a, body: { target: '/tmp/page.html', change: { summary: 'x' } } });
     expect([file.statusCode, (file.json() as { error: string }).error]).toEqual([400, 'a change can be tested on a website address only']);
   });

@@ -3,6 +3,7 @@
 
 import type { ChecklistItem, Severity } from '@proov/core';
 import type { SiteProfile } from '@proov/profiler';
+import type { ChangeCheckResult } from './change.js';
 import type { GroupedFinding } from './findings.js';
 import type { SiteFacts } from './site-checks.js';
 
@@ -17,7 +18,7 @@ const rule = (r: string | RegExp) => (g: GroupedFinding) => (typeof r === 'strin
 
 export function buildChecklist(
   groups: GroupedFinding[],
-  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean },
+  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; journeys?: ChangeCheckResult[] },
 ): ChecklistRow[] {
   const { profile, facts } = ctx;
   const rows: ChecklistRow[] = [];
@@ -27,15 +28,19 @@ export function buildChecklist(
   push({ key: 'pages-load', label: 'Key pages load', blocking: true, state: ctx.homeOk && !has(groups, critical(rule('link-broken-internal'))) ? 'passed' : 'failed' });
 
   const needsFlows = profile.signals.hasCart || profile.signals.hasLoginForm || profile.profiles.includes('P3') || profile.profiles.includes('P4');
+  // A journey that failed twice and stayed a bug after review fails the row; all of them working passes it.
+  const walked = ctx.journeys ?? [];
+  const works = walked.filter((j) => j.outcome === 'passed').length;
+  const flowsState = has(groups, rule('journey-failed')) ? 'failed' : walked.length && works === walked.length ? 'passed' : 'not-testable';
   push({
     key: 'business-flows',
     label: 'Critical flows complete (login, checkout, forms)',
     blocking: true,
-    state: needsFlows ? 'not-testable' : 'not-applicable',
-    ...(needsFlows ? { note: 'Needs the AI flow agent (Claude key) or a recorded flow' } : {}),
+    state: needsFlows || walked.length ? flowsState : 'not-applicable',
+    ...(walked.length ? { note: `${works} of ${walked.length} main journey(s) work` } : needsFlows ? { note: 'Needs the AI (Claude key) and a verified site, or a recorded flow' } : {}),
   });
   if (profile.profiles.includes('P3')) {
-    push({ key: 'payments', label: 'Payment step works', blocking: true, state: 'not-testable', note: 'Needs a payment sandbox + flow agent' });
+    push({ key: 'payments', label: 'Payment step works', blocking: true, state: 'not-testable', note: 'Proov stops before paying; paying needs a test site with a payment sandbox' });
   }
 
   if (ctx.isFile) {

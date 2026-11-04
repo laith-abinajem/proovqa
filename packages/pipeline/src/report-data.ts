@@ -3,7 +3,7 @@
 
 import { computeVerdict, type ChecklistItem, type Severity, type Verdict } from '@proov/core';
 import { schema, type Db } from '@proov/db';
-import { arabicCaseDetail, arabicCaseName, arabicDetail, arabicTitle, type ReportChange, type ReportData, type ReportFinding, type ReportPage } from '@proov/report';
+import { arabicCaseDetail, arabicCaseName, arabicDetail, arabicTitle, type ReportChange, type ReportData, type ReportJourneys, type ReportFinding, type ReportPage } from '@proov/report';
 import type { ChangeCheckResult } from './change.js';
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
@@ -168,6 +168,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
   const profile = (scan.profile ?? null) as ReportData['profile'];
   const recommended = recommendedChecks(await loadLibrary(db), (scan.profile as { platform?: string | null } | null) ?? null);
   const change = await changeOf(cov['change'], opts.assetSrc);
+  const journeys = await journeysOf(cov['journeys'], opts.assetSrc);
 
   return {
     target: project?.name ?? scan.target ?? scanId,
@@ -197,6 +198,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
     ...(hidden ? { securityHidden: hidden } : {}),
     ...(recommended.length ? { recommendedChecks: recommended } : {}),
     ...(change ? { change } : {}),
+    ...(journeys ? { journeys } : {}),
   } as ReportData;
 }
 
@@ -215,20 +217,30 @@ async function changeOf(stored: unknown, assetSrc: (key: string) => Promise<stri
     files: c.files?.length ?? 0,
     pages: c.pages ?? [],
     notes: c.notes ?? [],
-    results: await Promise.all(
-      (c.results ?? []).map(async (r) => ({
-        name: r.name,
-        verify: r.verify,
-        startUrl: r.startUrl,
-        ...(r.role ? { role: r.role } : {}),
-        outcome: r.outcome,
-        steps: r.steps,
-        ...(r.reason ? { reason: r.reason } : {}),
-        shotSrc: r.shotKey ? await assetSrc(r.shotKey) : null,
-      })),
-    ),
+    results: await checksOf(c.results ?? [], assetSrc),
   };
 }
+
+/** The main journeys a scan walked, as stored in its coverage. */
+async function journeysOf(stored: unknown, assetSrc: (key: string) => Promise<string> | string): Promise<ReportJourneys | null> {
+  if (!stored || typeof stored !== 'object') return null;
+  const j = stored as { results?: ChangeCheckResult[]; notes?: string[] };
+  return { results: await checksOf(j.results ?? [], assetSrc), notes: j.notes ?? [] };
+}
+
+const checksOf = (results: ChangeCheckResult[], assetSrc: (key: string) => Promise<string> | string) =>
+  Promise.all(
+    results.map(async (r) => ({
+      name: r.name,
+      verify: r.verify,
+      startUrl: r.startUrl,
+      ...(r.role ? { role: r.role } : {}),
+      outcome: r.outcome,
+      steps: r.steps,
+      ...(r.reason ? { reason: r.reason } : {}),
+      shotSrc: r.shotKey ? await assetSrc(r.shotKey) : null,
+    })),
+  );
 
 /** A scan's coverage with Arabic beside each form case's name and result (the Forms tab), when
  *  there is one; everything else as stored. */

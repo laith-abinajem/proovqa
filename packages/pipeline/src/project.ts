@@ -8,6 +8,9 @@ import type { ChangeContext } from './change.js';
 export interface ScanOptions {
   /** Test a change: what it is (summary, ticket, diff); the scan plans and runs checks for it. */
   change?: ChangeContext;
+  /** Walk the site's main journeys with the AI (the money tour, a logged-in app's main area). On by
+   *  default except for a change test and a one-page scan; false turns it off. */
+  journeys?: boolean;
   maxPages?: number;
   /** Test the given address and nothing else: one page as a visitor, and with each test login
    *  that same address (not the page the site opens after logging in). */

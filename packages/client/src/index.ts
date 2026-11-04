@@ -332,10 +332,23 @@ export function changeSection(c: ChangeOutcome | undefined): string[] {
   const ticket = c.ticket ? (c.ticket.url && /^https?:\/\//.test(c.ticket.url) ? `[${inertMarkdown(c.ticket.key)}](${c.ticket.url})` : inertMarkdown(c.ticket.key)) : '';
   const about = [ticket && c.ticket ? `${ticket} ${inertMarkdown(c.ticket.title)}` : '', c.files?.length ? `${c.files.length} file(s) changed` : ''].filter(Boolean).join(' · ');
   const lines = ['**Change tested**' + (about ? ` — ${about}` : '')];
-  for (const r of c.results ?? []) lines.push(`- ${OUTCOME_MARK[r.outcome]} ${inertMarkdown(r.name)} — ${OUTCOME_WORDS[r.outcome]}${r.outcome !== 'passed' && r.reason ? `: ${inertMarkdown(r.reason)}` : ''}`);
   if (!c.results?.length) lines.push('- No checks were run for the change.');
-  for (const n of c.notes ?? []) lines.push(`> ${inertMarkdown(n)}`);
-  return [...lines, ''];
+  return [...lines, ...checkLines(c), ''];
+}
+
+/** The main journeys a scan walked (scan.coverage.journeys), for a comment or an agent. */
+export function journeysSection(j: Pick<ChangeOutcome, 'results' | 'notes'> | undefined): string[] {
+  if (!j?.results?.length) return [];
+  const works = j.results.filter((r) => r.outcome === 'passed').length;
+  return [`**Main journeys** — ${works} of ${j.results.length} work`, ...checkLines(j), ''];
+}
+
+/** Each check walked (works / does not work, with the reason), then the notes; all made inert. */
+function checkLines(c: Pick<ChangeOutcome, 'results' | 'notes'>): string[] {
+  return [
+    ...(c.results ?? []).map((r) => `- ${OUTCOME_MARK[r.outcome]} ${inertMarkdown(r.name)} — ${OUTCOME_WORDS[r.outcome]}${r.outcome !== 'passed' && r.reason ? `: ${inertMarkdown(r.reason)}` : ''}`),
+    ...(c.notes ?? []).map((n) => `> ${inertMarkdown(n)}`),
+  ];
 }
 
 export function prSummary(d: ScanDetail, o: { reportUrl: string; gate: { failed: boolean; reason: string }; compare?: ReturnType<typeof compareScans> | null; baseline?: string }): string {
@@ -344,6 +357,7 @@ export function prSummary(d: ScanDetail, o: { reportUrl: string; gate: { failed:
   const head = `### Proov: ${o.gate.failed ? '❌ failed' : '✅ passed'} — verdict \`${d.scan.verdict ?? d.scan.status}\``;
   const parts = [PR_SUMMARY_MARK, head, '', `${inertMarkdown(o.gate.reason)}. [Full report](${o.reportUrl})`, ''];
   parts.push(...changeSection(d.scan.coverage?.['change'] as ChangeOutcome | undefined));
+  parts.push(...journeysSection(d.scan.coverage?.['journeys'] as ChangeOutcome | undefined));
   if (o.compare) {
     parts.push(`Compared with the latest scan of ${o.baseline ?? 'the baseline'}: **${o.compare.added.length} new**, ${o.compare.fixed.length} fixed, ${o.compare.kept.length} already there.`, '');
     if (o.compare.added.length) parts.push('**New in this change**', ...o.compare.added.slice(0, 15).map(line), '');

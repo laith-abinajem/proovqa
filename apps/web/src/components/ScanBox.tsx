@@ -20,6 +20,8 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [submitForms, setSubmitForms] = useState(false);
   const [writeTogether, setWriteTogether] = useState(false);
   const [rateLimits, setRateLimits] = useState(false);
+  // The main journeys (money tour, the app behind a login): on by default, with the AI.
+  const [journeys, setJourneys] = useState(true);
   // Many users at once: 0 = off; a live site allows up to 10, staging up to 25.
   const [users, setUsers] = useState(0);
   const [engines, setEngines] = useState<Engine[]>([...PRESETS.standard.engines]);
@@ -86,6 +88,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
       ...(submitForms ? { submitForms: true } : {}),
       ...(writeTogether && env === 'test' && submitForms ? { writeTogether: true } : {}),
       ...(rateLimits ? { rateLimits: true } : {}),
+      ...(!journeys ? { journeys: false } : {}),
       ...(users ? { concurrency: { sessions: env === 'test' ? users : Math.min(users, 10) } } : {}),
       ...(roles.length && !loggedIn ? { logins: false } : {}),
       ...(change ? { change } : {}),
@@ -225,6 +228,20 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
         ) : null}
         {advanced ? (
           <div className="opts-advanced">
+            <Option
+              checked={journeys}
+              disabled={'onlyPage' in PRESETS[preset] || !!change}
+              onChange={setJourneys}
+              title={tr('Walk the main journeys (AI)', 'السير في الرحلات الرئيسية (بالذكاء الاصطناعي)')}
+              text={
+                'onlyPage' in PRESETS[preset] || change
+                  ? tr('Not with “This page” or a change test: those stay on what you asked for.', 'لا يعمل مع «هذه الصفحة» أو اختبار تغيير: يبقيان على ما طلبته.')
+                  : tr(
+                      'Verified sites: from a product to the checkout, and the app behind each test login, step by step like a customer. Proov never pays, places an order or creates an account; past a cart it needs “Submit forms with test data” or a test site.',
+                      'للمواقع المُوثَّقة: من المنتج حتى صفحة الدفع، والتطبيق خلف كل حساب اختبار، خطوة بخطوة كالعميل. لا يدفع Proov ولا يُرسل طلبًا ولا ينشئ حسابًا أبدًا؛ وبعد السلة يحتاج «إرسال النماذج ببيانات اختبار» أو موقع اختبار.',
+                    )
+              }
+            />
             <Option
               checked={submitForms}
               onChange={setSubmitForms}

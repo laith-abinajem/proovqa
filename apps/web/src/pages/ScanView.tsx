@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, CircleDashed, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, RefreshCcw, Search, Share2, SquarePen, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, Braces, Bug, Users, CheckCircle2, CircleDashed, ClipboardCopy, Download, FileText, Layers, ListChecks, Lock, Route, RefreshCcw, Search, Share2, SquarePen, XCircle } from 'lucide-react';
 import { ApiTab } from '../components/ApiTab.js';
 import { LoadTab } from '../components/LoadTab.js';
 import { SiteMap } from '../components/SiteMap.js';
@@ -6,7 +6,7 @@ import { formCounts, FormsTab } from '../components/FormsTab.js';
 import { overallScore } from '@proov/core/score';
 import { useCallback, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, type ApiCoverage, type ChangeTest, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, type ApiCoverage, type ChangeCheck, type ChangeTest, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type Journeys, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
 import { MissedDialog, MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -527,53 +527,80 @@ function ChangeTestPanel({ change }: { change: ChangeTest }) {
           </div>
         ) : null}
       </div>
-      <div className="list">
-        {change.results.map((r, i) => {
-          const o = OUTCOME[r.outcome];
-          return (
-            <div key={i} className="item" style={{ alignItems: 'flex-start' }}>
-              <span className={o.cls} style={{ flex: 'none' }}>
-                {o.icon} {o.label()}
-              </span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div dir="auto">
-                  <b>{r.name}</b>
-                </div>
-                <div className="faint" style={{ fontSize: 12 }} dir="auto">
-                  {tr('When it works: ', 'عندما يعمل: ')}
-                  {r.verify}
-                </div>
-                {r.reason && r.outcome !== 'passed' ? (
-                  <div className="muted" style={{ fontSize: 12.5 }} dir="auto">
-                    {r.reason}
-                  </div>
-                ) : null}
-                {r.steps.length ? (
-                  <details style={{ fontSize: 12.5 }}>
-                    <summary className="faint">{tr(`${r.steps.length} steps`, `${r.steps.length} خطوات`)}</summary>
-                    <ol style={{ margin: '4px 0 0', paddingInlineStart: 18 }} dir="ltr">
-                      {r.steps.map((st, k) => (
-                        <li key={k}>{st.replace(/^\d+\.\s*/, '')}</li>
-                      ))}
-                    </ol>
-                  </details>
-                ) : null}
+      <CheckResults results={change.results} notes={change.notes} none={tr('No checks were run for the change.', 'لم تُشغَّل فحوص للتغيير.')} />
+    </div>
+  );
+}
+
+/** The main journeys walked across pages, each with how it went. */
+function JourneysPanel({ journeys }: { journeys: Journeys }) {
+  const passed = journeys.results.filter((r) => r.outcome === 'passed').length;
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <Route size={15} />
+        <span className="title">{tr('Main journeys', 'الرحلات الرئيسية')}</span>
+        {journeys.results.length ? (
+          <span className="faint" style={{ fontSize: 12 }}>
+            {tr(`${passed} of ${journeys.results.length} work`, `${passed} من ${journeys.results.length} تعمل`)}
+          </span>
+        ) : null}
+      </div>
+      <CheckResults results={journeys.results} notes={journeys.notes} none={tr('No journey could be walked.', 'لم يُمكن السير في أي رحلة.')} />
+    </div>
+  );
+}
+
+/** Checks walked in the browser (a change's or a journey): outcome, proof, reason, steps, picture. */
+function CheckResults({ results, notes, none }: { results: ChangeCheck[]; notes: string[]; none: string }) {
+  return (
+    <div className="list">
+      {results.map((r, i) => {
+        const o = OUTCOME[r.outcome];
+        return (
+          <div key={i} className="item" style={{ alignItems: 'flex-start' }}>
+            <span className={o.cls} style={{ flex: 'none' }}>
+              {o.icon} {o.label()}
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div dir="auto">
+                <b>{r.name}</b>
+                {r.role ? <span className="faint"> · {r.role}</span> : null}
               </div>
-              {r.shotSrc ? (
-                <a href={r.shotSrc} target="_blank" rel="noopener noreferrer" style={{ flex: 'none' }}>
-                  <img src={r.shotSrc} alt="" style={{ width: 120, borderRadius: 6, border: '1px solid var(--border)' }} />
-                </a>
+              <div className="faint" style={{ fontSize: 12 }} dir="auto">
+                {tr('When it works: ', 'عندما يعمل: ')}
+                {r.verify}
+              </div>
+              {r.reason && r.outcome !== 'passed' ? (
+                <div className="muted" style={{ fontSize: 12.5 }} dir="auto">
+                  {r.reason}
+                </div>
+              ) : null}
+              {r.steps.length ? (
+                <details style={{ fontSize: 12.5 }}>
+                  <summary className="faint">{tr(`${r.steps.length} steps`, `${r.steps.length} خطوات`)}</summary>
+                  <ol style={{ margin: '4px 0 0', paddingInlineStart: 18 }} dir="ltr">
+                    {r.steps.map((st, k) => (
+                      <li key={k}>{st.replace(/^\d+\.\s*/, '')}</li>
+                    ))}
+                  </ol>
+                </details>
               ) : null}
             </div>
-          );
-        })}
-        {!change.results.length ? <div className="item muted">{tr('No checks were run for the change.', 'لم تُشغَّل فحوص للتغيير.')}</div> : null}
-        {change.notes.map((n) => (
-          <div key={n} className="item faint" style={{ fontSize: 12.5 }} dir="auto">
-            {n}
+            {r.shotSrc ? (
+              <a href={r.shotSrc} target="_blank" rel="noopener noreferrer" style={{ flex: 'none' }}>
+                <img src={r.shotSrc} alt="" style={{ width: 120, borderRadius: 6, border: '1px solid var(--border)' }} />
+              </a>
+            ) : null}
           </div>
-        ))}
-      </div>
+        );
+      })}
+      {!results.length ? <div className="item muted">{none}</div> : null}
+      {notes.map((n) => (
+        <div key={n} className="item faint" style={{ fontSize: 12.5 }} dir="auto">
+          {n}
+        </div>
+      ))}
     </div>
   );
 }
@@ -592,6 +619,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
     <div className="two-col">
       <div className="stack" style={{ gap: 16 }}>
         {detail.change ? <ChangeTestPanel change={detail.change} /> : null}
+        {detail.journeys ? <JourneysPanel journeys={detail.journeys} /> : null}
         <div className="panel">
           <div className="panel-head">
             <VerdictBadge value={verdict.verdict} />

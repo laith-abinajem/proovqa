@@ -156,7 +156,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
 
   // ---- scans ---------------------------------------------------------------------------------
   app.post('/api/scans', async (req, reply) => {
-    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean; onlyPage?: boolean; change?: unknown };
+    const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean; onlyPage?: boolean; change?: unknown; journeys?: boolean };
     const t = cleanTarget(b.target);
     if ('error' in t) return reply.code(400).send(t);
     const target = t.target;
@@ -182,6 +182,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     if (b.submitForms === true) options.submitForms = true;
     if (b.writeTogether === true) options.writeTogether = true;
     if (b.rateLimits === true) options.rateLimits = true;
+    if (b.journeys === false) options.journeys = false;
     if (typeof b.concurrency?.sessions === 'number' && Number.isFinite(b.concurrency.sessions)) options.concurrency = { sessions: Math.max(2, Math.min(25, Math.round(b.concurrency.sessions))) };
     if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
     try {
@@ -264,7 +265,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
       .reverse()
       .map((h) => ({ id: h.id, verdict: h.verdict, score: overallScore(h.scores), createdAt: h.createdAt }));
     const tracker = await trackerFor(db, scan.projectId);
-    return { scan: { ...scan, coverage: withArabicForms(scan.coverage) }, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], change: data?.change ?? null, history, tracker };
+    return { scan: { ...scan, coverage: withArabicForms(scan.coverage) }, findings: data?.findings ?? [], pages: data?.pages ?? [], fixed: data?.fixed ?? [], securityHidden: data?.securityHidden ?? 0, todos: data?.todos ?? [], change: data?.change ?? null, journeys: data?.journeys ?? null, history, tracker };
   });
 
   /** A report; for the PDF the screenshots are embedded, since the browser printing it is not signed in. */

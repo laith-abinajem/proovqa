@@ -80,6 +80,25 @@ describe('prSummary', () => {
     expect(prSummary(detail('ready', []), { reportUrl: 'r', gate: ciGate(detail('ready', []), 'S2') })).not.toContain('Change tested');
   });
 
+  it('the main journeys get their own section; none walked, none shown', () => {
+    const d = detail('not-ready', []);
+    d.scan.coverage = {
+      journeys: {
+        notes: ['Some journeys stopped where the site saves something.'],
+        results: [
+          { name: 'Money tour', verify: 'checkout opens', outcome: 'passed' },
+          { name: 'Search the **shop**', verify: 'results', outcome: 'failed', reason: '"Phone case" is not shown on the page.' },
+        ],
+      },
+    };
+    const md = prSummary(d, { reportUrl: 'r', gate: ciGate(d, 'S2') });
+    expect(md).toContain('**Main journeys** — 1 of 2 work');
+    expect(md).toContain('- ✅ Money tour — works\n');
+    expect(md).toContain('- ❌ Search the \\*\\*shop\\*\\* — does not work: "Phone case" is not shown on the page.');
+    expect(md).toContain('> Some journeys stopped where the site saves something.');
+    expect(prSummary(detail('ready', []), { reportUrl: 'r', gate: ciGate(detail('ready', []), 'S2') })).not.toContain('Main journeys');
+  });
+
   it('starts with its mark, and what the page wrote cannot mention people or link issues', () => {
     const d = detail('not-ready', [{ severity: 'S2', title: 'Control does nothing when clicked: "Ask @octocat about #1"', type: 'bug' }]);
     const md = prSummary(d, { reportUrl: 'http://proov.local/r', gate: ciGate(d, 'S2') });

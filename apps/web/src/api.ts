@@ -145,6 +145,8 @@ export interface ScanDetail {
   todos: { key: string; en: string; ar: string }[];
   /** The change this scan tested, when it was asked to (summary, ticket, diff), and its checks. */
   change: ChangeTest | null;
+  /** The main journeys walked across pages (money tour, the app behind a login). */
+  journeys: Journeys | null;
   history: { id: string; verdict: Verdict | null; score: number | null; createdAt: string }[];
   /** The site's issue tracker (GitHub, Jira, Linear), if connected. */
   tracker: Tracker | null;
@@ -160,6 +162,11 @@ export interface ChangeCheck {
   steps: string[];
   reason?: string;
   shotSrc?: string | null;
+}
+
+export interface Journeys {
+  results: ChangeCheck[];
+  notes: string[];
 }
 
 export interface ChangeTest {
