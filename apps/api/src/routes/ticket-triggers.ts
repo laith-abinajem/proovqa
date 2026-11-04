@@ -83,7 +83,7 @@ export function registerTicketTriggerRoutes(app: FastifyInstance, ctx: ApiContex
     const { id, token } = req.params as { id: string; token: string };
     const db = ctx.systemDb;
     const s = isUuid(id) ? await ticketTriggerForHook(db, id) : null;
-    if (!s?.orgId || !s.enabled || !sameHash(sha256(token), s.secretHash)) return reply.code(404).send({ error: 'not found' });
+    if (!s || !s.enabled || !sameHash(sha256(token), s.secretHash)) return reply.code(404).send({ error: 'not found' });
     const orgId = s.orgId;
     const tracker = await connectedTracker(db, ctx.vaultKey, id);
     if (!tracker) return { ignored: 'no issue tracker is connected for this site' };

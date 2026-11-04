@@ -9,7 +9,7 @@ import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { hasAiKey, inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
-import { buildReportData, createScan, runScan, shutDownWithin, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
+import { buildReportData, createScan, orgAllowance, runScan, shutDownWithin, startMonitorScheduler, startWorker, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { commentOnIssueChecked, findTicketChecked, type TrackerConfig } from '@proov/trackers';
@@ -21,6 +21,7 @@ const storage = createStorage({
   fsRoot: cfg.STORAGE_FS_ROOT,
   s3: { endpoint: cfg.S3_ENDPOINT, accessKey: cfg.S3_ACCESS_KEY, secretKey: cfg.S3_SECRET_KEY, bucket: cfg.S3_BUCKET },
 });
+const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
 const runOpts = {
   db,
   storage,
@@ -30,7 +31,7 @@ const runOpts = {
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
   vaultKey: vaultKeyFrom(cfg.VAULT_KEY),
   ...(inboxUrl(cfg) ? { inbox: { inbox: new MailpitInbox(inboxUrl(cfg)!), domain: cfg.INBOX_DOMAIN } } : {}),
-  ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY) } : {}),
+  ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY, (orgId) => orgAllowance(db, orgId, { alerts })) } : {}),
   findTicket: (config: unknown, texts: string[]) => findTicketChecked(config as TrackerConfig, texts),
   commentOnTicket: (config: unknown, key: string, markdown: string) => commentOnIssueChecked(config as TrackerConfig, key, markdown),
   reportUrl: (scanId: string) => `${cfg.PUBLIC_BASE_URL}/#/scan/${scanId}`,
@@ -46,7 +47,6 @@ function flag(name: string): number | undefined {
 if (cmd === 'start') {
   console.log(`\n  Proov worker started (storage: ${cfg.STORAGE_DRIVER}) — waiting for scans…\n`);
   const w = startWorker({ ...runOpts, concurrency: cfg.WORKER_CONCURRENCY, scanMaxMs: cfg.SCAN_MAX_MINUTES * 60_000 });
-  const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
   const monitors = startMonitorScheduler({ db, storage, alerts, publicBaseUrl: cfg.PUBLIC_BASE_URL, log: (m) => console.log(m) });
   const stop = async () => {
     monitors.stop();

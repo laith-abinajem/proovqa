@@ -33,13 +33,6 @@ export async function planFor(db: Db, orgId: string): Promise<Plan> {
   return planOf(org.plan);
 }
 
-/** The plan of the organization a site belongs to. */
-export async function planForProject(db: Db, projectId: string): Promise<Plan> {
-  const [p] = await db.select({ orgId: schema.projects.orgId }).from(schema.projects).where(eq(schema.projects.id, projectId));
-  if (!p) throw new Error(`project ${projectId} not found`);
-  return planFor(db, p.orgId);
-}
-
 const monthOf = (orgId: string, start: Date) => and(eq(schema.orgUsage.orgId, orgId), eq(schema.orgUsage.periodStart, start));
 const day = (d: Date) => d.toISOString().slice(0, 10);
 

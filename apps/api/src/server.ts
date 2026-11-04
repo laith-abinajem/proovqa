@@ -7,7 +7,7 @@ import { MailpitInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { hasAiKey, inboxUrl, loadConfig } from '@proov/config';
 import { createDb } from '@proov/db';
 import { createNotifier } from '@proov/notify';
-import { shutDownWithin, startMonitorScheduler, startWorker } from '@proov/pipeline';
+import { orgAllowance, shutDownWithin, startMonitorScheduler, startWorker } from '@proov/pipeline';
 import { createStorage } from '@proov/storage';
 import { commentOnIssueChecked, findTicketChecked, type TrackerConfig } from '@proov/trackers';
 import { buildApp } from './app.js';
@@ -37,7 +37,7 @@ const runOpts = {
   pageConcurrency: cfg.SCAN_PAGE_CONCURRENCY,
   vaultKey,
   ...(inbox ? { inbox } : {}),
-  ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY) } : {}),
+  ...(cfg.ANTHROPIC_API_KEY && hasAiKey(cfg) ? { ai: scanAi(cfg.ANTHROPIC_API_KEY, (orgId) => orgAllowance(db, orgId, { alerts })) } : {}),
   findTicket: (config: unknown, texts: string[]) => findTicketChecked(config as TrackerConfig, texts),
   commentOnTicket: (config: unknown, key: string, markdown: string) => commentOnIssueChecked(config as TrackerConfig, key, markdown),
   reportUrl: (scanId: string) => `${cfg.PUBLIC_BASE_URL}/#/scan/${scanId}`,

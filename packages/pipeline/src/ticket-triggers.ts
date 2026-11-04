@@ -36,7 +36,7 @@ export async function ticketTriggerFor(db: Db, projectId: string): Promise<Ticke
 }
 
 /** For a webhook call: the setting, the hash of its secret, and the site's organization. */
-export async function ticketTriggerForHook(db: Db, projectId: string): Promise<(TicketTriggerSetting & { secretHash: string; orgId: string | null }) | null> {
+export async function ticketTriggerForHook(db: Db, projectId: string): Promise<(TicketTriggerSetting & { secretHash: string; orgId: string }) | null> {
   const [r] = await db
     .select({ t: schema.ticketTriggers, orgId: schema.projects.orgId })
     .from(schema.ticketTriggers)

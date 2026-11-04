@@ -49,7 +49,7 @@ import { postTicketComment, ticketForProject, trackerSiteFor, type CommentOnTick
 import { aiTriage, type ModelGateway } from './triage.js';
 import { aiVerify } from './verify.js';
 import { compareLayouts, compareShots } from './visual.js';
-import { giveScanBack, planForProject } from './plan-limits.js';
+import { giveScanBack, planFor } from './plan-limits.js';
 
 export interface RunOptions {
   db: Db;
@@ -67,8 +67,8 @@ export interface RunOptions {
   vaultKey?: VaultKey;
   /** The test inbox for logins that get their sign-in codes or links by email. */
   inbox?: TestInbox;
-  /** AI step: a fresh per-scan gateway (own budget) from the composition root. Absent = AI off. */
-  ai?: { makeGateway: () => ModelGateway };
+  /** AI step: a fresh per-scan gateway (own budget, the site's organization's monthly allowance). Absent = AI off. */
+  ai?: { makeGateway: (orgId: string) => ModelGateway };
   /** Reads the ticket a change names from the site's tracker (trackers' findTicket). Absent = not read. */
   findTicket?: FindTicket;
   /** Posts a change test's result on its ticket (trackers' commentOnIssueChecked). Absent = not posted. */
@@ -220,16 +220,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   if (!scan || !scan.target) throw new Error(`scan ${scanId} not found`);
   const target = scan.target;
   const so = (scan.options ?? {}) as ScanOptions;
+  const [site] = await db.select({ orgId: schema.projects.orgId }).from(schema.projects).where(eq(schema.projects.id, scan.projectId));
+  if (!site) throw new Error(`site of scan ${scanId} not found`);
   // The plan's pages per scan bound the scanner's default too, whichever way the scan was queued.
-  const pageLimit = (await planForProject(db, scan.projectId)).pagesPerScan;
+  const pageLimit = (await planFor(db, site.orgId)).pagesPerScan;
   const maxPages = so.onlyPage ? 1 : Math.min(so.maxPages ?? opts.defaults.maxPages, pageLimit ?? Infinity);
   const maxFull = so.maxFullPages ?? opts.defaults.maxFullPages;
   const useBrowser = so.browser !== false;
   const lightBrowser = useBrowser && so.lightBrowser !== false;
   const envType = so.envType ?? 'production';
   const isFile = !/^https?:\/\//i.test(target);
-  // One gateway, so every AI step of this scan draws on the same budget.
-  const gateway = opts.ai ? opts.ai.makeGateway() : null;
+  // One gateway, so every AI step of this scan draws on the same budget and the same month.
+  const gateway = opts.ai ? opts.ai.makeGateway(site.orgId) : null;
 
   let lastWrite = 0;
   let stage = 'start';
