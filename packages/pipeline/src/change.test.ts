@@ -1,6 +1,6 @@
 import type { FlowStep } from '@proov/replay';
 import { describe, expect, it } from 'vitest';
-import { changeContextFrom, diffText, MAX_CHECKS, outcomeOf, planChange, planFrom, sameSite, stepsForCheck, stepsFrom, type ChangeContext } from './change.js';
+import { changeContextFrom, diffText, exploreCheck, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, type ChangeContext, type CheckPage } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://shop.test';
@@ -78,33 +78,97 @@ describe('planChange', () => {
   });
 });
 
-describe('stepsFrom', () => {
-  it('accepts the step kinds Proov runs, with an expect step at the end', () => {
-    const r = stepsFrom(
-      JSON.stringify({ steps: [{ kind: 'click', target: { role: 'button', name: 'Export PDF' } }, { kind: 'fill', target: { label: 'Email' }, value: 'qa@x.test' }, { kind: 'press', key: 'Enter' }, { kind: 'expect-text', text: 'Exported' }] }),
-      O,
-    );
-    expect('steps' in r && r.steps).toEqual([
-      { kind: 'click', target: { css: '', role: 'button', name: 'Export PDF' } },
-      { kind: 'fill', target: { css: '', label: 'Email' }, value: 'qa@x.test' },
-      { kind: 'press', key: 'Enter' },
-      { kind: 'expect-text', text: 'Exported' },
-    ]);
+describe('stepFrom and nextFrom', () => {
+  it('accept the step kinds Proov runs, and refuse what leaves the site, names no element or is unknown', () => {
+    expect(stepFrom({ kind: 'click', target: { role: 'button', name: 'Export PDF' } }, O)).toEqual({ kind: 'click', target: { css: '', role: 'button', name: 'Export PDF' } });
+    expect(stepFrom({ kind: 'fill', target: { label: 'Email' }, value: 'qa@x.test' }, O)).toEqual({ kind: 'fill', target: { css: '', label: 'Email' }, value: 'qa@x.test' });
+    expect(stepFrom({ kind: 'press', key: 'Enter' }, O)).toEqual({ kind: 'press', key: 'Enter' });
+    expect(stepFrom({ kind: 'goto', url: 'https://evil.test' }, O)).toEqual({ reason: 'a step left the site' });
+    expect(stepFrom({ kind: 'click', target: { css: '#x' } }, O)).toEqual({ reason: 'a step named no element' });
+    expect(stepFrom({ kind: 'press', key: 'F12' }, O)).toEqual({ reason: 'a step pressed an unsupported key' });
+    expect(stepFrom({ kind: 'evaluate', code: 'x' }, O)).toEqual({ reason: 'the AI wrote a kind of step Proov cannot run' });
   });
 
-  it('refuses steps that leave the site, name no element, prove nothing, or are unknown', () => {
-    expect(stepsFrom(JSON.stringify({ steps: [{ kind: 'goto', url: 'https://evil.test' }, { kind: 'expect-url', contains: 'x' }] }), O)).toEqual({ reason: 'a step left the site' });
-    expect(stepsFrom(JSON.stringify({ steps: [{ kind: 'click', target: { css: '#x' } }] }), O)).toEqual({ reason: 'a step named no element' });
-    expect(stepsFrom(JSON.stringify({ steps: [{ kind: 'click', target: { role: 'button', name: 'Go' } }] }), O)).toEqual({ reason: 'the steps had nothing that proves the check' });
-    expect(stepsFrom(JSON.stringify({ steps: [{ kind: 'evaluate', code: 'x' }] }), O)).toEqual({ reason: 'the AI wrote a kind of step Proov cannot run' });
-    expect(stepsFrom(JSON.stringify({ steps: [], reason: 'no export button on this page' }), O)).toEqual({ reason: 'no export button on this page' });
+  it('read the next step, the proofs when done, or why it cannot be done', () => {
+    expect(nextFrom('{"next":{"kind":"click","target":{"role":"link","name":"Invoice 7"}}}', O)).toEqual({ step: { kind: 'click', target: { css: '', role: 'link', name: 'Invoice 7' } } });
+    expect(nextFrom('{"done":true,"expect":[{"kind":"expect-text","text":"Exported"}]}', O)).toEqual({ proofs: [{ kind: 'expect-text', text: 'Exported' }] });
+    expect(nextFrom('{"next":{"kind":"expect-url","contains":"/pdf"}}', O)).toEqual({ proofs: [{ kind: 'expect-url', contains: '/pdf' }] });
+    expect(nextFrom('{"cannot":"there is no export on this site"}', O)).toEqual({ cannot: 'there is no export on this site' });
+    expect(nextFrom('{"done":true,"expect":[]}', O)).toEqual({ unreadable: 'the steps had nothing that proves the check' });
+    expect(nextFrom('{"done":true,"expect":[{"kind":"click","target":{"role":"button","name":"Go"}}]}', O)).toEqual({ unreadable: 'a proof was an action, not something to look for' });
+    expect(nextFrom('nope', O)).toEqual({ unreadable: 'the AI answer could not be read' });
+  });
+});
+
+/** A two-page site for the tester: a list with a link to an invoice, whose page has the export. */
+function fakeSite(o: { stopOnExport?: boolean } = {}): CheckPage & { at: string } {
+  const pages: Record<string, string> = { '/invoices': '- heading "Invoices"\n- link "Invoice 7"', '/invoices/7': '- heading "Invoice 7"\n- button "Export PDF"' };
+  const site = {
+    at: '/invoices',
+    url: () => `${O}${site.at}`,
+    outline: () => Promise.resolve(pages[site.at] ?? ''),
+    run(step: FlowStep) {
+      const name = step.kind === 'click' ? step.target.name : undefined;
+      if (step.kind === 'click' && name === 'Invoice 7' && site.at === '/invoices') {
+        site.at = '/invoices/7';
+        return Promise.resolve({ ok: true as const });
+      }
+      if (step.kind === 'click' && name === 'Export PDF' && site.at === '/invoices/7') {
+        return Promise.resolve(o.stopOnExport ? { ok: false as const, problem: 'The export did not answer.', stopped: true } : { ok: true as const });
+      }
+      return Promise.resolve({ ok: false as const, problem: `Could not find ${name ?? 'it'} on the page.`, stopped: false });
+    },
+  };
+  return site;
+}
+
+/** A model that answers each turn in order, and keeps the prompts it was shown. */
+function turns(...answers: string[]): ModelGateway & { prompts: string[] } {
+  const prompts: string[] = [];
+  return {
+    prompts,
+    run(req) {
+      prompts.push(req.prompt);
+      return Promise.resolve({ text: answers.shift() ?? '{"cannot":"out of answers"}' });
+    },
+  };
+}
+
+const check = { name: 'Export an invoice', verify: 'The page says Exported', startUrl: `${O}/invoices` };
+const click = (role: string, name: string) => JSON.stringify({ next: { kind: 'click', target: { role, name } } });
+
+describe('exploreCheck (step by step, across pages)', () => {
+  it('looks at each page before its next step: follows the link, presses the button on the second page, then proves it', async () => {
+    const g = turns(click('link', 'Invoice 7'), click('button', 'Export PDF'), '{"done":true,"expect":[{"kind":"expect-text","text":"Exported"}]}');
+    const r = await exploreCheck(g, check, fakeSite(), O);
+    expect(r).toEqual({
+      steps: [
+        { kind: 'click', target: { css: '', role: 'link', name: 'Invoice 7' } },
+        { kind: 'click', target: { css: '', role: 'button', name: 'Export PDF' } },
+        { kind: 'expect-text', text: 'Exported' },
+      ],
+    });
+    // The second turn saw the invoice's own page, and what had been done.
+    expect(g.prompts[1]).toContain('button "Export PDF"');
+    expect(g.prompts[1]).toContain(`Address now: ${O}/invoices/7`);
+    expect(g.prompts[1]).toContain('1. Click link "Invoice 7" — done');
   });
 
-  it('stepsForCheck gives the check and the outline to the model as data', async () => {
-    const g = gateway(JSON.stringify({ steps: [{ kind: 'expect-text', text: 'Invoices' }] }));
-    const r = await stepsForCheck(g, { name: 'List', verify: 'Invoices are listed', startUrl: `${O}/invoices` }, '- heading "Invoices"', O);
-    expect('steps' in r).toBe(true);
-    expect(g.prompts[0]).toContain('<outline>\n- heading "Invoices"');
+  it('tells the model about a step that failed, and stops after two misses', async () => {
+    const g = turns(click('button', 'Print'), click('button', 'Print all'));
+    const r = await exploreCheck(g, check, fakeSite(), O);
+    expect(r).toEqual({ reason: 'Proov could not take a step: Could not find Print all on the page.' });
+    expect(g.prompts[1]).toContain('✗ Click button "Print" — Could not find Print on the page.');
+  });
+
+  it('a step that needed to save, with sending off, ends the check without a verdict', async () => {
+    const r = await exploreCheck(turns(click('link', 'Invoice 7'), click('button', 'Export PDF')), check, fakeSite({ stopOnExport: true }), O);
+    expect(r).toEqual({ reason: 'The export did not answer. The check needed to save something, and sending was off for this scan.' });
+  });
+
+  it('says so when the site has no way to do it, or the answers cannot be used', async () => {
+    expect(await exploreCheck(turns('{"cannot":"no export anywhere"}'), check, fakeSite(), O)).toEqual({ reason: 'no export anywhere' });
+    expect(await exploreCheck(turns('junk', 'more junk'), check, fakeSite(), O)).toEqual({ reason: 'the AI answer could not be read' });
   });
 });
 

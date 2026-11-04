@@ -99,27 +99,76 @@ async function runStep(page: Page, step: FlowStep, timeout: number): Promise<str
   }
 }
 
-export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptions): Promise<ReplayResult> {
-  const timeout = o.stepTimeoutMs ?? 8000;
+/** A new page under the replay's rules: dialogs dismissed and, without permission, every write
+ *  stopped. `blocked()` counts the site's own stopped writes (an analytics beacon does not count). */
+async function guardedPage(ctx: BrowserContext, startUrl: string, allowWrites: boolean): Promise<{ page: Page; blocked: () => number }> {
   const page = await ctx.newPage();
   page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   let blockedWrites = 0;
-  if (!o.allowWrites) {
+  if (!allowWrites) {
     await page.route('**/*', safeRoute((route: Route) => {
       const r = route.request();
       if (!isWrite(r.method())) return route.fallback();
-      // Every write is stopped; only the site's own (not an analytics beacon) can explain a
-      // step that then fails.
-      if (isOnSite(r.url(), flow.startUrl) && r.resourceType() !== 'ping') blockedWrites++;
+      if (isOnSite(r.url(), startUrl) && r.resourceType() !== 'ping') blockedWrites++;
       return route.abort('blockedbyclient');
     }));
   }
+  return { page, blocked: () => blockedWrites };
+}
+
+/** One step's result in a step session: done, or why not; `stopped` when sending was off. */
+export type SessionStep = { ok: true } | { ok: false; problem: string; stopped: boolean };
+
+/** A page whose steps run one at a time, under the same rules as a replay — for a tester that
+ *  chooses each next step from what the page shows. */
+export interface StepSession {
+  run(step: FlowStep): Promise<SessionStep>;
+  /** The page's accessibility outline: its elements by role and name. */
+  outline(): Promise<string>;
+  url(): string;
+  close(): Promise<void>;
+}
+
+/** Opens `startUrl` for a step session, or says why it did not open. */
+export async function openStepSession(ctx: BrowserContext, startUrl: string, o: ReplayOptions): Promise<StepSession | { problem: string }> {
+  const timeout = o.stepTimeoutMs ?? 8000;
+  const { page, blocked } = await guardedPage(ctx, startUrl, o.allowWrites);
+  try {
+    await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await settle(page);
+  } catch (e) {
+    await page.close().catch(() => {});
+    return { problem: `The start page did not open: ${(e as Error).message.split('\n')[0]}` };
+  }
+  return {
+    async run(step) {
+      const never = neverReplayed(step);
+      if (never) return { ok: false, problem: never, stopped: true };
+      let problem: string | null;
+      try {
+        problem = await runStep(page, step, timeout);
+      } catch (e) {
+        problem = (e as Error).message.split('\n')[0] ?? 'the step could not run';
+      }
+      if (!problem) return { ok: true };
+      // As in a replay: once a write was stopped, a later failure is explained by sending being off.
+      return { ok: false, problem, stopped: blocked() > 0 };
+    },
+    outline: () => page.locator('body').ariaSnapshot({ timeout: 10_000 }),
+    url: () => page.url(),
+    close: () => page.close().catch(() => {}),
+  };
+}
+
+export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptions): Promise<ReplayResult> {
+  const timeout = o.stepTimeoutMs ?? 8000;
+  const { page, blocked } = await guardedPage(ctx, flow.startUrl, o.allowWrites);
   const result: ReplayResult = { outcome: 'passed', steps: [], blockedWrites: 0, finalUrl: flow.startUrl };
   const end = async (outcome: ReplayResult['outcome'], at?: number, message?: string) => {
     result.outcome = outcome;
     if (at !== undefined) result.at = at;
     if (message) result.message = message;
-    result.blockedWrites = blockedWrites;
+    result.blockedWrites = blocked();
     result.finalUrl = page.url();
     const shot = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
     if (shot) result.shot = shot;
@@ -147,7 +196,7 @@ export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptio
     result.steps.push({ index, step: describeStep(step), ok: !problem, ms: Date.now() - t0, ...(problem ? { note: problem } : {}) });
     if (problem) {
       // After a stopped write the page could not go on: sending was off, not a site failure.
-      if (blockedWrites) return end('stopped', index, `${problem} The flow needed to save something, and sending was off.`);
+      if (blocked()) return end('stopped', index, `${problem} The flow needed to save something, and sending was off.`);
       return end('failed', index, problem);
     }
   }

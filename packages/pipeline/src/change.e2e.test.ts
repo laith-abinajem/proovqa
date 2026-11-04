@@ -1,5 +1,5 @@
-// End to end (needs Postgres and Chromium): a change adds a working PDF export and a broken discount
-// code; a scripted model plans the checks and writes their steps from the real page outline.
+// End to end (needs Postgres and Chromium): a change adds a PDF export one page into the invoices
+// (works) and a discount code (broken); a scripted model plans the checks and walks them step by step.
 
 import { mkdtempSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -32,11 +32,12 @@ beforeAll(async () => {
       return html(
         doc(
           'Invoices',
-          `<p>Invoice 7 — 120 JOD</p><button id="export">Export PDF</button> <label>Code <input id="code"></label> <button id="apply">Apply code</button><p id="m" role="status"></p>
-          <script>document.getElementById('export').onclick = () => (document.getElementById('m').textContent = 'Exported');
-          document.getElementById('apply').onclick = () => {};</script>`,
+          `<p><a href="/invoices/7">Invoice 7</a> — 120 JOD</p><label>Code <input id="code"></label> <button id="apply">Apply code</button><p id="m" role="status"></p>
+          <script>document.getElementById('apply').onclick = () => {};</script>`,
         ),
       );
+    if (req.url === '/invoices/7')
+      return html(doc('Invoice 7', `<p>120 JOD</p><button id="export">Export PDF</button><p id="m" role="status"></p><script>document.getElementById('export').onclick = () => (document.getElementById('m').textContent = 'Exported');</script>`));
     return res.writeHead(404).end();
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -47,32 +48,37 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
-/** A scripted model: plans three checks, writes steps for each, and stays unsure about everything else. */
-function scripted(): ModelGateway & { outlines: string[] } {
-  const outlines: string[] = [];
+const click = (role: string, name: string) => JSON.stringify({ next: { kind: 'click', target: { role, name } } });
+const done = (text: string) => JSON.stringify({ done: true, expect: [{ kind: 'expect-text', text }] });
+
+/** A scripted model: plans three checks, then walks each one turn at a time from what it is shown. */
+function scripted(): ModelGateway & { turns: string[] } {
+  const turns: string[] = [];
   return {
-    outlines,
+    turns,
     run(req) {
       if (req.system.includes('planning how to test one code change')) {
         return Promise.resolve({
           text: JSON.stringify({
             pages: ['/invoices'],
             checks: [
-              { name: 'Export an invoice', verify: 'The page says Exported', startUrl: '/invoices' },
+              { name: 'Export an invoice', verify: 'The invoice page says Exported', startUrl: '/invoices' },
               { name: 'Apply a discount code', verify: 'The page says Discount applied', startUrl: '/invoices' },
               { name: 'Print an invoice', verify: 'A print view opens', startUrl: '/invoices' },
             ],
           }),
         });
       }
-      if (req.system.includes('turn one website check into browser steps')) {
-        outlines.push(req.prompt);
-        const steps = req.prompt.includes('Export an invoice')
-          ? [{ kind: 'click', target: { role: 'button', name: 'Export PDF' } }, { kind: 'expect-text', text: 'Exported' }]
-          : req.prompt.includes('Apply a discount code')
-            ? [{ kind: 'fill', target: { role: 'textbox', name: 'Code' }, value: 'SAVE10' }, { kind: 'click', target: { role: 'button', name: 'Apply code' } }, { kind: 'expect-text', text: 'Discount applied' }]
-            : [{ kind: 'click', target: { role: 'button', name: 'Print' } }, { kind: 'expect-url', contains: '/print' }];
-        return Promise.resolve({ text: JSON.stringify({ steps }) });
+      if (req.system.includes('one step at a time')) {
+        const p = req.prompt;
+        turns.push(p);
+        const did = (s: string) => p.includes(`${s} — done`);
+        if (p.includes('Name: Export an invoice')) return Promise.resolve({ text: !did('Click link "Invoice 7"') ? click('link', 'Invoice 7') : !did('Click button "Export PDF"') ? click('button', 'Export PDF') : done('Exported') });
+        if (p.includes('Name: Apply a discount code')) {
+          if (!did('Type "SAVE10" into textbox "Code"')) return Promise.resolve({ text: JSON.stringify({ next: { kind: 'fill', target: { role: 'textbox', name: 'Code' }, value: 'SAVE10' } }) });
+          return Promise.resolve({ text: !did('Click button "Apply code"') ? click('button', 'Apply code') : done('Discount applied') });
+        }
+        return Promise.resolve({ text: p.includes('✗ Click button "Print"') ? click('button', 'Print all') : click('button', 'Print') });
       }
       return Promise.resolve({ text: '{"verdict":"unsure"}' });
     },
@@ -82,9 +88,9 @@ function scripted(): ModelGateway & { outlines: string[] } {
 type ChangeCov = { change?: { summary?: string; pages: string[]; notes: string[]; results: ChangeCheckResult[] } };
 
 describe('testing a change (end to end)', () => {
-  it('plans the checks, runs each from the real page outline: a pass, a confirmed failure, and an honest "not verified"', async () => {
+  it('plans the checks and walks each one page by page: a pass two pages deep, a confirmed failure, and an honest "not verified"', async () => {
     const model = scripted();
-    const scanId = await createScan(db, `${base}/`, { maxPages: 3, maxFullPages: 2, envType: 'production', change: { summary: 'Invoices can be exported as PDF, and a discount code can be applied.' } });
+    const scanId = await createScan(db, `${base}/`, { maxPages: 3, maxFullPages: 2, envType: 'production', change: { summary: 'Invoices can be exported as PDF from their own page, and a discount code can be applied.' } });
     const out = await runScan(scanId, { db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 3, maxFullPages: 2 }, ai: { makeGateway: () => model } });
     expect(out.status).toBe('done');
     const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
@@ -97,9 +103,13 @@ describe('testing a change (end to end)', () => {
       ['Apply a discount code', 'failed'],
       ['Print an invoice', 'not-verified'],
     ]);
-    // The steps were written from the page as it is: its outline went to the model.
-    expect(model.outlines[0]).toContain('button "Export PDF"');
+    // The export is a page deeper: the model saw the invoice's own page before pressing it.
+    const second = model.turns.find((t) => t.includes('Name: Export an invoice') && t.includes('1. Click link "Invoice 7" — done'))!;
+    expect(second).toContain(`Address now: ${base}/invoices/7`);
+    expect(second).toContain('button "Export PDF"');
+    expect(change.results[0]!.steps).toEqual(['1. Click link "Invoice 7"', '2. Click button "Export PDF"', '3. Check "Exported" is shown']);
     expect(change.results[1]!.steps).toEqual(['1. Type "SAVE10" into textbox "Code"', '2. Click button "Apply code"', '3. Check "Discount applied" is shown']);
+    expect(change.results[2]!.reason).toMatch(/Proov could not take a step/);
 
     // Only the confirmed failure is a bug; a step Proov could not take is not.
     const findings = await db.select().from(schema.findings).where(eq(schema.findings.scanId, scanId));

@@ -5,7 +5,7 @@ import type { Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Flow } from './flow.js';
 import { Recorder } from './recorder.js';
-import { replayFlow } from './replay.js';
+import { openStepSession, replayFlow } from './replay.js';
 
 let server: Server;
 let base = '';
@@ -163,6 +163,32 @@ describe('replaying a flow', () => {
       const r = await replayFlow(ctx, flow, { allowWrites: true });
       expect(r).toMatchObject({ outcome: 'stopped', at: 0 });
       expect(r.message).toContain('never pressed');
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+});
+
+describe('a step session (one step at a time, for a tester that looks before each step)', () => {
+  it('follows a link, shows the page outline, stops writes, never presses delete, and says what it could not find', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/`, { allowWrites: false, stepTimeoutMs: 2000 });
+      if ('problem' in s) throw new Error(s.problem);
+      expect(await s.outline()).toContain('link "Shop"');
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'link', name: 'Shop' } })).toEqual({ ok: true });
+      expect(s.url()).toBe(`${base}/shop`);
+      expect(await s.outline()).toContain('button "Add to cart"');
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Checkout' } })).toEqual({ ok: false, problem: 'Could not find button "Checkout" on the page.', stopped: false });
+      // The add sends a write; sending is off, so the result it waits for never comes: stopped, not failed.
+      const writesBefore = writes.length;
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Add to cart' } })).toEqual({ ok: true });
+      expect(await s.run({ kind: 'expect-text', text: 'Added to cart' })).toEqual({ ok: false, problem: '"Added to cart" is not shown on the page.', stopped: true });
+      expect(writes.slice(writesBefore)).toEqual([]);
+      const del = await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Delete account' } });
+      expect(del).toMatchObject({ ok: false, stopped: true });
+      await s.close();
+      expect(await openStepSession(ctx, 'http://127.0.0.1:1/', { allowWrites: false })).toMatchObject({ problem: expect.stringMatching(/The start page did not open/) });
     } finally {
       await ctx.close();
     }

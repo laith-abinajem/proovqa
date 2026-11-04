@@ -16,7 +16,7 @@ import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
 import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
-import { describeStep, replayFlow } from '@proov/replay';
+import { describeStep, openStepSession, replayFlow, type FlowStep } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawledPage, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
 import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
@@ -43,7 +43,7 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
-import { MAX_PAGES, outcomeOf, planChange, stepsForCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
+import { exploreCheck, MAX_PAGES, outcomeOf, planChange, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { ticketForProject, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
@@ -1148,24 +1148,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               continue;
             }
             const context = () => cb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
-            // The start page's accessibility outline: the only elements the steps may use.
-            let outline = '';
-            let openProblem = 'the start page did not open';
+            // Worked out step by step on a live page (the model sees each page before its next step);
+            // the steps that worked are then replayed from the start, fresh, for the verdict.
             const look = await context();
+            let planned: { steps: FlowStep[] } | { reason: string };
             try {
-              const page = await look.newPage();
-              await page.goto(check.startUrl, { waitUntil: 'load', timeout: 30_000 });
-              outline = await page.locator('body').ariaSnapshot({ timeout: 10_000 });
-            } catch (e) {
-              openProblem = `the start page did not open: ${(e as Error).message.split('\n')[0]}`;
+              const live = await openStepSession(look, check.startUrl, { allowWrites });
+              planned = 'problem' in live ? { reason: live.problem } : await exploreCheck(gateway, check, live, origin).finally(() => live.close());
             } finally {
               await look.close().catch(() => {});
             }
-            if (!outline.trim()) {
-              changeResults.push({ ...check, outcome: 'not-verified', steps: [], reason: openProblem });
-              continue;
-            }
-            const planned = await stepsForCheck(gateway, check, outline, origin);
             if (!('steps' in planned)) {
               changeResults.push({ ...check, outcome: 'not-verified', steps: [], reason: planned.reason });
               continue;
