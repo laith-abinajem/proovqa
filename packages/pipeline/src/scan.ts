@@ -36,6 +36,7 @@ import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
 import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
+import { siteSecrets } from './site-secrets.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
 import { testForms, type FormReport } from './forms.js';
@@ -69,8 +70,8 @@ export interface RunOptions {
   vaultKey?: VaultKey;
   /** The test inbox for logins that get their sign-in codes or links by email. */
   inbox?: TestInbox;
-  /** AI step: a fresh per-scan gateway (own budget, the site's organization's monthly allowance). Absent = AI off. */
-  ai?: { makeGateway: (orgId: string) => ModelGateway };
+  /** AI step: a fresh per-scan gateway (own budget, the site's organization's monthly allowance), told the site's saved secrets to strip from every prompt. Absent = AI off. */
+  ai?: { makeGateway: (orgId: string, knownSecrets: string[]) => ModelGateway };
   /** Reads the ticket a change names from the site's tracker (trackers' findTicket). Absent = not read. */
   findTicket?: FindTicket;
   /** Posts a change test's result on its ticket (trackers' commentOnIssueChecked). Absent = not posted. */
@@ -233,7 +234,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   const envType = so.envType ?? 'production';
   const isFile = !/^https?:\/\//i.test(target);
   // One gateway, so every AI step of this scan draws on the same budget and the same month.
-  const gateway = opts.ai ? opts.ai.makeGateway(site.orgId) : null;
+  const gateway = opts.ai ? opts.ai.makeGateway(site.orgId, opts.vaultKey ? await siteSecrets(db, opts.vaultKey, scan.projectId) : []) : null;
 
   let lastWrite = 0;
   let stage = 'start';

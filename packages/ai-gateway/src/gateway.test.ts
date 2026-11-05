@@ -46,6 +46,19 @@ describe('AiGateway', () => {
     expect(seen).not.toContain('0791234567');
   });
 
+  it("strips a site's secrets from the prompt, and leaves Proov's own instructions whole", async () => {
+    const seen: string[] = [];
+    const client: ModelClient = {
+      async complete(req) {
+        seen.push(req.system, req.prompt);
+        return { text: 'ok', model: 'stub-small', cost: cost(0.01) };
+      },
+    };
+    const g = new AiGateway({ ledger: new BudgetLedger({ usd: 1 }), allowance: new MemoryAllowance(null), client, knownSecrets: ['test'] });
+    await g.run({ tier: 'small', system: 'You review one browser test', prompt: 'The page says: test, and Hunter2Pass!', estimatedCost: cost(0.01), knownSecrets: ['Hunter2Pass!'] });
+    expect(seen).toEqual(['You review one browser test', 'The page says: [SECRET], and [SECRET]']);
+  });
+
   it('refuses when the budget guard fails', async () => {
     const g = new AiGateway({ ledger: new BudgetLedger({ usd: 0.001 }), allowance: new MemoryAllowance(null), client: new StubModelClient() });
     await expect(

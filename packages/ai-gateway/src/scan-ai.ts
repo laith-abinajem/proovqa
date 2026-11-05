@@ -10,9 +10,9 @@ export const SCAN_AI_BUDGET_USD = 0.5;
 
 /** The `ai` option for runScan: a per-scan gateway factory sharing one client built from the key;
  *  `allowanceFor` is the scanned site's organization's monthly AI allowance (the plan's). */
-export function scanAi(apiKey: string, allowanceFor: (orgId: string) => Allowance, budgetUsd = SCAN_AI_BUDGET_USD): { makeGateway: (orgId: string) => AiGateway } {
+export function scanAi(apiKey: string, allowanceFor: (orgId: string) => Allowance, budgetUsd = SCAN_AI_BUDGET_USD): { makeGateway: (orgId: string, knownSecrets?: string[]) => AiGateway } {
   const client = makeModelClient(apiKey);
   return {
-    makeGateway: (orgId) => new AiGateway({ ledger: new BudgetLedger({ usd: budgetUsd }), allowance: allowanceFor(orgId), client }),
+    makeGateway: (orgId, knownSecrets) => new AiGateway({ ledger: new BudgetLedger({ usd: budgetUsd }), allowance: allowanceFor(orgId), client, ...(knownSecrets ? { knownSecrets } : {}) }),
   };
 }

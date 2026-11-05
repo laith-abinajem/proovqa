@@ -49,7 +49,7 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 
 - Encrypted at rest with **envelope encryption** (a key-management service holds the master key; each project has its own data key).
 - Decrypted **only inside the worker**, at the moment of use, kept in memory only, never written to disk.
-- **Never** in model context, logs, reports, screenshots, videos or traces. The executor fills values from placeholders (`{{cred:admin.password}}`); typed secret values are masked in Playwright traces, videos and logs. A test suite proves it: scan the bug zoo with canary secrets and fail CI if any canary appears in any artifact or model request.
+- **Never** in model context, logs, reports, screenshots, videos or traces. The executor fills values from placeholders (`{{cred:admin.password}}`); typed secret values are masked in Playwright traces, videos and logs. The AI gateway also strips the site's exact saved secrets (passwords, authenticator keys, the long values of a pasted session, the staging password, the bypass value, the tracker token) from the prompt of every call in its scan (`packages/pipeline/src/site-secrets.ts`), because a page can show one. A real-AI run on 2026-11-05 proved it: a page showing a saved password reached the model in 5 of 28 prompts without this and in 0 of 27 with it. Tests cover each link (the scan tells the gateway, the gateway strips). Planned, not built: scan the bug zoo with canary secrets and fail CI if any canary appears in any artifact or model request.
 - Customers are guided to give **least-privilege test accounts**, never their personal admin account; TOTP seeds only for test accounts.
 - Option: **auto-delete credentials** after an Audit finishes.
 - Rotation: customers can rotate/replace credentials any time; we show when each was last used.
@@ -192,7 +192,7 @@ Not before Phase 5, and only on an explicit founder decision.
 
 | Rule | Check |
 |---|---|
-| No secret in any artifact or model request | Canary-secret test over bug zoo scans in CI |
+| No secret in any artifact or model request | `site-secrets.test.ts`, `scan-ai.test.ts`, `change.e2e.test.ts`; a canary over whole bug zoo scans in CI is planned, not built |
 | No request outside the allowlist; no private IPs | Network guard unit + integration tests (incl. metadata IP, DNS rebinding) |
 | No cross-tenant reads | Row-level security + tests that try to read another tenant's rows |
 | No raw site content in our UI | Lint rule against raw-HTML rendering + XSS test pages in the bug zoo |

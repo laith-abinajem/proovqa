@@ -1,8 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AiGateway, AllowanceExceededError, BudgetGuardError, MemoryAllowance } from './gateway.js';
 import { scanAi } from './scan-ai.js';
 
+const sent = vi.hoisted(() => [] as string[]);
+vi.mock('./claude.js', () => ({
+  makeModelClient: () => ({
+    complete: async (req: { prompt: string }) => {
+      sent.push(req.prompt);
+      return { text: 'ok', model: 'stub', cost: { inputTokens: 1, outputTokens: 1, usd: 0.001 } };
+    },
+  }),
+}));
+
 describe('scanAi', () => {
+  it('strips a site’s saved secrets from the prompts of its own scan', async () => {
+    const ai = scanAi('sk-test-key', () => new MemoryAllowance(null));
+    const request = { tier: 'small' as const, system: 's', prompt: 'the page says Hunter2Pass!', estimatedCost: { inputTokens: 1, outputTokens: 1, usd: 0.001 } };
+    await ai.makeGateway('org-1', ['Hunter2Pass!']).run(request);
+    await ai.makeGateway('org-1').run(request);
+    expect(sent).toEqual(['the page says [SECRET]', 'the page says Hunter2Pass!']);
+  });
+
   it('gives each scan its own gateway, with the cap checked before any model call', async () => {
     const ai = scanAi('sk-test-key', () => new MemoryAllowance(null), 0);
     const a = ai.makeGateway('org-1');

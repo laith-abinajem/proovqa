@@ -59,6 +59,8 @@ export interface GatewayOptions {
   allowance: Allowance;
   client: ModelClient;
   aiOff?: boolean; // contract mode: no model calls at all
+  /** The scanned site's exact saved secrets, stripped from the prompt of every call. */
+  knownSecrets?: string[];
 }
 
 export class AiOffError extends Error {
@@ -93,7 +95,8 @@ export class AiGateway {
 
     const r: RedactOptions = req.knownSecrets ? { knownSecrets: req.knownSecrets } : {};
     const system = redact(req.system, r);
-    const prompt = redact(req.prompt, r);
+    // Only the prompt carries the site's text: a weak saved password ("test") must not eat Proov's own instructions.
+    const prompt = redact(req.prompt, { knownSecrets: [...(this.opts.knownSecrets ?? []), ...(req.knownSecrets ?? [])] });
 
     let res: ModelResponse;
     try {

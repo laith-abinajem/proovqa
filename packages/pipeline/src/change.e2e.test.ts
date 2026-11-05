@@ -132,6 +132,7 @@ describe('testing a change (end to end)', () => {
     await saveTracker(db, vaultKey, projectId, 'github', 'GitHub · acme/shop', { kind: 'github', token: 'x'.repeat(30), repo: 'acme/shop' });
     const comments: { key: string; markdown: string }[] = [];
     const orgs: string[] = [];
+    const told: string[][] = [];
     const out = await runScan(scanId, {
       db,
       storage,
@@ -139,7 +140,7 @@ describe('testing a change (end to end)', () => {
       trustTargets: true,
       userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)',
       defaults: { maxPages: 3, maxFullPages: 2 },
-      ai: { makeGateway: (orgId) => (orgs.push(orgId), watched) },
+      ai: { makeGateway: (orgId, knownSecrets) => (orgs.push(orgId), told.push(knownSecrets), watched) },
       findTicket: async (_config, texts) => (texts.includes('#45') ? { key: '#45', title: 'Export invoices as PDF', body: 'An invoice can be exported; a discount code applies 10%.', url: 'https://github.com/acme/shop/issues/45' } : null),
       commentOnTicket: async (_config, key, markdown) => void comments.push({ key, markdown }),
       reportUrl: (id) => `https://proov.test/#/scan/${id}`,
@@ -149,6 +150,8 @@ describe('testing a change (end to end)', () => {
     // The AI is charged to the site's own organization (its plan's monthly allowance).
     const [site] = await db.select({ orgId: schema.projects.orgId }).from(schema.projects).where(eq(schema.projects.id, projectId));
     expect(orgs).toEqual([site!.orgId]);
+    // The gateway is told the site's saved secrets, to strip from every prompt of this scan.
+    expect(told).toEqual([['x'.repeat(30)]]);
     expect(comments).toHaveLength(1);
     expect(comments[0]!.key).toBe('#45');
     expect(comments[0]!.markdown).toMatch(/^\*\*Proov tested this change:\*\* 1 of 3 check\(s\) work\./);
