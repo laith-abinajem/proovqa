@@ -9,6 +9,7 @@ import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runApiChecks } from './api-checks.js';
 import type { ChangeCheckResult } from './change.js';
 import { saveLogin } from './logins.js';
 import { createScan, getOrCreateProject } from './project.js';
@@ -65,6 +66,25 @@ async function scanChange(bugs: InvoiceBugs, envType: 'test' | 'production') {
 }
 
 describe('API checks of a change (end to end)', () => {
+  it('sends nothing, not even a saved token, to an address off the owner’s site', async () => {
+    const sent: string[] = [];
+    const context = { request: { fetch: async (url: string) => (sent.push(url), { status: () => 200, headers: () => ({}), text: async () => '{}' }) }, close: async () => {} };
+    const runs = await runApiChecks({
+      checks: [{ name: 'Moved', method: 'GET', url: 'https://elsewhere.test/api/x', verify: 'It answers', role: 'API token' }],
+      sweep: [],
+      newContext: async () => context as never,
+      allowWrites: true,
+      origin: 'https://elsewhere.test',
+      site: 'https://shop.test/',
+      headers: {},
+      landingOf: () => undefined,
+      apiToken: { role: 'API token', value: 'secret-token' },
+      refuse: () => null,
+    });
+    expect(sent).toEqual([]);
+    expect(runs[0]!.result).toMatchObject({ outcome: 'not-verified', reason: "elsewhere.test is not the site's own address, so nothing was sent to it." });
+  });
+
   it('with no plan at all, the sweep finds an open endpoint and a crash the code declares', async () => {
     app = await startInvoicesApp(ALL_BUGS);
     const { projectId } = await getOrCreateProject(db, `${app.base}/`);

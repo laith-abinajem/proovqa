@@ -3,7 +3,8 @@
 //     (e.g. a Cloudflare WAF custom rule), so bot protection and challenges let ProovBot in.
 //     Safer than allowlisting our IP addresses, which would let every Proov user past the wall.
 //   - a staging password (HTTP basic auth) for preview / staging sites behind a browser prompt.
-// Both are sealed like site passwords and sent only to the site's own host and subdomains.
+//   - an API token: for a backend with no login page, sent as a bearer token with API checks only.
+// All are sealed like site passwords and sent only to the site's own host and subdomains.
 
 import { randomBytes } from 'node:crypto';
 import { seal, unseal, type VaultKey } from '@proov/auth-kit';
@@ -13,10 +14,15 @@ import { eq } from 'drizzle-orm';
 
 export const BYPASS_HEADER = 'x-proov-bypass';
 
+/** What API checks call the saved token, where a page check names a test account. */
+export const API_TOKEN_ROLE = 'API token';
+
 export interface SiteAccessSummary {
   /** The bypass header and its value — shown to the owner, who copies them into the firewall. */
   bypass: { header: string; value: string } | null;
   basicAuth: { username: string } | null;
+  /** An API token is saved; it never comes back. */
+  apiToken: boolean;
   /** False when a secret was saved under a different vault key and must be set again. */
   readable: boolean;
 }
@@ -35,8 +41,9 @@ async function upsert(db: Db, projectId: string, set: Partial<typeof schema.site
 
 export async function getSiteAccess(db: Db, vk: VaultKey, projectId: string): Promise<SiteAccessSummary> {
   const r = await row(db, projectId);
-  const out: SiteAccessSummary = { bypass: null, basicAuth: null, readable: true };
+  const out: SiteAccessSummary = { bypass: null, basicAuth: null, apiToken: false, readable: true };
   if (!r) return out;
+  out.apiToken = !!r.apiToken;
   try {
     if (r.bypassHeader && r.bypassSecret) out.bypass = { header: r.bypassHeader, value: unseal(r.bypassSecret, vk, projectId) };
     if (r.basicAuth) out.basicAuth = { username: (JSON.parse(unseal(r.basicAuth, vk, projectId)) as { username: string }).username };
@@ -63,6 +70,26 @@ export async function setBasicAuth(db: Db, vk: VaultKey, projectId: string, user
 
 export async function clearBasicAuth(db: Db, projectId: string): Promise<void> {
   await upsert(db, projectId, { basicAuth: null });
+}
+
+export async function setApiToken(db: Db, vk: VaultKey, projectId: string, token: string): Promise<void> {
+  await upsert(db, projectId, { apiToken: seal(token, vk, projectId) });
+}
+
+export async function clearApiToken(db: Db, projectId: string): Promise<void> {
+  await upsert(db, projectId, { apiToken: null });
+}
+
+/** The saved API token, or null when there is none or it was sealed under another vault key. */
+export async function apiTokenOf(db: Db, vk: VaultKey, projectId: string): Promise<string | null> {
+  const r = await row(db, projectId);
+  if (!r?.apiToken) return null;
+  try {
+    return unseal(r.apiToken, vk, projectId);
+  } catch (e) {
+    console.warn(`[site-access] the saved API token could not be opened: ${(e as Error).message.split('\n')[0]}`);
+    return null;
+  }
 }
 
 /** The headers Proov sends to the site (bypass header, staging password); {} when none. */

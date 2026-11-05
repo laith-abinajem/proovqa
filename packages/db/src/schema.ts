@@ -280,6 +280,8 @@ export const siteAccess = pgTable('site_access', {
   bypassSecret: jsonb('bypass_secret').$type<{ v: 1; kid: string; dek: string; data: string }>(),
   /** Staging password (HTTP basic auth): sealed {"username","password"}. */
   basicAuth: jsonb('basic_auth').$type<{ v: 1; kid: string; dek: string; data: string }>(),
+  /** A bearer token for testing an API with no pages to sign in on: sealed, sent only with API checks. */
+  apiToken: jsonb('api_token').$type<{ v: 1; kid: string; dek: string; data: string }>(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -592,6 +594,8 @@ export const ticketTriggers = pgTable('ticket_triggers', {
   testUrl: text('test_url').notNull(),
   envType: text('env_type').notNull().default('production'),
   commentBack: boolean('comment_back').notNull().default(true),
+  /** Also test each pull request when it opens and when it gets new commits (GitHub). */
+  pullRequests: boolean('pull_requests').notNull().default(false),
   secretHash: text('secret_hash').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

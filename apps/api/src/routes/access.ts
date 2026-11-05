@@ -4,12 +4,14 @@
 //   DELETE /api/projects/:id/access/bypass
 //   PUT    /api/projects/:id/access/basic-auth {username, password}   staging password (HTTP basic auth)
 //   DELETE /api/projects/:id/access/basic-auth
-// Secrets are sealed; the staging password never comes back. The bypass value is shown because
+//   PUT    /api/projects/:id/access/api-token {token}   a bearer token for testing an API with no pages
+//   DELETE /api/projects/:id/access/api-token
+// Secrets are sealed; the staging password and the API token never come back. The bypass value is shown because
 // the owner has to paste it into the firewall rule — it only opens the firewall to requests that
 // carry it, and Proov sends it to the site's own hosts only.
 
 import { schema } from '@proov/db';
-import { clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setBasicAuth } from '@proov/pipeline';
+import { clearApiToken, clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setApiToken, setBasicAuth } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
@@ -64,6 +66,24 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     if (!p) return reply;
     await clearBasicAuth(ctx.db, p.id);
     await audit(req, p.id, 'access.basic-auth.remove');
+    return { ok: true };
+  });
+
+  app.put('/api/projects/:id/access/api-token', async (req, reply) => {
+    const p = await site(req, (req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    const token = String((req.body as { token?: unknown } | null)?.token ?? '').trim().replace(/^bearer\s+/i, '');
+    if (token.length < 8 || token.length > 4000 || /\s/.test(token)) return reply.code(400).send({ error: 'enter the API token, on one line' });
+    await setApiToken(ctx.db, ctx.vaultKey, p.id, token);
+    await audit(req, p.id, 'access.api-token.set');
+    return { ok: true };
+  });
+
+  app.delete('/api/projects/:id/access/api-token', async (req, reply) => {
+    const p = await site(req, (req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    await clearApiToken(ctx.db, p.id);
+    await audit(req, p.id, 'access.api-token.remove');
     return { ok: true };
   });
 }

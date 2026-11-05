@@ -384,6 +384,8 @@ const ENTRIES: Entry[] = [
   { rule: 'browser-page-fails', re: /^It loads in Chrome, but in (.+?) it failed twice: (.*)$/s, ar: (engine, err) => `تفتح في Chrome، لكنها فشلت مرتين في ${engine}: ${err}` },
   { rule: 'flow-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
   { rule: 'change-check-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
+  { rule: 'form-saved-field-lost', re: /^Typed: "(.*)"\. The form at (the new entry's address|the form's page) (\S+) shows the rest of the entry, without it\.$/s, ar: (typed, place, url) => `ما كُتب: "${typed}". يعرض النموذج في ${place.startsWith('the new') ? 'عنوان الإدخال الجديد' : 'صفحة النموذج'} ${url} بقية الإدخال دونه.` },
+  { rule: 'api-other-account-data', re: /^Signed in as (.+?), its answer holds "(.+?)", another test account\. If this account may see it, mark this as not a bug\.\nRequest: (.*)$/s, ar: (role, name, curl) => `باسم ${role}، يتضمّن رده "${name}"، وهو حساب اختبار آخر. إن كان يُسمح لهذا الحساب برؤيته، فعلّم هذا بأنه ليس خطأ.\nالطلب: ${curl}` },
   { rule: 'value-differs-across-pages', re: /^(.+): (.+?) on (\S+), (.+?) on (\S+)\.$/s, ar: (name, a, on, b, there) => `${name}: ${a} في ${on}، و${b} في ${there}.` },
   // ---- pipeline/src/auth-checks.ts ----
   { rule: 'auth-login-refused', re: /^The site refused this test account, which signs in with a saved password\. If its password did not change, the change broke signing in\.$/, ar: () => 'رفض الموقع حساب الاختبار هذا، وهو يسجّل الدخول بكلمة مرور محفوظة. إن لم تتغير كلمة مروره، فالتغيير عطّل تسجيل الدخول.' },

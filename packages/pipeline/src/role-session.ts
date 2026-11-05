@@ -53,6 +53,11 @@ export class RoleSession {
   /** When Proov last logged in with this account (an authenticator code is accepted once). */
   private lastLoginAt = 0;
 
+  /** The account's own name on the site, to notice it in another account's answers. */
+  get accountName(): string | undefined {
+    return this.creds.kind === 'password' ? this.creds.input.username : undefined;
+  }
+
   /** Signs in with only a password: Proov can try a wrong one, and sign in again after logging out. */
   get signsInWithPassword(): boolean {
     return this.creds.kind === 'password' && !!this.creds.input.password && !this.creds.input.totp && !this.creds.input.mail;

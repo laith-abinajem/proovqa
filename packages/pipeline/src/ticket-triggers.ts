@@ -16,6 +16,8 @@ export interface TicketTriggerSetting {
   envType: 'production' | 'test';
   /** Post the result on the ticket when the test ends. */
   commentBack: boolean;
+  /** Also test each pull request when it opens and when it gets new commits (GitHub). */
+  pullRequests: boolean;
 }
 
 /** A finished test of the same ticket this recent is the same request again (a tracker that sends twice). */
@@ -28,6 +30,7 @@ const setting = (r: typeof schema.ticketTriggers.$inferSelect): TicketTriggerSet
   testUrl: r.testUrl,
   envType: r.envType === 'test' ? 'test' : 'production',
   commentBack: r.commentBack,
+  pullRequests: r.pullRequests,
 });
 
 export async function ticketTriggerFor(db: Db, projectId: string): Promise<TicketTriggerSetting | null> {
@@ -61,8 +64,8 @@ export async function removeTicketTrigger(db: Db, projectId: string): Promise<vo
 }
 
 /** Whether this ticket of this site's tracker is waiting, running, or was tested in the last minutes;
- *  only the organization's own scans are looked at. */
-export async function ticketTestUnderway(db: Db, orgId: string, trackerProjectId: string, key: string, now = new Date()): Promise<boolean> {
+ *  only the organization's own scans are looked at. `commit`: a pull request's commit, which is tested once. */
+export async function ticketTestUnderway(db: Db, orgId: string, trackerProjectId: string, key: string, now = new Date(), o: { commit?: boolean } = {}): Promise<boolean> {
   const change = sql`${schema.scans.options} -> 'change'`;
   const rows = await db
     .select({ id: schema.scans.id })
@@ -72,7 +75,7 @@ export async function ticketTestUnderway(db: Db, orgId: string, trackerProjectId
         inArray(schema.scans.projectId, db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.orgId, orgId))),
         sql`${change} ->> 'trackerProjectId' = ${trackerProjectId}`,
         sql`${change} -> 'refTexts' @> ${JSON.stringify([key])}::jsonb`,
-        or(inArray(schema.scans.status, ['queued', 'running']), gt(schema.scans.createdAt, new Date(now.getTime() - RETEST_AFTER_MS))),
+        o.commit ? undefined : or(inArray(schema.scans.status, ['queued', 'running']), gt(schema.scans.createdAt, new Date(now.getTime() - RETEST_AFTER_MS))),
       ),
     )
     .limit(1);
@@ -80,10 +83,11 @@ export async function ticketTestUnderway(db: Db, orgId: string, trackerProjectId
 }
 
 /** The scan a ticket that reached "ready to test" starts: a change test of that ticket, read from the
- *  site's tracker, with the result posted back on it when the team asked for that. */
-export function ticketTestOptions(s: TicketTriggerSetting, trackerProjectId: string, key: string): ScanOptions {
+ *  site's tracker, with the result posted back on it when the team asked for that. A pull request's
+ *  newest commit is kept too: new commits are a new test, a repeated event is not. */
+export function ticketTestOptions(s: TicketTriggerSetting, trackerProjectId: string, key: string, sha?: string): ScanOptions {
   return {
-    change: { refTexts: [key], trackerProjectId, ...(s.commentBack ? { reportTo: key } : {}) },
+    change: { refTexts: [key, ...(sha ? [sha] : [])], trackerProjectId, ...(s.commentBack ? { reportTo: key } : {}) },
     ...(s.envType === 'test' ? { envType: 'test' as const } : {}),
   };
 }

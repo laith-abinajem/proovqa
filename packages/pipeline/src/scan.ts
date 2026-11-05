@@ -35,7 +35,7 @@ import { pickFullPages } from './plan.js';
 import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
-import { BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
+import { API_TOKEN_ROLE, apiTokenOf, BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
 import { siteSecrets } from './site-secrets.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
@@ -44,7 +44,7 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
-import { changeComment, MAX_PAGES, planChange, sameSite, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
+import { changeBrief, changeComment, MAX_PAGES, planChange, sameSite, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
 import { runApiChecks } from './api-checks.js';
 import { authChanged, runAuthChecks } from './auth-checks.js';
 import { runChecks } from './checks-run.js';
@@ -342,6 +342,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       pages = crawl.pages.map((p, i) => workOf(p, `p${i}`));
     }
     if (crawl?.robots.blocksProov) return await fail("The site's robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /). Remove that rule to scan it.");
+    // A backend with no pages: its API is what there is to test, so the scan goes on with the address alone.
+    const apiOnly = pages.length === 0 && !!crawl?.startIsApi;
+    if (apiOnly) pages = [{ key: 'p0', url: startUrl, status: 200, html: null, headers: {}, title: null, pattern: '/', skeleton: '', critical: true, representative: true, depth: 0, foundBy: 'start', locale: 'en', full: false, tested: false }];
     if (pages.length === 0) {
       if (crawl?.skippedByRobots.length) return await fail(`robots.txt does not allow any of the ${crawl.skippedByRobots.length} page(s) we found, so nothing was tested.`);
       return await fail(`No pages could be loaded${crawl?.startProblem ? `: ${crawl.startProblem}` : ''}.`);
@@ -370,7 +373,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- 3. site-level checks ------------------------------------------------------------
     let facts: SiteFacts | null = null;
-    if (!isFile && crawl) {
+    if (!isFile && crawl && !apiOnly) {
       await progress({ stage: 'site', percent: 32, message: 'Checking TLS, redirects, robots, sitemap and links…' }, true);
       const sc = await runSiteChecks(startUrl, crawl, homeHtml, opts.userAgent, sf);
       facts = sc.facts;
@@ -489,6 +492,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
+    const apiToken = so.change && opts.vaultKey ? await apiTokenOf(db, opts.vaultKey, scan.projectId) : null;
+
     // ---- 3c. a change to test: the pages and checks that prove it (change.ts). After the logins, so
     // the plan knows the pages behind them ------------------------------------------------------
     let change: { ctx: ChangeContext; plan: ChangePlan; notes: string[] } | null = null;
@@ -500,10 +505,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ctx.trackerProjectId = await trackerSiteFor(db, scan.projectId, ctx.trackerProjectId);
       if (!ctx.ticket && ctx.refTexts?.length && opts.findTicket && opts.vaultKey) {
         const found = await ticketForProject(db, opts.vaultKey, ctx.trackerProjectId, ctx.refTexts, opts.findTicket);
-        if (found && 'ticket' in found) ctx.ticket = found.ticket;
+        if (found && 'ticket' in found) {
+          const { files, ...ticket } = found.ticket;
+          ctx.ticket = ticket;
+          if (files?.length && !ctx.files?.length) ctx.files = files;
+        }
         else if (found) notes.push(found.note);
       }
-      const roleNames = [...roles.keys()];
+      const roleNames = [...roles.keys(), ...(apiToken ? [API_TOKEN_ROLE] : [])];
       const origin = new URL(startUrl).origin;
       // The endpoints a past scan saw: the planner names real ones, and the page pass has not run yet.
       const [seenBefore] = await db.select({ coverage: schema.scans.coverage }).from(schema.scans).where(and(eq(schema.scans.projectId, scan.projectId), eq(schema.scans.status, 'done'), ne(schema.scans.id, scanId))).orderBy(desc(schema.scans.createdAt)).limit(1);
@@ -947,16 +956,134 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
-    let formReports: FormReport[] = [];
-    const formNotes: string[] = [];
     // A run restarted after the scanner stopped (the queue tries a scan twice) sends nothing again:
     // what the first run wrote to the site is not written a second time.
     const wroteBefore = (scan.coverage as { writesBegan?: boolean } | null)?.writesBegan === true;
+    const sendForms = so.submitForms === true && verified && !wroteBefore;
+
+    // ---- 4c3. the change's checks, then 4c4. the main journeys (checks-run.ts). Before the forms:
+    // sending test data through an edit form changes what these checks read ------------------
+    // Both are worked out step by step on live pages and replayed fresh for the verdict; writes as
+    // for forms and flows: with the owner's permission, or on a test site.
+    const checkWrites = sendForms || envType === 'test';
+    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: string; refuse?: (p: Pressed) => string | null; about?: string; message: (i: number, c: ChangeCheck) => string }) => {
+      const cb = new BrowserSession();
+      try {
+        await cb.open();
+        return await runChecks({
+          gateway: gw,
+          checks,
+          allowWrites: checkWrites,
+          origin: new URL(startUrl).origin,
+          ...(o.refuse ? { refuse: o.refuse } : {}),
+          ...(o.about ? { about: o.about } : {}),
+          newContext: async (role) => {
+            const state = role ? roles.get(role)?.state : undefined;
+            if (role && !state) return null;
+            return cb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+          },
+          saveShot: async (i, shot) => {
+            const key = `scans/${scanId}/${o.shots}/${i}.jpg`;
+            return (await saveShot(key, shot)) ? key : null;
+          },
+          onCheck: (i, c) => progress({ stage: 'browser', percent: 90, message: o.message(i, c) }, true),
+        });
+      } finally {
+        await cb.close().catch((e: unknown) => console.warn(`[scan] closing the ${o.shots} browser failed: ${(e as Error).message}`));
+      }
+    };
+    const pageOf = (c: ChangeCheck) => pages.find((x) => x.url === c.startUrl && (x.role ?? undefined) === c.role) ?? pages.find((x) => x.url === c.startUrl) ?? home;
+
+    const changeResults: ChangeCheckResult[] = [];
+    if (change && gateway && change.plan.checks.length) {
+      const n = change.plan.checks.length;
+      if (!useBrowser) change.notes.push(`The ${n} change check(s) need the browser pass, so they did not run.`);
+      else if (!verified) change.notes.push(`The ${n} change check(s) were not run: Proov clicks through a site only after its owner is verified (Sites → Verify).`);
+      else {
+        try {
+          const runs = await walk(gateway, change.plan.checks, { shots: 'change', about: changeBrief(change.ctx), message: (i) => `Testing the change: check ${i + 1} of ${n}…` });
+          for (const [i, run] of runs.entries()) {
+            changeResults.push(run.result);
+            if (!run.failure) continue;
+            cands.push(
+              scope(
+                {
+                  detector: 'change',
+                  ruleId: 'change-check-failed',
+                  category: 'functional',
+                  severity: 'S2',
+                  oracle: 'purpose',
+                  deterministic: false,
+                  reproductions: 2,
+                  title: `The change does not work: ${run.result.name}`,
+                  locator: `change:${i}`,
+                  detail: `${run.failure.message}\nSteps: ${run.result.steps.join(' · ')}`,
+                  ...(run.failure.shot ? { shot: run.failure.shot } : {}),
+                },
+                pageOf(run.result),
+                'chromium',
+              ),
+            );
+          }
+        } catch (e) {
+          change.notes.push(`The change checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        }
+      }
+    }
+
+    // The money tour and a logged-in app's main area, on top of every page already tested.
+    let journeys: { results: ChangeCheckResult[]; notes: string[] } | null = null;
+    if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage))) {
+      journeys = { results: [], notes: [] };
+      if (!verified) journeys.notes.push('The main journeys were not walked: Proov clicks through a site only after its owner is verified (Sites → Verify).');
+      else {
+        try {
+          const origin = new URL(startUrl).origin;
+          const accounts = logins.filter((l) => l.ok && l.landingUrl && sameSite(l.landingUrl, origin)).map((l) => ({ name: l.role, startUrl: l.landingUrl! }));
+          const seen = pages.filter((p) => p.tested && !p.role && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}) }));
+          await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
+          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts });
+          if (plan.note) journeys.notes.push(plan.note);
+          const n = plan.journeys.length;
+          const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: journeyRefusal, message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
+          for (const [i, run] of runs.entries()) {
+            journeys.results.push(run.result);
+            if (!run.failure) continue;
+            cands.push(
+              scope(
+                {
+                  detector: 'journeys',
+                  ruleId: 'journey-failed',
+                  category: 'functional',
+                  severity: 'S2',
+                  oracle: 'purpose',
+                  deterministic: false,
+                  reproductions: 2,
+                  title: `A main journey does not work: ${run.result.name}`,
+                  locator: `journey:${i}`,
+                  detail: `${run.failure.message}\nSteps: ${run.result.steps.join(' · ')}`,
+                  ...(run.failure.shot ? { shot: run.failure.shot } : {}),
+                },
+                pageOf(run.result),
+                'chromium',
+              ),
+            );
+          }
+          if (!checkWrites && runs.some((r) => r.result.outcome === 'not-verified' && /sending was off/.test(r.result.reason ?? ''))) {
+            journeys.notes.push('Some journeys stopped where the site saves something (a cart, a form): tick "Submit forms with test data", or scan a test site, to walk past it.');
+          }
+        } catch (e) {
+          journeys.notes.push(`The main journeys could not be walked: ${(e as Error).message.split('\n')[0]}`);
+        }
+      }
+    }
+
+    // ---- 4c. forms: every distinct form, case by case (see forms.ts) ----------------------
+    let formReports: FormReport[] = [];
+    const formNotes: string[] = [];
     if (wroteBefore && (so.submitForms || so.writeTogether || so.rateLimits)) {
       formNotes.push('This scan was started again after the scanner stopped, and its first run had already begun sending forms — this time forms were checked without sending, so nothing reached the site twice.');
     }
-    const sendForms = so.submitForms === true && verified && !wroteBefore;
     if (so.submitForms && !verified) formNotes.push('Submitting forms was asked for, but it is only done on sites whose owner is verified — forms were checked without sending.');
     // Several users writing at once: real parallel writes, so only on a staging / test scan.
     const together = so.writeTogether === true && sendForms && envType === 'test' ? WRITE_TOGETHER_SESSIONS : 0;
@@ -1148,198 +1275,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     for (const run of flowRuns) if (run.outcome === 'stopped') flowNotes.push(`Flow "${run.name}" stopped at step ${(run.at ?? 0) + 1}: ${run.message ?? ''}`);
 
-    // ---- 4c3. the change's checks, then 4c4. the main journeys (checks-run.ts) --------------
-    // Both are worked out step by step on live pages and replayed fresh for the verdict; writes as
-    // for forms and flows: with the owner's permission, or on a test site.
-    const checkWrites = sendForms || envType === 'test';
-    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: string; refuse?: (p: Pressed) => string | null; message: (i: number, c: ChangeCheck) => string }) => {
-      const cb = new BrowserSession();
-      try {
-        await cb.open();
-        return await runChecks({
-          gateway: gw,
-          checks,
-          allowWrites: checkWrites,
-          origin: new URL(startUrl).origin,
-          ...(o.refuse ? { refuse: o.refuse } : {}),
-          newContext: async (role) => {
-            const state = role ? roles.get(role)?.state : undefined;
-            if (role && !state) return null;
-            return cb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
-          },
-          saveShot: async (i, shot) => {
-            const key = `scans/${scanId}/${o.shots}/${i}.jpg`;
-            return (await saveShot(key, shot)) ? key : null;
-          },
-          onCheck: (i, c) => progress({ stage: 'browser', percent: 90, message: o.message(i, c) }, true),
-        });
-      } finally {
-        await cb.close().catch((e: unknown) => console.warn(`[scan] closing the ${o.shots} browser failed: ${(e as Error).message}`));
-      }
-    };
-    const pageOf = (c: ChangeCheck) => pages.find((x) => x.url === c.startUrl && (x.role ?? undefined) === c.role) ?? pages.find((x) => x.url === c.startUrl) ?? home;
-
-    const changeResults: ChangeCheckResult[] = [];
-    if (change && gateway && change.plan.checks.length) {
-      const n = change.plan.checks.length;
-      if (!useBrowser) change.notes.push(`The ${n} change check(s) need the browser pass, so they did not run.`);
-      else if (!verified) change.notes.push(`The ${n} change check(s) were not run: Proov clicks through a site only after its owner is verified (Sites → Verify).`);
-      else {
-        try {
-          const runs = await walk(gateway, change.plan.checks, { shots: 'change', message: (i) => `Testing the change: check ${i + 1} of ${n}…` });
-          for (const [i, run] of runs.entries()) {
-            changeResults.push(run.result);
-            if (!run.failure) continue;
-            cands.push(
-              scope(
-                {
-                  detector: 'change',
-                  ruleId: 'change-check-failed',
-                  category: 'functional',
-                  severity: 'S2',
-                  oracle: 'purpose',
-                  deterministic: false,
-                  reproductions: 2,
-                  title: `The change does not work: ${run.result.name}`,
-                  locator: `change:${i}`,
-                  detail: `${run.failure.message}\nSteps: ${run.result.steps.join(' · ')}`,
-                  ...(run.failure.shot ? { shot: run.failure.shot } : {}),
-                },
-                pageOf(run.result),
-                'chromium',
-              ),
-            );
-          }
-        } catch (e) {
-          change.notes.push(`The change checks could not run: ${(e as Error).message.split('\n')[0]}`);
-        }
-      }
-    }
-
-    // ---- 4c3a. the change's API calls, past the UI (api-checks.ts) ----------------------------
-    if (change) {
-      const planned = change.plan.api ?? [];
-      const n = planned.length;
-      if (!useBrowser) change.notes.push(n ? `The ${n} API check(s) need the browser pass, so they did not run.` : "The site's API was not checked: that needs the browser pass.");
-      else if (!verified) change.notes.push(n ? `The ${n} API check(s) were not run: Proov calls a site's API past its pages only after its owner is verified (Sites → Verify).` : "The site's API was not checked: Proov calls an API past its pages only after the site's owner is verified (Sites → Verify).");
-      else {
-        const ab = new BrowserSession();
-        try {
-          await ab.open();
-          const sweep = sweepChecks({
-            origin: new URL(startUrl).origin,
-            seen: pages.flatMap((p) => (p.result?.api ?? []).map((call) => ({ method: call.method, url: call.url, ...(p.role ? { role: p.role } : {}), hasCredential: !!call.credentialParams?.length }))),
-            routes: change.ctx.routes ?? [],
-            planned,
-            roles: [...roles.keys()],
-          });
-          const runs = await runApiChecks({
-            checks: planned,
-            sweep,
-            allowWrites: envType === 'test',
-            origin: new URL(startUrl).origin,
-            headers: { 'user-agent': opts.userAgent, ...access },
-            landingOf: (role) => roles.get(role)?.outcome?.landingUrl,
-            refuse: (method, path) => journeyRefusal({ role: 'form', name: `${method} ${path}`, also: true }),
-            newContext: async (role) => {
-              const state = role ? roles.get(role)?.state : undefined;
-              if (role && !state) return null;
-              return ab.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
-            },
-            onCheck: (i) => progress({ stage: 'browser', percent: 90, message: `Testing the change: API call ${i + 1} of ${n + sweep.length}…` }, true),
-          });
-          for (const run of runs) {
-            changeResults.push(run.result);
-            for (const c of run.candidates) cands.push(scope(c, home, 'http'));
-          }
-        } catch (e) {
-          change.notes.push(`The API checks could not run: ${(e as Error).message.split('\n')[0]}`);
-        } finally {
-          await ab.close().catch((e: unknown) => console.warn(`[scan] closing the API browser failed: ${(e as Error).message}`));
-        }
-      }
-    }
-
-    // ---- 4c3b. a change to sign-in: the fixed login checks, from each test account (auth-checks.ts) ----
-    if (change && authChanged(change.ctx)) {
-      if (!roles.size) change.notes.push('This change touches signing in, but the site has no saved test login, so Proov could not test it. Add one (Sites → Logins).');
-      else if (!useBrowser) change.notes.push('The login checks need the browser pass, so they did not run.');
-      else if (!verified) change.notes.push('The login checks were not run: Proov tests signing in only after the site\'s owner is verified (Sites → Verify).');
-      else {
-        const lb = new BrowserSession();
-        try {
-          await lb.open();
-          const auth = await runAuthChecks({
-            session: lb,
-            roles,
-            pages: pages.map((p) => ({ url: p.url, status: p.status, ...(p.role ? { role: p.role } : {}) })),
-            allowWrites: checkWrites,
-            testSite: envType === 'test',
-            origin: new URL(startUrl).origin,
-            newContext: async (role) => {
-              const state = role ? roles.get(role)?.state : undefined;
-              if (role && !state) return null;
-              return lb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
-            },
-            onCheck: (what) => progress({ stage: 'browser', percent: 90, message: `Testing the change's sign-in: ${what}…` }, true),
-          });
-          changeResults.push(...auth.results);
-          for (const c of auth.candidates) cands.push(scope(c, home, 'chromium'));
-        } catch (e) {
-          change.notes.push(`The login checks could not run: ${(e as Error).message.split('\n')[0]}`);
-        } finally {
-          await lb.close().catch((e: unknown) => console.warn(`[scan] closing the login browser failed: ${(e as Error).message}`));
-        }
-      }
-    }
-
-    // The money tour and a logged-in app's main area, on top of every page already tested.
-    let journeys: { results: ChangeCheckResult[]; notes: string[] } | null = null;
-    if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage))) {
-      journeys = { results: [], notes: [] };
-      if (!verified) journeys.notes.push('The main journeys were not walked: Proov clicks through a site only after its owner is verified (Sites → Verify).');
-      else {
-        try {
-          const origin = new URL(startUrl).origin;
-          const accounts = logins.filter((l) => l.ok && l.landingUrl && sameSite(l.landingUrl, origin)).map((l) => ({ name: l.role, startUrl: l.landingUrl! }));
-          const seen = pages.filter((p) => p.tested && !p.role && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}) }));
-          await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
-          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts });
-          if (plan.note) journeys.notes.push(plan.note);
-          const n = plan.journeys.length;
-          const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: journeyRefusal, message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
-          for (const [i, run] of runs.entries()) {
-            journeys.results.push(run.result);
-            if (!run.failure) continue;
-            cands.push(
-              scope(
-                {
-                  detector: 'journeys',
-                  ruleId: 'journey-failed',
-                  category: 'functional',
-                  severity: 'S2',
-                  oracle: 'purpose',
-                  deterministic: false,
-                  reproductions: 2,
-                  title: `A main journey does not work: ${run.result.name}`,
-                  locator: `journey:${i}`,
-                  detail: `${run.failure.message}\nSteps: ${run.result.steps.join(' · ')}`,
-                  ...(run.failure.shot ? { shot: run.failure.shot } : {}),
-                },
-                pageOf(run.result),
-                'chromium',
-              ),
-            );
-          }
-          if (!checkWrites && runs.some((r) => r.result.outcome === 'not-verified' && /sending was off/.test(r.result.reason ?? ''))) {
-            journeys.notes.push('Some journeys stopped where the site saves something (a cart, a form): tick "Submit forms with test data", or scan a test site, to walk past it.');
-          }
-        } catch (e) {
-          journeys.notes.push(`The main journeys could not be walked: ${(e as Error).message.split('\n')[0]}`);
-        }
-      }
-    }
-
     // ---- 4c5. one item's amount across pages (value-consistency.ts) ----------------------
     // Read from what the page pass rendered; a difference is looked at once more before it is reported.
     const valueNotes: string[] = [];
@@ -1426,6 +1361,92 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         for (const x of apiSpec.skipped.filter((y) => y.path === '*')) apiNotes.push(`The site's API description was found, but ${x.reason}.`);
       } catch (e) {
         apiNotes.push(`The site's API description could not be checked: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+
+    // ---- 4c3a. the change's API calls, past the UI (api-checks.ts) ----------------------------
+    if (change) {
+      const apiAccounts = [...roles.keys(), ...(apiToken ? [API_TOKEN_ROLE] : [])];
+      const planned = change.plan.api ?? [];
+      const n = planned.length;
+      if (!useBrowser) change.notes.push(n ? `The ${n} API check(s) need the browser pass, so they did not run.` : "The site's API was not checked: that needs the browser pass.");
+      else if (!verified) change.notes.push(n ? `The ${n} API check(s) were not run: Proov calls a site's API past its pages only after its owner is verified (Sites → Verify).` : "The site's API was not checked: Proov calls an API past its pages only after the site's owner is verified (Sites → Verify).");
+      else {
+        const ab = new BrowserSession();
+        try {
+          await ab.open();
+          const sweep = sweepChecks({
+            origin: new URL(startUrl).origin,
+            seen: [
+              ...pages.flatMap((p) => (p.result?.api ?? []).map((call) => ({ method: call.method, url: call.url, ...(p.role ? { role: p.role } : {}), hasCredential: !!call.credentialParams?.length }))),
+              ...(apiSpec?.reads ?? []).map((r) => ({ method: 'GET', url: r.url, hasCredential: false, ...(r.secured && apiAccounts[0] ? { role: apiAccounts[0] } : {}) })),
+            ],
+            routes: change.ctx.routes ?? [],
+            planned,
+            roles: apiAccounts,
+          });
+          const runs = await runApiChecks({
+            checks: planned,
+            sweep,
+            allowWrites: envType === 'test',
+            origin: new URL(startUrl).origin,
+            site: target,
+            headers: { 'user-agent': opts.userAgent, ...access },
+            landingOf: (role) => roles.get(role)?.outcome?.landingUrl,
+            apiToken: apiToken ? { role: API_TOKEN_ROLE, value: apiToken } : undefined,
+            accountNames: new Map([...roles].flatMap(([role, r]) => (r.accountName ? [[role, r.accountName] as const] : []))),
+            refuse: (method, path) => journeyRefusal({ role: 'form', name: `${method} ${path}`, also: true }),
+            newContext: async (role) => {
+              const state = role ? roles.get(role)?.state : undefined;
+              if (role && !state) return null;
+              return ab.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            },
+            onCheck: (i) => progress({ stage: 'browser', percent: 90, message: `Testing the change: API call ${i + 1} of ${n + sweep.length}…` }, true),
+          });
+          for (const run of runs) {
+            changeResults.push(run.result);
+            for (const c of run.candidates) cands.push(scope(c, home, 'http'));
+          }
+        } catch (e) {
+          change.notes.push(`The API checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await ab.close().catch((e: unknown) => console.warn(`[scan] closing the API browser failed: ${(e as Error).message}`));
+        }
+      }
+    }
+
+    // ---- 4c3b. a change to sign-in: the fixed login checks, from each test account (auth-checks.ts) ----
+    if (change && authChanged(change.ctx)) {
+      if (!roles.size) {
+        if (!apiToken) change.notes.push('This change touches signing in, but the site has no saved test login, so Proov could not test it. Add one (Sites → Logins).');
+      }
+      else if (!useBrowser) change.notes.push('The login checks need the browser pass, so they did not run.');
+      else if (!verified) change.notes.push('The login checks were not run: Proov tests signing in only after the site\'s owner is verified (Sites → Verify).');
+      else {
+        const lb = new BrowserSession();
+        try {
+          await lb.open();
+          const auth = await runAuthChecks({
+            session: lb,
+            roles,
+            pages: pages.map((p) => ({ url: p.url, status: p.status, ...(p.role ? { role: p.role } : {}) })),
+            allowWrites: checkWrites,
+            testSite: envType === 'test',
+            origin: new URL(startUrl).origin,
+            newContext: async (role) => {
+              const state = role ? roles.get(role)?.state : undefined;
+              if (role && !state) return null;
+              return lb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            },
+            onCheck: (what) => progress({ stage: 'browser', percent: 90, message: `Testing the change's sign-in: ${what}…` }, true),
+          });
+          changeResults.push(...auth.results);
+          for (const c of auth.candidates) cands.push(scope(c, home, 'chromium'));
+        } catch (e) {
+          change.notes.push(`The login checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await lb.close().catch((e: unknown) => console.warn(`[scan] closing the login browser failed: ${(e as Error).message}`));
+        }
       }
     }
 
@@ -1575,7 +1596,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const fixed = fixedSince(currentFps, hist);
 
     // ---- 7. checklist, verdict, scores --------------------------------------------------
-    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, journeys: journeys?.results ?? [] });
+    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:') } } : {}) });
     const verdict = computeVerdict(
       checklist,
       groups
@@ -1788,7 +1809,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- coverage + finish ----
     const tested = pages.filter((p) => p.tested);
-    const notCovered: string[] = [...valueNotes];
+    const notCovered: string[] = [...valueNotes, ...(apiOnly ? ['This address answers JSON and has no pages, so only its API was tested.'] : [])];
     if (crawl?.capped) notCovered.push(so.onlyPage ? `Only this page was tested (as asked); ${crawl.notOpened} linked page(s) were not opened.` : `${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;

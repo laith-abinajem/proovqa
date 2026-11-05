@@ -1132,7 +1132,7 @@ async function readPlace(target: FormTarget, url: string, own: boolean, opts: Fo
   if (offSite) return { where, own, texts: null, why: `it moved to ${offSite}` };
   const read = await page.evaluate(pageTexts);
   if (read.status >= 400) return { where, own, texts: null, why: `HTTP ${read.status}` };
-  if (!read.json) return { where, own, texts: read.texts };
+  if (!read.json) return { where, own, texts: read.texts, fields: read.texts.slice(1) };
   try {
     return { where, own, texts: stringsOf(JSON.parse(read.texts[0] ?? '')) };
   } catch {
@@ -1146,9 +1146,19 @@ function taggedTexts(values: FormValues, tag: string): string[] {
   return Object.values(values).filter((v): v is string => typeof v === 'string' && !/^[^@\s]+@[^@\s]+$/.test(v) && tags.some((g) => v.includes(g)));
 }
 
+/** The values typed into fields that do not carry the tag: a phone, a number, a plain word. */
+function otherValues(values: FormValues, form: FoundForm, tag: string): { label: string; value: string }[] {
+  const tags = tagForms(tag);
+  return form.fields.flatMap((f) => {
+    const value = values[f.key];
+    if (typeof value !== 'string' || !value.trim() || f.tag === 'select' || !['text', 'tel', 'number', 'email', 'url', 'textarea'].includes(f.type) || tags.some((g) => value.includes(g))) return [];
+    return [{ label: f.label || f.name, value }];
+  });
+}
+
 /** Step 7: the saved entry, read back where the site shows it. A missing entry at its own address
  *  is read once more a few seconds later (a site that saves in the background) before it counts. */
-async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: Said; judgement?: Judgement }> {
+async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: Said; nowhere?: true; judgement?: Judgement }> {
   const ctxs: BrowserContext[] = [];
   try {
     return await within(opts.caseLimitMs ?? CASE_LIMIT_MS, 'reading the saved entry back', async () => {
@@ -1308,7 +1318,7 @@ export async function testForms(
             const resource = r ? resourceOf(r) : undefined;
             report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(values) });
             const texts = taggedTexts(values, tag);
-            if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts }, named: !!r?.location, ...(resource ? { resource } : {}) });
+            if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts, others: otherValues(values, form, tag) }, named: !!r?.location, ...(resource ? { resource } : {}) });
           }
           if (isLast && o.shot) formShot = o.shot;
           if (isLast) correctRun = { values, o };
@@ -1337,11 +1347,14 @@ export async function testForms(
       }
     }
     // Step 7: the saved entries, read back.
-    const best = READ_BACK.map((name) => saves.find((x) => x.sent.caseName === name)).find(Boolean);
-    for (const s of frozen || !best ? [] : [best]) {
+    // An entry found nowhere may have been overwritten by the next case (an edit form): the next one is tried.
+    const inOrder = READ_BACK.flatMap((name) => saves.filter((x) => x.sent.caseName === name));
+    for (const [i, s] of (frozen ? [] : inOrder).entries()) {
       const rb = await readBackEntry(loc, s.sent, s.resource, s.named, formName, opts);
+      if (rb.nowhere && i < inOrder.length - 1) continue;
       addNote(report, rb.note);
       if (rb.judgement) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${s.sent.caseName}, read back`, ...rb.judgement } as DetectorCandidate });
+      break;
     }
     // On a phone: the on-screen keyboard over each field, and the correct entry once more.
     if (opts.phone !== false && correctRun && form.kind !== 'search' && !frozen) {

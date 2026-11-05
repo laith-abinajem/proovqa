@@ -3,7 +3,7 @@ import { createDb, schema } from '@proov/db';
 import { describe, expect, it } from 'vitest';
 import { saveTracker } from './issues.js';
 import { getOrCreateProject } from './project.js';
-import { rotateBypass, setBasicAuth } from './site-access.js';
+import { rotateBypass, setApiToken, setBasicAuth } from './site-access.js';
 import { siteSecrets } from './site-secrets.js';
 import { TEST_DB_URL } from './test-db.js';
 
@@ -41,10 +41,11 @@ describe('siteSecrets', () => {
     await db.insert(schema.siteLogins).values({ ...login(projectId, 'google'), kind: 'session', secret: seal(JSON.stringify(session), vk, projectId) });
     const bypass = await rotateBypass(db, vk, projectId);
     await setBasicAuth(db, vk, projectId, 'preview', 'pr3view-pass');
+    await setApiToken(db, vk, projectId, 'api-token-value');
     await saveTracker(db, vk, projectId, 'github', 'GitHub · acme/shop', { kind: 'github', token: 'github-token-value', repo: 'acme/shop' });
 
     const secrets = await siteSecrets(db, vk, projectId);
-    expect(new Set(secrets)).toEqual(new Set(['Pass-word-1', 'JBSWY3DPEHPK3PXP', 'a-long-session-cookie-value', 'a-long-stored-token-value-1', bypass.value, 'pr3view-pass', 'github-token-value']));
+    expect(new Set(secrets)).toEqual(new Set(['Pass-word-1', 'JBSWY3DPEHPK3PXP', 'a-long-session-cookie-value', 'a-long-stored-token-value-1', bypass.value, 'pr3view-pass', 'api-token-value', 'github-token-value']));
   });
 
   it('opens a Linear key, and leaves out an empty password (an email-only login)', async () => {

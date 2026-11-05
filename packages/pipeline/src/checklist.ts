@@ -18,8 +18,15 @@ const rule = (r: string | RegExp) => (g: GroupedFinding) => (typeof r === 'strin
 
 export function buildChecklist(
   groups: GroupedFinding[],
-  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; journeys?: ChangeCheckResult[] },
+  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; journeys?: ChangeCheckResult[]; apiOnly?: { https: boolean } },
 ): ChecklistRow[] {
+  // A backend with no pages: the rows about pages say nothing, and its API is what decides.
+  if (ctx.apiOnly) {
+    return [
+      { key: 'api-works', label: 'The API works as promised', blocking: true, state: has(groups, rule(/^api-/)) ? 'failed' : 'passed' },
+      { key: 'https', label: 'HTTPS + valid certificate', blocking: true, state: ctx.apiOnly.https ? 'passed' : 'failed' },
+    ];
+  }
   const { profile, facts } = ctx;
   const rows: ChecklistRow[] = [];
   const push = (r: ChecklistRow) => rows.push(r);

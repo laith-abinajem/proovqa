@@ -1,4 +1,4 @@
-import { Copy, KeyRound, Loader2, RefreshCcw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Braces, Copy, KeyRound, Loader2, RefreshCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, type SiteAccess } from '../api.js';
 import { hostOf } from '../format.js';
@@ -16,6 +16,7 @@ export function AccessDialog({ projectId, origin, onClose }: { projectId: string
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [staging, setStaging] = useState({ username: '', password: '' });
+  const [apiToken, setApiToken] = useState('');
   const host = hostOf(origin);
   const a = res.data;
 
@@ -136,6 +137,46 @@ export function AccessDialog({ projectId, origin, onClose }: { projectId: string
               {a.basicAuth ? (
                 <button type="button" className="btn ghost sm danger" disabled={busy !== null} onClick={() => twice('staging-off', () => void act('staging-off', () => api.removeStagingPassword(projectId), tr('Staging password removed', 'تمت إزالة كلمة مرور بيئة الاختبار')))}>
                   <Trash2 size={13} /> {confirm === 'staging-off' ? tr('Remove?', 'إزالة؟') : tr('Remove', 'إزالة')}
+                </button>
+              ) : null}
+            </form>
+          </div>
+
+          <div className="panel panel-pad stack" style={{ gap: 10 }}>
+            <div className="row">
+              <Braces size={16} />
+              <b>{tr('API token', 'رمز API')}</b>
+              <span className="sp" />
+              {a.apiToken ? <span className="badge v-ready">{tr('saved', 'محفوظ')}</span> : <span className="badge">{tr('off', 'متوقف')}</span>}
+            </div>
+            <div className="faint" style={{ fontSize: 13 }}>
+              {tr(
+                'For a backend with no login page. Proov sends it as a bearer token when it tests your API, and compares the answer with no token at all. Use a token for a test account.',
+                'للخلفيات التي لا تملك صفحة تسجيل دخول. يرسله Proov كرمز Bearer عند اختبار الـ API، ويقارن الرد برد دون أي رمز. استخدم رمزاً لحساب اختبار.',
+              )}
+            </div>
+            <form
+              className="row wrap"
+              style={{ gap: 8, alignItems: 'flex-end' }}
+              autoComplete="off"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (apiToken.trim())
+                  void act('api-token', () => api.setApiToken(projectId, apiToken.trim()), tr('API token saved', 'تم حفظ رمز API')).then((ok) => {
+                    if (ok) setApiToken('');
+                  });
+              }}
+            >
+              <label className="field" style={{ flex: '1 1 260px' }}>
+                {tr('Token', 'الرمز')}
+                <input className="input" type="password" autoComplete="new-password" value={apiToken} onChange={(e) => setApiToken(e.target.value)} dir="ltr" />
+              </label>
+              <button className="btn sm" disabled={busy !== null || !apiToken.trim()}>
+                {busy === 'api-token' ? <Loader2 size={13} className="spin" /> : null} {a.apiToken ? tr('Replace', 'استبدال') : tr('Save', 'حفظ')}
+              </button>
+              {a.apiToken ? (
+                <button type="button" className="btn ghost sm danger" disabled={busy !== null} onClick={() => twice('api-token-off', () => void act('api-token-off', () => api.removeApiToken(projectId), tr('API token removed', 'تمت إزالة رمز API')))}>
+                  <Trash2 size={13} /> {confirm === 'api-token-off' ? tr('Remove?', 'إزالة؟') : tr('Remove', 'إزالة')}
                 </button>
               ) : null}
             </form>

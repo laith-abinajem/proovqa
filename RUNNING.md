@@ -69,6 +69,34 @@ One engine, four ways in. Proov reads the ticket from the site's connected track
   When a ticket of the connected repository, project or team gets there, Proov tests it and comments on it: how many checks work, each check, and a link to the report. A ticket is not tested again while its test waits or runs, nor within 10 minutes; each test counts as a scan of the plan. The address is the webhook's password: *New webhook address* replaces a lost one and stops the old. The tracker must reach Proov at `PUBLIC_BASE_URL` — a public address once hosted; locally, a tunnel.
 - **Coding agents (MCP):** `test_change`, then `wait_for_scan` (below).
 
+### What a change test checks beyond its pages
+
+- **The API the change touches.** The AI writes API calls from the diff, the ticket and the endpoints seen. Each call is made as written, then with bad input (a malformed id, an empty body, broken JSON, wrong types, a value far too long) and, when signed in, with no login. A server error on bad input, twice, is a bug. A 401, 404 or redirect may be Proov's own mistake, so it is *not verified*, never a bug. Evidence is a `curl` line.
+- **The endpoints no plan chose.** Every GET the pages called, the changed code declares or the API's own description lists is called too, and shown as one result. A route with an id gets a malformed one, never a guess that could be someone's record.
+- **Writes and deletes.** POST, PUT and PATCH run only on a test site. DELETE never runs, nor does a write that pays, orders or makes an account.
+- **A backend with no pages.** When the address answers JSON, Proov tests the API alone and says so. Save a token in Sites → Access → *API token*: it is sent as a bearer token with API checks only, and compared with an answer with no token.
+- **What else uses the changed code** (`proov ci --change` only, as it needs the repository). Git finds the functions a diff touches, the code that uses them and the routes in those files, and the plan is told: a small diff in widely used code is not a small change. A ticket or a pull request tested from its webhook has its diff, not this.
+- **Sign-in.** When a change touches sign-in (by a file, by what its code is used by, or by what it says), each test account gets a fixed set with no help from the AI: its pages are closed to a visitor, an ended session closes them, a wrong password is refused, logging out works. A wrong password and a logout need a test site or *Submit forms with test data*; a password account signs in again for them, so the scan's own session stays. One account opening pages only another reached runs on a test site only, and a person decides.
+- **Two looks at every result.** A separate AI call reviews each pass (steps that reached the result another way are *not verified*) and each failure (a test that looked for "Sign out" where the page says "Log out", or stopped at a sign-in form, is not a bug).
+- **Test pull requests automatically** (GitHub). Sites → Issue tracker → *Test tickets automatically* → *Also test each pull request when it opens and when it gets new commits*, with the address to test. In GitHub's webhook tick Issues and Pull requests. Proov reads the description and changed files, tests that address and comments on the pull request. Drafts wait, a pull request from a fork is never tested (its code and text are a stranger's), and one commit is tested once. GitLab merge requests are not built.
+
+### On every scan
+
+- **One item, two amounts.** Each amount is tied to the link in its row or card, and compared with the item's own page and other lists, per account. A difference is looked at again in a fresh browser before it is reported, and goes to *Needs review* without the AI.
+- **A value the page lost.** `undefined`, `NaN`, `[object Object]` or `{{ name }}` where a value belongs is a bug, read from the rendered page.
+- **A field that does not save.** When an edit form shows a saved entry back, every field typed must be in it.
+
+## The lab
+
+Real test projects with real open pull requests: a backend-only API, an API with a frontend, a shop, a small CRM and a reverse proxy, in private `laith-abinajem/proov-lab-*` repositories. Each has one pull request with planted bugs and one clean one; what is planted is written only in [bugzoo/lab/expected.json](bugzoo/lab/expected.json), never in the pull request. `scripts/lab/run.mts` starts each app, tests each open pull request as CI would, with the real AI, comments on it, and scores what it caught and every false alarm. It costs about $0.05 per project.
+
+```bash
+set -a; . ./.env; set +a
+cd apps/api && ../../node_modules/.bin/tsx ../../scripts/lab/run.mts --repo proov-lab-shop --fresh
+```
+
+A finished run is not repeated without `--fresh`, and results are in `~/proov-lab/results`. [bugzoo/p5-invoices](bugzoo/p5-invoices/expected.json) is the same idea inside the end-to-end tests, with each bug switchable.
+
 ## CLI
 
 ```bash

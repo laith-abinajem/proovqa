@@ -51,6 +51,7 @@ export interface ApiCheckRun {
 
 export const MAX_API_CHECKS = 6;
 const MAX_SWEEP = 12;
+const PUBLIC_ENDPOINT = /^\/$|^\/(health|healthz|status|ping|ready|live|version|metrics|login|signin|sign-in|signup|sign-up|register|forgot-password|reset-password|pricing|about|contact|terms|privacy)\b|^\/(api\/)?(openapi|swagger|api-docs|v\d+\/api-docs|docs)\b/i;
 const MAX_BAD_CASES = 6;
 const LONG_TEXT = 'x'.repeat(10_001);
 const METHODS = new Set<string>(['GET', 'POST', 'PUT', 'PATCH']);
@@ -102,9 +103,10 @@ function wrongType(v: unknown): unknown {
   return 'not-a-list';
 }
 
-/** The bad requests a check is tried with. None names another record: a malformed id, never someone else's. */
-export function badInputCases(check: ApiCheck): { label: string; req: ApiRequest }[] {
-  const out: { label: string; req: ApiRequest }[] = [];
+/** The bad requests a check is tried with. None names another record: a malformed id, never someone else's.
+ *  `where` is how a finding names the endpoint, the same whatever values the check happened to use. */
+export function badInputCases(check: ApiCheck): { label: string; where: string; req: ApiRequest }[] {
+  const out: { label: string; where: string; req: ApiRequest }[] = [];
   const u = new URL(check.url);
   const segments = u.pathname.split('/');
   const idAt = segments.map((s) => ID_SEGMENT.test(s)).lastIndexOf(true);
@@ -112,17 +114,17 @@ export function badInputCases(check: ApiCheck): { label: string; req: ApiRequest
   if (idAt >= 0) {
     const bad = new URL(check.url);
     bad.pathname = segments.map((s, i) => (i === idAt ? 'not-a-real-id' : s)).join('/');
-    out.push({ label: 'a malformed id', req: { method: check.method, url: bad.toString(), ...(validBody ? { body: validBody } : {}) } });
+    out.push({ label: 'a malformed id', where: `${check.method} ${bad.pathname}`, req: { method: check.method, url: bad.toString(), ...(validBody ? { body: validBody } : {}) } });
   }
   if (!WRITES.has(check.method)) {
     for (const [name, value] of [...u.searchParams].filter(([, v]) => /^\d+$/.test(v)).slice(0, 2)) {
       const bad = new URL(check.url);
       bad.searchParams.set(name, `not-${value}`);
-      out.push({ label: `"${name}" not a number`, req: { method: check.method, url: bad.toString() } });
+      out.push({ label: `"${name}" not a number`, where: `${check.method} ${u.pathname}?${name}=…`, req: { method: check.method, url: bad.toString() } });
     }
     return out.slice(0, MAX_BAD_CASES);
   }
-  const write = (label: string, body: string) => out.push({ label, req: { method: check.method, url: check.url, body } });
+  const write = (label: string, body: string) => out.push({ label, where: `${check.method} ${u.pathname}`, req: { method: check.method, url: check.url, body } });
   write('an empty body', '{}');
   write('broken JSON', '{"broken":');
   const fields = Object.entries(check.body ?? {});
@@ -147,6 +149,8 @@ export function sweepChecks(o: { origin: string; seen: { method: string; url: st
     }
   };
   const taken = new Set(o.planned.filter((c) => c.method === 'GET').map((c) => templateOf(c.url)));
+  // Open to everyone on purpose: answering a visitor says nothing about them.
+  const isPublic = (url: string) => PUBLIC_ENDPOINT.test(new URL(url).pathname);
   const verify = 'It answers without a server error, and refuses a visitor when it needs a login';
   const out: ApiCheck[] = [];
   const onSite = (url: string) => {
@@ -161,7 +165,7 @@ export function sweepChecks(o: { origin: string; seen: { method: string; url: st
     const t = templateOf(call.url);
     if (taken.has(t)) continue;
     taken.add(t);
-    out.push({ name: `GET ${t}`, method: 'GET', url: call.url, verify, ...(call.role ? { role: call.role } : {}) });
+    out.push({ name: `GET ${t}`, method: 'GET', url: call.url, verify, ...(call.role && !isPublic(call.url) ? { role: call.role } : {}) });
   }
   for (const route of o.routes) {
     const m = /^GET (\/\S*)$/.exec(route);
@@ -178,7 +182,7 @@ export function sweepChecks(o: { origin: string; seen: { method: string; url: st
       method: 'GET',
       url: `${o.origin}${segments.map((s) => (namesRecord(s) ? 'not-a-real-id' : s)).join('/')}`,
       verify,
-      ...(role ? { role } : {}),
+      ...(role && !isPublic(`${o.origin}${path}`) ? { role } : {}),
       ...(hasParam ? { malformedOnly: true as const } : {}),
     });
   }
@@ -224,7 +228,11 @@ function judgeValid(check: ApiCheck, a: ApiAnswer): Verdict {
     const body = parsed(a);
     if (body === undefined) return { ok: false, why: `Its answer is not JSON, so it lacks: ${check.expectFields.join(', ')}.` };
     const shape = shapeOf(body);
-    const missing = check.expectFields.filter((f) => !(f in shape) && !Object.keys(shape).some((k) => k.startsWith(`${f}.`) || k.startsWith(`${f}[]`)));
+    // A model writes a list's first item as items.0.price or items[0].price; the shape says items[].price.
+    const missing = check.expectFields.filter((f) => {
+      const field = f.replace(/\.\d+(?=\.|$)|\[\d+\]/g, '[]');
+      return !(field in shape) && !Object.keys(shape).some((k) => k.startsWith(`${field}.`) || k.startsWith(`${field}[]`));
+    });
     if (missing.length) return { ok: false, why: `Its answer lacks: ${missing.join(', ')}.` };
   }
   return { ok: true };
@@ -268,7 +276,7 @@ async function malformedOnly(check: ApiCheck, send: ApiSend, steps: string[], ca
 }
 
 /** Runs one check, one call at a time. A failure is asked once more before it is reported. */
-export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVisitor?: ApiSend; allowWrites: boolean; pauseMs?: number }): Promise<ApiCheckRun> {
+export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVisitor?: ApiSend; allowWrites: boolean; pauseMs?: number; otherAccounts?: string[] }): Promise<ApiCheckRun> {
   const write = WRITES.has(check.method);
   const steps: string[] = [];
   const candidates: DetectorCandidate[] = [];
@@ -279,6 +287,7 @@ export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVis
 
   const valid: ApiRequest = { method: check.method, url: check.url, ...(check.body ? { body: JSON.stringify(check.body) } : {}) };
   const where = whereOf(valid);
+  const endpoint = `${check.method} ${new URL(check.url).pathname}`;
   const curl = (req: ApiRequest, role = check.role) => curlOf(req, role);
   let outcome: ApiOutcome = 'passed';
   let reason: string | undefined;
@@ -305,12 +314,41 @@ export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVis
           deterministic: true,
           reproductions: 2,
           title: `The API does not do what the change promised: ${check.name}`,
-          locator: where,
+          locator: `${where}:${check.name}`,
           detail: `${verdict.why}\nRequest: ${curl(valid)}`,
         });
       }
     } else if (!verdict.ok) {
       [outcome, reason] = ['not-verified', verdict.why];
+    }
+    const showsInside = stackTraceIn(first.text);
+    if (showsInside) {
+      candidates.push({
+        detector: 'api-change',
+        ruleId: 'api-error-details',
+        category: 'security',
+        severity: 'S2',
+        oracle: 'standards',
+        deterministic: true,
+        title: `API error answer shows internal details: ${endpoint}`,
+        locator: `${endpoint}:valid`,
+        detail: `It answered ${first.status} and shows ${showsInside}.\nRequest: ${curl(valid)}`,
+      });
+    }
+    const someoneElse = isOk(first.status) ? o.otherAccounts?.find((name) => name.length >= 5 && first.text.toLowerCase().includes(name.toLowerCase())) : undefined;
+    if (someoneElse) {
+      candidates.push({
+        detector: 'api-change',
+        ruleId: 'api-other-account-data',
+        category: 'security',
+        severity: 'S1',
+        oracle: 'purpose',
+        deterministic: true,
+        needsReview: true,
+        title: `${endpoint} shows another account's data`,
+        locator: `${endpoint}:another-account`,
+        detail: `Signed in as ${check.role}, its answer holds "${someoneElse}", another test account. If this account may see it, mark this as not a bug.\nRequest: ${curl(valid)}`,
+      });
     }
 
     for (const c of badInputCases(check)) {
@@ -335,8 +373,8 @@ export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVis
           deterministic: true,
           reproductions: twice ? 2 : 1,
           ...(twice ? {} : { needsReview: true }),
-          title: `${whereOf(c.req)} answers a server error on bad input`,
-          locator: `${where}:${c.label}`,
+          title: `${c.where} answers a server error on bad input`,
+          locator: `${endpoint}:${c.label}`,
           detail: `With ${c.label} it answered ${a.status}${twice ? ', twice' : ` and then ${again.status}`}. A wrong request must get a 4xx with a usable message.\nRequest: ${curl(c.req)}`,
         });
       } else if (internal) {
@@ -347,8 +385,8 @@ export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVis
           severity: 'S2',
           oracle: 'standards',
           deterministic: true,
-          title: `API error answer shows internal details: ${whereOf(c.req)}`,
-          locator: `${where}:${c.label}`,
+          title: `API error answer shows internal details: ${c.where}`,
+          locator: `${endpoint}:${c.label}`,
           detail: `With ${c.label} it answered ${a.status} and shows ${internal}.\nRequest: ${curl(c.req)}`,
         });
       } else if (write && isOk(a.status) && c.label !== 'a malformed id') {
@@ -360,8 +398,8 @@ export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVis
           oracle: 'standards',
           deterministic: true,
           needsReview: true,
-          title: `${where} accepts bad input`,
-          locator: `${where}:${c.label}`,
+          title: `${endpoint} accepts bad input`,
+          locator: `${endpoint}:${c.label}`,
           detail: `With ${c.label} it answered ${a.status}. Check whether the server should refuse this.\nRequest: ${curl(c.req)}`,
         });
       }
@@ -381,8 +419,8 @@ export async function runApiCheck(check: ApiCheck, o: { send: ApiSend; sendAsVis
           oracle: 'purpose',
           deterministic: true,
           needsReview: true,
-          title: `${where} answers without a login`,
-          locator: `${where}:no-login`,
+          title: `${endpoint} answers without a login`,
+          locator: `${endpoint}:no-login`,
           detail: `Signed in as ${check.role} and with no login at all, it answered ${visitor.status} with the same structure. If this endpoint is meant to be public, mark this as not a bug.\nRequest: ${curl(valid, '')}`,
         });
       }

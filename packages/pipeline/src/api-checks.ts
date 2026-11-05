@@ -58,10 +58,16 @@ export async function runApiChecks(o: {
   /** Writes reach the API on a test site only. */
   allowWrites: boolean;
   origin: string;
+  /** The address the owner saved. A check elsewhere (the home page redirected away) sends nothing. */
+  site: string;
   /** Sent with every call: the scanner's name and the site's own access headers. */
   headers: Record<string, string>;
   /** The page a logged-in test account lands on. */
   landingOf: (role: string) => string | undefined;
+  /** The site's saved API token: a check that names its role sends it, with no sign-in. */
+  apiToken?: { role: string; value: string } | undefined;
+  /** Each test account's own name, to notice it in another account's answers. */
+  accountNames?: Map<string, string>;
   /** A write Proov never sends, by its address: paying, ordering, making an account. */
   refuse: (method: string, path: string) => string | null;
   onCheck?: (i: number, check: ApiCheck) => Promise<void>;
@@ -74,24 +80,30 @@ export async function runApiChecks(o: {
     const into = inSweep ? sweepRuns : results;
     const { url, verify, role, name, method } = check;
     const as = { name: `API: ${name}`, verify, startUrl: url, ...(role ? { role } : {}) };
+    if (!isOnSite(url, o.site)) {
+      into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: `${new URL(url).host} is not the site's own address, so nothing was sent to it.` }, candidates: [] });
+      continue;
+    }
     const refused = method === 'GET' ? null : o.refuse(method, new URL(url).pathname);
     if (refused) {
       into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: refused }, candidates: [] });
       continue;
     }
-    const ctx = await o.newContext(role);
+    const viaToken = role !== undefined && role === o.apiToken?.role;
+    const ctx = await o.newContext(viaToken ? undefined : role);
     if (!ctx) {
       into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: `the "${role}" test login did not work in this scan` }, candidates: [] });
       continue;
     }
     const visitor = role ? await o.newContext() : null;
     try {
-      const landing = role ? o.landingOf(role) : undefined;
-      const bearer = landing ? await bearerOf(ctx, landing, o.origin) : null;
+      const landing = role && !viaToken ? o.landingOf(role) : undefined;
+      const bearer = viaToken ? `Bearer ${o.apiToken!.value}` : landing ? await bearerOf(ctx, landing, o.origin) : null;
       const run = await runApiCheck(check, {
         send: sender(ctx, { ...o.headers, ...(bearer ? { authorization: bearer } : {}) }),
         ...(visitor ? { sendAsVisitor: sender(visitor, o.headers) } : {}),
         allowWrites: o.allowWrites,
+        ...(role && o.accountNames ? { otherAccounts: [...o.accountNames].filter(([r]) => r !== role).map(([, name]) => name) } : {}),
       });
       into.push({ result: { ...as, outcome: run.outcome, steps: run.steps, ...(run.reason ? { reason: run.reason } : {}) }, candidates: run.candidates });
     } finally {
@@ -100,6 +112,16 @@ export async function runApiChecks(o: {
     }
   }
   if (sweepRuns.length) results.push(sweepResult(sweepRuns, o.origin));
+  // One crash found by several checks is one finding: the first check's evidence stands for them.
+  const reported = new Set<string>();
+  for (const r of results) {
+    r.candidates = r.candidates.filter((c) => {
+      const key = `${c.ruleId} ${c.locator}`;
+      if (reported.has(key)) return false;
+      reported.add(key);
+      return true;
+    });
+  }
   return results;
 }
 

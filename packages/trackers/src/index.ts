@@ -338,11 +338,38 @@ export interface Ticket {
   url: string;
   labels: string[];
   state: string;
+  /** The changed files, when the ticket is a pull request. */
+  files?: TicketFile[];
+}
+
+export interface TicketFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string;
 }
 
 const BODY_MAX = 6000;
 const COMMENT_MAX = 1000;
 const COMMENTS = 8;
+const PULL_FILES = 100;
+const PATCH_MAX = 4000;
+const PATCH_TOTAL = 20_000;
+/** Proov's own past result on a ticket says nothing about what the change should do. */
+const OWN_COMMENT = '**Proov tested this change:**';
+
+/** A pull request's files, with as much of each patch as the budget leaves. */
+async function pullFiles(t: GithubTracker, n: string, f: typeof fetch): Promise<TicketFile[]> {
+  const files = (await github(t, `/pulls/${n}/files?per_page=${PULL_FILES}`, f)) as { filename?: string; status?: string; additions?: number; deletions?: number; patch?: string }[];
+  let left = PATCH_TOTAL;
+  return files.flatMap((x) => {
+    if (!x.filename) return [];
+    const patch = x.patch && left > 0 ? x.patch.slice(0, Math.min(PATCH_MAX, left)) : undefined;
+    if (patch) left -= patch.length;
+    return [{ path: x.filename, status: x.status === 'removed' ? 'deleted' : (x.status ?? 'modified'), additions: x.additions ?? 0, deletions: x.deletions ?? 0, ...(patch ? { patch } : {}) }];
+  });
+}
 const clip = (s: string | null | undefined, n: number) => ((s ?? '').length > n ? `${(s ?? '').slice(0, n)} …` : (s ?? ''));
 const withComments = (body: string, comments: string[]) =>
   [clip(body, BODY_MAX), ...comments.filter((c) => c.trim()).slice(0, COMMENTS).map((c) => `Comment: ${clip(c, COMMENT_MAX)}`)].filter(Boolean).join('\n\n');
@@ -389,15 +416,16 @@ export async function readIssue(t: TrackerConfig, raw: string, f: typeof fetch =
   const key = checkedKey(t, raw);
   if (t.kind === 'github') {
     const n = key.replace(/^#/, '');
-    const issue = (await github(t, `/issues/${n}`, f)) as { title?: string; body?: string | null; html_url?: string; state?: string; labels?: ({ name?: string } | string)[] };
+    const issue = (await github(t, `/issues/${n}`, f)) as { title?: string; body?: string | null; html_url?: string; state?: string; labels?: ({ name?: string } | string)[] ; pull_request?: unknown };
     const comments = (await github(t, `/issues/${n}/comments?per_page=${COMMENTS}`, f)) as { body?: string }[];
     return {
       key: `#${n}`,
       title: issue.title ?? '',
-      body: withComments(issue.body ?? '', comments.map((c) => c.body ?? '')),
+      body: withComments(issue.body ?? '', comments.map((c) => c.body ?? '').filter((c) => !c.startsWith(OWN_COMMENT))),
       url: issue.html_url ?? '',
       labels: (issue.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
       state: issue.state ?? '',
+      ...(issue.pull_request ? { files: await pullFiles(t, n, f) } : {}),
     };
   }
   if (t.kind === 'gitlab') {
@@ -407,7 +435,7 @@ export async function readIssue(t: TrackerConfig, raw: string, f: typeof fetch =
     return {
       key: `#${n}`,
       title: issue.title ?? '',
-      body: withComments(issue.description ?? '', notes.filter((x) => !x.system).map((x) => x.body ?? '')),
+      body: withComments(issue.description ?? '', notes.filter((x) => !x.system && !x.body?.startsWith(OWN_COMMENT)).map((x) => x.body ?? '')),
       url: issue.web_url ?? '',
       labels: issue.labels ?? [],
       state: issue.state ?? '',

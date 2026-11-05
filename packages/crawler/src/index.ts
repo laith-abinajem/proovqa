@@ -55,6 +55,8 @@ export interface CrawlResult {
   nonHtml: number;
   /** Why the start page gave nothing to test, when it didn't (for a clear error). */
   startProblem?: string;
+  /** The start address answers JSON: a backend with no pages, whose API is what there is to test. */
+  startIsApi?: boolean;
   /** Links not opened because `skipUrl` refused them (e.g. logout links while logged in). */
   skipped: { url: string; reason: string }[];
 }
@@ -179,6 +181,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   let discoveredTotal = seen.size;
   let nonHtml = 0;
   let startProblem: string | undefined;
+  let startIsApi = false;
 
   // Under a page cap, cover every kind of page before a second page of the same kind:
   // a store with 300 products must not spend the whole budget on product pages.
@@ -228,6 +231,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
         }
         const r = opts.fetchPage ? await opts.fetchPage(item.url) : await get(item.url, f, ua);
         const html = r.body && /html/i.test(r.contentType || 'text/html') ? r.body : null;
+        if (item.foundBy === 'start' && r.status > 0 && /\bjson\b/i.test(r.contentType ?? '')) startIsApi = true;
         // A working link to a file, feed or text document is not a page to test.
         if (!html && r.status >= 200 && r.status < 400) {
           nonHtml++;
@@ -339,6 +343,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     discoveredTotal,
     nonHtml,
     ...(startProblem ? { startProblem } : {}),
+    ...(startIsApi ? { startIsApi } : {}),
     skipped,
   };
 }

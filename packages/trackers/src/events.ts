@@ -10,6 +10,9 @@ export interface TicketEvent {
   movedTo?: string;
   /** Labels this event added. */
   labelsAdded: string[];
+  /** The event is about a pull request. `moved`: it opened or got new commits. `ready`: not a draft,
+   *  and from this repository; a fork's code and text are a stranger's. */
+  pull?: { sha: string; moved: boolean; ready: boolean };
   /** Where the ticket lives: the repository (GitHub), project path or id (GitLab), project key
    *  (Jira) or team key (Linear). */
   scope: string;
@@ -20,7 +23,12 @@ export interface TicketTrigger {
   status?: string | null;
   /** Any tracker: the label that means "ready to test". */
   label?: string | null;
+  /** Test each pull request when it opens and when it gets new commits. */
+  pullRequests?: boolean | null;
 }
+
+const PULL_MOVED = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
@@ -43,6 +51,22 @@ export function ticketEvent(kind: TrackerKind, headers: Record<string, string | 
     return { key, ...(movedTo ? { movedTo } : {}), labelsAdded, scope: key.split('-')[0]! };
   }
   if (kind === 'github') {
+    if (str(headers['x-github-event']) === 'pull_request') {
+      const pr = obj(p['pull_request']);
+      const key = ticketKey('github', str(pr['number']) || str(p['number']));
+      if (!key) return null;
+      const action = str(p['action']);
+      const head = obj(pr['head']);
+      const sha = str(head['sha']).slice(0, 40);
+      const scope = str(obj(p['repository'])['full_name']);
+      const from = str(obj(head['repo'])['full_name']);
+      return {
+        key,
+        labelsAdded: action === 'labeled' && str(obj(p['label'])['name']) ? [str(obj(p['label'])['name'])] : [],
+        scope,
+        pull: { sha, moved: PULL_MOVED.has(action) && !!sha, ready: pr['draft'] !== true && same(from, scope) },
+      };
+    }
     if (str(headers['x-github-event']) !== 'issues') return null;
     const key = ticketKey('github', str(obj(p['issue'])['number']));
     if (!key) return null;
@@ -68,8 +92,6 @@ export function ticketEvent(kind: TrackerKind, headers: Record<string, string | 
   return { key, ...(movedTo ? { movedTo } : {}), labelsAdded, scope: key.split('-')[0]! };
 }
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
 /** Whether the event's ticket lives where the connected tracker points: a ticket elsewhere is
  *  never read, tested or commented on, even when its key looks the same. */
 export function fromTracker(e: TicketEvent, t: TrackerConfig): boolean {
@@ -80,6 +102,10 @@ export function fromTracker(e: TicketEvent, t: TrackerConfig): boolean {
 
 /** Whether the event is the ticket reaching the team's "ready to test" status or label. */
 export function triggers(e: TicketEvent, t: TicketTrigger): boolean {
+  if (e.pull) {
+    if (!t.pullRequests || !e.pull.ready) return false;
+    if (e.pull.moved) return true;
+  }
   if (t.status && e.movedTo && same(e.movedTo, t.status)) return true;
   return !!t.label && e.labelsAdded.some((l) => same(l, t.label!));
 }

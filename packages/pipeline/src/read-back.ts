@@ -21,6 +21,8 @@ export interface Place {
   /** The entry's own address, as the save named it: an entry missing there is a bug. */
   own: boolean;
   texts: string[] | null;
+  /** The values in the page's own form fields, when it has any: an edit page. */
+  fields?: string[];
   /** Why it could not be read, when texts is null. */
   why?: string;
 }
@@ -31,12 +33,16 @@ export interface Sent {
   tag: string;
   /** What was typed into the free-text fields that carry the tag. */
   texts: string[];
+  /** What was typed into the other fields, for a page that shows the entry back in its form. */
+  others?: { label: string; value: string }[];
 }
 
 export interface ReadBack {
   /** For the form's note: where the entry was found, or why it was not — in both languages. */
   note: { en: string; ar: string };
   judgement?: Judgement;
+  /** The entry was nowhere Proov could look: another saved entry may still be found. */
+  nowhere?: true;
 }
 
 /** "the new entry's address https://…" / "the form's page https://…" in Arabic; the address stays. */
@@ -83,6 +89,19 @@ export function stringsOf(value: unknown, out: string[] = []): string[] {
   return out;
 }
 
+const digitsOf = (s: string) => s.replace(/\D/g, '');
+
+/** A field typed and saved that an edit page does not hold. A number compares by its digits, as sites format them. */
+function lostField(sent: Sent, place: Place, tags: string[]): { label: string; value: string } | undefined {
+  const fields = (place.fields ?? []).map(norm);
+  if (!fields.some((f) => tags.some((g) => f.includes(g)))) return undefined;
+  return sent.others?.find(({ value }) => {
+    const digits = digitsOf(value);
+    if (digits.length >= 6 && digits.length * 2 >= value.length) return !fields.some((f) => digitsOf(f).endsWith(digits.slice(-9)));
+    return !fields.some((f) => f.toLowerCase().includes(norm(value).toLowerCase()));
+  });
+}
+
 /** What `places` show of the `sent` entry: the same text, changed text, or nothing. */
 export function judgeReadBack(sent: Sent, places: Place[], formName: string): ReadBack {
   const tags = tagForms(sent.tag);
@@ -92,7 +111,23 @@ export function judgeReadBack(sent: Sent, places: Place[], formName: string): Re
     const holding = texts.filter((t) => tags.some((g) => t.includes(g)));
     if (!holding.length) continue;
     const changed = sent.texts.map(norm).filter((s) => !texts.some((t) => t.includes(s)));
-    if (!changed.length) return { note: entryNote(sent.caseName, 'same', p.where) };
+    if (!changed.length) {
+      const lost = lostField(sent, p, tags);
+      if (!lost) return { note: entryNote(sent.caseName, 'same', p.where) };
+      return {
+        note: entryNote(sent.caseName, 'changed', p.where),
+        judgement: {
+          ruleId: 'form-saved-field-lost',
+          category: 'functional',
+          severity: 'S2',
+          oracle: 'product',
+          deterministic: true,
+          reproductions: 1,
+          title: `${formName}: "${lost.label}" is not saved`,
+          detail: `Typed: "${lost.value}". The form at ${p.where} shows the rest of the entry, without it.`,
+        },
+      };
+    }
     const typed = changed[0]!;
     const came = cut(holding.find((t) => tags.some((g) => t.includes(g)))!, tags, typed.length);
     return {
@@ -127,7 +162,7 @@ export function judgeReadBack(sent: Sent, places: Place[], formName: string): Re
     };
   }
   const looked = places.map((p) => (p.texts === null ? `${p.where} (${p.why ?? 'could not be read'})` : p.where)).join('; ');
-  return { note: entryNote(sent.caseName, 'nowhere', '', looked) };
+  return { note: entryNote(sent.caseName, 'nowhere', '', looked), nowhere: true };
 }
 
 /** The part of `text` around the tag, about as long as what was typed. */

@@ -24,9 +24,10 @@ function settingFrom(b: Record<string, unknown>, kind: string, before: TicketTri
     testUrl: pick('testUrl', (v) => text(v, 2000), origin ?? ''),
     envType: pick('envType', (v) => (v === 'test' ? 'test' : 'production'), 'production'),
     commentBack: pick('commentBack', (v) => v !== false, true),
+    pullRequests: kind === 'github' && pick('pullRequests', (v) => v === true, false),
   };
   if (s.status && (kind === 'github' || kind === 'gitlab')) return { error: 'GitHub and GitLab issues are started by a label, not a status' };
-  if (!s.status && !s.label) return { error: kind === 'github' || kind === 'gitlab' ? 'name the label that means "ready to test"' : 'name the status or the label that means "ready to test"' };
+  if (!s.status && !s.label && !s.pullRequests) return { error: kind === 'github' ? 'name the label that means "ready to test", or test pull requests' : kind === 'gitlab' ? 'name the label that means "ready to test"' : 'name the status or the label that means "ready to test"' };
   const t = cleanTarget(s.testUrl);
   if ('error' in t || !/^https?:\/\//i.test(t.target)) return { error: 'the address to test must be a website address (http or https)' };
   return { ...s, testUrl: t.target };
@@ -91,10 +92,11 @@ export function registerTicketTriggerRoutes(app: FastifyInstance, ctx: ApiContex
     if (!event) return { ignored: 'not a ticket event' };
     if (!fromTracker(event, tracker.config as TrackerConfig)) return { ignored: 'the ticket is not in the connected tracker' };
     if (!triggers(event, s)) return { ignored: 'the ticket did not reach the status or label' };
-    if (await ticketTestUnderway(db, orgId, id, event.key)) return { ignored: `${event.key} is already being tested` };
+    const commit = event.pull?.moved ? event.pull.sha : undefined;
+    if (commit ? await ticketTestUnderway(db, orgId, id, commit, new Date(), { commit: true }) : await ticketTestUnderway(db, orgId, id, event.key)) return { ignored: `${event.key} is already being tested` };
     try {
-      const queued = await queueScan(db, s.testUrl, ticketTestOptions(s, id, event.key), { orgId });
-      await db.insert(schema.auditLog).values({ orgId, actorType: 'system', actorId: 'ticket-webhook', action: 'ticket.test', target: queued.scanId, meta: { key: event.key, kind: tracker.kind } });
+      const queued = await queueScan(db, s.testUrl, ticketTestOptions(s, id, event.key, commit), { orgId });
+      await db.insert(schema.auditLog).values({ orgId, actorType: 'system', actorId: 'ticket-webhook', action: 'ticket.test', target: queued.scanId, meta: { key: event.key, kind: tracker.kind, ...(event.pull ? { pullRequest: true } : {}) } });
       return reply.code(202).send({ ...queued, key: event.key });
     } catch (e) {
       if (e instanceof PlanLimitError) return reply.code(402).send({ error: e.message });

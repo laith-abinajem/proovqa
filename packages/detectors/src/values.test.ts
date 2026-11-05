@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { contentDetector } from './content.js';
 import { amountsOf, moneyIn, numberOf } from './values.js';
 
 const O = 'https://shop.test';
@@ -13,6 +14,30 @@ describe('numberOf', () => {
     expect(numberOf('1.234,50')).toBe(1234.5);
     expect(numberOf('1,234')).toBe(1234);
     expect(numberOf('1.234.567')).toBe(1234567);
+  });
+});
+
+describe('a value a page lost', () => {
+  const titleOf = (body: string) => contentDetector(`<!doctype html><html><body><h1>Board</h1><main>${body}</main></body></html>`, { url: `${O}/board`, locale: 'en' });
+
+  it('is found where it shows, however the page is built around it', () => {
+    expect(titleOf('<ul><li><a href="/t/1">undefined</a></li></ul>')[0]).toMatchObject({ ruleId: 'content-broken-value', severity: 'S2', title: 'A page shows "undefined" where a value belongs' });
+    expect(titleOf('<table><tr><td>Total</td><td>NaN SAR</td></tr></table>')[0]).toMatchObject({ ruleId: 'content-broken-value', title: 'A page shows "NaN" where a value belongs' });
+    expect(titleOf('<p>[object Object]</p>')[0]!.ruleId).toBe('content-broken-value');
+    expect(titleOf('<span>{{ customer.name }}</span>')[0]!.ruleId).toBe('content-broken-value');
+  });
+
+  it('is not a sentence about code, a code sample, or a word that holds it', () => {
+    const sentence = '<p>In JavaScript a variable that was declared and never given a value is undefined until it is assigned.</p>';
+    expect(titleOf(sentence).map((c) => c.ruleId)).toEqual(['content-placeholder']);
+    expect(titleOf('<code>undefined</code><pre>NaN</pre>')).toEqual([]);
+    expect(titleOf('<p>undefined-behavior</p>').map((c) => c.ruleId)).not.toContain('content-broken-value');
+    expect(titleOf('<p>BananaNaNa</p>')).toEqual([]);
+  });
+
+  it('a placeholder is found next to other elements, where glued text used to hide it', () => {
+    expect(titleOf('<p>lorem ipsum</p><p>Next</p>').map((c) => c.ruleId)).toEqual(['content-placeholder']);
+    expect(titleOf('<h2>Terms</h2><p>This sentence has a stray null value left in it by a broken template somewhere.</p>').map((c) => c.ruleId)).toEqual(['content-placeholder']);
   });
 });
 

@@ -211,6 +211,20 @@
       "when": 1793781836210,
       "tag": "0029_jazzy_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1793890302345,
+      "tag": "0030_lively_giant_girl",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1793890744601,
+      "tag": "0031_graceful_calypso",
+      "breakpoints": true
     }
   ]
 }

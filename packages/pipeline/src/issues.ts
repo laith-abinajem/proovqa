@@ -7,6 +7,7 @@
 import { seal, unseal, type VaultKey } from '@proov/auth-kit';
 import { schema, type Db } from '@proov/db';
 import { and, desc, eq, inArray } from 'drizzle-orm';
+import type { ChangeFile } from './change.js';
 import { markdownIssue, noRefs } from './exports.js';
 import { buildReportData } from './report-data.js';
 
@@ -52,7 +53,16 @@ export async function connectedTracker(db: Db, vk: VaultKey, projectId: string):
 }
 
 /** Reads the first ticket the texts name from the tracker in `config` (trackers' findTicket); null when none is named. */
-export type FindTicket = (config: unknown, texts: string[]) => Promise<{ key: string; title: string; body: string; url: string } | null>;
+export type FindTicket = (config: unknown, texts: string[]) => Promise<TicketRead | null>;
+
+/** A ticket as the tracker gives it; a pull request also has its changed files. */
+export interface TicketRead {
+  key: string;
+  title: string;
+  body: string;
+  url: string;
+  files?: ChangeFile[];
+}
 
 /** The ticket a change names, read from the site's own tracker — or why it could not be. */
 export async function ticketForProject(
@@ -61,7 +71,7 @@ export async function ticketForProject(
   projectId: string,
   texts: string[],
   find: FindTicket,
-): Promise<{ ticket: { key: string; title: string; body: string; url: string } } | { note: string } | null> {
+): Promise<{ ticket: TicketRead } | { note: string } | null> {
   const tracker = await connectedTracker(db, vk, projectId);
   if (!tracker) return { note: 'A ticket was named, but no issue tracker is connected for this site (Sites → Issue tracker), so it was not read.' };
   try {

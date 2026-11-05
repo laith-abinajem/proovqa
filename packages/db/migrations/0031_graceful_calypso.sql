@@ -1,0 +1,1 @@
+ALTER TABLE "ticket_triggers" ADD COLUMN "pull_requests" boolean DEFAULT false NOT NULL;

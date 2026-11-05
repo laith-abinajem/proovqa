@@ -1,4 +1,5 @@
 import { parse } from 'node-html-parser';
+import { wordsOf } from './text.js';
 import type { Detector, DetectorCandidate } from './types.js';
 
 // Go-live hygiene at page level: staging leftovers and launch basics (rulebook § 14).
@@ -79,7 +80,8 @@ export const hygieneDetector: Detector = (html, ctx) => {
     });
   }
 
-  const text = root.querySelector('body')?.text ?? '';
+  const body = root.querySelector('body');
+  const text = body ? wordsOf(body) : '';
   if (/\b(staging|dev environment|test environment|debug mode)\b/i.test(text.slice(0, 20000)) && !ctx.url.startsWith('file://')) {
     add({
       ruleId: 'golive-staging-text',

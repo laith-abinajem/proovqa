@@ -22,6 +22,8 @@ export async function runChecks(o: {
   origin: string;
   /** Controls never pressed, judged on the element itself (the session and the replay apply it). */
   refuse?: (pressed: Pressed) => string | null;
+  /** What the change says it does, for the review of a failure. */
+  about?: string;
   /** Stores the screenshot of check `i`; its key, or null when it could not be saved. */
   saveShot: (i: number, shot: Uint8Array) => Promise<string | null>;
   onCheck?: (i: number, check: ChangeCheck) => Promise<void>;
@@ -76,7 +78,7 @@ export async function runChecks(o: {
     }
     // A failure gets the same second look: wrong words in the test are not a bug in the site.
     if (outcome === 'failed' && r.outline) {
-      const judged = await judgeFailure(o.gateway, check, steps, steps[r.at ?? 0] ?? '', r.outline);
+      const judged = await judgeFailure(o.gateway, check, steps, steps[r.at ?? 0] ?? '', r.outline, o.about);
       if (judged && !judged.real) [outcome, reason] = ['not-verified', `It stopped at a check, but the page may be right: ${judged.why}`];
     }
     const shotKey = r.shot ? await o.saveShot(i, r.shot) : null;

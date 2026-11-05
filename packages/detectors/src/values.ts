@@ -2,6 +2,7 @@
 // list entry or card. Comparing them across pages catches a total changed in one place but not another.
 
 import { parse, type HTMLElement } from 'node-html-parser';
+import { wordsOf } from './text.js';
 
 export interface Amount {
   value: number;
@@ -83,11 +84,6 @@ export function moneyIn(text: string): Amount[] {
 
 const MAX_ITEM_TEXT = 400;
 const MAX_LEVELS = 4;
-
-/** The words of an element as a person reads them: two table cells are two words, not one. */
-function wordsOf(node: HTMLElement): string {
-  return node.childNodes.map((c) => (c.nodeType === 3 ? c.text : c.nodeType === 1 ? wordsOf(c as HTMLElement) : '')).join(' ');
-}
 
 const destination = (raw: string, pageUrl: string): string | null => {
   try {

@@ -3,7 +3,7 @@ import { createDb, schema } from '@proov/db';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { getOrCreateProject } from './project.js';
-import { BYPASS_HEADER, clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setBasicAuth, siteFetch, siteHeaders } from './site-access.js';
+import { apiTokenOf, BYPASS_HEADER, clearApiToken, clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setApiToken, setBasicAuth, siteFetch, siteHeaders } from './site-access.js';
 import { TEST_DB_URL } from './test-db.js';
 
 const db = createDb(TEST_DB_URL);
@@ -11,6 +11,20 @@ const vk = vaultKeyFrom('unit-vault-key-0123456789abcdef0123');
 const newProject = async () => (await getOrCreateProject(db, `https://access-${Math.random().toString(36).slice(2)}.test/`)).projectId;
 
 describe('site access settings', () => {
+  it('seals an API token, never returns it in the summary, and sends it with no page', async () => {
+    const projectId = await newProject();
+    expect(await apiTokenOf(db, vk, projectId)).toBeNull();
+    await setApiToken(db, vk, projectId, 'secret-api-token-value');
+    const [row] = await db.select().from(schema.siteAccess).where(eq(schema.siteAccess.projectId, projectId));
+    expect(JSON.stringify(row)).not.toContain('secret-api-token-value');
+    expect(JSON.stringify(await getSiteAccess(db, vk, projectId))).not.toContain('secret-api-token-value');
+    expect((await getSiteAccess(db, vk, projectId)).apiToken).toBe(true);
+    expect(await apiTokenOf(db, vk, projectId)).toBe('secret-api-token-value');
+    expect(await siteHeaders(db, vk, projectId)).toEqual({});
+    await clearApiToken(db, projectId);
+    expect(await apiTokenOf(db, vk, projectId)).toBeNull();
+  });
+
   it('makes a bypass secret, seals both secrets, and builds the headers', async () => {
     const projectId = await newProject();
     expect(await siteHeaders(db, vk, projectId)).toEqual({});
@@ -23,7 +37,7 @@ describe('site access settings', () => {
     expect(JSON.stringify(row)).not.toContain(bypass.value);
     expect(JSON.stringify(row)).not.toContain('pr3view-pass');
 
-    expect(await getSiteAccess(db, vk, projectId)).toEqual({ bypass, basicAuth: { username: 'preview' }, readable: true });
+    expect(await getSiteAccess(db, vk, projectId)).toEqual({ bypass, basicAuth: { username: 'preview' }, apiToken: false, readable: true });
     expect(await siteHeaders(db, vk, projectId)).toEqual({ [BYPASS_HEADER]: bypass.value, authorization: `Basic ${Buffer.from('preview:pr3view-pass').toString('base64')}` });
 
     // A new secret replaces the old one; removing each leaves the other.

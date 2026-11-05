@@ -6,8 +6,8 @@ import { Skeleton, useAsync, useCopy, useToast } from '../ui.js';
 
 const STEPS: Record<Tracker['kind'], { en: string; ar: string }> = {
   github: {
-    en: 'In the repository: Settings → Webhooks → Add webhook. Paste the address as the Payload URL, choose Content type "application/json", and under "Let me select individual events" tick Issues only.',
-    ar: 'في المستودع: Settings ← Webhooks ← Add webhook. الصق العنوان في Payload URL، واختر Content type ‏"application/json"، ومن "Let me select individual events" اختر Issues فقط.',
+    en: 'In the repository: Settings → Webhooks → Add webhook. Paste the address as the Payload URL, choose Content type "application/json", and under "Let me select individual events" tick Issues, and Pull requests to test those.',
+    ar: 'في المستودع: Settings ← Webhooks ← Add webhook. الصق العنوان في Payload URL، واختر Content type ‏"application/json"، ومن "Let me select individual events" اختر Issues، وPull requests لاختبارها.',
   },
   gitlab: {
     en: 'In the project: Settings → Webhooks → Add new webhook. Paste the address as the URL and tick "Issues events" only.',
@@ -40,7 +40,7 @@ export function TicketTests({ projectId, tracker }: { projectId: string; tracker
   }, [saved]);
 
   const value = (k: 'status' | 'label' | 'testUrl') => form[k] ?? '';
-  const ready = !!(value('label').trim() || (byStatus(tracker.kind) && value('status').trim()));
+  const ready = !!(value('label').trim() || (byStatus(tracker.kind) && value('status').trim()) || (tracker.kind === 'github' && form.pullRequests));
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -117,6 +117,12 @@ export function TicketTests({ projectId, tracker }: { projectId: string; tracker
               <input className="input" dir="ltr" maxLength={2000} value={value('testUrl')} placeholder={tr('this site’s address, or a staging one', 'عنوان هذا الموقع أو عنوان staging')} onChange={(e) => setForm({ ...form, testUrl: e.target.value })} />
             </label>
           </div>
+          {tracker.kind === 'github' ? (
+            <label className="row" style={{ gap: 6 }} title={tr('Proov reads its description and changed files, tests the address above, and comments on it. Drafts wait until they are ready.', 'يقرأ Proov وصفه وملفاته المعدّلة، ويختبر العنوان أعلاه، ويعلّق عليه. تنتظر المسودات حتى تصبح جاهزة.')}>
+              <input type="checkbox" checked={form.pullRequests ?? false} onChange={(e) => setForm({ ...form, pullRequests: e.target.checked })} />
+              {tr('Also test each pull request when it opens and when it gets new commits', 'اختبر أيضًا كل Pull Request عند فتحه وعند إضافة Commits جديدة إليه')}
+            </label>
+          ) : null}
           <label className="row" style={{ gap: 6 }}>
             <input type="checkbox" checked={form.commentBack ?? true} onChange={(e) => setForm({ ...form, commentBack: e.target.checked })} />
             {tr('Post the result on the ticket', 'انشر النتيجة على التذكرة')}

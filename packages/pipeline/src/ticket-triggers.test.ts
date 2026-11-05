@@ -11,7 +11,7 @@ const db = createDb(TEST_DB_URL);
 const vk = vaultKeyFrom('unit-vault-key-0123456789abcdef0123');
 const site = async (orgId?: string) => (await getOrCreateProject(db, `https://tickets-${Math.random().toString(36).slice(2)}.test/`, orgId)).projectId;
 const org = async () => (await db.insert(schema.organizations).values({ name: 'Ticket org', plan: 'internal' }).returning({ id: schema.organizations.id }))[0]!.id;
-const SETTING: TicketTriggerSetting = { enabled: true, status: null, label: 'ready-for-qa', testUrl: 'https://staging.shop.test/', envType: 'production', commentBack: true };
+const SETTING: TicketTriggerSetting = { enabled: true, status: null, label: 'ready-for-qa', testUrl: 'https://staging.shop.test/', envType: 'production', commentBack: true, pullRequests: false };
 
 describe('a site’s automatic ticket tests', () => {
   it('saves the setting with its secret’s hash, keeps the hash on later saves, and removes it', async () => {

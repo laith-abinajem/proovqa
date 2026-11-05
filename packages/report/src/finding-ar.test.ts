@@ -19,6 +19,9 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['auth-back-after-logout', 'Back reopens a signed-in page after logging out: /invoices', ['/invoices']],
   ['auth-role-reach', '"clerk" can open a page only "admin" reached: /admin/users', ['"clerk"', '"admin"', '/admin/users']],
   ['value-differs-across-pages', 'The same item shows a different amount on two pages: Invoice 8', ['Invoice 8']],
+  ['content-broken-value', 'A page shows "undefined" where a value belongs', ['"undefined"']],
+  ['form-saved-field-lost', 'Form "Save contact" on /contacts/1/edit: "Phone" is not saved', ['"Save contact"', '/contacts/1/edit', '"Phone"']],
+  ['api-other-account-data', "GET /api/me shows another account's data", ['GET /api/me']],
   // detectors/src/seo.ts
   ['seo-title-missing', 'Page has no <title>', ['<title>']],
   ['seo-meta-description-missing', 'Page has no meta description', ['meta description']],
@@ -308,6 +311,9 @@ const RULE_IDS = [
   'auth-back-after-logout',
   'auth-role-reach',
   'value-differs-across-pages',
+  'content-broken-value',
+  'form-saved-field-lost',
+  'api-other-account-data',
   // detectors
   'seo-title-missing', 'seo-meta-description-missing', 'seo-h1-missing', 'seo-h1-multiple', 'seo-structured-data-invalid', 'seo-structured-price-mismatch',
   'content-placeholder', 'rtl-dir-missing', 'bidi-unisolated-run',

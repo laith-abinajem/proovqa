@@ -3,7 +3,7 @@
 
 import type { SiteProfile } from '@proov/profiler';
 import type { Pressed } from '@proov/replay';
-import { planFrom, type ChangeCheck } from './change.js';
+import { asData, planFrom, type ChangeCheck } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 export const MAX_JOURNEYS = 3;
@@ -87,7 +87,7 @@ export async function planJourneys(
     `Kind of site: ${profile.primary}${profile.platform ? ` on ${profile.platform}` : ''}${profile.signals.hasCart ? ', has a cart' : ''}${profile.signals.hasLoginForm ? ', has a login' : ''}`,
     `Chosen journeys:\n${defaults.length ? defaults.map((j) => `- ${j.name} (from ${j.startUrl}${j.role ? `, as ${j.role}` : ''}): ${j.verify}`).join('\n') : 'none'}`,
     `Saved test accounts: ${site.roles.map((r) => r.name).join(', ') || 'none'}`,
-    `<pages>\n${site.pages.slice(0, 80).map((p) => `${p.url}${p.title ? ` — ${p.title.slice(0, 80)}` : ''}`).join('\n')}\n</pages>`,
+    `<pages>\n${asData(site.pages.slice(0, 80).map((p) => `${p.url}${p.title ? ` — ${p.title.slice(0, 80)}` : ''}`).join('\n'))}\n</pages>`,
   ].join('\n\n');
   const keep = (js: ChangeCheck[]) => js.filter((j) => !NEVER.test(plain(`${j.name} ${j.verify.replace(STOP, '')}`))).slice(0, MAX_JOURNEYS);
   try {

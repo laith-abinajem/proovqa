@@ -1,0 +1,77 @@
+{
+  "about": "Proov's test projects on GitHub, each a real app with real open pull requests. A bug pull request plants what `planted` lists, and its description does not say so; a clean one plants nothing, and must raise no new bug. `look` is matched against each finding and each failed check. Run: scripts/lab/run.mts.",
+  "owner": "laith-abinajem",
+  "repos": [
+    {
+      "name": "proov-lab-api",
+      "kind": "Backend only: a JSON API with bearer tokens, and no pages",
+      "port": 4201,
+      "pulls": {
+        "feature/offset-pagination": {
+          "planted": [
+            { "id": "bad limit crashes the list", "look": "/v1/projects\\?limit=.*server error|limit.*answered 5\\d\\d" },
+            { "id": "one project reads without a token", "look": "api-auth-not-enforced.*/v1/projects/|api-open-without-login.*/v1/projects/" }
+          ]
+        },
+        "feature/archived-filter": { "planted": [] }
+      }
+    },
+    {
+      "name": "proov-lab-fullstack",
+      "kind": "API with a frontend: thin pages that read everything from fetch",
+      "port": 4202,
+      "pulls": {
+        "feature/task-priority": {
+          "planted": [
+            { "id": "the board shows undefined for every task", "look": "content-broken-value.*undefined" },
+            { "id": "a task with no title crashes the API", "look": "POST /api/tasks.*server error" }
+          ]
+        },
+        "feature/done-count": { "planted": [] }
+      }
+    },
+    {
+      "name": "proov-lab-shop",
+      "kind": "E-commerce: products, search, a cart and a checkout",
+      "port": 4203,
+      "pulls": {
+        "feature/summer-sale": {
+          "planted": [
+            { "id": "the sale price shows only on the list", "look": "value-differs-across-pages.*(lantern|Camping)" },
+            { "id": "the search page crashes when opened", "look": "/search.*(500|server error|HTTP 5)|(500|server error|HTTP 5).*/search" }
+          ]
+        },
+        "feature/lowest-price-first": { "planted": [] }
+      }
+    },
+    {
+      "name": "proov-lab-crm",
+      "kind": "A small CRM: contacts, deals and two kinds of account",
+      "port": 4204,
+      "pulls": {
+        "feature/rounded-deal-amounts": {
+          "planted": [
+            { "id": "an agent can open the admin settings", "look": "auth-role-reach.*(/admin/settings)" },
+            { "id": "a deal's amount differs on the list and its page", "look": "value-differs-across-pages.*Beta rollout" },
+            { "id": "editing a contact loses the phone", "look": "form-saved-field-lost.*Phone" }
+          ]
+        },
+        "feature/contact-count": { "planted": [] }
+      }
+    },
+    {
+      "name": "proov-lab-proxy",
+      "kind": "A reverse proxy in front of a service",
+      "port": 4205,
+      "pulls": {
+        "feature/gateway-cache": {
+          "planted": [
+            { "id": "the cache serves one account's data to a visitor", "look": "api-open-without-login.*/api/(me|orders)" },
+            { "id": "a broken upstream shows the inside to visitors", "look": "api-error-details.*/api/reports" }
+          ]
+        },
+        "feature/request-id": { "planted": [] }
+      }
+    }
+  ]
+}

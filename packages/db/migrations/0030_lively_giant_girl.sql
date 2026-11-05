@@ -1,0 +1,1 @@
+ALTER TABLE "site_access" ADD COLUMN "api_token" jsonb;

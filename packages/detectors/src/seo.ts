@@ -1,4 +1,5 @@
 import { parse } from 'node-html-parser';
+import { wordsOf } from './text.js';
 import type { Detector } from './types.js';
 
 // SEO detector (HTML-level, deterministic). Standards/structure oracle.
@@ -125,7 +126,7 @@ function structuredPrices(data: unknown[]): number[] {
 function shownText(html: string): string {
   const root = parse(html);
   root.querySelectorAll('script, style, noscript, template').forEach((n) => n.remove());
-  return root.text
+  return wordsOf(root)
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/\u066b/g, '.')

@@ -23,6 +23,8 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['auth-logout-keeps-session', 'After pressing Log out, /invoices still opens for this browser.', ['/invoices']],
   ['auth-back-after-logout', 'The browser shows the page again from its memory: anyone at this computer can read it. Sending Cache-Control: no-store on signed-in pages stops this.', ['Cache-Control: no-store']],
   ['auth-role-reach', 'No link led "clerk" to this page, but its address opens it. If this account is meant to see it, mark this as not a bug.', ['"clerk"']],
+  ['form-saved-field-lost', 'Typed: "+12025550123". The form at the form\'s page https://x.test/contacts/1/edit shows the rest of the entry, without it.', ['+12025550123', 'https://x.test/contacts/1/edit']],
+  ['api-other-account-data', "Signed in as yusuf, its answer holds \"dana@x.test\", another test account. If this account may see it, mark this as not a bug.\nRequest: curl -X GET 'https://x.test/api/me'", ['yusuf', 'dana@x.test', 'curl -X GET']],
   ['value-differs-across-pages', 'Invoice 8: 120.00 SAR on /invoices, 135.00 SAR on /invoices/8.', ['Invoice 8', '120.00 SAR', '/invoices', '135.00 SAR', '/invoices/8']],
   // data only
   ['js-uncaught-error', "Cannot read properties of undefined (reading 'map')", [], true],

@@ -23,6 +23,34 @@ describe('reading a tracker webhook', () => {
     expect(ticketEvent('github', { 'x-github-event': 'push' }, { ref: 'main' })).toBeNull();
   });
 
+  it('GitHub: a pull request that opened or got new commits, not a draft or an edit', () => {
+    const event = (action: string, draft = false, from = 'acme/shop', sha = 'abc123') => ticketEvent('github', { 'x-github-event': 'pull_request' }, { action, number: 7, pull_request: { number: 7, draft, head: { sha, repo: { full_name: from } } }, repository: { full_name: 'acme/shop' } });
+    for (const action of ['opened', 'reopened', 'ready_for_review', 'synchronize']) expect(event(action), action).toEqual({ key: '#7', labelsAdded: [], scope: 'acme/shop', pull: { sha: 'abc123', moved: true, ready: true } });
+    expect(event('opened', true)!.pull).toEqual({ sha: 'abc123', moved: true, ready: false });
+    expect(event('opened', false, 'stranger/shop')!.pull).toEqual({ sha: 'abc123', moved: true, ready: false });
+    expect(event('opened', false, 'acme/shop', '')!.pull).toEqual({ sha: '', moved: false, ready: true });
+    expect(event('edited')!.pull).toEqual({ sha: 'abc123', moved: false, ready: true });
+    expect(event('closed')!.pull).toEqual({ sha: 'abc123', moved: false, ready: true });
+    expect(ticketEvent('github', { 'x-github-event': 'pull_request' }, { action: 'labeled', label: { name: 'qa' }, pull_request: { number: 7 }, repository: { full_name: 'acme/shop' } })!.labelsAdded).toEqual(['qa']);
+    expect(ticketEvent('github', { 'x-github-event': 'pull_request' }, { action: 'opened', pull_request: { number: '7/../../user' } })).toBeNull();
+  });
+
+  it('a pull request starts a test only when the team asked for that', () => {
+    const pull = (over: Partial<{ sha: string; moved: boolean; ready: boolean }>, labelsAdded: string[] = []) => ({ key: '#7', labelsAdded, scope: 'acme/shop', pull: { sha: 'abc', moved: true, ready: true, ...over } });
+    expect(triggers(pull({}), { label: 'qa', pullRequests: true })).toBe(true);
+    expect(triggers(pull({}), { label: 'qa', pullRequests: false })).toBe(false);
+    expect(triggers(pull({}), { label: 'qa' })).toBe(false);
+    expect(triggers(pull({ moved: false }), { pullRequests: true })).toBe(false);
+    // A draft or a fork never starts a test, even by its label.
+    expect(triggers(pull({ ready: false }), { pullRequests: true })).toBe(false);
+    expect(triggers(pull({ ready: false, moved: false }, ['qa']), { label: 'qa', pullRequests: true })).toBe(false);
+    // A label on a pull request counts only when pull requests are on.
+    expect(triggers(pull({ moved: false }, ['qa']), { label: 'qa', pullRequests: false })).toBe(false);
+    expect(triggers(pull({ moved: false }, ['qa']), { label: 'qa', pullRequests: true })).toBe(true);
+    // An issue is as before.
+    expect(triggers({ key: '#7', labelsAdded: ['qa'], scope: 'acme/shop' }, { label: 'qa', pullRequests: false })).toBe(true);
+  });
+
   it('GitLab: labels added in this change; Linear: a state change and labels', () => {
     const gl = ticketEvent('gitlab', {}, { object_kind: 'issue', object_attributes: { iid: 7 }, project: { id: 99, path_with_namespace: 'acme/shop' }, changes: { labels: { previous: [{ title: 'bug' }], current: [{ title: 'bug' }, { title: 'ready-for-qa' }] } } });
     expect(gl).toEqual({ key: '#7', labelsAdded: ['ready-for-qa'], scope: 'acme/shop 99' });

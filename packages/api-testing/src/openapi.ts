@@ -54,6 +54,8 @@ export interface SpecCheckResult {
   checked: number;
   /** Operations not called, with why (a value Proov cannot know, another host, the cap). */
   skipped: { path: string; reason: string }[];
+  /** The documented reads, filled from the description's examples, for a check signed in to call. */
+  reads: { url: string; secured: boolean }[];
   candidates: DetectorCandidate[];
 }
 
@@ -220,7 +222,7 @@ export function readSpec(path: string, type: string, text: string): unknown {
 
 /** Find the site's API description and hold each documented read to it. */
 export async function runSpecChecks(o: { origin: string; fetch: typeof fetch; userAgent: string }): Promise<SpecCheckResult> {
-  const out: SpecCheckResult = { specUrl: null, operations: 0, checked: 0, skipped: [], candidates: [] };
+  const out: SpecCheckResult = { specUrl: null, operations: 0, checked: 0, skipped: [], reads: [], candidates: [] };
   let spec: Json | null = null;
   for (const p of SPEC_PATHS) {
     const url = `${o.origin}${p}`;
@@ -244,6 +246,7 @@ export async function runSpecChecks(o: { origin: string; fetch: typeof fetch; us
   const { ops, skipped } = specOperations(spec, out.specUrl);
   out.operations = ops.length + skipped.filter((s) => s.path !== '*').length;
   out.skipped = skipped;
+  out.reads = ops.map((op) => ({ url: op.url, secured: op.secured }));
   for (const op of ops.slice(MAX_CALLS)) out.skipped.push({ path: op.path, reason: `over the ${MAX_CALLS}-call limit of one scan` });
   for (const op of ops.slice(0, MAX_CALLS)) {
     const a = await call(o.fetch, op.url, o.userAgent);

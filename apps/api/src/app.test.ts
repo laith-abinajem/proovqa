@@ -322,7 +322,7 @@ describe('a ticket that reaches "ready to test" starts a change test', () => {
     expect((await call('PUT', url, { cookie: t, body: { testUrl: 'https://staging.tickets.test/' } })).json()).toEqual({ trigger: expect.objectContaining({ label: 'ready-for-qa', testUrl: 'https://staging.tickets.test/' }) });
     const read = await call('GET', url, { cookie: t });
     expect(read.body).not.toContain(saved.hookUrl.split('/').pop()!);
-    expect(read.json()).toEqual({ trigger: { enabled: true, status: null, label: 'ready-for-qa', testUrl: 'https://staging.tickets.test/', envType: 'production', commentBack: true } });
+    expect(read.json()).toEqual({ trigger: { enabled: true, status: null, label: 'ready-for-qa', testUrl: 'https://staging.tickets.test/', envType: 'production', commentBack: true, pullRequests: false } });
   });
 
   it('the webhook tests only the connected repository’s ticket that got the label, once at a time', async () => {
@@ -360,6 +360,33 @@ describe('a ticket that reaches "ready to test" starts a change test', () => {
     expect((await hook(fresh, labeled(47, 'ready-for-qa'))).statusCode).toBe(404);
     expect((await call('DELETE', url, { cookie: t })).json()).toEqual({ ok: true });
     expect((await call('GET', url, { cookie: t })).json()).toEqual({ trigger: null });
+  });
+
+  it('a pull request starts a test when the team turned that on: once per commit, and never a draft', async () => {
+    const t = await account('petra@tickets.test');
+    const site = (await call('POST', '/api/sites', { cookie: t, body: { target: 'https://shop.pulls.test/' } })).json() as { id: string };
+    const url = `/api/projects/${site.id}/ticket-trigger`;
+    await saveTracker(db, ctx.vaultKey, site.id, 'github', 'GitHub · acme/shop', { kind: 'github', token: 'x'.repeat(30), repo: 'acme/shop' });
+    expect((await call('PUT', url, { cookie: t, body: {} })).json()).toEqual({ error: 'name the label that means "ready to test", or test pull requests' });
+    const saved = (await call('PUT', url, { cookie: t, body: { pullRequests: true, testUrl: 'https://staging.pulls.test/' } })).json() as { hookUrl: string; trigger: { pullRequests: boolean } };
+    expect(saved.trigger.pullRequests).toBe(true);
+    const path = new URL(saved.hookUrl).pathname;
+    const pr = (action: string, n: number, sha: string, draft = false, repo = 'acme/shop', from = repo) => ({ action, number: n, pull_request: { number: n, draft, head: { sha, repo: { full_name: from } } }, repository: { full_name: repo } });
+
+    expect((await hook(path, pr('opened', 7, 'aaa', true), 'pull_request')).json()).toEqual({ ignored: 'the ticket did not reach the status or label' });
+    expect((await hook(path, pr('opened', 7, 'aaa', false, 'someone/else'), 'pull_request')).json()).toEqual({ ignored: 'the ticket is not in the connected tracker' });
+    expect((await hook(path, pr('opened', 7, 'aaa', false, 'acme/shop', 'stranger/shop'), 'pull_request')).json()).toEqual({ ignored: 'the ticket did not reach the status or label' });
+    const started = await hook(path, pr('opened', 7, 'aaa'), 'pull_request');
+    expect(started.statusCode).toBe(202);
+    const [scan] = await db.select({ target: schema.scans.target, options: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, (started.json() as { scanId: string }).scanId));
+    expect(scan).toMatchObject({ target: 'https://staging.pulls.test/', options: { change: { refTexts: ['#7', 'aaa'], trackerProjectId: site.id, reportTo: '#7' } } });
+    // The same commit again is not a new test; a new commit is.
+    expect((await hook(path, pr('opened', 7, 'aaa'), 'pull_request')).json()).toEqual({ ignored: '#7 is already being tested' });
+    expect((await hook(path, pr('synchronize', 7, 'bbb'), 'pull_request')).statusCode).toBe(202);
+    // However long ago: a commit is tested once.
+    await db.update(schema.scans).set({ status: 'done', createdAt: new Date(Date.now() - 3 * 3600_000) }).where(eq(schema.scans.id, (started.json() as { scanId: string }).scanId));
+    expect((await hook(path, pr('reopened', 7, 'aaa'), 'pull_request')).json()).toEqual({ ignored: '#7 is already being tested' });
+    expect((await hook(path, pr('edited', 7, 'ccc'), 'pull_request')).json()).toEqual({ ignored: 'the ticket did not reach the status or label' });
   });
 });
 

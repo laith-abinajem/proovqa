@@ -311,6 +311,32 @@ describe('posting a result on a ticket', () => {
   });
 });
 
+describe('reading a GitHub pull request as a ticket', () => {
+  const t = { kind: 'github' as const, token: 'x'.repeat(30), repo: 'acme/shop' };
+
+  it('brings its changed files and patches, and leaves Proov\'s own past result out', async () => {
+    const { f, calls } = fake(
+      [200, { title: 'Add a filter', body: 'It filters.', html_url: 'https://github.com/acme/shop/pull/7', state: 'open', labels: [], pull_request: { url: 'x' } }],
+      [200, [{ body: '**Proov tested this change:** 1 of 2 check(s) work.' }, { body: 'Looks good to me.' }]],
+      [200, [{ filename: 'src/a.ts', status: 'modified', additions: 2, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }, { filename: 'old.ts', status: 'removed', additions: 0, deletions: 9 }]],
+    );
+    const ticket = await readIssue(t, '#7', f);
+    expect(calls.at(-1)!.url).toContain('/pulls/7/files?per_page=100');
+    expect(ticket.files).toEqual([
+      { path: 'src/a.ts', status: 'modified', additions: 2, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+      { path: 'old.ts', status: 'deleted', additions: 0, deletions: 9 },
+    ]);
+    expect(ticket.body).toContain('Looks good to me.');
+    expect(ticket.body).not.toContain('Proov tested this change');
+  });
+
+  it('an issue has no files, and asks for none', async () => {
+    const { f, calls } = fake([200, { title: 'A bug', body: 'x', html_url: 'u', state: 'open', labels: [] }], [200, []]);
+    expect((await readIssue(t, '#8', f)).files).toBeUndefined();
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe('finding the ticket a change names', () => {
   it('GitHub and GitLab: hash numbers and number-led branch names', () => {
     expect(ticketRefs(gh, ['45-export-invoices', 'Export invoices (fixes #45, see #46)', 'merged #45'])).toEqual(['#45', '#46']);

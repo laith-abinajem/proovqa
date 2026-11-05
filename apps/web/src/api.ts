@@ -262,6 +262,7 @@ export interface TicketTrigger {
   testUrl: string;
   envType: 'production' | 'test';
   commentBack: boolean;
+  pullRequests: boolean;
 }
 export const TRACKER_NAME: Record<Tracker['kind'], string> = { github: 'GitHub', gitlab: 'GitLab', jira: 'Jira', linear: 'Linear' };
 
@@ -278,6 +279,7 @@ export interface SentIssue {
 export interface SiteAccess {
   bypass: { header: string; value: string } | null;
   basicAuth: { username: string } | null;
+  apiToken: boolean;
   readable: boolean;
 }
 
@@ -705,6 +707,8 @@ export const api = {
   rotateBypass: (projectId: string) => request<{ header: string; value: string }>(`/api/projects/${projectId}/access/bypass`, json('POST')),
   removeBypass: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/bypass`, json('DELETE')),
   setStagingPassword: (projectId: string, b: { username: string; password: string }) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('PUT', b)),
+  setApiToken: (projectId: string, token: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/api-token`, json('PUT', { token })),
+  removeApiToken: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/api-token`, json('DELETE')),
   removeStagingPassword: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('DELETE')),
   testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),
   monitors: () => request<Monitor[]>('/api/monitors'),

@@ -94,6 +94,13 @@ describe('sweepChecks', () => {
     expect(sweepChecks({ ...base, seen: [seen('/api/invoices/7', { role: 'admin' })], routes: ['GET /api/invoices/:id'] }).map((c) => c.url)).toEqual([`${O}/api/invoices/7`]);
   });
 
+  it('never asks a visitor whether a public endpoint is open: the root, health and the API’s own description', () => {
+    const checks = sweepChecks({ ...base, seen: [seen('/health', { role: 'admin' })], routes: ['GET /', 'GET /openapi.json', 'GET /api/swagger.json', 'GET /status'] });
+    expect(checks).toHaveLength(5);
+    for (const c of checks) expect(c.role, c.url).toBeUndefined();
+    expect(sweepChecks({ ...base, routes: ['GET /api/healthcare/plans'] })[0]!.role).toBe('admin');
+  });
+
   it('stays small', () => {
     const many = Array.from({ length: 30 }, (_, i) => seen(`/api/thing${i}`));
     expect(sweepChecks({ ...base, seen: many })).toHaveLength(12);
@@ -157,6 +164,17 @@ describe('runApiCheck', () => {
     expect(run.candidates[0]!.detail).toContain(`curl -X GET '${O}/api/invoices/not-a-real-id'`);
   });
 
+  it('names the endpoint the same whatever values the check used, so one crash is one finding', async () => {
+    const s = site((req) => (req.url.includes('limit=not-') ? json(500, {}) : json(200, { total: 1 })));
+    const one = await runApiCheck({ ...read, url: `${O}/api/invoices?limit=2&offset=1` }, { send: s.send, ...rules() });
+    const two = await runApiCheck({ ...read, url: `${O}/api/invoices?limit=1000` }, { send: s.send, ...rules() });
+    const bad = (r: typeof one) => r.candidates.find((c) => c.ruleId === 'api-bad-input-server-error')!;
+    expect(bad(one).title).toBe('GET /api/invoices?limit=… answers a server error on bad input');
+    expect(bad(two).title).toBe(bad(one).title);
+    expect(bad(two).locator).toBe(bad(one).locator);
+    expect(bad(one).detail).toContain('limit=not-2');
+  });
+
   it('a server error once on bad input goes to review, not a bug', async () => {
     let n = 0;
     const s = site((req) => (req.url.endsWith('/not-a-real-id') ? (n++ ? json(404, {}) : json(500, {})) : json(200, { total: 1 })));
@@ -193,6 +211,29 @@ describe('runApiCheck', () => {
     expect(noField.reason).toBe('Its answer lacks: total.');
     const wrongStatus = await runApiCheck({ ...write, body: {} }, { send: site(() => json(200, {})).send, ...rules() });
     expect(wrongStatus.reason).toBe('It answered 200, not 201.');
+  });
+
+  it('a list item’s field counts however a model writes it', async () => {
+    const s = site(() => json(200, { tasks: [{ id: 1, name: 'a' }] }));
+    const run = await runApiCheck({ ...read, url: `${O}/api/tasks`, expectFields: ['tasks.0.id', 'tasks[0].name', 'tasks[].id'] }, { send: s.send, ...rules() });
+    expect(run.outcome).toBe('passed');
+    const lacking = await runApiCheck({ ...read, url: `${O}/api/tasks`, expectFields: ['tasks.0.priority'] }, { send: s.send, ...rules() });
+    expect(lacking.reason).toBe('Its answer lacks: tasks.0.priority.');
+  });
+
+  it('a valid call whose answer shows the inside is reported, whatever its status', async () => {
+    const trace = 'Error: connect ECONNREFUSED 10.0.0.5:4000\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1636:16)';
+    const run = await runApiCheck({ ...read, url: `${O}/api/reports` }, { send: site(() => ({ status: 502, contentType: 'text/plain', text: trace })).send, ...rules() });
+    expect(run.candidates.map((c) => [c.ruleId, c.title])).toContainEqual(['api-error-details', 'API error answer shows internal details: GET /api/reports']);
+  });
+
+  it('an answer holding another test account’s name goes to review', async () => {
+    const me: ApiCheck = { name: 'Me', method: 'GET', url: `${O}/api/me`, verify: 'It answers', role: 'yusuf' };
+    const s = site(() => json(200, { email: 'dana@harbor.test' }));
+    const run = await runApiCheck(me, { send: s.send, otherAccounts: ['dana@harbor.test'], ...rules() });
+    expect(run.candidates[0]).toMatchObject({ ruleId: 'api-other-account-data', severity: 'S1', needsReview: true, title: "GET /api/me shows another account's data" });
+    const own = await runApiCheck(me, { send: site(() => json(200, { email: 'yusuf@harbor.test' })).send, otherAccounts: ['dana@harbor.test'], ...rules() });
+    expect(own.candidates).toEqual([]);
   });
 
   it('a nested field counts, by its path or its parent', async () => {
