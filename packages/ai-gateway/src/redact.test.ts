@@ -22,6 +22,34 @@ describe('redact', () => {
     expect(redact('token ghp_abcdefghijklmnopqrstuvwxyz0123')).toContain('[SECRET]');
   });
 
+  it('strips secret values from an address, by name or token shape', () => {
+    const cases = [
+      ['https://shop.test/reset?token=abc123', 'https://shop.test/reset?token=[SECRET]'],
+      ['https://shop.test/cart?a=1&session_id=xyz', 'https://shop.test/cart?a=1&session_id=[SECRET]'],
+      ['https://shop.test/login#access_token=short', 'https://shop.test/login#access_token=[SECRET]'],
+      ['https://shop.test/invite?invite-code=short1', 'https://shop.test/invite?invite-code=[SECRET]'],
+      ['https://shop.test/x?ref=9f8e7d6c5b4a39281706', 'https://shop.test/x?ref=[SECRET]'],
+      ['<a href="/y?a=1&amp;token=abc">go</a>', '<a href="/y?a=1&amp;token=[SECRET]">go</a>'],
+      ['https://shop.test/a?resetCode=abc', 'https://shop.test/a?resetCode=[SECRET]'],
+      ['https://shop.test/a?PHPSESSID=abc&user[key]=abc&connect.sid=abc', 'https://shop.test/a?PHPSESSID=[SECRET]&user[key]=[SECRET]&connect.sid=[SECRET]'],
+      ['https://shop.test/a?PASSWORD=abc&pass=abc&pw=abc&totp=123', 'https://shop.test/a?PASSWORD=[SECRET]&pass=[SECRET]&pw=[SECRET]&totp=[SECRET]'],
+      ['https://shop.test/cb?next=/x?access_token=abc', 'https://shop.test/cb?next=/x?access_token=[SECRET]'],
+      ['https://shop.test/login?next=%2Freset%3Ftoken%3Dabc', 'https://shop.test/login?next=[SECRET]'],
+      ['https://shop.test/x?ref=dGhpc2lzYXNlY3JldDEyMw==', 'https://shop.test/x?ref=[SECRET]'],
+    ];
+    for (const [address, masked] of cases) expect(redact(`Address now: ${address}`)).toBe(`Address now: ${masked}`);
+  });
+
+  it('keeps ordinary address values, so a tester can read where it is', () => {
+    for (const address of ['https://shop.test/search?q=lantern', 'https://shop.test/p?page=2&sort=price&dir=asc', '/search?q=two-person-tent-for-families#reviews']) {
+      expect(redact(address)).toBe(address);
+    }
+  });
+
+  it('does not catch a token inside an address path: masking those would hide ordinary addresses too', () => {
+    expect(redact('https://shop.test/reset/abc123def456')).toBe('https://shop.test/reset/abc123def456');
+  });
+
   it('strips exact known secrets even when they look ordinary', () => {
     const out = redact('the password is Hunter2Pass!', { knownSecrets: ['Hunter2Pass!'] });
     expect(out).not.toContain('Hunter2Pass!');

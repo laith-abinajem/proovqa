@@ -1,9 +1,5 @@
-// Redaction — runs on every string before it reaches a model.
-// Two layers:
-//  1. Exact known secrets (credential values, TOTP seeds) from the vault — these must NEVER
-//     appear in a model request. This backs the canary-secret CI test.
-//  2. Pattern-based PII (emails, phones, IBANs, card numbers, API keys / high-entropy tokens).
-// Conservative by design: it may over-redact, never under-redact.
+// Runs on every prompt before it reaches a model: exact secrets a caller names, then patterns for PII, API keys and an address's secret-looking values.
+// Patterns lower exposure and can miss a secret (a token inside an address's path, say), so they over-redact where they can and promise nothing.
 
 export interface RedactOptions {
   /** Exact secret values to strip (passwords, tokens, TOTP seeds). */
@@ -12,6 +8,8 @@ export interface RedactOptions {
 
 type Replacement = string | ((match: string) => string);
 const PATTERNS: Array<[RegExp, Replacement]> = [
+  // a value in an address's query or fragment
+  [/[?&#;][\w.%[\]-]{1,60}=[^\s&#;?"'<>]+/g, redactParam],
   // emails
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[EMAIL]'],
   // IBAN (2 letters, 2 digits, 10-30 alnum)
@@ -28,6 +26,17 @@ const PATTERNS: Array<[RegExp, Replacement]> = [
   // phone-like: 9-15 digits, optional leading + and separators (after cards so cards win first)
   [/(?<!\d)\+?\d[\d\s().-]{7,}\d(?!\d)/g, redactPhone],
 ];
+
+const SECRET_PARAM = /token|session|secret|pass|pwd|auth|jwt|signature|credential|ticket|saml|(?:sid|sig|key|code|otp|state|nonce|pin|pw)\]?$/i;
+
+// Removed by its name, a token's shape, or an address encoded inside it (?next=%2Freset%3Ftoken%3Dabc); an ordinary value stays (?q=lantern).
+function redactParam(match: string): string {
+  const eq = match.indexOf('=');
+  const value = match.slice(eq + 1);
+  const tokenShaped = /^[\w.~+/=%-]{16,}$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value);
+  const holdsAddress = /%3[DF]/i.test(value);
+  return SECRET_PARAM.test(match.slice(1, eq)) || tokenShaped || holdsAddress ? `${match.slice(0, eq + 1)}[SECRET]` : match;
+}
 
 // Only treat a numeric run as a phone if it has 9-15 digits; otherwise leave it
 // (avoids eating prices, quantities and short ids).

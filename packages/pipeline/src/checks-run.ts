@@ -71,7 +71,7 @@ export async function runChecks(o: {
     // A pass is looked at once more by a call that did not write it: steps that reached the
     // result another way prove nothing about the promise.
     if (outcome === 'passed') {
-      const judged = await judgeCheck(o.gateway, check, steps);
+      const judged = await judgeCheck(o.gateway, check, steps, r.finalUrl);
       if (judged && !judged.tests) [outcome, reason] = ['not-verified', `It ran to the end, but its steps do not test what was promised: ${judged.why}`];
     }
     const shotKey = r.shot ? await o.saveShot(i, r.shot) : null;

@@ -94,6 +94,12 @@ describe('stepFrom and nextFrom', () => {
     expect(nextFrom('{"done":true,"expect":[{"kind":"expect-text","text":"Exported"}]}', O)).toEqual({ proofs: [{ kind: 'expect-text', text: 'Exported' }] });
     expect(nextFrom('{"next":{"kind":"expect-url","contains":"/pdf"}}', O)).toEqual({ proofs: [{ kind: 'expect-url', contains: '/pdf' }] });
     expect(nextFrom('{"cannot":"there is no export on this site"}', O)).toEqual({ cannot: 'there is no export on this site' });
+    // A value the gateway hid from the AI is never tested as if the page showed it, which would report a false bug.
+    const hidden = { unreadable: 'a step used a value hidden from you, such as [SECRET] or [EMAIL]; work from what the page lets you name' };
+    expect(nextFrom(`{"next":{"kind":"goto","url":"${O}/reset?token=[SECRET]"}}`, O)).toEqual(hidden);
+    expect(nextFrom('{"done":true,"expect":[{"kind":"expect-url","contains":"token=[SECRET]"}]}', O)).toEqual(hidden);
+    expect(nextFrom('{"done":true,"expect":[{"kind":"expect-text","text":"[EMAIL]"}]}', O)).toEqual(hidden);
+    expect(nextFrom('{"cannot":"only [EMAIL] is shown"}', O)).toEqual({ cannot: 'only [EMAIL] is shown' });
     expect(nextFrom('{"done":true,"expect":[]}', O)).toEqual({ unreadable: 'the steps had nothing that proves the check' });
     expect(nextFrom('{"done":true,"expect":[{"kind":"click","target":{"role":"button","name":"Go"}}]}', O)).toEqual({ unreadable: 'a proof was an action, not something to look for' });
     expect(nextFrom('nope', O)).toEqual({ unreadable: 'the AI answer could not be read' });

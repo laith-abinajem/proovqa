@@ -70,13 +70,23 @@ describe('the main journeys', () => {
     const judge = (text: string): ModelGateway => ({ run: (req) => (said.push(`${req.system}\n${req.prompt}`), Promise.resolve({ text })) });
     const search = { name: 'Search the shop', verify: 'Searching for "lantern" lists the Camping lantern', startUrl: `${O}/search` };
     const detour = ['1. Type "lantern" into textbox "Search"', '2. Click button "Search"', '3. Click link "Home"', '4. Click link "Camping lantern"', '5. Check "Camping lantern" is shown'];
-    expect(await judgeCheck(judge('{"tests":false,"why":"the result was found from the home page, not by the search"}'), search, detour)).toEqual({ tests: false, why: 'the result was found from the home page, not by the search' });
+    expect(await judgeCheck(judge('{"tests":false,"why":"the result was found from the home page, not by the search"}'), search, detour, `${O}/p/lantern`)).toEqual({ tests: false, why: 'the result was found from the home page, not by the search' });
     expect(said[0]).toContain('<test>\nName: Search the shop');
     expect(said[0]).toContain('3. Click link "Home"');
-    expect(await judgeCheck(judge('{"tests":true}'), search, detour.slice(0, 2))).toEqual({ tests: true });
+    expect(await judgeCheck(judge('{"tests":true}'), search, detour.slice(0, 2), `${O}/search`)).toEqual({ tests: true });
     // No usable answer: the replay's pass stands.
-    expect(await judgeCheck(judge('maybe'), search, detour)).toBeNull();
-    expect(await judgeCheck({ run: () => Promise.reject(new Error('down')) }, search, detour)).toBeNull();
+    expect(await judgeCheck(judge('maybe'), search, detour, `${O}/search`)).toBeNull();
+    expect(await judgeCheck({ run: () => Promise.reject(new Error('down')) }, search, detour, `${O}/search`)).toBeNull();
+  });
+
+  it('the second look knows the pages the test opened and ended on, by path only', async () => {
+    const said: string[] = [];
+    const judge: ModelGateway = { run: (req) => (said.push(`${req.system}\n${req.prompt}`), Promise.resolve({ text: '{"tests":true}' })) };
+    const note = { name: 'Cart note', verify: 'The cart shows the free shipping note', startUrl: `${O}/cart?session=secret1` };
+    await judgeCheck(judge, note, ['1. Check "Free shipping" is shown'], `${O}/cart/review?token=secret2#secret3`);
+    expect(said[0]).toContain('Opened on: /cart\nEnded on: /cart/review\nSteps:');
+    expect(said[0]).toContain('one that opens on the promised page needs no step to get there');
+    expect(said[0]).not.toMatch(/secret[123]/);
   });
 });
 
