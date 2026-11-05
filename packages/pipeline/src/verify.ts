@@ -2,6 +2,7 @@
 // "not a bug" is demoted to needs-review (never deleted). Deterministic findings and errors are left as bugs.
 
 import type { GroupedFinding } from './findings.js';
+import { jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 export interface VerifyResult {
@@ -31,14 +32,8 @@ function promptFor(g: GroupedFinding): string {
 type Verdict = 'confirmed' | 'not-a-bug' | 'unsure';
 
 export function parseVerdict(text: string): Verdict | null {
-  const m = /\{[\s\S]*\}/.exec(text);
-  if (!m) return null;
-  try {
-    const v = (JSON.parse(m[0]) as Record<string, unknown>)['verdict'];
-    return v === 'confirmed' || v === 'not-a-bug' || v === 'unsure' ? v : null;
-  } catch {
-    return null;
-  }
+  const v = jsonFromModel(text)?.['verdict'];
+  return v === 'confirmed' || v === 'not-a-bug' || v === 'unsure' ? v : null;
 }
 
 /** Verifies reported (non-deterministic) bugs; a confident not-a-bug is demoted to needs-review. */

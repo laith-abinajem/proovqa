@@ -93,7 +93,7 @@ export async function planJourneys(
   try {
     const res = await gateway.run({ tier: 'strong', system: PLAN_SYSTEM, prompt, estimatedCost: PLAN_ESTIMATE });
     const plan = planFrom(res.text, site.origin, site.roles.map((r) => r.name));
-    if (!plan || !plan.checks.length) return { journeys: keep(defaults), ...(defaults.length ? {} : { note: 'The journey plan could not be read, so no journeys were walked.' }) };
+    if (!plan || !plan.checks.length) return { journeys: keep(defaults), note: `The journey plan could not be read, so ${defaults.length ? "only the site's default journeys" : 'no journeys'} were walked.` };
     // The money tour's stop line is Proov's own, whatever the model wrote.
     const journeys = plan.checks.map((j) => (/checkout|payment|الدفع/i.test(`${j.name} ${j.verify}`) && !/stop before pay/i.test(j.verify) ? { ...j, verify: `${j.verify} ${STOP}` } : j));
     return { journeys: keep(journeys) };

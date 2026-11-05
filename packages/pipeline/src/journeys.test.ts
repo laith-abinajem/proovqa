@@ -61,7 +61,13 @@ describe('the main journeys', () => {
     const down = await planJourneys(answer(new Error('This month’s AI allowance is used up')), shop, { origin: O, pages: [], roles: [] });
     expect(down.journeys.map((j) => j.name)).toEqual(['Money tour: from a product to checkout']);
     expect(down.note).toMatch(/AI journey planning was not available \(This month’s AI allowance is used up\)/);
-    expect((await planJourneys(answer('no json'), shop, { origin: O, pages: [], roles: [] })).journeys).toHaveLength(1);
+    const unread = await planJourneys(answer('no json'), shop, { origin: O, pages: [], roles: [] });
+    expect(unread.journeys).toHaveLength(1);
+    expect(unread.note).toBe("The journey plan could not be read, so only the site's default journeys were walked.");
+    const twice = `{"checks":[{"name":"Old","verify":"x","startUrl":"${O}/","role":null}]}\n\nWait, I need to correct the role. Corrected output:\n\n{"checks":[{"name":"Search the shop","verify":"It finds the lantern","startUrl":"${O}/search"},{"name":"Open a product","verify":"It shows its price","startUrl":"${O}/"}]}`;
+    const corrected = await planJourneys(answer(twice), shop, { origin: O, pages: [], roles: [] });
+    expect(corrected.journeys.map((j) => j.name)).toEqual(['Search the shop', 'Open a product']);
+    expect(corrected.note).toBeUndefined();
     expect(await planJourneys(answer('no json'), { ...app, profiles: ['P1'] }, { origin: O, pages: [], roles: [] })).toEqual({ journeys: [], note: 'The journey plan could not be read, so no journeys were walked.' });
   });
 

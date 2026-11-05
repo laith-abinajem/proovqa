@@ -4,6 +4,7 @@
 import { schema, type Db } from '@proov/db';
 import { bitsApart, exactKey, NEAR_BITS, simHash, type Lesson } from '@proov/experience';
 import { eq, sql } from 'drizzle-orm';
+import { jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 export type Verdict = 'accept' | 'reject' | 'unsure';
@@ -52,14 +53,8 @@ const GRADE_SYSTEM =
 const GRADE_ESTIMATE = { inputTokens: 300, outputTokens: 40, usd: 0.0001 };
 
 function parseGrade(text: string): Verdict {
-  const m = /\{[\s\S]*\}/.exec(text);
-  if (!m) return 'unsure';
-  try {
-    const v = (JSON.parse(m[0]) as Record<string, unknown>)['verdict'];
-    return v === 'accept' || v === 'reject' ? v : 'unsure';
-  } catch {
-    return 'unsure';
-  }
+  const v = jsonFromModel(text)?.['verdict'];
+  return v === 'accept' || v === 'reject' ? v : 'unsure';
 }
 
 /** A grader backed by the model; a call that fails is treated as "unsure" so the lesson waits for the founder. */

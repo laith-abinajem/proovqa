@@ -3,6 +3,7 @@
 
 import { anonymityHits, AREAS, CHECKS, COVERAGE, KINDS, SAFETY, SEVERITIES, type Area, type Kind, type Lesson } from '@proov/experience';
 import type { GroupedFinding } from './findings.js';
+import { jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 const SYSTEM = [
@@ -41,14 +42,8 @@ const inSet = <T extends string>(set: readonly T[], v: unknown): v is T => typeo
 
 /** Builds a validated, anonymous Lesson from the model's JSON, or null when it is malformed or names a specific. */
 export function lessonFrom(json: string, id: string): Lesson | null {
-  const m = /\{[\s\S]*\}/.exec(json);
-  if (!m) return null;
-  let o: Record<string, unknown>;
-  try {
-    o = JSON.parse(m[0]) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  const o = jsonFromModel(json);
+  if (!o) return null;
   const rawKind = o['kind'];
   const kindList = Array.isArray(rawKind) ? rawKind : typeof rawKind === 'string' ? [rawKind] : [];
   const kind = kindList.filter((k): k is Kind => inSet(KINDS, k));

@@ -2,6 +2,7 @@
 // not-user-facing needs-review findings to observation; never creates, deletes or promotes to bug.
 
 import type { GroupedFinding } from './findings.js';
+import { jsonFromModel } from './model-json.js';
 
 /** The gateway seam the pipeline depends on; the composition root supplies the real @proov/ai-gateway. */
 export interface ModelGateway {
@@ -42,14 +43,8 @@ function promptFor(g: GroupedFinding): string {
 type Verdict = 'bug' | 'not-user-facing' | 'unsure';
 
 export function parseVerdict(text: string): Verdict | null {
-  const m = /\{[\s\S]*\}/.exec(text);
-  if (!m) return null;
-  try {
-    const v = (JSON.parse(m[0]) as Record<string, unknown>)['verdict'];
-    return v === 'bug' || v === 'not-user-facing' || v === 'unsure' ? v : null;
-  } catch {
-    return null;
-  }
+  const v = jsonFromModel(text)?.['verdict'];
+  return v === 'bug' || v === 'not-user-facing' || v === 'unsure' ? v : null;
 }
 
 /** Reviews the scan's needs-review findings with the model; a clear non-user-facing one becomes an observation. */

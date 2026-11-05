@@ -2,6 +2,7 @@
 // the model plans checks for it, then works each out step by step on the live page, across pages.
 
 import { describeStep, type FlowStep, type Target } from '@proov/replay';
+import { jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 export interface ChangeFile {
@@ -95,17 +96,6 @@ const NEXT_SYSTEM = [
 const PLAN_ESTIMATE = { inputTokens: 5000, outputTokens: 900, usd: 0.02 };
 const NEXT_ESTIMATE = { inputTokens: 4000, outputTokens: 250, usd: 0.001 };
 
-function json(text: string): Record<string, unknown> | null {
-  const m = /\{[\s\S]*\}/.exec(text);
-  if (!m) return null;
-  try {
-    const o = JSON.parse(m[0]) as unknown;
-    return o && typeof o === 'object' && !Array.isArray(o) ? (o as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
 /** An absolute address on the site's own origin, or null (another site, or not an address). */
 export function sameSite(url: unknown, origin: string): string | null {
   if (typeof url !== 'string' || !url.trim()) return null;
@@ -148,7 +138,7 @@ function changeText(ctx: ChangeContext): string {
 
 /** Validates a plan from the model: same-site pages and checks only, capped, the team's pages always in. */
 export function planFrom(text: string, origin: string, roles: string[], named: string[] = []): ChangePlan | null {
-  const o = json(text);
+  const o = jsonFromModel(text);
   if (!o) return null;
   const pages = [...named, ...(Array.isArray(o['pages']) ? o['pages'] : [])]
     .map((p) => sameSite(p, origin))
@@ -245,7 +235,7 @@ export type NextMove = { step: FlowStep } | { proofs: FlowStep[] } | { cannot: s
 const HIDDEN_VALUE = /\[(?:EMAIL|IBAN|CARD|PHONE|SECRET)\]/;
 
 export function nextFrom(text: string, origin: string): NextMove {
-  const o = json(text);
+  const o = jsonFromModel(text);
   if (!o) return { unreadable: 'the AI answer could not be read' };
   if (typeof o['cannot'] === 'string') return { cannot: str(o['cannot'], 300) || 'this site offers no way to do it' };
   if (HIDDEN_VALUE.test(JSON.stringify(o))) return { unreadable: 'a step used a value hidden from you, such as [SECRET] or [EMAIL]; work from what the page lets you name' };
@@ -334,7 +324,7 @@ const pathOf = (url: string) => new URL(url).pathname;
 export async function judgeCheck(gateway: ModelGateway, check: ChangeCheck, steps: string[], endedOn: string): Promise<{ tests: true } | { tests: false; why: string } | null> {
   try {
     const prompt = `<test>\nName: ${check.name}\nWhen it works: ${check.verify}\nOpened on: ${pathOf(check.startUrl)}\nEnded on: ${pathOf(endedOn)}\nSteps:\n${steps.join('\n')}\n</test>`;
-    const o = json((await gateway.run({ tier: 'small', system: JUDGE_SYSTEM, prompt, estimatedCost: JUDGE_ESTIMATE })).text);
+    const o = jsonFromModel((await gateway.run({ tier: 'small', system: JUDGE_SYSTEM, prompt, estimatedCost: JUDGE_ESTIMATE })).text);
     if (o?.['tests'] === true) return { tests: true };
     if (o?.['tests'] === false) return { tests: false, why: str(o['why'], 300) || 'the steps do not test what was promised' };
     return null;
