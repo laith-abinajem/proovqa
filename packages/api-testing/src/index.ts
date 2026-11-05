@@ -11,6 +11,7 @@
 
 import type { ApiCall, DetectorCandidate } from '@proov/browser';
 
+export { apiCheckFrom, badInputCases, curlOf, MAX_API_CHECKS, runApiCheck, sweepChecks, type ApiAnswer, type ApiCheck, type ApiCheckRun, type ApiMethod, type ApiOutcome, type ApiRequest, type ApiSend } from './active.js';
 export { MAX_CALLS, runSpecChecks, shapeProblems, SPEC_PATHS, specOperations, type SpecCheckResult, type SpecOperation } from './openapi.js';
 
 export interface ApiEndpoint {

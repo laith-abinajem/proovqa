@@ -11,6 +11,74 @@ const PATCH_MAX = 4000;
 // Listed by name but not quoted: lockfiles, build output and minified code say nothing a tester reads.
 const NOT_QUOTED = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|go\.sum|composer\.lock)$|(^|\/)(dist|build|vendor|node_modules)\/|\.min\.(js|css)$|\.(png|jpe?g|gif|webp|svg|ico|woff2?|pdf)$/i;
 
+// Not places a change can break for a user: tests, docs and settings that happen to name a function.
+const NOT_REACHABLE = /(^|\/)(__tests__|tests?|spec|e2e|docs?)\/|\.(test|spec|e2e)\.|_test\.(go|py)$|\.(md|txt|json|ya?ml|toml|lock)$/i;
+// Too common to say anything when searched for by name.
+const TOO_COMMON = new Set(['func', 'def', 'class', 'if', 'for', 'while', 'switch', 'catch', 'return', 'function', 'constructor', 'init', 'main', 'test', 'it', 'describe', 'render', 'get', 'set', 'run', 'call', 'apply', 'then', 'map', 'filter', 'handler', 'index', 'default', 'new', 'async', 'await']);
+const DECLARES = [
+  /\bfunction\s*\*?\s+([A-Za-z_$][\w$]*)/,
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\b|function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)/,
+  /\bdef\s+([A-Za-z_]\w*)/,
+  /\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/,
+  /\bclass\s+([A-Za-z_]\w*)/,
+  /\b(?:public|private|protected)\s+(?:static\s+)?(?:async\s+)?(?:[\w<>[\],]+\s+)?([A-Za-z_]\w*)\s*\(/,
+  /^\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^;]*\)\s*(?::\s*[^{=;]+)?\{\s*$/,
+];
+const MAX_SYMBOLS = 10;
+const MAX_USED_IN = 15;
+
+/** The functions and classes a patch touches: named in a changed line, or the one git names around a hunk. */
+export function changedSymbols(patch: string): string[] {
+  const found = new Set<string>();
+  const add = (line: string) => {
+    for (const re of DECLARES) {
+      const name = re.exec(line)?.[1];
+      if (name && name.length > 2 && !TOO_COMMON.has(name)) found.add(name);
+    }
+  };
+  // Context lines count until a hunk's first change: the function around the change often starts there.
+  let beforeChange = false;
+  for (const line of patch.split('\n')) {
+    const hunk = /^@@ [^@]* @@ ?(.*)$/.exec(line);
+    if (hunk) {
+      add(hunk[1]!);
+      beforeChange = true;
+    } else if (/^[+-](?![+-])/.test(line)) {
+      add(line.slice(1));
+      beforeChange = false;
+    } else if (beforeChange && line.startsWith(' ')) add(line.slice(1));
+  }
+  return [...found];
+}
+
+const ROUTE = /(?:\.|::|@\w*\.?)(get|post|put|patch|delete)\(\s*['"`](\/[^'"`\s)]*)['"`]/gi;
+const MAX_ROUTES = 40;
+
+/** The endpoints a source file declares: Express, Fastify, Koa, Hono, FastAPI, Flask's verbs, Gin, Echo, Laravel. */
+export function routesIn(source: string): string[] {
+  return [...source.matchAll(ROUTE)].map((m) => `${m[1]!.toUpperCase()} ${m[2]!}`);
+}
+
+/** What else in the repository uses the changed code, by name: `git grep` needs no build and knows no language. */
+function impactOf(files: NonNullable<ChangeInput['files']>, run: Run): NonNullable<ChangeInput['impact']> {
+  const changed = new Set(files.map((f) => f.path));
+  const declaredIn = new Map<string, string>();
+  for (const f of files) for (const s of changedSymbols(f.patch ?? '')) if (!declaredIn.has(s)) declaredIn.set(s, f.path);
+  const impact: NonNullable<ChangeInput['impact']> = [];
+  for (const [symbol, changedIn] of [...declaredIn].slice(0, MAX_SYMBOLS)) {
+    let listed: string;
+    try {
+      listed = run('git', ['grep', '-l', '-w', '-F', '--', symbol]);
+    } catch {
+      // git grep exits 1 when nothing else names it.
+      continue;
+    }
+    const users = listed.split('\n').filter((p) => p && !changed.has(p) && !NOT_REACHABLE.test(p) && !NOT_QUOTED.test(p));
+    if (users.length) impact.push({ symbol, changedIn, usedIn: users.slice(0, MAX_USED_IN), ...(users.length > MAX_USED_IN ? { total: users.length } : {}) });
+  }
+  return impact;
+}
+
 const STATUS: Record<string, string> = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'copied', T: 'modified' };
 
 export interface ChangeOptions {
@@ -78,6 +146,16 @@ export function gitChange(env: Record<string, string | undefined>, run: Run, o: 
       // A file git cannot show a patch for is still listed by name.
     }
   }
+  const impact = impactOf(files, run);
+  const routes = new Set<string>();
+  for (const path of [...files.filter((f) => f.status !== 'deleted').map((f) => f.path), ...impact.flatMap((i) => i.usedIn)]) {
+    if (NOT_QUOTED.test(path) || NOT_REACHABLE.test(path)) continue;
+    try {
+      for (const r of routesIn(run('git', ['show', `HEAD:${path}`]))) routes.add(r);
+    } catch {
+      // A file git cannot show has no routes to read; the rest of the change still stands.
+    }
+  }
   const tryRun = (args: string[]) => {
     try {
       return run('git', args).trim();
@@ -95,6 +173,8 @@ export function gitChange(env: Record<string, string | undefined>, run: Run, o: 
     ...(summary ? { summary: summary.slice(0, 4000) } : {}),
     ...(refTexts.length ? { refTexts } : {}),
     ...(files.length ? { files } : {}),
+    ...(impact.length ? { impact } : {}),
+    ...(routes.size ? { routes: [...routes].slice(0, MAX_ROUTES) } : {}),
     ...(branch ? { branch } : {}),
     ...(commit ? { commit } : {}),
     ...(pr.title ? { title: pr.title } : {}),

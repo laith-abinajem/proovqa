@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { analyzeApi, runSpecChecks, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
+import { analyzeApi, runSpecChecks, sweepChecks, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
@@ -19,7 +19,7 @@ import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, ch
 import { describeStep, replayFlow, type FlowStep, type Pressed } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawledPage, type CrawlResult } from '@proov/crawler';
 import { schema, type Db } from '@proov/db';
-import { runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
+import { amountsOf, runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
 import { gatekeeperCheck } from '@proov/gatekeeper';
 import { profileSite } from '@proov/profiler';
 import { isPrivateOrReservedHost } from '@proov/safety';
@@ -45,11 +45,14 @@ import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
 import { changeComment, MAX_PAGES, planChange, sameSite, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
+import { runApiChecks } from './api-checks.js';
+import { authChanged, runAuthChecks } from './auth-checks.js';
 import { runChecks } from './checks-run.js';
 import { journeyRefusal, planJourneys } from './journeys.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { postTicketComment, ticketForProject, trackerSiteFor, type CommentOnTicket, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
+import { valueDifferences } from './value-consistency.js';
 import { aiVerify } from './verify.js';
 import { compareLayouts, compareShots } from './visual.js';
 import { giveScanBack, planFor } from './plan-limits.js';
@@ -352,45 +355,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     for (const p of pages) p.locale = langOf(p.html, profile.primaryLocale);
     await db.update(schema.scans).set({ profile: profile as unknown as Record<string, unknown>, profiles: profile.profiles }).where(eq(schema.scans.id, scanId));
 
-    // ---- 2b. a change to test: the pages and checks that prove it (change.ts) -------------
-    let change: { ctx: ChangeContext; plan: ChangePlan; notes: string[] } | null = null;
-    if (so.change && !isFile) {
-      await progress({ stage: 'plan', percent: 31, message: 'Reading the change and planning its checks…' }, true);
-      const ctx: ChangeContext = { ...so.change };
-      const notes: string[] = [];
-      // A ticket's webhook may test a staging site while the ticket lives in another site's tracker.
-      ctx.trackerProjectId = await trackerSiteFor(db, scan.projectId, ctx.trackerProjectId);
-      if (!ctx.ticket && ctx.refTexts?.length && opts.findTicket && opts.vaultKey) {
-        const found = await ticketForProject(db, opts.vaultKey, ctx.trackerProjectId, ctx.refTexts, opts.findTicket);
-        if (found && 'ticket' in found) ctx.ticket = found.ticket;
-        else if (found) notes.push(found.note);
-      }
-      const roleNames = (await db.select({ role: schema.siteLogins.role }).from(schema.siteLogins).where(eq(schema.siteLogins.projectId, scan.projectId))).map((r) => r.role);
-      const origin = new URL(startUrl).origin;
-      const plan = gateway
-        ? await planChange(gateway, ctx, { origin, pages: pages.map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}) })), roles: roleNames })
-        : { pages: (ctx.pages ?? []).filter((u) => u.startsWith(origin)), checks: [], note: 'AI is off (no Claude key), so the change was not read or planned; only the pages you named were tested.' };
-      if (plan.note) notes.push(plan.note);
-      // The crawler's form of each address, so the plan's pages match the pages found.
-      plan.pages = plan.pages.map((u) => normalizeUrl(u) ?? u);
-      for (const c of plan.checks) c.startUrl = normalizeUrl(c.startUrl) ?? c.startUrl;
-      // A page the plan needs that the crawl did not reach is opened on its own.
-      for (const url of plan.pages.slice(0, MAX_PAGES * 2)) {
-        if (pages.some((p) => p.url === url)) continue;
-        const one = await crawlSite(url, { fetchImpl: sf, maxPages: 1, userAgent: opts.userAgent }).catch(() => null);
-        const p0 = one?.pages[0];
-        if (p0 && !pages.some((p) => p.url === p0.url)) pages.push({ ...workOf(p0, `p${pages.length}`), locale: langOf(p0.html, profile.primaryLocale) });
-        else if (!p0) notes.push(`${url} could not be opened for the change test.`);
-      }
-      change = { ctx, plan, notes };
-    }
-
-    // Which pages get the full browser pass: a change's own pages first, then home, critical pages
-    // and template representatives.
-    const changeKeys = change && useBrowser ? pages.filter((p) => change.plan.pages.includes(p.url) && p.status === 200).map((p) => p.key) : [];
-    const fullKeys = new Set([...changeKeys, ...pickFullPages(pages, home, useBrowser ? Math.max(0, maxFull - changeKeys.length) : 0).map((p) => p.key)]);
-    for (const p of pages) p.full = fullKeys.has(p.key);
-
     const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
     const cands: ScopedCandidate[] = [];
     const scope = (c: DetectorCandidate, p: { url: string; key: string; critical: boolean; locale: string; role?: string }, browser: string, viewport = 'desktop'): ScopedCandidate => ({
@@ -524,6 +488,52 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         }
       }
     }
+
+    // ---- 3c. a change to test: the pages and checks that prove it (change.ts). After the logins, so
+    // the plan knows the pages behind them ------------------------------------------------------
+    let change: { ctx: ChangeContext; plan: ChangePlan; notes: string[] } | null = null;
+    if (so.change && !isFile) {
+      await progress({ stage: 'plan', percent: 31, message: 'Reading the change and planning its checks…' }, true);
+      const ctx: ChangeContext = { ...so.change };
+      const notes: string[] = [];
+      // A ticket's webhook may test a staging site while the ticket lives in another site's tracker.
+      ctx.trackerProjectId = await trackerSiteFor(db, scan.projectId, ctx.trackerProjectId);
+      if (!ctx.ticket && ctx.refTexts?.length && opts.findTicket && opts.vaultKey) {
+        const found = await ticketForProject(db, opts.vaultKey, ctx.trackerProjectId, ctx.refTexts, opts.findTicket);
+        if (found && 'ticket' in found) ctx.ticket = found.ticket;
+        else if (found) notes.push(found.note);
+      }
+      const roleNames = [...roles.keys()];
+      const origin = new URL(startUrl).origin;
+      // The endpoints a past scan saw: the planner names real ones, and the page pass has not run yet.
+      const [seenBefore] = await db.select({ coverage: schema.scans.coverage }).from(schema.scans).where(and(eq(schema.scans.projectId, scan.projectId), eq(schema.scans.status, 'done'), ne(schema.scans.id, scanId))).orderBy(desc(schema.scans.createdAt)).limit(1);
+      const endpoints = ((seenBefore?.coverage as { api?: { endpoints?: { key: string }[] } } | null)?.api?.endpoints ?? []).map((e) => e.key);
+      const plan = gateway
+        ? await planChange(gateway, ctx, { origin, pages: pages.map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) })), roles: roleNames, endpoints })
+        : { pages: (ctx.pages ?? []).filter((u) => u.startsWith(origin)), checks: [], note: 'AI is off (no Claude key), so the change was not read or planned; only the pages you named were tested.' };
+      if (plan.note) notes.push(plan.note);
+      // The crawler's form of each address, so the plan's pages match the pages found.
+      plan.pages = plan.pages.map((u) => normalizeUrl(u) ?? u);
+      for (const c of plan.checks) c.startUrl = normalizeUrl(c.startUrl) ?? c.startUrl;
+      // A page the plan needs that the crawl did not reach is opened on its own.
+      for (const url of plan.pages.slice(0, MAX_PAGES * 2)) {
+        if (pages.some((p) => p.url === url)) continue;
+        const one = await crawlSite(url, { fetchImpl: sf, maxPages: 1, userAgent: opts.userAgent }).catch(() => null);
+        const p0 = one?.pages[0];
+        if (p0 && !pages.some((p) => p.url === p0.url)) pages.push({ ...workOf(p0, `p${pages.length}`), locale: langOf(p0.html, profile.primaryLocale) });
+        else if (!p0) notes.push(`${url} could not be opened for the change test.`);
+      }
+      change = { ctx, plan, notes };
+    }
+
+    // Which pages get the full browser pass: a change's own pages first, then home, critical pages
+    // and template representatives. A test account's pages were chosen with its login.
+    const changeKeys = change && useBrowser ? pages.filter((p) => change.plan.pages.includes(p.url) && p.status === 200).map((p) => p.key) : [];
+    const visitorPages = pages.filter((p) => !p.role);
+    const fullKeys = new Set([...changeKeys, ...pickFullPages(visitorPages, home, useBrowser ? Math.max(0, maxFull - changeKeys.length) : 0).map((p) => p.key)]);
+    for (const p of visitorPages) p.full = fullKeys.has(p.key);
+    for (const p of pages) if (p.role && fullKeys.has(p.key)) p.full = true;
+
 
     // Screenshots are evidence, not results: if storage stays down after its retries, the scan
     // is still saved and the report says how many screenshots are missing.
@@ -1206,6 +1216,83 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
+    // ---- 4c3a. the change's API calls, past the UI (api-checks.ts) ----------------------------
+    if (change) {
+      const planned = change.plan.api ?? [];
+      const n = planned.length;
+      if (!useBrowser) change.notes.push(n ? `The ${n} API check(s) need the browser pass, so they did not run.` : "The site's API was not checked: that needs the browser pass.");
+      else if (!verified) change.notes.push(n ? `The ${n} API check(s) were not run: Proov calls a site's API past its pages only after its owner is verified (Sites → Verify).` : "The site's API was not checked: Proov calls an API past its pages only after the site's owner is verified (Sites → Verify).");
+      else {
+        const ab = new BrowserSession();
+        try {
+          await ab.open();
+          const sweep = sweepChecks({
+            origin: new URL(startUrl).origin,
+            seen: pages.flatMap((p) => (p.result?.api ?? []).map((call) => ({ method: call.method, url: call.url, ...(p.role ? { role: p.role } : {}), hasCredential: !!call.credentialParams?.length }))),
+            routes: change.ctx.routes ?? [],
+            planned,
+            roles: [...roles.keys()],
+          });
+          const runs = await runApiChecks({
+            checks: planned,
+            sweep,
+            allowWrites: envType === 'test',
+            origin: new URL(startUrl).origin,
+            headers: { 'user-agent': opts.userAgent, ...access },
+            landingOf: (role) => roles.get(role)?.outcome?.landingUrl,
+            refuse: (method, path) => journeyRefusal({ role: 'form', name: `${method} ${path}`, also: true }),
+            newContext: async (role) => {
+              const state = role ? roles.get(role)?.state : undefined;
+              if (role && !state) return null;
+              return ab.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            },
+            onCheck: (i) => progress({ stage: 'browser', percent: 90, message: `Testing the change: API call ${i + 1} of ${n + sweep.length}…` }, true),
+          });
+          for (const run of runs) {
+            changeResults.push(run.result);
+            for (const c of run.candidates) cands.push(scope(c, home, 'http'));
+          }
+        } catch (e) {
+          change.notes.push(`The API checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await ab.close().catch((e: unknown) => console.warn(`[scan] closing the API browser failed: ${(e as Error).message}`));
+        }
+      }
+    }
+
+    // ---- 4c3b. a change to sign-in: the fixed login checks, from each test account (auth-checks.ts) ----
+    if (change && authChanged(change.ctx)) {
+      if (!roles.size) change.notes.push('This change touches signing in, but the site has no saved test login, so Proov could not test it. Add one (Sites → Logins).');
+      else if (!useBrowser) change.notes.push('The login checks need the browser pass, so they did not run.');
+      else if (!verified) change.notes.push('The login checks were not run: Proov tests signing in only after the site\'s owner is verified (Sites → Verify).');
+      else {
+        const lb = new BrowserSession();
+        try {
+          await lb.open();
+          const auth = await runAuthChecks({
+            session: lb,
+            roles,
+            pages: pages.map((p) => ({ url: p.url, status: p.status, ...(p.role ? { role: p.role } : {}) })),
+            allowWrites: checkWrites,
+            testSite: envType === 'test',
+            origin: new URL(startUrl).origin,
+            newContext: async (role) => {
+              const state = role ? roles.get(role)?.state : undefined;
+              if (role && !state) return null;
+              return lb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+            },
+            onCheck: (what) => progress({ stage: 'browser', percent: 90, message: `Testing the change's sign-in: ${what}…` }, true),
+          });
+          changeResults.push(...auth.results);
+          for (const c of auth.candidates) cands.push(scope(c, home, 'chromium'));
+        } catch (e) {
+          change.notes.push(`The login checks could not run: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await lb.close().catch((e: unknown) => console.warn(`[scan] closing the login browser failed: ${(e as Error).message}`));
+        }
+      }
+    }
+
     // The money tour and a logged-in app's main area, on top of every page already tested.
     let journeys: { results: ChangeCheckResult[]; notes: string[] } | null = null;
     if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage))) {
@@ -1250,6 +1337,65 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         } catch (e) {
           journeys.notes.push(`The main journeys could not be walked: ${(e as Error).message.split('\n')[0]}`);
         }
+      }
+    }
+
+    // ---- 4c5. one item's amount across pages (value-consistency.ts) ----------------------
+    // Read from what the page pass rendered; a difference is looked at once more before it is reported.
+    const valueNotes: string[] = [];
+    const seenAmounts = (html: string, url: string) => {
+      const found = amountsOf(html, url);
+      return { ...found, items: found.items.map((i) => ({ ...i, href: normalizeUrl(i.href) ?? i.href })) };
+    };
+    const differences = valueDifferences(pages.flatMap((p) => (p.result?.html && p.status === 200 ? [{ url: p.url, ...(p.role ? { role: p.role } : {}), amounts: seenAmounts(p.result.html, p.url) }] : [])));
+    if (differences.length && useBrowser) {
+      await progress({ stage: 'browser', percent: 90, message: 'Looking again at amounts that differ between pages…' }, true);
+      const vb = new BrowserSession();
+      try {
+        await vb.open();
+        for (const d of differences) {
+          const state = d.role ? roles.get(d.role)?.state : undefined;
+          if (d.role && !state) continue;
+          const ctx = await vb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
+          try {
+            const again = [];
+            for (const url of [d.on, d.elsewhere]) {
+              const page = await ctx.newPage();
+              await page.goto(url, { waitUntil: 'load', timeout: 20_000 });
+              await page.waitForLoadState('networkidle', { timeout: 3_000 }).catch(() => {});
+              again.push({ url, ...(d.role ? { role: d.role } : {}), amounts: seenAmounts(await page.content(), url) });
+              await page.close();
+            }
+            if (!valueDifferences(again).some((x) => x.href === d.href)) continue;
+            const pathOf = (u: string) => new URL(u).pathname;
+            const label = d.label || pathOf(d.href);
+            cands.push(
+              scope(
+                {
+                  detector: 'values',
+                  ruleId: 'value-differs-across-pages',
+                  category: 'functional',
+                  severity: 'S2',
+                  oracle: 'product',
+                  deterministic: false,
+                  reproductions: 2,
+                  ...(gateway ? {} : { needsReview: true }),
+                  title: `The same item shows a different amount on two pages: ${label}`,
+                  locator: `value:${d.href}`,
+                  detail: `${label}: ${d.shows} on ${pathOf(d.on)}, ${d.showsThere} on ${pathOf(d.elsewhere)}.`,
+                },
+                pages.find((p) => p.url === d.on && p.role === d.role) ?? home,
+                'chromium',
+              ),
+            );
+          } finally {
+            await ctx.close().catch(() => {});
+          }
+        }
+      } catch (e) {
+        valueNotes.push(`Amounts that differ between pages could not be looked at again: ${(e as Error).message.split('\n')[0]}`);
+      } finally {
+        await vb.close().catch((e: unknown) => console.warn(`[scan] closing the values browser failed: ${(e as Error).message}`));
       }
     }
 
@@ -1642,7 +1788,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- coverage + finish ----
     const tested = pages.filter((p) => p.tested);
-    const notCovered: string[] = [];
+    const notCovered: string[] = [...valueNotes];
     if (crawl?.capped) notCovered.push(so.onlyPage ? `Only this page was tested (as asked); ${crawl.notOpened} linked page(s) were not opened.` : `${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;

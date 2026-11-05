@@ -7,6 +7,7 @@ import { seoDetector } from './seo.js';
 import type { Detector, DetectorCandidate, DetectorContext } from './types.js';
 
 export * from './types.js';
+export { amountsOf, moneyIn, type Amount, type ItemAmounts, type PageAmounts } from './values.js';
 export { seoDetector, contentDetector, rtlDetector, formsDetector, headersDetector, hygieneDetector, compromiseDetector };
 
 /** Page-level HTML detectors (run on every page — the "light" set). */

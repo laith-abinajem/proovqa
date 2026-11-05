@@ -2,7 +2,7 @@
 // steps that worked are replayed fresh for the verdict. Change tests and journeys share it.
 
 import { describeStep, openStepSession, replayFlow, type FlowStep, type Pressed, type ReplayResult } from '@proov/replay';
-import { exploreCheck, judgeCheck, outcomeOf, type ChangeCheck, type ChangeCheckResult } from './change.js';
+import { exploreCheck, judgeCheck, judgeFailure, outcomeOf, type ChangeCheck, type ChangeCheckResult } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 type Context = Parameters<typeof openStepSession>[0];
@@ -73,6 +73,11 @@ export async function runChecks(o: {
     if (outcome === 'passed') {
       const judged = await judgeCheck(o.gateway, check, steps, r.finalUrl);
       if (judged && !judged.tests) [outcome, reason] = ['not-verified', `It ran to the end, but its steps do not test what was promised: ${judged.why}`];
+    }
+    // A failure gets the same second look: wrong words in the test are not a bug in the site.
+    if (outcome === 'failed' && r.outline) {
+      const judged = await judgeFailure(o.gateway, check, steps, steps[r.at ?? 0] ?? '', r.outline);
+      if (judged && !judged.real) [outcome, reason] = ['not-verified', `It stopped at a check, but the page may be right: ${judged.why}`];
     }
     const shotKey = r.shot ? await o.saveShot(i, r.shot) : null;
     runs.push({

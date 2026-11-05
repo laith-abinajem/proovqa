@@ -50,6 +50,10 @@ export interface ChangeInput {
   refTexts?: string[];
   pages?: string[];
   files?: { path: string; status?: string; additions?: number; deletions?: number; patch?: string }[];
+  /** What else uses the code the change touched, found in the repository. */
+  impact?: { symbol: string; changedIn: string; usedIn: string[]; total?: number }[];
+  /** Endpoints the changed or affected code declares, as "GET /api/invoices/:id". */
+  routes?: string[];
   branch?: string;
   commit?: string;
   title?: string;

@@ -53,6 +53,35 @@ export class RoleSession {
   /** When Proov last logged in with this account (an authenticator code is accepted once). */
   private lastLoginAt = 0;
 
+  /** Signs in with only a password: Proov can try a wrong one, and sign in again after logging out. */
+  get signsInWithPassword(): boolean {
+    return this.creds.kind === 'password' && !!this.creds.input.password && !this.creds.input.totp && !this.creds.input.mail;
+  }
+
+  /** Tries a wrong password once, in a context of its own; null when the account has no plain password login. */
+  async tryWrongPassword(session: BrowserSession): Promise<LoginOutcome | null> {
+    if (this.creds.kind !== 'password' || !this.signsInWithPassword) return null;
+    const ctx = await session.newContext(this.ctxOpts);
+    try {
+      return await performLogin(ctx, { ...this.creds.input, password: `${this.creds.input.password}-wrong` });
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  }
+
+  /** Runs `work` in a sign-in of its own, so what it does to that session leaves the scan's alone;
+   *  `failed` when the account cannot sign in again. */
+  async withFreshLogin<T, F>(session: BrowserSession, work: (ctx: BrowserContext) => Promise<T>, failed: F): Promise<T | F> {
+    if (this.creds.kind !== 'password' || !this.signsInWithPassword) return failed;
+    const ctx = await session.newContext(this.ctxOpts);
+    try {
+      const out = await performLogin(ctx, this.creds.input);
+      return out.ok ? await work(ctx) : failed;
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  }
+
   /** Logs in once more on a phone (390 × 844, touch), in a context of its own that is then
    *  closed: the session the scan uses is kept. Password logins only (a pasted session has no
    *  login to try); null for those. */

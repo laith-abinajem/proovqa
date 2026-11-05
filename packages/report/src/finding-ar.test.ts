@@ -6,6 +6,19 @@ const ARABIC = /[ء-ي]/;
 /** One real English title per rule (and per title variant), as its detector builds it, with the
  *  dynamic parts that must come through unchanged. */
 const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
+  // pipeline/src: a change's API and login checks, one item's amount across pages
+  ['api-check-failed', 'The API does not do what the change promised: Read an invoice', ['Read an invoice']],
+  ['api-bad-input-server-error', 'POST /api/invoices answers a server error on bad input', ['POST /api/invoices']],
+  ['api-open-without-login', 'GET /api/invoices answers without a login', ['GET /api/invoices']],
+  ['api-accepts-bad-input', 'POST /api/invoices accepts bad input', ['POST /api/invoices']],
+  ['auth-login-refused', 'The saved "admin" login was refused', ['"admin"']],
+  ['auth-wrong-password-accepted', 'A wrong password signs in to the "admin" account', ['"admin"']],
+  ['auth-page-open', 'A signed-in page opens with no login: /admin/users', ['/admin/users']],
+  ['auth-session-survives', 'A page still opens after the session has ended: /invoices', ['/invoices']],
+  ['auth-logout-keeps-session', 'Log out does not end the session: "admin"', ['"admin"']],
+  ['auth-back-after-logout', 'Back reopens a signed-in page after logging out: /invoices', ['/invoices']],
+  ['auth-role-reach', '"clerk" can open a page only "admin" reached: /admin/users', ['"clerk"', '"admin"', '/admin/users']],
+  ['value-differs-across-pages', 'The same item shows a different amount on two pages: Invoice 8', ['Invoice 8']],
   // detectors/src/seo.ts
   ['seo-title-missing', 'Page has no <title>', ['<title>']],
   ['seo-meta-description-missing', 'Page has no meta description', ['meta description']],
@@ -282,6 +295,19 @@ const AXE_HELP: Array<[id: string, help: string]> = [
 
 /** Every rule id the detectors, browser checks, pipeline and API tests emit. */
 const RULE_IDS = [
+  // pipeline: a change's API and login checks, one item's amount across pages
+  'api-check-failed',
+  'api-bad-input-server-error',
+  'api-open-without-login',
+  'api-accepts-bad-input',
+  'auth-login-refused',
+  'auth-wrong-password-accepted',
+  'auth-page-open',
+  'auth-session-survives',
+  'auth-logout-keeps-session',
+  'auth-back-after-logout',
+  'auth-role-reach',
+  'value-differs-across-pages',
   // detectors
   'seo-title-missing', 'seo-meta-description-missing', 'seo-h1-missing', 'seo-h1-multiple', 'seo-structured-data-invalid', 'seo-structured-price-mismatch',
   'content-placeholder', 'rtl-dir-missing', 'bidi-unisolated-run',

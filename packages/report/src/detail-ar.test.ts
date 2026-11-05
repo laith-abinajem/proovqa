@@ -7,6 +7,23 @@ const WHO = 'a visitor with Arabic (Saudi Arabia) browser settings in Riyadh tim
 /** One real English detail per rule (and per variant), as its check builds it, with the parts that
  *  must come through unchanged. An empty keep-list with `same` means the detail is only data. */
 const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: true]> = [
+  // pipeline/src: a change's API and login checks, one item's amount across pages
+  ['api-check-failed', "It answered 500, a server error.\nRequest: curl -X GET 'https://x.test/api/a'", ['500', 'curl -X GET']],
+  ['api-check-failed', "It answered 200, not 201 or 202.\nRequest: curl -X POST 'https://x.test/api/a'", ['200', '201', '202', 'curl -X POST']],
+  ['api-check-failed', "Its answer lacks: total, id.\nRequest: curl -X GET 'https://x.test/api/a'", ['total, id', 'curl -X GET']],
+  ['api-check-failed', "Its answer is not JSON, so it lacks: total.\nRequest: curl -X GET 'https://x.test/api/a'", ['JSON', 'total']],
+  ['api-bad-input-server-error', "With a malformed id it answered 500, twice. A wrong request must get a 4xx with a usable message.\nRequest: curl -X GET 'https://x.test/api/a/not-a-real-id'", ['500', '4xx', 'not-a-real-id']],
+  ['api-bad-input-server-error', 'With "total" as the wrong type it answered 502 and then 400. A wrong request must get a 4xx with a usable message.\nRequest: curl -X POST \'https://x.test/api/a\'', ['"total"', '502', '400']],
+  ['api-accepts-bad-input', "With an empty body it answered 201. Check whether the server should refuse this.\nRequest: curl -X POST 'https://x.test/api/a'", ['201', 'curl -X POST']],
+  ['api-open-without-login', "Signed in as admin and with no login at all, it answered 200 with the same structure. If this endpoint is meant to be public, mark this as not a bug.\nRequest: curl -X GET 'https://x.test/api/a'", ['admin', '200', 'curl -X GET']],
+  ['auth-login-refused', 'The site refused this test account, which signs in with a saved password. If its password did not change, the change broke signing in.', []],
+  ['auth-wrong-password-accepted', 'Proov typed a wrong password into the login form once, and the site signed in.', ['Proov']],
+  ['auth-page-open', 'As "admin" and with no login at all, this address shows the same page.', ['"admin"']],
+  ['auth-session-survives', 'Proov removed the "admin" account\'s cookies and stored data from the browser and opened the page again.', ['"admin"']],
+  ['auth-logout-keeps-session', 'After pressing Log out, /invoices still opens for this browser.', ['/invoices']],
+  ['auth-back-after-logout', 'The browser shows the page again from its memory: anyone at this computer can read it. Sending Cache-Control: no-store on signed-in pages stops this.', ['Cache-Control: no-store']],
+  ['auth-role-reach', 'No link led "clerk" to this page, but its address opens it. If this account is meant to see it, mark this as not a bug.', ['"clerk"']],
+  ['value-differs-across-pages', 'Invoice 8: 120.00 SAR on /invoices, 135.00 SAR on /invoices/8.', ['Invoice 8', '120.00 SAR', '/invoices', '135.00 SAR', '/invoices/8']],
   // data only
   ['js-uncaught-error', "Cannot read properties of undefined (reading 'map')", [], true],
   ['net-4xx', 'https://shop.example.sa/assets/app.js', [], true],

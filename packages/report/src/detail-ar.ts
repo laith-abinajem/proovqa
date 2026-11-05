@@ -146,6 +146,16 @@ function mapFirst(table: Array<[RegExp, Build]>, text: string): string | null {
   return null;
 }
 
+function badInputAr(label: string): string {
+  if (label === 'a malformed id') return 'مُعرّف غير صحيح';
+  if (label === 'an empty body') return 'طلب بلا محتوى';
+  if (label === 'broken JSON') return 'JSON معطوب';
+  const field = /^"(.+)" (as the wrong type|far too long|not a number)$/s.exec(label);
+  if (!field) return label;
+  const how: Record<string, string> = { 'as the wrong type': 'بنوع خاطئ', 'far too long': 'طويل جداً', 'not a number': 'ليس رقماً' };
+  return `الحقل "${field[1]}" ${how[field[2]!]}`;
+}
+
 function flowAr(detail: string): string | null {
   const at = detail.lastIndexOf('\nSteps: ');
   if (at < 0) return null;
@@ -374,6 +384,31 @@ const ENTRIES: Entry[] = [
   { rule: 'browser-page-fails', re: /^It loads in Chrome, but in (.+?) it failed twice: (.*)$/s, ar: (engine, err) => `تفتح في Chrome، لكنها فشلت مرتين في ${engine}: ${err}` },
   { rule: 'flow-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
   { rule: 'change-check-failed', re: /^(.*)$/s, ar: (d) => flowAr(d) ?? '' },
+  { rule: 'value-differs-across-pages', re: /^(.+): (.+?) on (\S+), (.+?) on (\S+)\.$/s, ar: (name, a, on, b, there) => `${name}: ${a} في ${on}، و${b} في ${there}.` },
+  // ---- pipeline/src/auth-checks.ts ----
+  { rule: 'auth-login-refused', re: /^The site refused this test account, which signs in with a saved password\. If its password did not change, the change broke signing in\.$/, ar: () => 'رفض الموقع حساب الاختبار هذا، وهو يسجّل الدخول بكلمة مرور محفوظة. إن لم تتغير كلمة مروره، فالتغيير عطّل تسجيل الدخول.' },
+  { rule: 'auth-wrong-password-accepted', re: /^Proov typed a wrong password into the login form once, and the site signed in\.$/, ar: () => 'كتب Proov كلمة مرور خاطئة في نموذج الدخول مرة واحدة، فسجّل الموقع الدخول.' },
+  { rule: 'auth-page-open', re: /^As "(.+?)" and with no login at all, this address shows the same page\.$/s, ar: (r) => `باسم "${r}" ودون أي تسجيل دخول، يعرض هذا العنوان الصفحة نفسها.` },
+  { rule: 'auth-session-survives', re: /^Proov removed the "(.+?)" account's cookies and stored data from the browser and opened the page again\.$/s, ar: (r) => `أزال Proov ملفات تعريف الحساب "${r}" وبياناته المخزّنة من المتصفح، ثم فتح الصفحة مجدداً.` },
+  { rule: 'auth-logout-keeps-session', re: /^After pressing Log out, (.+) still opens for this browser\.$/s, ar: (p) => `بعد الضغط على تسجيل الخروج، ما زالت ${p} تُفتح في هذا المتصفح.` },
+  { rule: 'auth-back-after-logout', re: /^The browser shows the page again from its memory: anyone at this computer can read it\. Sending Cache-Control: no-store on signed-in pages stops this\.$/, ar: () => 'يعرض المتصفح الصفحة مجدداً من ذاكرته: يستطيع أي شخص على هذا الجهاز قراءتها. إرسال Cache-Control: no-store في الصفحات التي تتطلب الدخول يمنع ذلك.' },
+  { rule: 'auth-role-reach', re: /^No link led "(.+?)" to this page, but its address opens it\. If this account is meant to see it, mark this as not a bug\.$/s, ar: (r) => `لم يقد أي رابط "${r}" إلى هذه الصفحة، لكن عنوانها يفتحها. إن كان يُفترض أن يراها هذا الحساب، فعلّم هذا بأنه ليس خطأ.` },
+  // ---- api-testing/src/active.ts ----
+  { rule: 'api-check-failed', re: /^It answered (\d+), a server error\.\nRequest: (.*)$/s, ar: (status, curl) => `أجاب بالرمز ${status}، وهو خطأ في الخادم.\nالطلب: ${curl}` },
+  { rule: 'api-check-failed', re: /^It answered (\d+), not ([\d or]+)\.\nRequest: (.*)$/s, ar: (status, want, curl) => `أجاب بالرمز ${status}، لا ${want.replace(/ or /g, ' أو ')}.\nالطلب: ${curl}` },
+  { rule: 'api-check-failed', re: /^Its answer lacks: (.*)\.\nRequest: (.*)$/s, ar: (fields, curl) => `ينقص رده: ${fields}.\nالطلب: ${curl}` },
+  { rule: 'api-check-failed', re: /^Its answer is not JSON, so it lacks: (.*)\.\nRequest: (.*)$/s, ar: (fields, curl) => `رده ليس JSON، فينقصه: ${fields}.\nالطلب: ${curl}` },
+  {
+    rule: 'api-bad-input-server-error',
+    re: /^With (.+?) it answered (\d+)(, twice| and then \d+)\. A wrong request must get a 4xx with a usable message\.\nRequest: (.*)$/s,
+    ar: (label, status, how, curl) => `مع ${badInputAr(label)} أجاب بالرمز ${status}${how === ', twice' ? ' مرتين' : `، ثم ${how.replace(' and then ', '')}`}. الطلب الخاطئ يجب أن يتلقى رمز 4xx مع رسالة مفهومة.\nالطلب: ${curl}`,
+  },
+  { rule: 'api-accepts-bad-input', re: /^With (.+?) it answered (\d+)\. Check whether the server should refuse this\.\nRequest: (.*)$/s, ar: (label, status, curl) => `مع ${badInputAr(label)} أجاب بالرمز ${status}. تحقّق هل ينبغي للخادم رفض هذا.\nالطلب: ${curl}` },
+  {
+    rule: 'api-open-without-login',
+    re: /^Signed in as (.+?) and with no login at all, it answered (\d+) with the same structure\. If this endpoint is meant to be public, mark this as not a bug\.\nRequest: (.*)$/s,
+    ar: (role, status, curl) => `مع تسجيل الدخول باسم ${role} ودون أي تسجيل دخول، أجاب بالرمز ${status} بالبنية نفسها. إن كانت نقطة النهاية هذه عامة عن قصد، فعلّم هذا بأنه ليس خطأ.\nالطلب: ${curl}`,
+  },
   // ---- pipeline/src/forms.ts (judge) ----
   {
     rule: 'form-server-error',

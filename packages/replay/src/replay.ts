@@ -35,6 +35,8 @@ export interface ReplayResult {
   steps: StepResult[];
   /** The page when the flow ended (JPEG). */
   shot?: Uint8Array;
+  /** The page's accessibility outline when a step failed, for a person or a model to read. */
+  outline?: string;
   blockedWrites: number;
   finalUrl: string;
 }
@@ -296,6 +298,10 @@ export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptio
     result.finalUrl = page.url();
     const shot = await page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null);
     if (shot) result.shot = shot;
+    if (outcome === 'failed') {
+      const outline = await page.locator('body').ariaSnapshot({ timeout: 5_000 }).catch(() => null);
+      if (outline) result.outline = outline;
+    }
     return result;
   };
   try {

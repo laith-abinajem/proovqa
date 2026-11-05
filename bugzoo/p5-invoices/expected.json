@@ -1,0 +1,14 @@
+{
+  "project": "A small signed-in invoices app with a JSON API: packages/pipeline/src/zoo-invoices.ts. Each planted bug can be switched off; with all of them off, a scan must report none of these rules.",
+  "accounts": ["admin", "clerk"],
+  "bugs": [
+    { "flag": "apiBadIdCrashes", "rule": "api-bad-input-server-error", "where": "GET /api/invoices/<not a number>", "title": "GET /api/invoices/not-a-real-id answers a server error on bad input" },
+    { "flag": "apiEmptyBodyCrashes", "rule": "api-bad-input-server-error", "where": "POST /api/invoices with an empty body", "title": "POST /api/invoices answers a server error on bad input" },
+    { "flag": "apiListOpen", "rule": "api-open-without-login", "where": "GET /api/invoices", "title": "GET /api/invoices answers without a login" },
+    { "flag": "anyPassword", "rule": "auth-wrong-password-accepted", "where": "the login form", "title": "A wrong password signs in" },
+    { "flag": "adminPageOpen", "rule": "auth-page-open", "where": "/admin/users with no login", "title": "A signed-in page opens with no login: /admin/users" },
+    { "flag": "clerkSeesAdmin", "rule": "auth-role-reach", "where": "/admin/users as the clerk", "title": "\"clerk\" can open a page only \"admin\" reached: /admin/users" },
+    { "flag": "logoutKeepsSession", "rule": "auth-logout-keeps-session", "where": "Log out", "title": "Log out does not end the session" },
+    { "flag": "totalsDiffer", "rule": "value-differs-across-pages", "where": "Invoice 8: 120.00 SAR on the list, 135.00 SAR on its own page", "title": "The same item shows a different amount on two pages: Invoice 8" }
+  ]
+}

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { baseRef, gitChange, type Run } from './git-change.js';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { baseRef, changedSymbols, gitChange, routesIn, type Run } from './git-change.js';
 
 /** A fake git: answers each command from a table, or fails like git does for an unknown base. */
 function git(table: Record<string, string>): Run & { calls: string[] } {
@@ -23,6 +27,89 @@ describe('baseRef', () => {
     expect(baseRef({ GITHUB_BASE_REF: 'dev' })).toBe('origin/dev');
     expect(baseRef({ CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'develop' })).toBe('origin/develop');
     expect(baseRef({})).toBe('origin/main');
+  });
+});
+
+describe('changedSymbols', () => {
+  it('names what a patch changes, in any common language, and the function git names around a hunk', () => {
+    expect(changedSymbols('@@ -10,7 +10,7 @@ export async function verifyToken(raw) {\n   const a = 1;\n-  return x;\n+  return y;')).toEqual(['verifyToken']);
+    expect(changedSymbols('+function totalOf(items) {\n+export const taxOf = (n) => n;\n-const round = async (n) => n;')).toEqual(['totalOf', 'taxOf', 'round']);
+    expect(changedSymbols('+def charge_card(amount):\n+class InvoiceService:')).toEqual(['charge_card', 'InvoiceService']);
+    expect(changedSymbols('+func (s *Server) HandleLogin(w http.ResponseWriter) {')).toEqual(['HandleLogin']);
+    expect(changedSymbols('+  public Invoice findById(long id) {\n+  private async loadUser(id: string): Promise<User> {')).toEqual(['findById', 'loadUser']);
+  });
+
+  it('reads the function around a change from the hunk’s context: git names none when it starts the file', () => {
+    expect(changedSymbols('@@ -1,4 +1,5 @@\n export function verifySession(req) {\n   const sid = req.cookies.sid;\n-  return a;\n+  return b;\n }\n function unrelatedAfter() {')).toEqual(['verifySession']);
+  });
+
+  it('leaves out control flow, common names, plain lines and the file headers', () => {
+    expect(changedSymbols('--- a/x.ts\n+++ b/x.ts\n+  if (a) {\n+  for (const b of c) {\n+const total = 5;\n+function run() {\n+return total;')).toEqual([]);
+  });
+});
+
+describe('routesIn', () => {
+  it('reads an endpoint however common frameworks declare it', () => {
+    expect(routesIn(`router.get('/api/invoices/:id', h);\napp.post("/api/invoices", h);\nfastify.patch(\`/a/b\`, h);`)).toEqual(['GET /api/invoices/:id', 'POST /api/invoices', 'PATCH /a/b']);
+    expect(routesIn(`@app.get("/items/{id}")\n@router.post('/items')\nRoute::put('/users/{id}', x);\nr.GET("/health", h)`)).toEqual(['GET /items/{id}', 'POST /items', 'PUT /users/{id}', 'GET /health']);
+  });
+
+  it('leaves out what is not an address', () => {
+    expect(routesIn(`map.get('key');\ncache.get(id);\nheaders.get('content-type');`)).toEqual([]);
+  });
+});
+
+describe('a real repository', () => {
+  it('finds what uses a function changed in the middle of a file, and the routes in those files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'proov-git-change-'));
+    const run: Run = (cmd, args) => execFileSync(cmd, args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const write = (path: string, text: string) => {
+      mkdirSync(join(dir, path, '..'), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    run('git', ['init', '-q', '-b', 'main']);
+    run('git', ['config', 'user.email', 'qa@example.test']);
+    run('git', ['config', 'user.name', 'QA']);
+    write('src/auth.ts', 'export function verifySession(req) {\n  const sid = req.cookies.sid;\n  return sessions.get(sid);\n}\n');
+    write('src/api/invoices.ts', "import { verifySession } from '../auth';\nrouter.get('/api/invoices/:id', (req, res) => verifySession(req) && res.json({}));\n");
+    write('src/auth.test.ts', "import { verifySession } from './auth';\ntest('x', () => verifySession({}));\n");
+    run('git', ['add', '.']);
+    run('git', ['commit', '-q', '-m', 'first']);
+    run('git', ['checkout', '-q', '-b', 'change']);
+    write('src/auth.ts', 'export function verifySession(req) {\n  const sid = req.cookies.sid;\n  return fresh(sessions.get(sid));\n}\n');
+    run('git', ['commit', '-q', '-am', 'expire sessions']);
+    expect(gitChange({}, run, { base: 'main' })).toMatchObject({
+      impact: [{ symbol: 'verifySession', changedIn: 'src/auth.ts', usedIn: ['src/api/invoices.ts'] }],
+      routes: ['GET /api/invoices/:id'],
+    });
+  });
+});
+
+describe('what else uses the changed code', () => {
+  const change = (extra: Record<string, string>) => ({
+    [`git diff --numstat ${R}`]: '1\t1\tsrc/auth.ts\n',
+    [`git diff --name-status ${R}`]: 'M\tsrc/auth.ts\n',
+    [`git diff -U2 ${R} -- src/auth.ts`]: '@@ -1 +1 @@ function verifyToken(t) {\n-old\n+new',
+    'git rev-parse HEAD': 'abc\n',
+    'git log --format=%s origin/main..HEAD': '',
+    ...extra,
+  });
+
+  it('lists the code that uses it, not the file itself, tests, docs or settings', () => {
+    const c = gitChange({}, git(change({ 'git grep -l -w -F -- verifyToken': 'src/auth.ts\napi/invoices.ts\napi/users.ts\nsrc/auth.test.ts\ntests/login.py\ndocs/auth.md\nopenapi.yaml\ndist/app.js\n' })));
+    expect(c).toMatchObject({ impact: [{ symbol: 'verifyToken', changedIn: 'src/auth.ts', usedIn: ['api/invoices.ts', 'api/users.ts'] }] });
+  });
+
+  it('caps a long list and says how many there are', () => {
+    const many = Array.from({ length: 40 }, (_, i) => `api/route${i}.ts`).join('\n');
+    const c = gitChange({}, git(change({ 'git grep -l -w -F -- verifyToken': many }))) as { impact: { usedIn: string[]; total: number }[] };
+    expect(c.impact[0]!.usedIn).toHaveLength(15);
+    expect(c.impact[0]!.total).toBe(40);
+  });
+
+  it('has no impact when nothing else uses it, or git grep finds nothing', () => {
+    expect(gitChange({}, git(change({ 'git grep -l -w -F -- verifyToken': 'src/auth.ts\n' })))).not.toHaveProperty('impact');
+    expect(gitChange({}, git(change({})))).not.toHaveProperty('impact');
   });
 });
 
