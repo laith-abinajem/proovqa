@@ -57,9 +57,16 @@ export interface CrawlResult {
   startProblem?: string;
   /** The start address answers JSON: a backend with no pages, whose API is what there is to test. */
   startIsApi?: boolean;
+  /** The home address answered no page, and this path answers as an API. */
+  startApi?: string;
   /** Links not opened because `skipUrl` refused them (e.g. logout links while logged in). */
   skipped: { url: string; reason: string }[];
 }
+
+/** What a home address answers when it has no page there. */
+const NOT_A_PAGE = new Set([400, 401, 403, 404, 405]);
+/** Where a backend with nothing at its home address usually answers. */
+const API_PATHS = ['/graphql', '/gql', '/health', '/healthz', '/openapi.json', '/swagger.json', '/api', '/v1', '/api/v1', '/status'];
 
 export interface CrawlOptions {
   maxPages?: number;
@@ -182,6 +189,20 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   let nonHtml = 0;
   let startProblem: string | undefined;
   let startIsApi = false;
+  let startApi: string | undefined;
+  // A backend often has nothing at its home address: the addresses its kind usually answers on say so.
+  const apiBehind = async (home: string): Promise<string | undefined> => {
+    for (const path of API_PATHS) {
+      const url = new URL(path, home).toString();
+      if (isDisallowed(url, robots)) continue;
+      const r = await get(url, f, ua);
+      if (r.status === 0) continue;
+      const json = /\bjson\b/i.test(r.contentType ?? '');
+      // A GraphQL address refuses a plain GET; anywhere else, a JSON "not found" is only how a site says not found.
+      if (/graphql|gql/.test(path) ? r.status !== 404 && (json || r.status === 400 || r.status === 405) : json && r.status >= 200 && r.status < 300) return path;
+    }
+    return undefined;
+  };
 
   // Under a page cap, cover every kind of page before a second page of the same kind:
   // a store with 300 products must not spend the whole budget on product pages.
@@ -288,6 +309,16 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     );
   }
 
+  // Only a home that is all there is can be a backend: with any other page it is a website with a broken
+  // home, and a deeper address that is missing says nothing about the site.
+  const lonely = pages.length === 1 && !queue.length && maxPages > 1 ? pages[0] : undefined;
+  const homeOnly = lonely && !opts.fetchPage && lonely.foundBy === 'start' && new URL(lonely.url).pathname === '/' && NOT_A_PAGE.has(lonely.status);
+  if (homeOnly && !startIsApi) {
+    startApi = await apiBehind(lonely.url);
+    if (startApi) startIsApi = true;
+  }
+  if (homeOnly && startIsApi) pages.length = 0;
+
   // What the cap left unopened. (Counting discovered minus kept pages would also count links that
   // redirect to a page already kept, and report a cap that was never reached.)
   const notOpened = queue.filter((it) => !isDisallowed(it.url, robots)).length;
@@ -344,6 +375,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     nonHtml,
     ...(startProblem ? { startProblem } : {}),
     ...(startIsApi ? { startIsApi } : {}),
+    ...(startApi ? { startApi } : {}),
     skipped,
   };
 }

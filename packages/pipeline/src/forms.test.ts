@@ -3,7 +3,7 @@
 import type { CaseOutcome, FormField, FoundForm } from '@proov/browser';
 import { describe, expect, it } from 'vitest';
 import { namesOneRecord, showsMarker } from './cleanup.js';
-import { casesFor, freshEntry, judge, markerOf, noTestValue, resourceOf } from './forms.js';
+import { casesFor, freshEntry, judge, markerOf, noTestValue, resourceOf, withoutNumber } from './forms.js';
 
 const EMAIL = 'qa-forms@inbox.proovqa.com';
 
@@ -71,6 +71,25 @@ describe('uploads', () => {
   });
 });
 
+describe('the site\'s own test phone number', () => {
+  it('is gone from all a form run reports, however a page wrote it; a picture stays as it is', () => {
+    const shot = new Uint8Array([1, 2, 3]);
+    const report = { title: 'Typed: "0500000012"', said: ['Call 050 000-0012 now', '(050) 000 0012'], record: { url: 'https://a.test/?phone=0500000012' }, shot, status: 200, none: null };
+    const clean = withoutNumber(report, '0500000012');
+    expect(JSON.stringify(clean)).not.toMatch(/000.?0012/);
+    expect(clean.title).toBe('Typed: "•••"');
+    expect(clean.said[0]).toBe('Call ••• now');
+    expect(clean.shot).toBe(shot);
+    expect(clean.status).toBe(200);
+    expect(withoutNumber({ a: 'Order 12' }, '0500000012')).toEqual({ a: 'Order 12' });
+    expect(withoutNumber('+966 50 000 0012', '0500000012')).toBe('+966 •••');
+    expect(withoutNumber('٠٥٠٠٠٠٠٠١٢', '0500000012')).toBe('•••');
+    expect(withoutNumber('Call 0500000012', '+966500000012')).toBe('Call •••');
+    // Too short to be sure of: it would mask every S2 in a report.
+    expect(withoutNumber('Severity S2, order 12', '0000012')).toBe('Severity S2, order 12');
+  });
+});
+
 describe('test values', () => {
   it('phone numbers are reserved fictional ones, used whole — never cut, padded or made up', () => {
     const optional = form([field('name', 'text', 'Name', { required: true }), field('phone', 'tel', 'Phone', { maxLength: 8 })]);
@@ -85,6 +104,12 @@ describe('test values', () => {
     expect(casesFor(local, EMAIL).map((c) => c.name)).toEqual(['Empty form']);
     expect(noTestValue(local, EMAIL).map((f) => f.key)).toEqual(['mobile']);
     expect(noTestValue(contact, EMAIL)).toEqual([]);
+    expect(markerOf({ a: 'Proov Test', b: '0500000000' }, '0500000000')).toEqual(['Proov Test']);
+    // The owner's own number fits where no reserved one does, and comes first where both would.
+    expect(noTestValue(local, EMAIL, '0790000000')).toEqual([]);
+    expect(casesFor(local, EMAIL, '0790000000').at(-1)!.values['mobile']).toBe('0790000000');
+    expect(casesFor(form([field('phone', 'tel', 'Phone', { pattern: '[0-9]{3}-[0-9]{3}-[0-9]{4}' })]), EMAIL, '0500000000').at(-1)!.values['phone']).toBe('202-555-0123');
+    expect(casesFor(form([field('phone', 'tel', 'Phone')]), EMAIL, '0500000000').at(-1)!.values['phone']).toBe('0500000000');
   });
 });
 

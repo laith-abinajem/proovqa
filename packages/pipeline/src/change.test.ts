@@ -1,6 +1,6 @@
 import type { FlowStep } from '@proov/replay';
 import { describe, expect, it } from 'vitest';
-import { changeComment, changeContextFrom, diffText, inert, exploreCheck, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, type ChangeContext, type CheckPage } from './change.js';
+import { alsoFoundOf, changeComment, changeContextFrom, diffText, inert, exploreCheck, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, type ChangeContext, type CheckPage } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://shop.test';
@@ -100,7 +100,9 @@ describe('stepFrom and nextFrom', () => {
     expect(nextFrom('{"done":true,"expect":[{"kind":"expect-url","contains":"token=[SECRET]"}]}', O)).toEqual(hidden);
     expect(nextFrom('{"done":true,"expect":[{"kind":"expect-text","text":"[EMAIL]"}]}', O)).toEqual(hidden);
     expect(nextFrom('{"cannot":"only [EMAIL] is shown"}', O)).toEqual({ cannot: 'only [EMAIL] is shown' });
-    expect(nextFrom('{"done":true,"expect":[]}', O)).toEqual({ unreadable: 'the steps had nothing that proves the check' });
+    expect(nextFrom('{"done":true,"expect":[]}', O)).toEqual({ proofs: [] });
+    expect(nextFrom('{"done":true,"expect":[{"kind":"expect-order","texts":["a","b"]},{"kind":"expect-change"}]}', O)).toEqual({ proofs: [{ kind: 'expect-order', texts: ['a', 'b'] }, { kind: 'expect-change' }] });
+    expect(nextFrom('{"next":{"kind":"expect-order","texts":["only one"]}}', O)).toEqual({ unreadable: 'an order proof needs two texts or more' });
     expect(nextFrom('{"done":true,"expect":[{"kind":"click","target":{"role":"button","name":"Go"}}]}', O)).toEqual({ unreadable: 'a proof was an action, not something to look for' });
     expect(nextFrom('nope', O)).toEqual({ unreadable: 'the AI answer could not be read' });
   });
@@ -216,6 +218,76 @@ describe('diffText', () => {
   it('lists every file and adds patch excerpts within a budget', () => {
     const t = diffText([{ path: 'a.ts', status: 'added', additions: 3, patch: '+const a = 1;' }, { path: 'b.css', deletions: 4 }]);
     expect(t).toBe('added a.ts (+3/-0)\n+const a = 1;\nmodified b.css (+0/-4)');
+  });
+});
+
+describe('exploreCheck, when the tester goes round', () => {
+  const check = { name: 'Follow the price', verify: 'The price is the same on both pages', startUrl: `${O}/` };
+  const page = (url = `${O}/`) => ({ run: async () => ({ ok: true as const }), outline: async () => '- main', url: () => url });
+  const says = (...answers: unknown[]): ModelGateway & { heard: string[] } => {
+    const heard: string[] = [];
+    let i = 0;
+    return { heard, run: (req) => (heard.push(req.prompt), Promise.resolve({ text: JSON.stringify(answers[Math.min(i++, answers.length - 1)]) })) };
+  };
+  const price = { kind: 'expect-text', text: '10 SAR' };
+
+  it('the same proof on the same page is said once, and then it is told to go on', async () => {
+    const gateway = says({ check: price }, { check: price }, { check: price });
+    expect(await exploreCheck(gateway, check, page(), O)).toEqual({ steps: [price] });
+    expect(gateway.heard[2]).toContain('already proved on this page');
+  });
+
+  it('done with nothing more to prove keeps what was proved', async () => {
+    expect(await exploreCheck(says({ check: price }, { done: true, expect: [] }), check, page(), O)).toEqual({ steps: [price] });
+  });
+
+  it('done having proved nothing is not a test', async () => {
+    expect(await exploreCheck(says({ done: true, expect: [] }), check, page(), O)).toEqual({ reason: 'the steps had nothing that proves the check' });
+  });
+
+  it('the same proof after an action is a new proof', async () => {
+    const click = { kind: 'click', target: { role: 'button', name: 'More' } };
+    const steps = await exploreCheck(says({ check: price }, { next: click }, { check: price }, { done: true, expect: [] }), check, page(), O);
+    expect(steps).toMatchObject({ steps: [price, click, price] });
+  });
+
+  it('a page change with no action before it is dropped: it could only fail for the wrong reason', async () => {
+    expect(await exploreCheck(says({ done: true, expect: [{ kind: 'expect-change' }] }), check, page(), O)).toEqual({ reason: 'the steps had nothing that proves the check' });
+    const click = { kind: 'click', target: { role: 'checkbox', name: 'Show archived' } };
+    expect(await exploreCheck(says({ next: click }, { done: true, expect: [{ kind: 'expect-change' }] }), check, page(), O)).toMatchObject({ steps: [click, { kind: 'expect-change' }] });
+  });
+
+  it('a failed order or page change is the site, not a step Proov could not do', () => {
+    expect(outcomeOf([{ kind: 'expect-order', texts: ['a', 'b'] }], { outcome: 'failed', at: 0 })).toBe('failed');
+    expect(outcomeOf([{ kind: 'expect-change' }], { outcome: 'failed', at: 0 })).toBe('failed');
+  });
+});
+
+describe('what else the scan found, on the comment', () => {
+  const finding = (ruleId: string, type: string, severity: string, historyStatus: string, title = ruleId) => ({ ruleId, type, severity, historyStatus, title });
+
+  it('only what the last scan did not have, worst first, without what the checks already said', () => {
+    const found = alsoFoundOf(
+      [finding('a', 'bug', 'S3', 'new'), finding('b', 'needs-review', 'S1', 'new'), finding('c', 'bug', 'S1', 'regressed'), finding('old', 'bug', 'S1', 'existing'), finding('small', 'bug', 'S4', 'new'), finding('note', 'observation', 'S2', 'new'), finding('change-check-failed', 'bug', 'S1', 'new'), finding('api-check-failed', 'bug', 'S1', 'new')],
+      true,
+    );
+    expect(found.map((f) => f.title)).toEqual(['c', 'b', 'a']);
+    expect(found[1]).toEqual({ title: 'b', severity: 'S1', review: true });
+  });
+
+  it('says nothing with no last scan to compare with', () => {
+    expect(alsoFoundOf([finding('a', 'bug', 'S1', 'new')], false)).toEqual([]);
+  });
+
+  it('is on the comment, capped, inert, and marks what a person must judge', () => {
+    const also = [...Array(7).keys()].map((i) => ({ title: `Thing ${i} @team [x](https://evil.test)`, severity: 'S2', review: i === 1 }));
+    const md = changeComment([], [], undefined, also);
+    expect(md).toContain('**Also found while testing it**, not in the last scan:');
+    expect(md).toContain('- and 2 more in the full report');
+    expect(md).toContain('for a person to judge');
+    expect(md).not.toContain('Thing 5');
+    expect(md).not.toContain('@team');
+    expect(md).toContain('\\[x\\]');
   });
 });
 

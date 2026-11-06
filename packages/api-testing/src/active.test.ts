@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apiCheckFrom, badInputCases, curlOf, runApiCheck, sweepChecks, type ApiAnswer, type ApiCheck, type ApiRequest } from './active.js';
+import { apiCheckFrom, badInputCases, curlOf, graphqlEndpoint, graphqlOutline, graphqlSweep, runApiCheck, sweepChecks, writeRefusal, type ApiAnswer, type ApiCheck, type ApiRequest } from './active.js';
 
 const O = 'https://shop.test';
 const json = (status: number, body: unknown): ApiAnswer => ({ status, contentType: 'application/json', text: JSON.stringify(body) });
@@ -149,6 +149,7 @@ describe('runApiCheck', () => {
       outcome: 'passed',
       steps: ['1. GET /api/invoices/7 as admin answered 200', '2. With a malformed id it answered 404', '3. With no login it answered 401'],
       candidates: [],
+      answered: true,
     });
   });
 
@@ -284,5 +285,291 @@ describe('runApiCheck', () => {
   it('a call that cannot be made is not verified, with the reason', async () => {
     const run = await runApiCheck(read, { send: () => Promise.reject(new Error('net::ERR_CONNECTION_REFUSED\nmore')), ...rules() });
     expect(run).toMatchObject({ outcome: 'not-verified', reason: 'The call could not be made: net::ERR_CONNECTION_REFUSED' });
+  });
+});
+
+describe('GraphQL', () => {
+  const G = `${O}/graphql`;
+  const gql: ApiCheck = { name: 'List invoices', method: 'POST', url: G, body: { query: '{ invoices { id } }' }, verify: 'It lists them', role: 'API token', readOnly: true };
+  const refused = json(200, { errors: [{ message: 'You must be signed in', extensions: { code: 'UNAUTHENTICATED' } }], data: { invoices: null } });
+  const listed = json(200, { data: { invoices: [{ id: 1 }] } });
+
+  it('a query is a read, wherever writes are refused; a mutation is a write, and one that deletes is never written', () => {
+    const raw = { name: 'A', method: 'POST', path: '/graphql', verify: 'It answers' };
+    expect(apiCheckFrom({ ...raw, body: { query: '{ invoices { id } }' } }, O, [])).toMatchObject({ readOnly: true });
+    expect(apiCheckFrom({ ...raw, body: { query: 'query List { invoices { id } }' } }, O, [])).toMatchObject({ readOnly: true });
+    expect(apiCheckFrom({ ...raw, body: { query: 'mutation { addInvoice(title: "proov-test") { id } }' } }, O, [])).not.toHaveProperty('readOnly');
+    expect(apiCheckFrom({ ...raw, body: { query: 'query A { a } mutation B { addB { id } }' } }, O, [])).toBeNull();
+    expect(apiCheckFrom({ ...raw, body: { query: 'mutation { invoiceDelete(id: 1) { id } }' } }, O, [])).toBeNull();
+    expect(apiCheckFrom({ ...raw, body: { query: 'mutation { signOut { ok } }' } }, O, [])).toBeNull();
+  });
+
+  it('a body that only has a field called query is not GraphQL, and stays a write', () => {
+    expect(apiCheckFrom({ name: 'Search', method: 'POST', path: '/search', verify: 'It answers', body: { query: 'shoes' } }, O, [])).not.toHaveProperty('readOnly');
+    expect(apiCheckFrom({ name: 'Note', method: 'POST', path: '/graphql-notes', verify: 'It answers', body: { query: '{ a }' } }, O, [])).not.toHaveProperty('readOnly');
+  });
+
+  it('runs a query on a site that takes no writes, and refuses a mutation there', async () => {
+    const s = site(() => listed);
+    expect((await runApiCheck(gql, { ...rules({ allowWrites: false }), send: s.send })).outcome).toBe('passed');
+    const mutation: ApiCheck = { ...gql, body: { query: 'mutation { addInvoice { id } }' } };
+    delete mutation.readOnly;
+    const s2 = site(() => listed);
+    expect((await runApiCheck(mutation, { ...rules({ allowWrites: false }), send: s2.send })).outcome).toBe('not-verified');
+    expect(s2.calls).toEqual([]);
+  });
+
+  it('a crash that answers 200 is a failure', async () => {
+    const crash = json(200, { errors: [{ message: "Cannot read properties of undefined (reading 'toUpperCase')", extensions: { code: 'INTERNAL_SERVER_ERROR' } }], data: { invoices: null } });
+    const r = await runApiCheck(gql, { ...rules(), send: site((q) => (q.body === JSON.stringify(gql.body) ? crash : json(400, {}))).send });
+    expect(r.outcome).toBe('failed');
+    expect(r.reason).toContain('toUpperCase');
+    expect(r.candidates.map((c) => c.ruleId)).toContain('api-check-failed');
+  });
+
+  it('being refused, or a query Proov wrote wrongly, is not a bug in the site', async () => {
+    const r = await runApiCheck(gql, { ...rules(), send: site(() => refused).send });
+    expect(r).toMatchObject({ outcome: 'not-verified', candidates: [] });
+    expect(r.reason).toContain('needs a login');
+    const wrong = await runApiCheck(gql, { ...rules(), send: site(() => json(200, { errors: [{ message: 'Cannot query field "nope"' }] })).send });
+    expect(wrong).toMatchObject({ outcome: 'not-verified', candidates: [] });
+    expect(wrong.reason).toContain('request Proov wrote');
+  });
+
+  it('a call that must be refused passes on its errors, and fails when the data comes back', async () => {
+    const mustRefuse: ApiCheck = { ...gql, expectStatus: [200], expectFields: ['errors'] };
+    delete mustRefuse.role;
+    expect((await runApiCheck(mustRefuse, { ...rules(), send: site((q) => (q.body === JSON.stringify(gql.body) ? refused : json(400, {}))).send })).outcome).toBe('passed');
+    const open = await runApiCheck(mustRefuse, { ...rules(), send: site((q) => (q.body === JSON.stringify(gql.body) ? listed : json(400, {}))).send });
+    expect(open).toMatchObject({ outcome: 'failed', reason: 'Its answer lacks: errors.' });
+  });
+
+  it('a visitor refused with errors is refused; the same data for a visitor is named by its field', async () => {
+    const closed = await runApiCheck(gql, { ...rules(), send: site((q) => (q.body === JSON.stringify(gql.body) ? listed : json(400, {}))).send, sendAsVisitor: site(() => refused).send });
+    expect(closed.candidates).toEqual([]);
+    const open = await runApiCheck(gql, { ...rules(), send: site((q) => (q.body === JSON.stringify(gql.body) ? listed : json(400, {}))).send, sendAsVisitor: site(() => listed).send });
+    expect(open.candidates[0]).toMatchObject({ ruleId: 'api-open-without-login', title: 'POST /graphql invoices answers without a login' });
+  });
+
+  it('tries bad input once per address, and a 200 with errors is the server refusing it', async () => {
+    expect(badInputCases(gql).map((c) => c.label)).toEqual(['an empty body', 'broken JSON', 'a broken query']);
+    const tried = new Set<string>();
+    const s = site((q) => (q.body === JSON.stringify(gql.body) ? listed : json(200, { errors: [{ message: 'Syntax error' }] })));
+    const first = await runApiCheck(gql, { ...rules({ triedBadInput: tried }), send: s.send });
+    expect(first.candidates).toEqual([]);
+    expect(s.calls).toHaveLength(4);
+    await runApiCheck(gql, { ...rules({ triedBadInput: tried }), send: s.send });
+    expect(s.calls).toHaveLength(5);
+  });
+
+  const leaf = (name: string) => ({ name, args: [], type: { kind: 'SCALAR', name: 'String' } });
+  const schema = {
+    data: {
+      __schema: {
+        queryType: { name: 'Query' },
+        types: [
+          {
+            name: 'Query',
+            fields: [
+              { name: 'invoices', args: [{ type: { kind: 'SCALAR' }, defaultValue: null }], type: { kind: 'LIST', ofType: { kind: 'NON_NULL', ofType: { kind: 'OBJECT', name: 'Invoice' } } } },
+              { name: 'invoice', args: [{ type: { kind: 'NON_NULL' }, defaultValue: null }], type: { kind: 'OBJECT', name: 'Invoice' } },
+              { name: 'version', args: [], type: { kind: 'SCALAR', name: 'String' } },
+              { name: 'nested', args: [], type: { kind: 'OBJECT', name: 'OnlyObjects' } },
+              { name: 'bad name{', args: [], type: { kind: 'SCALAR', name: 'String' } },
+            ],
+          },
+          { name: 'Invoice', fields: [leaf('id'), leaf('title'), { name: 'owner', args: [], type: { kind: 'OBJECT', name: 'Me' } }, { name: 'total', args: [{ type: { kind: 'NON_NULL' } }], type: { kind: 'SCALAR', name: 'Int' } }] },
+          { name: 'OnlyObjects', fields: [{ name: 'owner', args: [], type: { kind: 'OBJECT', name: 'Me' } }] },
+        ],
+      },
+    },
+  };
+
+  it('asks plainly for each read the schema lists that needs no value', () => {
+    const checks = graphqlSweep({ url: G, answer: JSON.stringify(schema), role: 'API token', planned: [] });
+    expect(checks.map((c) => c.body)).toEqual([{ query: 'query { invoices { id title } }' }, { query: 'query { version }' }]);
+    expect(checks[0]).toMatchObject({ method: 'POST', url: G, role: 'API token', readOnly: true });
+  });
+
+  it('a planned call with arguments does not stand for the plain one; a plain one does', () => {
+    const withArgs = graphqlSweep({ url: G, answer: JSON.stringify(schema), planned: [{ ...gql, body: { query: '{ invoices(status: "paid") { id } }' } }] });
+    expect(withArgs.map((c) => c.name)).toEqual(['GraphQL invoices', 'GraphQL version']);
+    const plain = graphqlSweep({ url: G, answer: JSON.stringify(schema), planned: [gql] });
+    expect(plain.map((c) => c.name)).toEqual(['GraphQL version']);
+  });
+
+  it('a schema it will not give is no calls', () => {
+    expect(graphqlSweep({ url: G, answer: 'not json', planned: [] })).toEqual([]);
+    expect(graphqlSweep({ url: G, answer: JSON.stringify({ errors: [{ message: 'introspection is off' }] }), planned: [] })).toEqual([]);
+  });
+
+  it('finds the address, on this site only', () => {
+    expect(graphqlEndpoint([`${O}/api/x`, `${O}/api/graphql?op=a`], O)).toBe(`${O}/api/graphql`);
+    expect(graphqlEndpoint(['https://elsewhere.test/graphql', 'not a url'], O)).toBeNull();
+    // Asking what it can read is a POST: an address no write may reach is never asked.
+    expect(graphqlEndpoint([`${O}/api/orders/graphql`], O)).toBeNull();
+    expect(graphqlEndpoint([`${O}/api/orders/graphql`, `${O}/graphql`], O)).toBe(`${O}/graphql`);
+  });
+
+  it('the sweep does not call it with GET, and a visitor being refused elsewhere is a fine answer', async () => {
+    const out = sweepChecks({ origin: O, seen: [{ method: 'GET', url: G, hasCredential: false }, { method: 'GET', url: `${O}/api/me`, hasCredential: false }], routes: ['GET /graphql'], planned: [], roles: [] });
+    expect(out.map((c) => c.name)).toEqual(['GET /api/me']);
+    expect(sweepChecks({ origin: O, seen: [], routes: ['GET /graphql?query=mutation%7Bx%7D'], planned: [], roles: [] })).toEqual([]);
+    expect((await runApiCheck(out[0]!, { ...rules(), send: site(() => json(401, { error: 'sign in' })).send })).outcome).toBe('passed');
+  });
+});
+
+describe('a field a check did not find', () => {
+  const list: ApiCheck = { name: 'List', method: 'GET', url: `${O}/api/projects`, verify: 'It lists them', expectFields: ['[].id', '[].name'] };
+  const answer = json(200, { projects: [{ id: 1, name: 'A', owner: null }] });
+
+  it('under another path, is the check guessing the structure: not a bug', async () => {
+    const r = await runApiCheck(list, { ...rules(), send: site(() => answer).send });
+    expect(r).toMatchObject({ outcome: 'not-verified', candidates: [] });
+    expect(r.reason).toContain('guessed its structure');
+    expect(r.lacks).toBeUndefined();
+  });
+
+  it('nowhere in the answer, is a failure, with the structure for a second look and never a value', async () => {
+    const r = await runApiCheck({ ...list, expectFields: ['projects[].priority'] }, { ...rules(), send: site(() => answer).send });
+    expect(r.outcome).toBe('failed');
+    expect(r.lacks?.why).toBe('Its answer lacks: projects[].priority.');
+    expect(r.lacks?.structure).toContain('projects[].id');
+    expect(JSON.stringify(r.lacks)).not.toContain('"A"');
+  });
+
+  it('a value of a nested record that is empty is a failure, though the same word is used elsewhere', async () => {
+    const one = json(200, { project: { id: 2, name: 'Mobile', owner: null } });
+    const r = await runApiCheck({ ...list, url: `${O}/api/projects/2`, expectFields: ['project.owner.name'] }, { ...rules(), send: site((q) => (q.url.endsWith('/2') ? one : json(404, {}))).send });
+    expect(r).toMatchObject({ outcome: 'failed', reason: 'Its answer lacks: project.owner.name.' });
+  });
+});
+
+describe('what a GraphQL API lists, for the planner', () => {
+  const leaf = (name: string) => ({ name, args: [], type: { kind: 'NON_NULL', ofType: { kind: 'SCALAR', name: 'String' } } });
+  const schema = {
+    queryType: { name: 'Query' },
+    mutationType: { name: 'Mutation' },
+    types: [
+      { name: 'Query', fields: [{ name: 'invoice', args: [{ name: 'id', type: { kind: 'NON_NULL' }, defaultValue: null }, { name: 'limit', type: { kind: 'NON_NULL' }, defaultValue: '20' }, { name: 'x y', type: { kind: 'SCALAR' } }], type: { kind: 'OBJECT', name: 'Invoice' } }, { name: 'version', args: [], type: { kind: 'SCALAR', name: 'String' } }] },
+      { name: 'Mutation', fields: [{ name: 'addInvoice', args: [{ name: 'title', type: { kind: 'NON_NULL' }, defaultValue: null }], type: { kind: 'OBJECT', name: 'Invoice' } }] },
+      { name: 'Invoice', fields: [leaf('id'), leaf('title')] },
+    ],
+  };
+
+  it('one operation a line, what it needs marked, what it answers named', () => {
+    expect(graphqlOutline(JSON.stringify({ data: { __schema: schema } }))).toEqual(['query invoice(id!, limit) { id title }', 'query version', 'mutation addInvoice(title!) { id title }']);
+  });
+
+  it('nothing from an API that will not say', () => {
+    expect(graphqlOutline('not json')).toEqual([]);
+    expect(graphqlOutline(JSON.stringify({ errors: [{ message: 'off' }] }))).toEqual([]);
+  });
+});
+
+describe('what is never taken for a GraphQL read, and what is never sent', () => {
+  const raw = (query: string, more: Record<string, unknown> = {}, path = '/graphql') => apiCheckFrom({ name: 'A', method: 'POST', path, verify: 'It answers', body: { query, ...more } }, O, []);
+  const refused = (body: Record<string, unknown>, path = '/graphql', method = 'POST') => apiCheckFrom({ name: 'A', method, path, verify: 'It answers', ...(method === 'POST' ? { body } : {}) }, O, []) === null;
+
+  it('an ordinary edit is a write, whatever comes before it; only a query is a read', () => {
+    expect(raw('#x\nmutation { addInvoice { id } }')).not.toBeNull();
+    expect(raw('#x\nmutation { addInvoice { id } }')).not.toHaveProperty('readOnly');
+    expect(raw(',mutation { update_invoice { id } }')).not.toHaveProperty('readOnly');
+    expect(raw('fragment F on X { a } mutation { addInvoice { ...F } }')).not.toHaveProperty('readOnly');
+    expect(raw('fragment F on X { a } query { invoices { ...F } }')).toMatchObject({ readOnly: true });
+  });
+
+  it('a write beside a read, however it is hidden, is no read', () => {
+    expect(raw('query { a(x: "#") } mutation { addInvoice { id } }')).toBeNull();
+    expect(raw('query R { a(x: """\\""" """) } mutation W { deleteUser(id:1){id} } # """ }', { operationName: 'W' })).toBeNull();
+    expect(raw('query R { a } mutation W { addInvoice { id } }', { operationName: 'R' })).toBeNull();
+  });
+
+  it('only a write named as an ordinary edit is sent, by its real name, however it is dressed', () => {
+    for (const op of ['deleteUser', 'createUser', 'createOrder', 'logOff', 'signOut', 'placeOrder', 'addMember', 'setPassword', 'subscribeToPlan', 'makePayment', 'customerCreate', 'endSession', 'eraseUser', 'runReport']) expect(raw(`mutation { ${op} { id } }`), op).toBeNull();
+    expect(raw('#x\nmutation { deleteUser(id: 1) { id } }')).toBeNull();
+    expect(raw('# comment\nmutation { deleteUser(id: 1) { id } } # end')).toBeNull();
+    expect(raw('mutation { safe: deleteUser(id: 1) { id } }')).toBeNull();
+    expect(raw('fragment F on Mutation { deleteUser { id } } mutation { ...F }')).toBeNull();
+    expect(raw('mutation { addInvoice { id } deleteUser { id } }')).toBeNull();
+    expect(raw('subscription { onInvoice { id } }')).toBeNull();
+    expect(raw('mutation { addInvoice(title: "delete me") { id } }')).not.toBeNull();
+    expect(raw('mutation { AddInvoice { id } }')).not.toBeNull();
+    for (const op of ['posts', 'settings', 'tags', 'addresses', 'updates', 'createdAt']) expect(raw(`mutation { ${op} { id } }`), op).toBeNull();
+    expect(raw('mutation { post { delete(id: 1) { id } } }')).toBeNull();
+    expect(raw('mutation { add_invoice { id paymentStatus } }')).not.toBeNull();
+  });
+
+  it('a document anywhere in the request counts, at any address', () => {
+    expect(refused({ QUERY: 'mutation { deleteUser { id } }' })).toBe(true);
+    expect(refused({ query: ['mutation { deleteUser { id } }'] })).toBe(true);
+    expect(refused({ query: ',mutation{deleteUser{id}}' }, '/query')).toBe(true);
+    expect(refused({ input: { doc: 'mutation { deleteUser { id } }' } }, '/run')).toBe(true);
+    expect(refused({ query: 'shoes' }, '/search')).toBe(false);
+  });
+
+  it('at a GraphQL address, what Proov cannot read is not sent', () => {
+    expect(raw('not a document')).toBeNull();
+    expect(raw('{}')).toBeNull();
+    expect(raw('fragment F on X { a }')).toBeNull();
+    expect(refused({ query: 5 })).toBe(true);
+    expect(refused({ variables: {} })).toBe(true);
+  });
+
+  it('a document in the address counts, however it is written', () => {
+    for (const path of ['/graphql?query=mutation{updateUser(id:1){id}}', '/graphql?query=mutation%7BdeleteUser%7Bid%7D%7D', '/graphql?x="&query=mutation{deleteUser(id:1){id}}', '/graphql?query=%23x%0Amutation{deleteUser{id}}', '/graphql?query=%6Dutation{deleteUser{id}}&z=%ZZ', '/graphql?query=not-a-document']) {
+      expect(refused({}, path, 'GET'), path).toBe(true);
+    }
+    expect(refused({}, '/graphql?query=%7B%20invoices%20%7B%20id%20%7D%20%7D', 'GET')).toBe(false);
+    expect(refused({}, '/graphql?extensions=%7B%22persistedQuery%22%3A%7B%7D%7D', 'GET')).toBe(true);
+    expect(apiCheckFrom({ name: 'A', method: 'POST', path: '/graphql?debug=1', verify: 'It answers', body: { query: '{ a }' } }, O, [])).not.toHaveProperty('readOnly');
+    expect(raw('{ a }', { extensions: { persistedQuery: { sha256Hash: 'x' } } })).not.toHaveProperty('readOnly');
+    expect(raw('{ a }', { variables: { a: 1 }, operationName: 'A' })).toMatchObject({ readOnly: true });
+  });
+
+  it('a word in a string or a comment does not make a read an action; an action under a query is one', () => {
+    expect(raw('{ invoices(status: "deleted") { id } }')).toMatchObject({ readOnly: true });
+    expect(raw('# delete nothing\n{ invoices { id } }')).toMatchObject({ readOnly: true });
+    expect(raw('{ orders { id canceledAt paymentStatus } }')).toMatchObject({ readOnly: true });
+    expect(raw('{ logout { ok } }')).toBeNull();
+    expect(raw('{ invoices { id } deleteAll { ok } }')).toBeNull();
+    expect(raw('{ ...F } fragment F on Query { logout { ok } }')).toBeNull();
+  });
+
+  it('an address that only looks like one is not a GraphQL address', () => {
+    expect(raw('{ a }', {}, '/api/gql/x')).not.toHaveProperty('readOnly');
+    expect(raw('{ a }', {}, '/api/graphql')).toMatchObject({ readOnly: true });
+  });
+
+  it('a read named as a write is no read, and a thing with a short name still is', () => {
+    for (const op of ['placeOrder', 'createUser', 'sendInvoice', 'submitForm', 'AddInvoice']) expect(raw(`query { ${op} { id } }`), op).toBeNull();
+    for (const op of ['post', 'tag', 'settings', 'order', 'invoices', 'me']) expect(raw(`query { ${op} { id } }`), op).toMatchObject({ readOnly: true });
+    for (const op of ['addTeamMember', 'createAdminUser', 'createUserAccount']) expect(raw(`mutation { ${op} { id } }`), op).toBeNull();
+    expect(raw('mutation { updateUser { id } }')).not.toBeNull();
+  });
+
+  it('a REST write that orders, pays or makes an account is never sent, whatever a plan says', () => {
+    for (const [m, p] of [['POST', '/api/orders'], ['PATCH', '/api/orders/7'], ['POST', '/checkout'], ['PUT', '/api/payments/1'], ['POST', '/api/users'], ['POST', '/register'], ['POST', '/api/subscriptions']] as const) expect(writeRefusal(m, p), `${m} ${p}`).not.toBeNull();
+    for (const [m, p] of [['GET', '/api/orders'], ['PATCH', '/api/users/7'], ['POST', '/api/invoices'], ['POST', '/api/reorder-items'], ['POST', '/contacts/1'], ['POST', '/api/border-styles'], ['PATCH', '/api/user-settings'], ['POST', '/api/user-settings']] as const) expect(writeRefusal(m, p), `${m} ${p}`).toBeNull();
+  });
+
+  it('a refused write stays refused however its address is written', () => {
+    const orders = ['/API/ORDERS', '/api/orders/', '/api/%6Frders', '/api/order%73', '/api/%256Frders', '/api/orders%2F7', '/api/orders;x=1', '/api/orders.json', '/api/orders?x=1', '/api/place-order', '/api/create_order', '/api/placeOrder', '/api/x/..%2Forders'];
+    for (const p of orders) expect(writeRefusal('POST', p), p).toMatch(/place an order/);
+    const accounts = ['/api/Users', '/api/users/', '/api/users.json', '/api/users;x=1', '/api/%75sers', '/api/sign_up', '/api/signUp', '/api/create-user'];
+    for (const p of accounts) expect(writeRefusal('POST', p), p).toMatch(/make an account/);
+    expect(writeRefusal('POST', '/api/%zz')).toMatch(/cannot read/);
+    expect(writeRefusal('PATCH', '/api/users.json/7')).toBeNull();
+  });
+
+  it('the sweep leaves out a read named as an action', () => {
+    const schema = { data: { __schema: { queryType: { name: 'Query' }, types: [{ name: 'Query', fields: [{ name: 'logout', args: [], type: { kind: 'SCALAR', name: 'Boolean' } }, { name: 'version', args: [], type: { kind: 'SCALAR', name: 'String' } }] }] } } };
+    expect(graphqlSweep({ url: `${O}/graphql`, answer: JSON.stringify(schema), planned: [] }).map((c) => c.name)).toEqual(['GraphQL version']);
+  });
+
+  it('says when a call really answered: a refusal proves nothing about the API working', async () => {
+    const list: ApiCheck = { name: 'List', method: 'GET', url: `${O}/api/me`, verify: 'It answers', expectStatus: [200, 401] };
+    expect((await runApiCheck(list, { ...rules(), send: site(() => json(401, {})).send })).answered).toBeUndefined();
+    expect((await runApiCheck(list, { ...rules(), send: site(() => json(200, {})).send })).answered).toBe(true);
   });
 });

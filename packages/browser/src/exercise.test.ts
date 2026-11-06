@@ -20,10 +20,36 @@ const APP = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>a
 <p id="out"></p>
 </body></html>`;
 
+let toggleWrites = 0;
+const TOGGLES_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>toggles</title></head><body>
+<div id="list"></div>
+<label><input id="works" type="checkbox"> Working filter</label>
+<label><input id="saves" type="checkbox" onchange="fetch('/api/saved',{method:'POST'})"> Saved setting</label>
+<label><input id="theme" type="checkbox" onchange="document.documentElement.className='dark'"> Dark mode</label>
+<label><input id="all" type="checkbox" onchange="document.getElementById('row').checked=this.checked"> Select all</label>
+<table><tr><td><input id="row" type="checkbox" aria-label="Row"></td></tr></table>
+<label>Sort <select id="sort" onchange="document.getElementById('list').textContent='Sorted'"><option>A</option><option>B</option></select></label>
+<label>Broken sort <select id="bad"><option>A</option><option>B</option></select></label>
+<div id="redraw"></div>
+<label>Actions <select id="danger"><option>Choose</option><option>Delete account</option></select></label>
+<form><label><input type="checkbox"> Inside a form</label></form>
+<script>
+  document.getElementById('works').onchange = (e) => { document.getElementById('list').textContent = e.target.checked ? 'Old intranet' : ''; };
+  // Draws itself again the same whatever the box says, the way a list with a broken filter does.
+  const redraw = (checked) => { document.getElementById('redraw').innerHTML = '<label><input id="broken" type="checkbox"' + (checked ? ' checked' : '') + '> Broken filter</label><p>Website refresh</p>'; document.getElementById('broken').onchange = (e) => redraw(e.target.checked); };
+  redraw(false);
+</script>
+</body></html>`;
+
 beforeAll(async () => {
   server = createServer((req, res) => {
     if (req.url === '/api/report') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}');
     if (req.url === '/api/save') return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    if (req.url === '/toggles') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(TOGGLES_PAGE);
+    if (req.url === '/api/saved') {
+      toggleWrites++;
+      return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(APP);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -51,6 +77,25 @@ describe('failure wording', () => {
     expect(errorAfterClick('Save', '#s', { newErrors: [], failed: [], blocked: false })).toBeNull();
     expect(errorAfterClick('Load', '#l', { newErrors: [], failed: [{ url: 'https://a.test/api', status: 503 }], blocked: false })?.severity).toBe('S2');
   });
+});
+
+describe('filters and toggles', () => {
+  it('a control whose use changes nothing is put to a person; one that does something is not, however little it shows', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${base}/toggles`, { waitUntil: 'load' });
+      const r = await exerciseElements(page, `${base}/toggles`, { envType: 'test', allowPrivate: true, permittedForms: [] });
+      const dead = r.candidates.filter((c) => c.ruleId === 'ui-dead-click');
+      expect(dead.map((c) => c.title).sort()).toEqual(['Control does nothing when clicked: "Broken filter"', 'Control does nothing when clicked: "Broken sort"']);
+      expect(dead[0]).toMatchObject({ needsReview: true });
+      expect(r.skipped).toEqual([{ label: 'Actions', reason: 'destructive-only-on-own-records' }]);
+      // On a test site too: trying to write counts as doing something, and nothing is sent.
+      expect(toggleWrites).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  }, 90_000);
 });
 
 describe('error after a click', () => {

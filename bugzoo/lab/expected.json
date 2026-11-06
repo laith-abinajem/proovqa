@@ -9,11 +9,19 @@
       "pulls": {
         "feature/offset-pagination": {
           "planted": [
-            { "id": "bad limit crashes the list", "look": "/v1/projects\\?limit=.*server error|limit.*answered 5\\d\\d" },
-            { "id": "one project reads without a token", "look": "api-auth-not-enforced.*/v1/projects/|api-open-without-login.*/v1/projects/" }
+            {
+              "id": "bad limit crashes the list",
+              "look": "/v1/projects\\?limit=.*server error|limit.*answered 5\\d\\d"
+            },
+            {
+              "id": "one project reads without a token",
+              "look": "api-auth-not-enforced.*/v1/projects/|api-open-without-login.*/v1/projects/"
+            }
           ]
         },
-        "feature/archived-filter": { "planted": [] }
+        "feature/archived-filter": {
+          "planted": []
+        }
       }
     },
     {
@@ -23,11 +31,19 @@
       "pulls": {
         "feature/task-priority": {
           "planted": [
-            { "id": "the board shows undefined for every task", "look": "content-broken-value.*undefined" },
-            { "id": "a task with no title crashes the API", "look": "POST /api/tasks.*server error" }
+            {
+              "id": "the board shows undefined for every task",
+              "look": "content-broken-value.*undefined"
+            },
+            {
+              "id": "a task with no title crashes the API",
+              "look": "POST /api/tasks.*server error"
+            }
           ]
         },
-        "feature/done-count": { "planted": [] }
+        "feature/done-count": {
+          "planted": []
+        }
       }
     },
     {
@@ -37,11 +53,19 @@
       "pulls": {
         "feature/summer-sale": {
           "planted": [
-            { "id": "the sale price shows only on the list", "look": "value-differs-across-pages.*(lantern|Camping)" },
-            { "id": "the search page crashes when opened", "look": "/search.*(500|server error|HTTP 5)|(500|server error|HTTP 5).*/search" }
+            {
+              "id": "the sale price shows only on the list",
+              "look": "value-differs-across-pages.*(lantern|Camping)"
+            },
+            {
+              "id": "the search page crashes when opened",
+              "look": "/search.*(500|server error|HTTP 5)|(500|server error|HTTP 5).*/search"
+            }
           ]
         },
-        "feature/lowest-price-first": { "planted": [] }
+        "feature/lowest-price-first": {
+          "planted": []
+        }
       }
     },
     {
@@ -51,12 +75,23 @@
       "pulls": {
         "feature/rounded-deal-amounts": {
           "planted": [
-            { "id": "an agent can open the admin settings", "look": "auth-role-reach.*(/admin/settings)" },
-            { "id": "a deal's amount differs on the list and its page", "look": "value-differs-across-pages.*Beta rollout" },
-            { "id": "editing a contact loses the phone", "look": "form-saved-field-lost.*Phone" }
+            {
+              "id": "an agent can open the admin settings",
+              "look": "auth-role-reach.*(/admin/settings)"
+            },
+            {
+              "id": "a deal's amount differs on the list and its page",
+              "look": "value-differs-across-pages.*Beta rollout"
+            },
+            {
+              "id": "editing a contact loses the phone",
+              "look": "form-saved-field-lost.*Phone"
+            }
           ]
         },
-        "feature/contact-count": { "planted": [] }
+        "feature/contact-count": {
+          "planted": []
+        }
       }
     },
     {
@@ -66,12 +101,91 @@
       "pulls": {
         "feature/gateway-cache": {
           "planted": [
-            { "id": "the cache serves one account's data to a visitor", "look": "api-open-without-login.*/api/(me|orders)" },
-            { "id": "a broken upstream shows the inside to visitors", "look": "api-error-details.*/api/reports" }
+            {
+              "id": "the cache serves one account's data to a visitor",
+              "look": "api-open-without-login.*/api/(me|orders)"
+            },
+            {
+              "id": "a broken upstream shows the inside to visitors",
+              "look": "api-error-details.*/api/reports"
+            }
           ]
         },
-        "feature/request-id": { "planted": [] }
+        "feature/request-id": {
+          "planted": []
+        }
       }
+    },
+    {
+      "name": "proov-lab-graphql",
+      "kind": "Backend only, GraphQL: one address, and errors that answer 200",
+      "port": 4206,
+      "pulls": {
+        "feature/invoice-status-filter": {
+          "planted": [
+            {
+              "id": "listing invoices with no status crashes",
+              "look": "api-error-details.*graphql|graphql.*(toUpperCase|stack|lacks: .*invoices|INTERNAL_SERVER_ERROR)|invoices.*(lacks|server error|stack)"
+            },
+            {
+              "id": "one invoice reads without a token",
+              "look": "api-open-without-login.*graphql|api-auth-not-enforced.*graphql|without.*(token|login).*invoice|invoice.*(without|no).*(token|login)"
+            }
+          ]
+        },
+        "feature/invoice-due-date": {
+          "planted": []
+        }
+      }
+    },
+    {
+      "name": "proov-lab-spa",
+      "kind": "A single-page app: client-side routes, the same empty page at every address",
+      "port": 4207,
+      "pulls": {
+        "feature/project-owner": {
+          "planted": [
+            {
+              "id": "a project with no owner never draws",
+              "look": "js-uncaught-error.*(owner|name|null)|Cannot read properties of null|projects/2.*(Owner|not shown)|Mobile app.*(Owner|not shown)|Owner.*(Mobile app|projects/2)"
+            },
+            {
+              "id": "the Show archived box does nothing",
+              "look": "ui-dead-click.*archived|archived.*(not shown|does not|nothing)|Old intranet.*not shown|Nothing on the page changed"
+            }
+          ]
+        },
+        "feature/sort-projects": {
+          "planted": []
+        }
+      }
+    },
+    {
+      "name": "proov-lab-booking",
+      "kind": "An Arabic right-to-left booking site",
+      "port": 4208,
+      "pulls": {
+        "feature/vat": {
+          "planted": [
+            {
+              "id": "the total on the booking and confirm pages has no VAT",
+              "look": "value-differs-across-pages|(230\\.00|402\\.50|172\\.50).*(not shown|is not)|change-check-failed.*(إجمالي|المبلغ|الحجز).*(230|402|172)"
+            },
+            {
+              "id": "a raw template on the service page",
+              "look": "content-broken-value|doctor_name"
+            },
+            {
+              "id": "the new page lost its direction",
+              "look": "rtl-dir-missing"
+            }
+          ]
+        },
+        "feature/open-slots": {
+          "planted": []
+        }
+      },
+      "testPhone": "0500000000"
     }
   ]
 }

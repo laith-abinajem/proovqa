@@ -3,9 +3,9 @@ import type { AddressInfo } from 'node:net';
 import { BrowserSession } from '@proov/browser';
 import type { Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Flow } from './flow.js';
+import type { Flow, FlowStep } from './flow.js';
 import { Recorder } from './recorder.js';
-import { openStepSession, replayFlow } from './replay.js';
+import { openStepSession, orderProblem, replayFlow } from './replay.js';
 
 let server: Server;
 let base = '';
@@ -47,6 +47,10 @@ beforeAll(async () => {
           <script>customElements.define('proov-box', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<form action="/join"><label>Inner email <input name="e"></label><button>Sign up</button></form>'; } });</script>`);
       case '/edit':
         return html(`<h1>Edit</h1><form action="/save" method="post"><label>Title <input name="t"></label><button>Save</button><button formaction="/remove">Delete</button></form>`);
+      case '/rows':
+        return html(`<h1>Rows</h1><ul id="rows"><li>Apple</li><li>Banana</li></ul>
+          <label><input id="more" type="checkbox"> Show more</label> <label><input id="dead" type="checkbox"> Does nothing</label>
+          <script>document.getElementById('more').onchange = () => { document.getElementById('rows').insertAdjacentHTML('beforeend', '<li>Cherry</li>'); };</script>`);
       case '/tools':
         return html(`<h1>Tools</h1><form id="signoff" action="/tools/remove-background"><label>Image <input name="i"></label><label>Mode <select name="m"><option>A</option><option>B</option></select></label><button>Go</button></form>
           <a href="/plans" title="Cancel anytime">Plans</a> <div role="tab" tabindex="0">Report <button aria-label="Remove"></button></div>
@@ -176,6 +180,7 @@ describe('replaying a flow', () => {
       const r = await run(true);
       expect(r).toMatchObject({ outcome: 'failed', at: 1 });
       expect(r.message).toBe('Could not find button "Add to cart" on the page.');
+      expect(r.outline).toMatch(/^Page title: t\n/);
     } finally {
       removed = false;
     }
@@ -355,6 +360,38 @@ describe('the control pressed, judged on the page itself', () => {
     } finally {
       await ctx.close();
     }
+  }, 60_000);
+});
+
+describe('proofs of an order, and that an action did something', () => {
+  it('says which text is missing, or out of order', () => {
+    expect(orderProblem(['apple', 'BANANA'], 'Apple\nBanana\nCherry')).toBeNull();
+    expect(orderProblem(['Banana', 'Apple'], 'Apple\nBanana')).toBe('"Apple" is not shown after "Banana" on the page.');
+    expect(orderProblem(['Apple', 'Kiwi'], 'Apple\nBanana')).toBe('"Kiwi" is not shown on the page.');
+  });
+
+  const run = async (steps: FlowStep[]) => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      return await replayFlow(ctx, { name: 'Rows', startUrl: `${base}/rows`, steps }, { allowWrites: false, stepTimeoutMs: 1500 });
+    } finally {
+      await ctx.close();
+    }
+  };
+  const tick = (name: string): FlowStep => ({ kind: 'click', target: { css: '', role: 'checkbox', name } });
+
+  it('an order on a real page', async () => {
+    expect(await run([{ kind: 'expect-order', texts: ['Apple', 'Banana'] }])).toMatchObject({ outcome: 'passed' });
+    expect(await run([{ kind: 'expect-order', texts: ['Banana', 'Apple'] }])).toMatchObject({ outcome: 'failed', at: 0, message: '"Apple" is not shown after "Banana" on the page.' });
+  }, 60_000);
+
+  it('a control that changes the page passes; one that changes nothing fails, whatever its own tick did', async () => {
+    expect(await run([tick('Show more'), { kind: 'expect-change' }])).toMatchObject({ outcome: 'passed' });
+    expect(await run([tick('Does nothing'), { kind: 'expect-change' }])).toMatchObject({ outcome: 'failed', at: 1, message: 'Nothing on the page changed after the last step.' });
+  }, 60_000);
+
+  it('with no action before it there is nothing to compare', async () => {
+    expect(await run([{ kind: 'expect-change' }])).toMatchObject({ outcome: 'failed', message: 'No action on this page came before this check.' });
   }, 60_000);
 });
 

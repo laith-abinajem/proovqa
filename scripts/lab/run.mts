@@ -43,6 +43,8 @@ interface Repo {
   name: string;
   kind: string;
   port: number;
+  /** What this project's forms take. The lab's apps keep it in memory and send nothing. */
+  testPhone?: string;
   pulls: Record<string, { planted: Planted[] }>;
 }
 const lab = JSON.parse(readFileSync(`${ROOT}bugzoo/lab/expected.json`, 'utf8')) as { owner: string; repos: Repo[] };
@@ -109,6 +111,7 @@ async function runOne(repo: Repo, label: string, pr?: { number: number; title: s
   const { projectId } = await pipeline.getOrCreateProject(db, base, org!.id);
   for (const l of config.logins) await pipeline.saveLogin(db, vaultKey, projectId, { role: l.role, loginUrl: `http://127.0.0.1:${repo.port}${l.path}`, username: l.username, password: l.password, keepDays: 1 });
   if (config.token) await pipeline.setApiToken(db, vaultKey, projectId, config.token.value);
+  if (repo.testPhone) await pipeline.setTestPhone(db, vaultKey, projectId, repo.testPhone);
   await pipeline.saveTracker(db, vaultKey, projectId, 'github', `GitHub · ${lab.owner}/${repo.name}`, { kind: 'github', token, repo: `${lab.owner}/${repo.name}` });
 
   const options: Record<string, unknown> = { maxPages: 15, maxFullPages: 3, envType: config.envType, submitForms: true };

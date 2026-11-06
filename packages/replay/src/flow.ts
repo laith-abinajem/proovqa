@@ -22,7 +22,11 @@ export type FlowStep =
   | { kind: 'select'; target: Target; value: string }
   | { kind: 'press'; key: 'Enter' | 'Tab' | 'Escape' }
   | { kind: 'expect-text'; text: string }
-  | { kind: 'expect-url'; contains: string };
+  | { kind: 'expect-url'; contains: string }
+  /** These texts are shown in this order: for a sort. */
+  | { kind: 'expect-order'; texts: string[] }
+  /** The page's text changed after the last action: for a filter or a toggle whose result is not known. */
+  | { kind: 'expect-change' };
 
 export interface Flow {
   name: string;
@@ -51,5 +55,9 @@ export function describeStep(s: FlowStep): string {
       return `Check "${s.text}" is shown`;
     case 'expect-url':
       return `Check the address contains "${s.contains}"`;
+    case 'expect-order':
+      return `Check ${s.texts.map((t) => `"${t}"`).join(', then ')} are shown in this order`;
+    case 'expect-change':
+      return 'Check the page changed after the last step';
   }
 }

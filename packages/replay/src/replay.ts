@@ -35,7 +35,7 @@ export interface ReplayResult {
   steps: StepResult[];
   /** The page when the flow ended (JPEG). */
   shot?: Uint8Array;
-  /** The page's accessibility outline when a step failed, for a person or a model to read. */
+  /** The page's title and accessibility outline when a step failed, for a person or a model to read. */
   outline?: string;
   blockedWrites: number;
   finalUrl: string;
@@ -155,7 +155,28 @@ const focused = async (page: Page): Promise<ElementHandle | null> => (await page
 /** A step's problem, or null when it ran; `never` when Proov refused to press it. */
 type StepProblem = { problem: string; never?: true } | null;
 
+const bodyText = (page: Page) => page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
+
+/** Why these texts are not shown in this order, or null when they are. */
+export function orderProblem(texts: string[], shown: string): string | null {
+  const page = shown.toLowerCase();
+  let from = 0;
+  let last = '';
+  for (const t of texts) {
+    const at = page.indexOf(t.toLowerCase(), from);
+    if (at < 0) return page.includes(t.toLowerCase()) ? `"${t}" is not shown after "${last}" on the page.` : `"${t}" is not shown on the page.`;
+    from = at + t.length;
+    last = t;
+  }
+  return null;
+}
+
+/** Each page's text before its last action, for a proof that the action changed anything. */
+const beforeAction = new WeakMap<Page, string>();
+
 async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p: Pressed) => string | null): Promise<StepProblem> {
+  if (step.kind === 'click' || step.kind === 'fill' || step.kind === 'select' || step.kind === 'press') beforeAction.set(page, await bodyText(page));
+  if (step.kind === 'goto') beforeAction.delete(page);
   switch (step.kind) {
     case 'goto':
       await page.goto(step.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -217,6 +238,25 @@ async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p:
       const deadline = Date.now() + timeout;
       while (!page.url().includes(step.contains)) {
         if (Date.now() > deadline) return { problem: `The address is ${page.url()}, which does not contain "${step.contains}".` };
+        await page.waitForTimeout(250);
+      }
+      return null;
+    }
+    case 'expect-order': {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const problem = orderProblem(step.texts, await bodyText(page));
+        if (!problem) return null;
+        if (Date.now() > deadline) return { problem };
+        await page.waitForTimeout(250);
+      }
+    }
+    case 'expect-change': {
+      const before = beforeAction.get(page);
+      if (before === undefined) return { problem: 'No action on this page came before this check.' };
+      const deadline = Date.now() + timeout;
+      while ((await bodyText(page)) === before) {
+        if (Date.now() > deadline) return { problem: 'Nothing on the page changed after the last step.' };
         await page.waitForTimeout(250);
       }
       return null;
@@ -300,7 +340,8 @@ export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptio
     if (shot) result.shot = shot;
     if (outcome === 'failed') {
       const outline = await page.locator('body').ariaSnapshot({ timeout: 5_000 }).catch(() => null);
-      if (outline) result.outline = outline;
+      const title = await page.title().catch(() => '');
+      if (outline) result.outline = title ? `Page title: ${title}\n${outline}` : outline;
     }
     return result;
   };

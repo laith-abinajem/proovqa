@@ -172,6 +172,7 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['ui-error-after-click', 'The page showed: "Failed to load". (A second try could not run: page.goto: Timeout 30000ms exceeded.)', ['"Failed to load"', 'page.goto: Timeout 30000ms exceeded']],
   ['ui-error-after-click', 'The page showed: "Failed to load customers". The site\'s server answered HTTP 503 for https://crm.example.com/api/customers.', ['"Failed to load customers"', 'HTTP 503', 'https://crm.example.com/api/customers']],
   ['ui-dead-click', 'No DOM change, navigation, network request or focus change after 2 clicks.', ['DOM']],
+  ['ui-dead-click', 'Using it changed nothing on the page and sent nothing. A person should check whether it is meant to do something here.', []],
   ['ui-dead-click', 'No DOM change, navigation, network request or focus change after 2 clicks. The control has no label, so its purpose is unknown — a person should check it.', ['DOM']],
   // browser/src/libraries.ts
   [

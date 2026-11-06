@@ -16,6 +16,7 @@
     "@proov/browser": "workspace:*",
     "@proov/core": "workspace:*",
     "@proov/safety": "workspace:*",
+    "graphql": "16.15.0",
     "yaml": "2.9.1"
   }
 }

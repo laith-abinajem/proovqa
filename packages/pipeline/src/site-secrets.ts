@@ -24,7 +24,7 @@ export async function siteSecrets(db: Db, vk: VaultKey, projectId: string): Prom
   };
   const [logins, access, trackers] = await Promise.all([
     db.select({ kind: schema.siteLogins.kind, secret: schema.siteLogins.secret, totp: schema.siteLogins.totp }).from(schema.siteLogins).where(eq(schema.siteLogins.projectId, projectId)),
-    db.select({ bypass: schema.siteAccess.bypassSecret, basicAuth: schema.siteAccess.basicAuth, apiToken: schema.siteAccess.apiToken }).from(schema.siteAccess).where(eq(schema.siteAccess.projectId, projectId)),
+    db.select({ bypass: schema.siteAccess.bypassSecret, basicAuth: schema.siteAccess.basicAuth, apiToken: schema.siteAccess.apiToken, testPhone: schema.siteAccess.testPhone }).from(schema.siteAccess).where(eq(schema.siteAccess.projectId, projectId)),
     db.select({ config: schema.issueTrackers.config }).from(schema.issueTrackers).where(eq(schema.issueTrackers.projectId, projectId)),
   ]);
   const found = [
@@ -32,7 +32,7 @@ export async function siteSecrets(db: Db, vk: VaultKey, projectId: string): Prom
       ...open(l.secret, (plain) => (l.kind === 'session' ? sessionKeys(JSON.parse(plain) as SessionState) : [plain])),
       ...open(l.totp, (plain) => [(JSON.parse(plain) as TotpConfig).secret]),
     ]),
-    ...access.flatMap((a) => [...open(a.bypass, (plain) => [plain]), ...open(a.basicAuth, (plain) => [(JSON.parse(plain) as { password: string }).password]), ...open(a.apiToken, (plain) => [plain])]),
+    ...access.flatMap((a) => [...open(a.bypass, (plain) => [plain]), ...open(a.basicAuth, (plain) => [(JSON.parse(plain) as { password: string }).password]), ...open(a.testPhone, (plain) => [plain]), ...open(a.apiToken, (plain) => [plain])]),
     ...trackers.flatMap((t) =>
       open(t.config, (plain) => {
         const config = JSON.parse(plain) as { token?: string; apiKey?: string };

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findForms, runFormCase, type FoundForm } from './forms.js';
+import { findForms, phoneTail, runFormCase, type FoundForm } from './forms.js';
 import { BrowserSession } from './session.js';
 
 const posts: { path: string; body: string }[] = [];
@@ -105,6 +105,14 @@ const open = async (path: string) => {
 };
 const byName = (f: FoundForm, name: string) => f.fields.find((x) => x.name === name)!.key;
 
+describe('phoneTail', () => {
+  it('finds one number however it is written, and refuses one too short to tell from other text', () => {
+    for (const written of ['0500000012', '+966500000012', '050 000-0012']) expect(phoneTail(written), written).toBe('500000012');
+    expect(phoneTail('0000012')).toBeNull();
+    expect(phoneTail('')).toBeNull();
+  });
+});
+
 describe('findForms', () => {
   it('reads every field: type, required (attribute or *), limits, options', async () => {
     const { ctx, forms } = await open('/contact');
@@ -186,6 +194,22 @@ describe('runFormCase', () => {
     const none = await runFormCase(c.p, c.forms[0]!, { [byName(c.forms[0]!, 'email')]: 'not-an-email' }, { send: false });
     expect(none.evidence).toBeUndefined();
     await c.ctx.close();
+  }, 60_000);
+
+  it('covers only the field showing a saved number in its screenshot, however the page writes it', async () => {
+    const entry = (f: FoundForm) => ({ [byName(f, 'name')]: 'Mona Haddad', [byName(f, 'phone')]: '050 000 0012', [byName(f, 'message')]: 'Hello' });
+    const covered = async (hide: string[]) => {
+      const { ctx, p, forms } = await open('/contact');
+      const r = await runFormCase(p, forms[0]!, entry(forms[0]!), { send: false, evidence: true, hide });
+      expect(r.evidence?.length).toBeGreaterThan(1000);
+      const names = await p.locator('[data-proov-hide]').evaluateAll((els) => els.map((el) => el.getAttribute('name')));
+      await ctx.close();
+      return names;
+    };
+    expect(await covered(['+966500000012'])).toEqual(['phone']);
+    expect(await covered(['0500000099'])).toEqual([]);
+    // Too short to tell from other text: nothing is matched by it.
+    expect(await covered(['0000012'])).toEqual([]);
   }, 60_000);
 
   it('sees an error message a script draws next to a field', async () => {

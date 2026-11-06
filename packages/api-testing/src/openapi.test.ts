@@ -94,7 +94,7 @@ describe('the API description as the oracle', () => {
     await new Promise<void>((r) => quiet.listen(0, '127.0.0.1', r));
     try {
       const r = await runSpecChecks({ origin: `http://127.0.0.1:${(quiet.address() as AddressInfo).port}`, fetch, userAgent: 'ProovBot/0.1' });
-      expect(r).toEqual({ specUrl: null, operations: 0, checked: 0, skipped: [], reads: [], candidates: [] });
+      expect(r).toEqual({ specUrl: null, operations: 0, checked: 0, answered: 0, skipped: [], reads: [], candidates: [] });
     } finally {
       quiet.closeAllConnections();
       await new Promise<void>((r) => quiet.close(() => r()));
@@ -209,6 +209,7 @@ describe('API descriptions written in YAML', () => {
         specUrl: `${site.base}/openapi.json`,
         operations: 0,
         checked: 0,
+        answered: 0,
         skipped: [{ path: '*', reason: 'it is larger than 2 MB, the most Proov reads' }],
         reads: [],
         candidates: [],

@@ -70,6 +70,14 @@ const run = (site: string) =>
   });
 
 describe('reading saved entries back', () => {
+  it('a lost field is named', () => {
+    const place = [{ where: "the form's page https://a.test/c/1/edit", own: true, texts: ['Proov Test c5ab1'], fields: ['Proov Test c5ab1'] }];
+    const sent = { caseName: 'Complete, correct entry', tag: 'c5ab1', texts: ['Proov Test c5ab1'] };
+    const lost = judgeReadBack({ ...sent, others: [{ label: 'Phone', value: '+12025550123' }] }, place, 'Form');
+    expect(lost.judgement).toMatchObject({ ruleId: 'form-saved-field-lost' });
+    expect(lost.judgement?.detail).toContain('+12025550123');
+  });
+
   it('judges what came back: the same, changed, missing at its own address, or nowhere to look', () => {
     const sent = { caseName: 'Arabic, emoji and quotes', tag: 'c5ab1', texts: [`Proov Test — اختبار بروف 🙂 O'Brien & "Co" c5ab1`] };
     const F = 'Form "Add customer" on /c';

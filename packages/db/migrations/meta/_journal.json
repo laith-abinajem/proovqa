@@ -225,6 +225,13 @@
       "when": 1793890744601,
       "tag": "0031_graceful_calypso",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1793907335090,
+      "tag": "0032_dear_rhino",
+      "breakpoints": true
     }
   ]
 }

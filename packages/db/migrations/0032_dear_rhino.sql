@@ -1,0 +1,1 @@
+ALTER TABLE "site_access" ADD COLUMN "test_phone" jsonb;

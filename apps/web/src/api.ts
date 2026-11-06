@@ -280,6 +280,7 @@ export interface SiteAccess {
   bypass: { header: string; value: string } | null;
   basicAuth: { username: string } | null;
   apiToken: boolean;
+  testPhone: boolean;
   readable: boolean;
 }
 
@@ -390,6 +391,8 @@ export interface PlanPreview {
   profile?: { primary: string; profiles: string[]; platform: string | null; locales: string[] };
   pages: { url: string; title: string | null; status: number; pattern: string; critical: boolean; pass: 'full' | 'light' | 'not-testable' }[];
   estimateSeconds: number;
+  /** This address has no pages and its API answers: the scan tests that. */
+  apiOnly?: boolean;
   /** Saved test logins the scan will also use (with the time they add, in seconds). */
   logins?: { roles: string[]; extraSeconds: number };
 }
@@ -709,6 +712,8 @@ export const api = {
   setStagingPassword: (projectId: string, b: { username: string; password: string }) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('PUT', b)),
   setApiToken: (projectId: string, token: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/api-token`, json('PUT', { token })),
   removeApiToken: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/api-token`, json('DELETE')),
+  setTestPhone: (projectId: string, phone: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/test-phone`, json('PUT', { phone })),
+  removeTestPhone: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/test-phone`, json('DELETE')),
   removeStagingPassword: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('DELETE')),
   testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),
   monitors: () => request<Monitor[]>('/api/monitors'),

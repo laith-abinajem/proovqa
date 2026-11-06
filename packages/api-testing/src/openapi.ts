@@ -52,6 +52,8 @@ export interface SpecCheckResult {
   /** Documented GET operations, and how many were called. */
   operations: number;
   checked: number;
+  /** Of those, how many answered 2xx: what proves the API works. */
+  answered: number;
   /** Operations not called, with why (a value Proov cannot know, another host, the cap). */
   skipped: { path: string; reason: string }[];
   /** The documented reads, filled from the description's examples, for a check signed in to call. */
@@ -222,7 +224,7 @@ export function readSpec(path: string, type: string, text: string): unknown {
 
 /** Find the site's API description and hold each documented read to it. */
 export async function runSpecChecks(o: { origin: string; fetch: typeof fetch; userAgent: string }): Promise<SpecCheckResult> {
-  const out: SpecCheckResult = { specUrl: null, operations: 0, checked: 0, skipped: [], reads: [], candidates: [] };
+  const out: SpecCheckResult = { specUrl: null, operations: 0, checked: 0, answered: 0, skipped: [], reads: [], candidates: [] };
   let spec: Json | null = null;
   for (const p of SPEC_PATHS) {
     const url = `${o.origin}${p}`;
@@ -255,6 +257,7 @@ export async function runSpecChecks(o: { origin: string; fetch: typeof fetch; us
       continue;
     }
     out.checked++;
+    if (a.status >= 200 && a.status < 300) out.answered++;
     const body = parse(a);
     const at = `GET ${op.url}`;
     // Data, not an empty list or object: an empty answer to a visitor can be how the API says "none for you".

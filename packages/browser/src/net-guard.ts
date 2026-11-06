@@ -26,7 +26,7 @@ export interface NetWatch {
   failed: { url: string; status: number }[];
 }
 
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Installs the guard on `page` (whose address is `url`); `remove` takes it off again. */
 export async function guardNetwork(page: Page, url: string, opts: NetGuardOptions): Promise<{ net: NetWatch; remove: () => Promise<void> }> {

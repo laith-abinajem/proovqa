@@ -1,4 +1,4 @@
-import { Braces, Copy, KeyRound, Loader2, RefreshCcw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Braces, Copy, KeyRound, Loader2, Phone, RefreshCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, type SiteAccess } from '../api.js';
 import { hostOf } from '../format.js';
@@ -17,6 +17,7 @@ export function AccessDialog({ projectId, origin, onClose }: { projectId: string
   const [confirm, setConfirm] = useState<string | null>(null);
   const [staging, setStaging] = useState({ username: '', password: '' });
   const [apiToken, setApiToken] = useState('');
+  const [testPhone, setTestPhone] = useState('');
   const host = hostOf(origin);
   const a = res.data;
 
@@ -177,6 +178,46 @@ export function AccessDialog({ projectId, origin, onClose }: { projectId: string
               {a.apiToken ? (
                 <button type="button" className="btn ghost sm danger" disabled={busy !== null} onClick={() => twice('api-token-off', () => void act('api-token-off', () => api.removeApiToken(projectId), tr('API token removed', 'تمت إزالة رمز API')))}>
                   <Trash2 size={13} /> {confirm === 'api-token-off' ? tr('Remove?', 'إزالة؟') : tr('Remove', 'إزالة')}
+                </button>
+              ) : null}
+            </form>
+          </div>
+
+          <div className="panel panel-pad stack" style={{ gap: 10 }}>
+            <div className="row">
+              <Phone size={16} />
+              <b>{tr('Test phone number', 'رقم هاتف للاختبار')}</b>
+              <span className="sp" />
+              {a.testPhone ? <span className="badge v-ready">{tr('saved', 'محفوظ')}</span> : <span className="badge">{tr('off', 'متوقف')}</span>}
+            </div>
+            <div className="faint" style={{ fontSize: 13 }}>
+              {tr(
+                "For forms that take only a local number, such as 05… in Saudi Arabia. Proov otherwise enters a reserved fictional number, and it never makes up a local one, which could be a real person's. Use a number of your own: a form may send it a message, and a page that shows it back can appear in a screenshot.",
+                'للنماذج التي لا تقبل إلا رقماً محلياً، مثل 05… في السعودية. وإلا يُدخل Proov رقماً وهمياً محجوزاً، ولا يختلق رقماً محلياً قد يكون لشخص حقيقي. استخدم رقماً يخصك: فقد يرسل إليه النموذج رسالة، وقد تظهر في لقطة شاشة صفحةٌ تعرضه.',
+              )}
+            </div>
+            <form
+              className="row wrap"
+              style={{ gap: 8, alignItems: 'flex-end' }}
+              autoComplete="off"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (testPhone.trim())
+                  void act('test-phone', () => api.setTestPhone(projectId, testPhone.trim()), tr('Test phone number saved', 'تم حفظ رقم الاختبار')).then((ok) => {
+                    if (ok) setTestPhone('');
+                  });
+              }}
+            >
+              <label className="field" style={{ flex: '1 1 260px' }}>
+                {tr('Number', 'الرقم')}
+                <input className="input" type="tel" autoComplete="off" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} dir="ltr" />
+              </label>
+              <button className="btn sm" disabled={busy !== null || !testPhone.trim()}>
+                {busy === 'test-phone' ? <Loader2 size={13} className="spin" /> : null} {a.testPhone ? tr('Replace', 'استبدال') : tr('Save', 'حفظ')}
+              </button>
+              {a.testPhone ? (
+                <button type="button" className="btn ghost sm danger" disabled={busy !== null} onClick={() => twice('test-phone-off', () => void act('test-phone-off', () => api.removeTestPhone(projectId), tr('Test phone number removed', 'تمت إزالة رقم الاختبار')))}>
+                  <Trash2 size={13} /> {confirm === 'test-phone-off' ? tr('Remove?', 'إزالة؟') : tr('Remove', 'إزالة')}
                 </button>
               ) : null}
             </form>

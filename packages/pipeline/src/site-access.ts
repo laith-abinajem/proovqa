@@ -4,6 +4,8 @@
 //     Safer than allowlisting our IP addresses, which would let every Proov user past the wall.
 //   - a staging password (HTTP basic auth) for preview / staging sites behind a browser prompt.
 //   - an API token: for a backend with no login page, sent as a bearer token with API checks only.
+//   - a test phone number: the owner's own, for forms that take only a local number. Proov's own are
+//     reserved fictional numbers; no such range is known for every country, so it never makes one up.
 // All are sealed like site passwords and sent only to the site's own host and subdomains.
 
 import { randomBytes } from 'node:crypto';
@@ -23,6 +25,8 @@ export interface SiteAccessSummary {
   basicAuth: { username: string } | null;
   /** An API token is saved; it never comes back. */
   apiToken: boolean;
+  /** A test phone number is saved; it never comes back. */
+  testPhone: boolean;
   /** False when a secret was saved under a different vault key and must be set again. */
   readable: boolean;
 }
@@ -41,9 +45,10 @@ async function upsert(db: Db, projectId: string, set: Partial<typeof schema.site
 
 export async function getSiteAccess(db: Db, vk: VaultKey, projectId: string): Promise<SiteAccessSummary> {
   const r = await row(db, projectId);
-  const out: SiteAccessSummary = { bypass: null, basicAuth: null, apiToken: false, readable: true };
+  const out: SiteAccessSummary = { bypass: null, basicAuth: null, apiToken: false, testPhone: false, readable: true };
   if (!r) return out;
   out.apiToken = !!r.apiToken;
+  out.testPhone = !!r.testPhone;
   try {
     if (r.bypassHeader && r.bypassSecret) out.bypass = { header: r.bypassHeader, value: unseal(r.bypassSecret, vk, projectId) };
     if (r.basicAuth) out.basicAuth = { username: (JSON.parse(unseal(r.basicAuth, vk, projectId)) as { username: string }).username };
@@ -78,6 +83,26 @@ export async function setApiToken(db: Db, vk: VaultKey, projectId: string, token
 
 export async function clearApiToken(db: Db, projectId: string): Promise<void> {
   await upsert(db, projectId, { apiToken: null });
+}
+
+export async function setTestPhone(db: Db, vk: VaultKey, projectId: string, phone: string): Promise<void> {
+  await upsert(db, projectId, { testPhone: seal(phone, vk, projectId) });
+}
+
+export async function clearTestPhone(db: Db, projectId: string): Promise<void> {
+  await upsert(db, projectId, { testPhone: null });
+}
+
+/** The saved test phone number, or null when there is none or it was sealed under another vault key. */
+export async function testPhoneOf(db: Db, vk: VaultKey, projectId: string): Promise<string | null> {
+  const r = await row(db, projectId);
+  if (!r?.testPhone) return null;
+  try {
+    return unseal(r.testPhone, vk, projectId);
+  } catch (e) {
+    console.warn(`[site-access] the saved test phone could not be opened: ${(e as Error).message.split('\n')[0]}`);
+    return null;
+  }
 }
 
 /** The saved API token, or null when there is none or it was sealed under another vault key. */

@@ -6,12 +6,15 @@
 //   DELETE /api/projects/:id/access/basic-auth
 //   PUT    /api/projects/:id/access/api-token {token}   a bearer token for testing an API with no pages
 //   DELETE /api/projects/:id/access/api-token
+//   PUT    /api/projects/:id/access/test-phone {phone}  the owner's own number, for forms that take only a local one
+//   DELETE /api/projects/:id/access/test-phone
 // Secrets are sealed; the staging password and the API token never come back. The bypass value is shown because
 // the owner has to paste it into the firewall rule — it only opens the firewall to requests that
 // carry it, and Proov sends it to the site's own hosts only.
 
+import { phoneTail } from '@proov/browser';
 import { schema } from '@proov/db';
-import { clearApiToken, clearBasicAuth, clearBypass, getSiteAccess, rotateBypass, setApiToken, setBasicAuth } from '@proov/pipeline';
+import { clearApiToken, clearBasicAuth, clearBypass, clearTestPhone, getSiteAccess, rotateBypass, setApiToken, setBasicAuth, setTestPhone } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
@@ -84,6 +87,25 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     if (!p) return reply;
     await clearApiToken(ctx.db, p.id);
     await audit(req, p.id, 'access.api-token.remove');
+    return { ok: true };
+  });
+
+  app.put('/api/projects/:id/access/test-phone', async (req, reply) => {
+    const p = await site(req, (req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    const phone = String((req.body as { phone?: unknown } | null)?.phone ?? '').trim();
+    const digits = phone.replace(/\D/g, '').replace(/^0+/, '');
+    if (!/^\+?[0-9][0-9\s-]*$/.test(phone) || !phoneTail(phone) || digits.length > 15) return reply.code(400).send({ error: 'enter a phone number: 7 to 15 digits' });
+    await setTestPhone(ctx.db, ctx.vaultKey, p.id, phone);
+    await audit(req, p.id, 'access.test-phone.set');
+    return { ok: true };
+  });
+
+  app.delete('/api/projects/:id/access/test-phone', async (req, reply) => {
+    const p = await site(req, (req.params as { id: string }).id, reply);
+    if (!p) return reply;
+    await clearTestPhone(ctx.db, p.id);
+    await audit(req, p.id, 'access.test-phone.remove');
     return { ok: true };
   });
 }

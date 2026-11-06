@@ -155,6 +155,61 @@ describe('crawlSite under a page cap', () => {
     const blocked = (async () => new Response('denied', { status: 403, headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch;
     const r = await crawlSite('https://store.test/', { fetchImpl: blocked, maxPages: 3, maxExternalChecks: 0 });
     expect(r.startProblem).toBe('the start page answered HTTP 403');
+    expect(r.startIsApi).toBeUndefined();
+  });
+
+  const backend = (answers: Record<string, { status: number; type: string }>, asked: string[] = []) =>
+    (async (url: string) => {
+      const u = new URL(url);
+      asked.push(u.pathname);
+      const a = answers[u.pathname];
+      return a ? new Response('{}', { status: a.status, headers: { 'content-type': a.type } }) : new Response('<h1>Not found</h1>', { status: 404, headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch;
+
+  it('a home address with no page, and an API behind it, is a backend', async () => {
+    const r = await crawlSite('https://api.test/', { fetchImpl: backend({ '/health': { status: 200, type: 'application/json' } }), maxPages: 3, maxExternalChecks: 0 });
+    expect(r).toMatchObject({ startIsApi: true, startApi: '/health', pages: [] });
+  });
+
+  it('a GraphQL address that refuses a GET still says it is there, whatever it answers it with', async () => {
+    const r = await crawlSite('https://api.test/', { fetchImpl: backend({ '/graphql': { status: 400, type: 'text/plain' } }), maxPages: 3, maxExternalChecks: 0 });
+    expect(r).toMatchObject({ startIsApi: true, startApi: '/graphql', pages: [] });
+  });
+
+  it('a JSON "not found" is not an API, and a one-page scan of a missing page is not a backend', async () => {
+    const jsonEverywhere = (async () => new Response('{"error":"not found"}', { status: 404, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+    const allJson = await crawlSite('https://site.test/', { fetchImpl: jsonEverywhere, maxPages: 3, maxExternalChecks: 0 });
+    expect(allJson.startApi).toBeUndefined();
+    // A home that answers JSON is a backend whatever its status: no website does that.
+    expect(allJson).toMatchObject({ startIsApi: true, pages: [] });
+    const onePage = await crawlSite('https://site.test/gone', { fetchImpl: backend({ '/health': { status: 200, type: 'application/json' } }), maxPages: 1, maxExternalChecks: 0 });
+    expect(onePage.startIsApi).toBeUndefined();
+    expect(onePage.pages).toHaveLength(1);
+    const deep = await crawlSite('https://site.test/gone', { fetchImpl: backend({ '/health': { status: 200, type: 'application/json' } }), maxPages: 3, maxExternalChecks: 0 });
+    expect(deep.startIsApi).toBeUndefined();
+  });
+
+  it('a home that is simply missing stays a missing home, and a working home is not asked about an API', async () => {
+    const missing = await crawlSite('https://site.test/', { fetchImpl: backend({}), maxPages: 3, maxExternalChecks: 0 });
+    expect(missing.startIsApi).toBeUndefined();
+    expect(missing.startProblem).toBe('the start page answered HTTP 404');
+    const asked: string[] = [];
+    await crawlSite('https://site.test/', { fetchImpl: backend({ '/': { status: 200, type: 'text/html' } }, asked), maxPages: 3, maxExternalChecks: 0 });
+    expect(asked).not.toContain('/health');
+  });
+
+  it('a broken home on a site with other pages stays a broken home, whatever its API answers', async () => {
+    const site = (async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path === '/sitemap.xml') return new Response('<urlset><url><loc>https://site.test/about</loc></url></urlset>', { status: 200, headers: { 'content-type': 'application/xml' } });
+      if (path === '/about') return new Response('<h1>About</h1>', { status: 200, headers: { 'content-type': 'text/html' } });
+      if (path === '/api') return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response('<h1>Not found</h1>', { status: 404, headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch;
+    const r = await crawlSite('https://site.test/', { fetchImpl: site, maxPages: 5, maxExternalChecks: 0 });
+    expect(r.startIsApi).toBeUndefined();
+    expect(r.pages.map((p) => new URL(p.url).pathname).sort()).toEqual(['/', '/about']);
+    expect(r.brokenInternal.map((b) => b.status)).toEqual([404]);
   });
 });
 

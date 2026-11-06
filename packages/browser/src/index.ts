@@ -111,7 +111,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     if (opts.light) {
       const resp = await check('responsive', () => checkResponsive(page, opts.screens), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
       const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
-      const candidates = [...captureToCandidates(capture, url), ...resp.candidates, ...vulnerableLibraryCandidates(libraries)];
+      const candidates = [...captureToCandidates(capture, url, !!opts.storageState), ...resp.candidates, ...vulnerableLibraryCandidates(libraries)];
       const shots =
         opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false, ...(opts.shotSizes ? { sizes: opts.shotSizes } : {}) }), [] as PageShot[]);
       const html = await check('read html', () => page.content(), '');
@@ -138,7 +138,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const metrics = await check('performance', () => measurePerformance(page), null);
     const axe = await check('accessibility', () => runAxe(page), [] as DetectorCandidate[]);
     const contrast = await check('contrast', () => checkNonLatinContrast(page), [] as DetectorCandidate[]);
-    const consoleNet = captureToCandidates(capture, url);
+    const consoleNet = captureToCandidates(capture, url, !!opts.storageState);
     const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
     const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
     // Last of the looking checks: by now the page has had time to finish loading.
@@ -239,4 +239,4 @@ export { checkTimeZone, STAMP, TZ_VISITORS, type TimeZoneResult } from './time-z
 export { safeRoute } from './safe-route.js';
 export { closeBrowsers, inBrowserScope } from './session.js';
 export { checkPhone, keyboardFindings, keyboardHides, KEYBOARD_PX, PHONE, type KeyboardProblem, type PhoneResult } from './phone.js';
-export { findForms, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';
+export { findForms, phoneTail, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';

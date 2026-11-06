@@ -334,6 +334,11 @@ const ENTRIES: Entry[] = [
   },
   {
     rule: 'ui-dead-click',
+    re: /^Using it changed nothing on the page and sent nothing\. A person should check whether it is meant to do something here\.$/,
+    ar: () => 'لم يغيّر استخدامه شيئاً في الصفحة ولم يُرسل شيئاً. ينبغي أن يتحقق شخص مما إذا كان يُفترض أن يفعل شيئاً هنا.',
+  },
+  {
+    rule: 'ui-dead-click',
     re: /^No DOM change, navigation, network request or focus change after 2 clicks\.( The control has no label, so its purpose is unknown — a person should check it\.)?$/,
     ar: (unlabelled) =>
       `لم يتغيّر شيء بعد نقرتين: لا تغيير في الصفحة (DOM)، ولا انتقال، ولا طلب شبكة، ولا انتقال للتركيز.${unlabelled ? ' وليس لعنصر التحكم اسم، فالغرض منه غير معروف — يجب أن يتحقق منه شخص.' : ''}`,

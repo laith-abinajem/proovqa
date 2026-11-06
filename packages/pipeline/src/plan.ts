@@ -26,6 +26,7 @@ export function pickFullPages<T extends Plannable>(pages: T[], home: T, max: num
 const FULL_PAGE_SECONDS = 25;
 const LIGHT_PAGE_SECONDS = 6;
 const CRAWL_PAGE_SECONDS = 0.6;
+const API_ONLY_SECONDS = 60;
 
 export interface PlanPreview {
   ok: boolean;
@@ -38,6 +39,8 @@ export interface PlanPreview {
   profile?: { primary: string; profiles: string[]; platform: string | null; locales: string[] };
   pages: { url: string; title: string | null; status: number; pattern: string; critical: boolean; pass: 'full' | 'light' | 'not-testable' }[];
   estimateSeconds: number;
+  /** This address has no pages and its API answers: the scan tests that. */
+  apiOnly?: boolean;
   /** Saved test logins the scan will also use, and the time they add (included in the estimate). */
   logins?: { roles: string[]; extraSeconds: number };
 }
@@ -60,6 +63,7 @@ export async function previewPlan(
   const crawl = await crawlSite(startUrl, { maxPages: opts.maxPages, userAgent: opts.userAgent, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
   if (crawl.robots.blocksProov) return { ok: false, reason: "robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /).", startUrl, ...empty };
   const home = crawl.pages[0];
+  if (!home && crawl.startIsApi) return { ok: true, apiOnly: true, startUrl, ...empty, estimateSeconds: API_ONLY_SECONDS };
   if (!home) {
     const reason = crawl.skippedByRobots.length ? `robots.txt does not allow any of the ${crawl.skippedByRobots.length} page(s) we found.` : `No pages could be loaded${crawl.startProblem ? `: ${crawl.startProblem}` : ''}.`;
     return { ok: false, reason, startUrl, ...empty };

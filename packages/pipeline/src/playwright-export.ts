@@ -104,6 +104,10 @@ function stepCode(s: FlowStep, origin: string): string {
       return `    await expect(page.getByText(${q(s.text)}).first()).toBeVisible();`;
     case 'expect-url':
       return `    await expect(page).toHaveURL(new RegExp(${q(s.contains.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}));`;
+    case 'expect-order':
+      return `    await expect(page.locator('body')).toContainText(new RegExp(${q(s.texts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*'))}, 'i'));`;
+    case 'expect-change':
+      return '    // Proov also checks here that the page changed after the last step; this export does not.';
   }
 }
 

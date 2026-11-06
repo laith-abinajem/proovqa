@@ -359,6 +359,14 @@ function PlanModal({ plan, onClose, onStart }: { plan: PlanPreview; onClose: () 
           />
         </div>
       </div>
+      {plan.apiOnly ? (
+        <div className="callout info" style={{ marginBottom: 16 }}>
+          {tr(
+            'This address has no pages and its API answers, so Proov tests its API. If it should show a website, the website is down.',
+            'لا صفحات في هذا العنوان وواجهته البرمجية تجيب، لذا يختبر Proov الواجهة البرمجية. إن كان ينبغي أن يعرض موقعاً، فالموقع متوقف.',
+          )}
+        </div>
+      ) : null}
       {plan.logins ? (
         <div className="callout info row" style={{ gap: 8, marginBottom: 16 }}>
           <Lock size={14} style={{ flex: 'none' }} />

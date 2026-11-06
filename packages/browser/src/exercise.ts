@@ -9,11 +9,12 @@
 // exercising can never place an order, send a form or delete anything; an error that follows
 // a write Proov blocked is the block's doing, so it is never reported.
 
-import type { Page } from 'playwright';
+import type { Page, Route } from 'playwright';
 import { guardAction, type ActionContext } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
-import { guardNetwork, type NetWatch } from './net-guard.js';
+import { guardNetwork, SAFE_METHODS, type NetWatch } from './net-guard.js';
+import { safeRoute } from './safe-route.js';
 
 export interface ExerciseOptions {
   envType: 'production' | 'test';
@@ -66,6 +67,55 @@ const tagInPage = inPage((): Tagged[] => {
   }
   return out;
 });
+
+/** A filter or a toggle: a named checkbox, radio button or list outside any form, that acts as it is used. */
+interface Toggle {
+  position: number;
+  label: string;
+  selector: string;
+  /** A list: the option using it would choose. */
+  next?: string;
+}
+
+const TOGGLES = 'input[type="checkbox"], input[type="radio"], select';
+const MAX_TOGGLES = 8;
+
+const tagToggles = inPage((all: string): Toggle[] => {
+  const out: Toggle[] = [];
+  Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(all)).forEach((el, position) => {
+    const r = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    // A box in a table's row picks that row for something else: it is no filter.
+    if (el.closest('form, tr, [role="row"]') || el.disabled || r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') return;
+    const list = el.tagName === 'SELECT';
+    if (list ? (el as HTMLSelectElement).options.length < 2 : (el as HTMLInputElement).type === 'radio' && (el as HTMLInputElement).checked) return;
+    // A list inside its label would add its options to the name.
+    const named = el.labels?.[0]?.cloneNode(true) as HTMLElement | undefined;
+    named?.querySelectorAll('select').forEach((inner) => inner.remove());
+    const label = (el.getAttribute('aria-label') || named?.textContent || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!label) return;
+    el.setAttribute('data-proov-toggle', String(position));
+    const select = el as HTMLSelectElement;
+    out.push({ position, label, selector: `[data-proov-toggle="${position}"]`, ...(list ? { next: select.options[(select.selectedIndex + 1) % select.options.length]?.text.trim() ?? '' } : {}) });
+  });
+  return out;
+});
+
+/** The page as a number: its text, markup and the other controls' states, without the used control's own
+ *  state, so a page that only draws itself again the same comes out the same. */
+const pageState = inPage(([all, position]: [string, number]): number => {
+  const others = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(all))
+    .map((el, i) => (i === position ? '' : `${(el as HTMLInputElement).checked ?? ''}${el.value}`))
+    .join(',');
+  const markup = document.documentElement.outerHTML.replace(/\s(checked|selected)(="[^"]*")?/g, '').replace(/\sdata-proov-[\w-]+="[^"]*"/g, '');
+  const text = `${document.body.innerText}|${others}|${markup}`;
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return hash;
+});
+
+/** The next option of a list, round to the first after the last. */
+const nextOption = inPage((el: Element): number => ((el as HTMLSelectElement).selectedIndex + 1) % (el as HTMLSelectElement).options.length);
 
 const watchMutations = inPage(() => {
   const w = window as unknown as { __proovMut: number; __proovObs?: MutationObserver };
@@ -139,6 +189,76 @@ async function clickOnce(page: Page, selector: string, startUrl: string, net: Ne
   const focusMovedElsewhere = focusAfter !== focusBefore && !focusAfter.includes('data-proov-idx');
   const newErrors = mut > 0 ? (await errorsOn(page)).filter((e) => !errorsBefore.has(e)) : [];
   return { active: mut > 0 || net.count > before || focusMovedElsewhere, newErrors, failed, blocked };
+}
+
+/** A toggle whose use changes nothing on the page and sends nothing. Mutations do not count here: a
+ *  page often draws itself again the same. Put to a person, as a toggle may act only through its look. */
+async function useToggles(page: Page, url: string, net: NetWatch, actionCtx: ActionContext, stopAt: number, result: ExerciseResult): Promise<void> {
+  const toggles = (await page.evaluate(tagToggles, TOGGLES)).slice(0, MAX_TOGGLES);
+  result.total += toggles.length;
+  // Using a toggle only asks whether anything happens, and trying to write answers that: on any site,
+  // a status list set to "Cancelled" must not reach the server.
+  let writes = 0;
+  const noWrites = safeRoute((route: Route) => {
+    if (SAFE_METHODS.has(route.request().method().toUpperCase())) return route.fallback();
+    writes++;
+    return route.abort('blockedbyclient');
+  });
+  await page.route('**/*', noWrites);
+  try {
+    for (const [k, { position, label }] of toggles.entries()) {
+      if (Date.now() > stopAt) {
+        for (const rest of toggles.slice(k)) result.skipped.push({ label: rest.label, reason: 'time-budget' });
+        return;
+      }
+      await useToggle(page, url, net, actionCtx, position, label, () => writes, result);
+    }
+  } finally {
+    await page.unroute('**/*', noWrites);
+  }
+}
+
+/** One toggle, used from the page as it opened: another toggle's effect does not count for it. */
+async function useToggle(page: Page, url: string, net: NetWatch, actionCtx: ActionContext, position: number, label: string, writes: () => number, result: ExerciseResult): Promise<void> {
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.waitForTimeout(500);
+    const again = (await page.evaluate(tagToggles, TOGGLES)).find((t) => t.position === position && t.label === label);
+    if (!again) {
+      result.skipped.push({ label, reason: 'gone-after-an-earlier-control' });
+      return;
+    }
+    // Judged on what it would choose as the page stands now.
+    const decision = guardAction({ verb: 'click', targetLabel: again.next === undefined ? label : `${label} ${again.next}` }, actionCtx);
+    if (!decision.allow) {
+      result.skipped.push({ label, reason: decision.reason });
+      return;
+    }
+    const before = await page.evaluate(pageState, [TOGGLES, position] as [string, number]);
+    const sent = net.count;
+    const wrote = writes();
+    const at = page.locator(again.selector).first();
+    if (again.next !== undefined) await at.selectOption({ index: await at.evaluate(nextOption) }, { timeout: 2500 });
+    else await at.click({ timeout: 2500 });
+    await page.waitForTimeout(900);
+    result.tested++;
+    if (page.url() !== url || net.count > sent || writes() > wrote || (await page.evaluate(pageState, [TOGGLES, position] as [string, number])) !== before) return;
+    result.candidates.push({
+      detector: 'exercise',
+      ruleId: 'ui-dead-click',
+      category: 'functional',
+      severity: 'S3',
+      oracle: 'purpose',
+      deterministic: false,
+      reproductions: 1,
+      needsReview: true,
+      title: `Control does nothing when clicked: "${label}"`,
+      locator: label,
+      detail: 'Using it changed nothing on the page and sent nothing. A person should check whether it is meant to do something here.',
+    });
+  } catch (e) {
+    result.skipped.push({ label, reason: `not-clickable: ${(e as Error).message.split('\n')[0]}` });
+  }
 }
 
 /** The finding for a click the page answered with an error, or null. */
@@ -248,6 +368,7 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
         result.skipped.push({ label: t.label, reason: `not-clickable: ${(e as Error).message.split('\n')[0]}` });
       }
     }
+    await useToggles(page, url, net, actionCtx, stopAt, result);
   } finally {
     await guard.remove();
   }

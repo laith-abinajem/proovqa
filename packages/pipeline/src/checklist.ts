@@ -18,13 +18,21 @@ const rule = (r: string | RegExp) => (g: GroupedFinding) => (typeof r === 'strin
 
 export function buildChecklist(
   groups: GroupedFinding[],
-  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; journeys?: ChangeCheckResult[]; apiOnly?: { https: boolean } },
+  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; journeys?: ChangeCheckResult[]; apiOnly?: { https: boolean; apiChecksThatWork: number; homeMissing: boolean } },
 ): ChecklistRow[] {
   // A backend with no pages: the rows about pages say nothing, and its API is what decides.
   if (ctx.apiOnly) {
     return [
-      { key: 'api-works', label: 'The API works as promised', blocking: true, state: has(groups, rule(/^api-/)) ? 'failed' : 'passed' },
+      {
+        key: 'api-works',
+        label: 'The API works as promised',
+        blocking: true,
+        state: has(groups, rule(/^api-/)) ? 'failed' : ctx.apiOnly.apiChecksThatWork ? 'passed' : 'not-testable',
+        ...(ctx.apiOnly.apiChecksThatWork ? {} : { note: 'No API call could be judged in this scan: test a change, or save an API token' }),
+      },
       { key: 'https', label: 'HTTPS + valid certificate', blocking: true, state: ctx.apiOnly.https ? 'passed' : 'failed' },
+      // Nothing says it is a backend but its API answering: if it should show a website, the website is down.
+      ...(ctx.apiOnly.homeMissing ? [{ key: 'home-page', label: 'Key pages load', blocking: true, state: 'not-testable' as const, note: 'The home address shows no page. A backend needs none; a website is down. Save an API token to say this is a backend' }] : []),
     ];
   }
   const { profile, facts } = ctx;

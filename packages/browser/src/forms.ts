@@ -334,6 +334,41 @@ const markInvalid = inPage((keys: string[]): { invalid: string[]; messages: stri
   return { invalid, messages: [...new Set(messages)] };
 });
 
+const PHONE_TAIL = 9;
+const PHONE_MIN = 7;
+
+/** What identifies a phone number however it is written: its last digits, as a country code or a first zero
+ *  comes and goes. Null for a number too short to tell from other text. */
+export function phoneTail(phone: string): string | null {
+  const tail = phone.replace(/\D/g, '').replace(/^0+/, '').slice(-PHONE_TAIL);
+  return tail.length >= PHONE_MIN ? tail : null;
+}
+
+const markHidden = inPage((tails: string[]): number => {
+  // By its digits, as a site may format what was typed, add a country code or write Arabic digits.
+  const digits = (s: string) =>
+    s
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+      .replace(/\D/g, '');
+  let marked = 0;
+  for (const el of Array.from(document.querySelectorAll('input, textarea'))) {
+    const shown = digits((el as HTMLInputElement).value);
+    if (tails.some((tail) => shown.endsWith(tail))) {
+      el.setAttribute('data-proov-hide', '');
+      marked++;
+    }
+  }
+  return marked;
+});
+
+/** A screenshot with the fields showing these values covered. No screenshot rather than one that shows them. */
+async function shotHiding(page: Page, hide?: string[]): Promise<Uint8Array> {
+  const tails = (hide ?? []).flatMap((value) => phoneTail(value) ?? []);
+  const covered = tails.length && (await page.evaluate(markHidden, tails));
+  return page.screenshot({ type: 'jpeg', quality: 65, timeout: SHOT_MS, ...(covered ? { mask: [page.locator('[data-proov-hide]')] } : {}) });
+}
+
 const listenInvalid = inPage(() => {
   const w = window as unknown as { __proovInvalid: string[] };
   w.__proovInvalid = [];
@@ -387,6 +422,8 @@ export async function runFormCase(
     shot?: boolean;
     /** Keep a screenshot that shows the entry, for a finding about this case. */
     evidence?: boolean;
+    /** Values covered in its screenshots while a field shows them. */
+    hide?: string[];
     file?: SampleFile;
     files?: Record<string, SampleFile>;
     /** Hold the form's first request until the others are ready too (several users at once). */
@@ -493,7 +530,7 @@ export async function runFormCase(
     let filled: Uint8Array | null = null;
     if (opts.evidence) {
       await box.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
-      filled = await page.screenshot({ type: 'jpeg', quality: 65, timeout: SHOT_MS }).catch(() => null);
+      filled = await shotHiding(page, opts.hide).catch(() => null);
     }
 
     const before = new Set((await page.evaluate(markInvalid, [])).messages);
@@ -577,7 +614,7 @@ export async function runFormCase(
     const proovStopped = out.stopped || blockedOther;
     const stillFilled = opts.evidence && !seen.navigated && !proovStopped && (await entryStillShown(page, form, values));
     if (opts.shot || stillFilled) {
-      const shot = await page.screenshot({ type: 'jpeg', quality: 65, timeout: SHOT_MS }).catch(() => null);
+      const shot = await shotHiding(page, opts.hide).catch(() => null);
       if (shot && opts.shot) out.shot = shot;
       if (shot && stillFilled) out.evidence = shot;
     }

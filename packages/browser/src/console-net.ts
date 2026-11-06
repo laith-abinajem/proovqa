@@ -25,7 +25,7 @@ export function resourceKey(url: string): string {
   }
 }
 
-export function captureToCandidates(capture: PageCapture, pageUrl: string): DetectorCandidate[] {
+export function captureToCandidates(capture: PageCapture, pageUrl: string, signedIn = false): DetectorCandidate[] {
   const out: DetectorCandidate[] = [];
   const host = (() => {
     try {
@@ -64,6 +64,9 @@ export function captureToCandidates(capture: PageCapture, pageUrl: string): Dete
     } catch {
       /* ignore */
     }
+    // A visitor's page asking its own API "am I signed in?" gets a 401 by design; a signed-in page does not.
+    const asked = capture.requests.some((q) => q.url === r.url && (q.resourceType === 'fetch' || q.resourceType === 'xhr'));
+    if (r.status === 401 && sameHost && asked && !signedIn) continue;
     out.push({
       detector: 'network',
       ruleId: r.status >= 500 ? 'net-5xx' : 'net-4xx',

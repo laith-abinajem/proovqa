@@ -15,7 +15,7 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import type { DetectorCandidate } from '@proov/detectors';
 import { arabicCaseName } from '@proov/report';
 import { buildInputs } from '@proov/inputs';
@@ -110,10 +110,27 @@ export function resourceOf(r: { method: string; url: string; location?: string; 
   return undefined;
 }
 
+const ANY_DIGIT = ['[0٠۰]', '[1١۱]', '[2٢۲]', '[3٣۳]', '[4٤۴]', '[5٥۵]', '[6٦۶]', '[7٧۷]', '[8٨۸]', '[9٩۹]'];
+
+/** Anything a form run reports, with a number gone however a page wrote it: 050 000-0000, +966 50 000 0000
+ *  or in Arabic digits, for 0500000000. A number too short to tell from other text is left alone. */
+export function withoutNumber<T>(v: T, phone: string): T {
+  const digits = phoneTail(phone);
+  if (!digits) return v;
+  const number =new RegExp(`(?:${ANY_DIGIT[0]}[\\s().-]*)*${digits.split('').map((d) => ANY_DIGIT[Number(d)]).join('[\\s().-]*')}`, 'g');
+  const clean = (x: unknown): unknown => {
+    if (typeof x === 'string') return x.replace(number, '•••');
+    if (Array.isArray(x)) return x.map(clean);
+    if (x && typeof x === 'object' && !(x instanceof Uint8Array)) return Object.fromEntries(Object.entries(x).map(([k, inner]) => [k, clean(inner)]));
+    return x;
+  };
+  return clean(v) as T;
+}
+
 /** The entered values that identify a record as a Proov test: the plain test tokens first
  *  ("Proov Test", "[QA TEST" — they survive any escaping), then what was typed. */
-export function markerOf(values: FormValues): string[] {
-  const texts = Object.values(values).filter((v): v is string => typeof v === 'string' && v.trim().length >= 4);
+export function markerOf(values: FormValues, testPhone?: string): string[] {
+  const texts = Object.values(values).filter((v): v is string => typeof v === 'string' && v.trim().length >= 4 && v !== testPhone);
   const tokens = ['Proov Test', '[QA TEST'].filter((t) => texts.some((v) => v.includes(t)));
   return [...new Set([...tokens, ...texts])].slice(0, 4);
 }
@@ -130,6 +147,8 @@ export interface FormTestOptions {
   submit: boolean;
   /** Email address for test entries (the site's Proov inbox when there is one). */
   email: string;
+  /** The test phone number the site's owner saved, tried before Proov's own. */
+  testPhone?: string;
   /** A fresh, prepared context for a page (logged in for a role's pages, site headers, …). */
   contextFor: (t: FormTarget) => Promise<BrowserContext>;
   /** A logged-in page as it loaded: 'live' when still logged in, 'renewed' when the site had
@@ -192,14 +211,14 @@ function fit(value: string, f: FormField, fallbacks: string[] = []): string | nu
   return null;
 }
 
-/** A reserved fictional number the field takes as it is, or null. */
-const testPhone = (f: FormField) =>
-  TEST_PHONES.find((v) => (f.maxLength === undefined || v.length <= f.maxLength) && (f.minLength === undefined || v.length >= f.minLength) && matchesPattern(v, f)) ?? null;
+/** The owner's own test number or a reserved fictional one, whichever the field takes as it is first, or null. */
+const testPhone = (f: FormField, own?: string) =>
+  [...(own ? [own] : []), ...TEST_PHONES].find((v) => (f.maxLength === undefined || v.length <= f.maxLength) && (f.minLength === undefined || v.length >= f.minLength) && matchesPattern(v, f)) ?? null;
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** A realistic, clearly-test value for a field, or null when it should stay empty. */
-export function validValue(f: FormField, email: string, now = new Date()): string | boolean | null {
+export function validValue(f: FormField, email: string, now = new Date(), phone?: string): string | boolean | null {
   const hint = `${f.name} ${f.label} ${f.autocomplete ?? ''}`.toLowerCase();
   switch (f.type) {
     case 'checkbox':
@@ -210,7 +229,7 @@ export function validValue(f: FormField, email: string, now = new Date()): strin
     case 'email':
       return email;
     case 'tel':
-      return testPhone(f);
+      return testPhone(f, phone);
     case 'url':
       return TEST.url;
     case 'number':
@@ -237,7 +256,7 @@ export function validValue(f: FormField, email: string, now = new Date()): strin
       return fit(TEST.message, f, ['Proov test message']);
     default:
       if (/e-?mail|بريد/.test(hint)) return email;
-      if (/phone|mobile|tel|whatsapp|جوال|هاتف/.test(hint)) return testPhone(f);
+      if (/phone|mobile|tel|whatsapp|جوال|هاتف/.test(hint)) return testPhone(f, phone);
       if (/first|given/.test(hint)) return fit(TEST.first, f);
       if (/last|family|surname/.test(hint)) return fit(TEST.last, f);
       if (/company|business|organi[sz]ation|شركة/.test(hint)) return fit(TEST.company, f);
@@ -267,13 +286,13 @@ const fieldName = (f: FormField) => f.label.replace(/\s*\*\s*$/, '').trim() || f
 
 /** Required fields no safe test value fits (a phone field that takes no reserved number, a rule
  *  no test value meets). */
-export function noTestValue(form: FoundForm, email: string): FormField[] {
-  return form.fields.filter((f) => f.required && validValue(f, email) === null);
+export function noTestValue(form: FoundForm, email: string, phone?: string): FormField[] {
+  return form.fields.filter((f) => f.required && validValue(f, email, undefined, phone) === null);
 }
 
 /** The cases for one form, in the order a person would try them. */
-export function casesFor(form: FoundForm, email: string): CaseSpec[] {
-  const valid: FormValues = Object.fromEntries(form.fields.map((f) => [f.key, validValue(f, email)]));
+export function casesFor(form: FoundForm, email: string, phone?: string): CaseSpec[] {
+  const valid: FormValues = Object.fromEntries(form.fields.map((f) => [f.key, validValue(f, email, undefined, phone)]));
   const required = form.fields.filter((f) => f.required);
   const optional = form.fields.filter((f) => !f.required && valid[f.key] !== null);
   const out: CaseSpec[] = [];
@@ -660,7 +679,7 @@ async function checkOnPhone(loc: Located, desk: FoundForm, formName: string, cor
         const opened = await reopen({ ...loc, target: { ...loc.target, phone: true } }, opts, true, ctxs);
         if ('missing' in opened) return { missing: opened.missing };
         const kb = await keyboardHides(opened.page, opened.form);
-        const o = await runFormCase(opened.page, opened.form, phoneValues(desk, opened.form, correct.values), { send: false, evidence: true, ...UPLOADS });
+        const o = await runFormCase(opened.page, opened.form, phoneValues(desk, opened.form, correct.values), { send: false, evidence: true, ...UPLOADS, ...(opts.testPhone ? { hide: [opts.testPhone] } : {}) });
         return { kb, o, form: opened.form };
       });
     } catch (e) {
@@ -842,7 +861,7 @@ export function freshEntry(values: FormValues, form: FoundForm, tag: string): Fo
 const list = (sts: (number | null)[]) => sts.map((x) => (x === null ? 'no answer' : `HTTP ${x}`)).join(', ');
 
 /** The record an accepted send created, for the cleanup ledger. */
-function ledger(report: FormReport, caseName: string, o: CaseOutcome, loc: Located, values: FormValues): void {
+function ledger(report: FormReport, caseName: string, o: CaseOutcome, loc: Located, values: FormValues, testPhone?: string): void {
   // Every save the send made: a double click can save twice. Only the first answer carries an
   // address Proov can delete by; the others are listed with the entry's marker, to be found by it.
   const saves = Math.max(saved(o.status) ? 1 : 0, o.statuses.filter((x) => x < 400).length);
@@ -850,7 +869,7 @@ function ledger(report: FormReport, caseName: string, o: CaseOutcome, loc: Locat
     report.created++;
     const r = i === 0 ? o.record : undefined;
     const resource = r ? resourceOf(r) : undefined;
-    report.records!.push({ case: caseName, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: (i === 0 ? o.status : o.statuses.filter((x) => x < 400)[i]) ?? 200, ...(resource ? { resource } : {}), marker: markerOf(values) });
+    report.records!.push({ case: caseName, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: (i === 0 ? o.status : o.statuses.filter((x) => x < 400)[i]) ?? 200, ...(resource ? { resource } : {}), marker: markerOf(values, testPhone) });
   }
 }
 
@@ -881,7 +900,7 @@ async function writeTogether(
         const opened = await reopen(loc, opts, false, ctxs);
         if ('missing' in opened) return null;
         const r = await runFormCase(opened.page, opened.form, values, { send: true, ...UPLOADS, ...o });
-        ledger(report, o.twice ? 'Pressed twice' : o.hold ? 'Several users at once' : 'The same entry again', r, loc, values);
+        ledger(report, o.twice ? 'Pressed twice' : o.hold ? 'Several users at once' : 'The same entry again', r, loc, values, opts.testPhone);
         return r;
       });
     } catch {
@@ -1239,7 +1258,7 @@ export async function testForms(
         en: 'Checked without sending: nothing reached the site. Turn on "Submit forms with test data" to test what the server accepts.',
         ar: 'فُحص دون إرسال: لم يصل شيء إلى الموقع. فعّل "إرسال النماذج ببيانات اختبار" لاختبار ما يقبله الخادم.',
       });
-    const noValue = noTestValue(form, opts.email);
+    const noValue = noTestValue(form, opts.email, opts.testPhone);
     if (noValue.length) {
       const phone = noValue.some((f) => f.type === 'tel' || /phone|mobile|whatsapp|جوال|هاتف/i.test(`${f.name} ${f.label}`));
       const names = noValue.map(fieldName).join(', ');
@@ -1257,7 +1276,7 @@ export async function testForms(
     let correctRun = null as { values: FormValues; o: CaseOutcome } | null;
     /** Entries saved by the cases whose text is read back afterwards (step 7). */
     const saves: { sent: Sent; resource?: string; named: boolean }[] = [];
-    for (const c of casesFor(form, opts.email)) {
+    for (const c of casesFor(form, opts.email, opts.testPhone)) {
       if (Date.now() > stopAt) {
         addNote(report, { en: `The time for this form ran out; ${c.name} and later cases were not run.`, ar: `انتهى الوقت المخصّص لهذا النموذج؛ لم تُشغَّل الحالة "${arabicCaseName(c.name) ?? c.name}" وما بعدها.` });
         break;
@@ -1285,7 +1304,8 @@ export async function testForms(
             report.cases.push({ name: c.name, entered: c.entered, expected: c.expected, result: 'review', detail: opened.missing, sent: false, ms: Date.now() - t0 });
             return;
           }
-          let o = await runFormCase(opened.page, opened.form, values, { send: sendFirst, shot: isLast, evidence: true, ...UPLOADS });
+          const hide = opts.testPhone ? { hide: [opts.testPhone] } : {};
+          let o = await runFormCase(opened.page, opened.form, values, { send: sendFirst, shot: isLast, evidence: true, ...UPLOADS, ...hide });
           let sent = sendFirst && o.attempted && !o.stopped;
           if (c.probe && canSend && o.attempted && o.stopped && probes < 2) {
             // The page let a wrong entry out: send it once to see what the server does with it.
@@ -1293,7 +1313,7 @@ export async function testForms(
             await opened.page.close().catch(() => {});
             const again = await reopen(loc, opts, false, ctxs);
             if ('page' in again) {
-              o = await runFormCase(again.page, again.form, values, { send: true, evidence: true, ...UPLOADS });
+              o = await runFormCase(again.page, again.form, values, { send: true, evidence: true, ...UPLOADS, ...hide });
               sent = o.attempted && !o.stopped;
             }
           }
@@ -1316,7 +1336,7 @@ export async function testForms(
             report.created++;
             const r = o.record;
             const resource = r ? resourceOf(r) : undefined;
-            report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(values) });
+            report.records!.push({ case: c.name, method: r?.method ?? 'POST', url: r?.url ?? loc.target.url, status: o.status!, ...(resource ? { resource } : {}), marker: markerOf(values, opts.testPhone) });
             const texts = taggedTexts(values, tag);
             if (form.kind === 'data' && READ_BACK.includes(c.name) && texts.length) saves.push({ sent: { caseName: c.name, tag, texts, others: otherValues(values, form, tag) }, named: !!r?.location, ...(resource ? { resource } : {}) });
           }
@@ -1363,7 +1383,7 @@ export async function testForms(
     }
     // After the cases: several users writing at once, and the reset form's rate limit (both opt-in).
     const correct = report.cases.find((x) => x.name === 'Complete, correct entry');
-    const correctCase = casesFor(form, opts.email).find((x) => x.name === 'Complete, correct entry');
+    const correctCase = casesFor(form, opts.email, opts.testPhone).find((x) => x.name === 'Complete, correct entry');
     const reset = isResetForm(form);
     if ((opts.together ?? 0) > 1 && canSend && form.kind === 'data' && !reset && !frozen && together < 3 && correctCase && sentCorrect && correct?.sent && saved(correct.status)) {
       together++;
@@ -1377,5 +1397,6 @@ export async function testForms(
     }
     opts.onProgress?.(++done, found.length);
   }
-  return { reports, candidates, notes };
+  const reported = { reports, candidates, notes };
+  return opts.testPhone ? withoutNumber(reported, opts.testPhone) : reported;
 }

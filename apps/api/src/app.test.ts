@@ -285,6 +285,21 @@ describe('each organization sees only its own', () => {
     expect(f!.status).toBe('open');
   });
 
+  it('a test phone is saved only when it can be told from other text, and is never shown back', async () => {
+    const p = await account('pat@phone.test');
+    const site = (await call('POST', '/api/sites', { cookie: p, body: { target: 'https://shop.phone.test/' } })).json() as { id: string };
+    const url = `/api/projects/${site.id}/access/test-phone`;
+    for (const phone of ['', 'call me', '0000012', '12345', '1234567890123456']) {
+      expect((await call('PUT', url, { cookie: p, body: { phone } })).statusCode, phone).toBe(400);
+    }
+    expect((await call('PUT', url, { cookie: p, body: { phone: '+966 50 000-0012' } })).statusCode).toBe(200);
+    const access = await call('GET', `/api/projects/${site.id}/access`, { cookie: p });
+    expect(access.json()).toMatchObject({ testPhone: true });
+    expect(access.body).not.toContain('500000012');
+    expect((await call('DELETE', url, { cookie: p })).statusCode).toBe(200);
+    expect((await call('GET', `/api/projects/${site.id}/access`, { cookie: p })).json()).toMatchObject({ testPhone: false });
+  });
+
   it('a change from another website is refused, and a viewer can look but not change', async () => {
     const c = await account('carol@gamma.test');
     const cross = await call('POST', '/api/sites', { cookie: c, origin: 'https://evil.example', body: { target: 'https://shop.gamma.test/' } });

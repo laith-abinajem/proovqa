@@ -10,6 +10,13 @@ export interface Doubt {
 
 const DOUBTS: Array<[RegExp, Doubt]> = [
   [
+    /^form-valid-refused$/,
+    {
+      en: "A form may take only a local phone number, and Proov enters a reserved fictional one: save the site's own test number under Access and scan again.",
+      ar: 'قد لا يقبل النموذج إلا رقم هاتف محلياً، بينما يُدخل Proov رقماً وهمياً محجوزاً: احفظ رقم الاختبار الخاص بالموقع في إعدادات الوصول وأعد الفحص.',
+    },
+  ],
+  [
     /^sec-(hsts|csp|nosniff|clickjacking)/,
     {
       en: 'A CDN or proxy in front of the site may add this header on some paths only; check the live response headers of your main pages.',

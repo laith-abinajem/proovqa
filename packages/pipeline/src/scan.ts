@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { analyzeApi, runSpecChecks, sweepChecks, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
+import { analyzeApi, graphqlEndpoint, runSpecChecks, sweepChecks, writeRefusal, type ApiCheck, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
@@ -35,7 +35,7 @@ import { pickFullPages } from './plan.js';
 import { recheckFailedResources } from './recheck.js';
 import { isVerified, type ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
-import { API_TOKEN_ROLE, apiTokenOf, BYPASS_HEADER, siteFetch, siteHeaders } from './site-access.js';
+import { API_TOKEN_ROLE, apiTokenOf, BYPASS_HEADER, siteFetch, siteHeaders, testPhoneOf } from './site-access.js';
 import { siteSecrets } from './site-secrets.js';
 import { runSiteChecks, type SiteFacts } from './site-checks.js';
 import { runConcurrency, type ConcurrencyReport } from './concurrency.js';
@@ -44,8 +44,8 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
-import { changeBrief, changeComment, MAX_PAGES, planChange, sameSite, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
-import { runApiChecks } from './api-checks.js';
+import { alsoFoundOf, changeBrief, changeComment, judgeFailure, MAX_PAGES, planChange, sameSite, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
+import { graphqlOutlineOf, graphqlReads, runApiChecks } from './api-checks.js';
 import { authChanged, runAuthChecks } from './auth-checks.js';
 import { runChecks } from './checks-run.js';
 import { journeyRefusal, planJourneys } from './journeys.js';
@@ -219,6 +219,9 @@ function withEngines(
   if (!p.engineLooks?.length) return since;
   return { previousScanId: since?.previousScanId ?? previousScanId ?? '', shots: since?.shots ?? [], engines: p.engineLooks };
 }
+
+/** The address of a route written as "GET /api/invoices". */
+const addressOfRoute = (origin: string, route: string) => `${origin}${route.split(' ')[1] ?? ''}`;
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
   const { db, storage } = opts;
@@ -493,6 +496,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     const apiToken = so.change && opts.vaultKey ? await apiTokenOf(db, opts.vaultKey, scan.projectId) : null;
+    const savedPhone = opts.vaultKey ? await testPhoneOf(db, opts.vaultKey, scan.projectId) : null;
 
     // ---- 3c. a change to test: the pages and checks that prove it (change.ts). After the logins, so
     // the plan knows the pages behind them ------------------------------------------------------
@@ -517,10 +521,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       // The endpoints a past scan saw: the planner names real ones, and the page pass has not run yet.
       const [seenBefore] = await db.select({ coverage: schema.scans.coverage }).from(schema.scans).where(and(eq(schema.scans.projectId, scan.projectId), eq(schema.scans.status, 'done'), ne(schema.scans.id, scanId))).orderBy(desc(schema.scans.createdAt)).limit(1);
       const endpoints = ((seenBefore?.coverage as { api?: { endpoints?: { key: string }[] } } | null)?.api?.endpoints ?? []).map((e) => e.key);
+      // A GraphQL API can say what it has: the planner names real operations, as it does real pages.
+      const graphqlAt = verified ? graphqlEndpoint([...endpoints, ...(ctx.routes ?? [])].map((route) => addressOfRoute(origin, route)).concat(crawl?.startApi ? [`${origin}${crawl.startApi}`] : []), origin) : null;
+      const graphql = gateway && graphqlAt ? await graphqlOutlineOf(sf, graphqlAt, target, opts.userAgent, apiToken) : [];
       const plan = gateway
-        ? await planChange(gateway, ctx, { origin, pages: pages.map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) })), roles: roleNames, endpoints })
+        ? await planChange(gateway, ctx, { origin, pages: apiOnly ? [] : pages.map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) })), roles: roleNames, endpoints, graphql, noPages: apiOnly })
         : { pages: (ctx.pages ?? []).filter((u) => u.startsWith(origin)), checks: [], note: 'AI is off (no Claude key), so the change was not read or planned; only the pages you named were tested.' };
       if (plan.note) notes.push(plan.note);
+      if (apiOnly) [plan.pages, plan.checks] = [[], []];
       // The crawler's form of each address, so the plan's pages match the pages found.
       plan.pages = plan.pages.map((u) => normalizeUrl(u) ?? u);
       for (const c of plan.checks) c.startUrl = normalizeUrl(c.startUrl) ?? c.startUrl;
@@ -1111,6 +1119,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             together,
             rateLimits,
             email: opts.inbox ? inboxAddress(scan.projectId, 'forms', opts.inbox.domain) : 'proov-test@proovqa.com',
+            ...(savedPhone ? { testPhone: savedPhone } : {}),
             maxForms: Math.max(5, Math.ceil(maxFull * 1.5)),
             contextFor: (t) => {
               const state = t.role ? roles.get(t.role)?.state : undefined;
@@ -1350,6 +1359,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- 4d1. the site's own API description, held against its API (verified sites; openapi.ts) ----
     let apiSpec: SpecCheckResult | null = null;
+    let apiCallsThatWork = 0;
     const apiNotes: string[] = [];
     if (verified && !isFile && /^https?:/.test(target)) {
       await progress({ stage: 'api', percent: 87, message: "Looking for the site's API description and checking its documented reads…" }, true);
@@ -1385,26 +1395,46 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             planned,
             roles: apiAccounts,
           });
-          const runs = await runApiChecks({
-            checks: planned,
-            sweep,
-            allowWrites: envType === 'test',
-            origin: new URL(startUrl).origin,
+          const origin = new URL(startUrl).origin;
+          const reach = {
+            origin,
             site: target,
             headers: { 'user-agent': opts.userAgent, ...access },
-            landingOf: (role) => roles.get(role)?.outcome?.landingUrl,
+            landingOf: (role: string) => roles.get(role)?.outcome?.landingUrl,
             apiToken: apiToken ? { role: API_TOKEN_ROLE, value: apiToken } : undefined,
-            accountNames: new Map([...roles].flatMap(([role, r]) => (r.accountName ? [[role, r.accountName] as const] : []))),
-            refuse: (method, path) => journeyRefusal({ role: 'form', name: `${method} ${path}`, also: true }),
-            newContext: async (role) => {
+            newContext: async (role?: string) => {
               const state = role ? roles.get(role)?.state : undefined;
               if (role && !state) return null;
               return ab.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
             },
+          };
+          const graphqlAt = graphqlEndpoint(
+            [
+              ...planned.map((c) => c.url),
+              ...pages.flatMap((p) => (p.result?.api ?? []).map((call) => call.url)),
+              ...(change.ctx.routes ?? []).map((route) => addressOfRoute(origin, route)),
+              ...(crawl?.startApi ? [`${origin}${crawl.startApi}`] : []),
+            ],
+            origin,
+          );
+          if (graphqlAt) {
+            const reads = await graphqlReads(graphqlAt, apiAccounts[0], planned, reach);
+            sweep.push(...reads.checks);
+            if (reads.note) change.notes.push(reads.note);
+          }
+          const runs = await runApiChecks({
+            ...reach,
+            checks: planned,
+            sweep,
+            allowWrites: envType === 'test',
+            accountNames: new Map([...roles].flatMap(([role, r]) => (r.accountName ? [[role, r.accountName] as const] : []))),
+            refuse: (method, path) => journeyRefusal({ role: 'form', name: `${method} ${path}`, also: true }) ?? writeRefusal(method, path),
+            ...(gateway ? { review: (c: ApiCheck, why: string, structure: string[]) => judgeFailure(gateway, { name: c.name, verify: c.verify, startUrl: c.url }, [why], why, `The structure of its answer:\n${structure.join('\n')}`, changeBrief(change.ctx)) } : {}),
             onCheck: (i) => progress({ stage: 'browser', percent: 90, message: `Testing the change: API call ${i + 1} of ${n + sweep.length}…` }, true),
           });
           for (const run of runs) {
             changeResults.push(run.result);
+            apiCallsThatWork += run.proved;
             for (const c of run.candidates) cands.push(scope(c, home, 'http'));
           }
         } catch (e) {
@@ -1596,7 +1626,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const fixed = fixedSince(currentFps, hist);
 
     // ---- 7. checklist, verdict, scores --------------------------------------------------
-    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:') } } : {}) });
+    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:'), apiChecksThatWork: apiCallsThatWork + (apiSpec?.answered ?? 0), homeMissing: !!crawl?.startApi && !apiToken } } : {}) });
     const verdict = computeVerdict(
       checklist,
       groups
@@ -1809,7 +1839,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- coverage + finish ----
     const tested = pages.filter((p) => p.tested);
-    const notCovered: string[] = [...valueNotes, ...(apiOnly ? ['This address answers JSON and has no pages, so only its API was tested.'] : [])];
+    const notCovered: string[] = [...valueNotes, ...(apiOnly ? [crawl?.startApi ? `The home address answered no page, and ${crawl.startApi} answers as an API, so only its API was tested.` : 'This address answers JSON and has no pages, so only its API was tested.'] : [])];
     if (crawl?.capped) notCovered.push(so.onlyPage ? `Only this page was tested (as asked); ${crawl.notOpened} linked page(s) were not opened.` : `${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;
@@ -1857,7 +1887,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
     // A ticket that asked for this test (its webhook) gets the result as a comment.
     if (change?.ctx.reportTo && opts.commentOnTicket && opts.vaultKey) {
-      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId));
+      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(groups.map((g) => g.finding), !!hist.previousScanId));
       change.notes.push(await postTicketComment(db, opts.vaultKey, change.ctx.trackerProjectId ?? scan.projectId, change.ctx.reportTo, comment, opts.commentOnTicket));
     }
     const coverage = {

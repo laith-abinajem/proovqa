@@ -100,6 +100,10 @@ describe('checklist + verdict', () => {
   const facts = { https: true, ssl: { valid: true, daysLeft: 90 }, httpRedirectsToHttps: true, soft404: false, robotsFound: true, robotsDisallowAll: false, sitemapFound: true, favicon: true, aiCrawlersBlocked: [] as string[], llmsTxt: false };
 
   it('a clean small site is Ready', () => {
+    const backend = (apiChecksThatWork: number, homeMissing: boolean) => buildChecklist([], { profile, facts, homeOk: true, browserRan: true, isFile: false, apiOnly: { https: true, apiChecksThatWork, homeMissing } });
+    expect(backend(2, false).map((r) => [r.key, r.state])).toEqual([['api-works', 'passed'], ['https', 'passed']]);
+    expect(backend(0, false)[0]).toMatchObject({ key: 'api-works', state: 'not-testable' });
+    expect(backend(2, true).at(-1)).toMatchObject({ key: 'home-page', blocking: true, state: 'not-testable' });
     const items = buildChecklist([], { profile, facts, homeOk: true, browserRan: true, isFile: false });
     expect(computeVerdict(items, []).verdict).toBe('ready');
   });

@@ -282,6 +282,7 @@ export const siteAccess = pgTable('site_access', {
   basicAuth: jsonb('basic_auth').$type<{ v: 1; kid: string; dek: string; data: string }>(),
   /** A bearer token for testing an API with no pages to sign in on: sealed, sent only with API checks. */
   apiToken: jsonb('api_token').$type<{ v: 1; kid: string; dek: string; data: string }>(),
+  testPhone: jsonb('test_phone').$type<{ v: 1; kid: string; dek: string; data: string }>(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
