@@ -100,6 +100,13 @@ describe('journeys in the go-live checklist', () => {
   const facts = { https: true, ssl: { valid: true, daysLeft: 90 }, httpRedirectsToHttps: true, soft404: false, robotsFound: true, robotsDisallowAll: false, sitemapFound: true, favicon: true, aiCrawlersBlocked: [] as string[], llmsTxt: false };
   const profile = { ...shop, frameworks: [], locales: ['en'], primaryLocale: 'en', rtl: false, pageCount: 5 };
   const ran = (outcome: 'passed' | 'failed' | 'not-verified') => ({ name: 'Money tour', verify: 'x', startUrl: `${O}/`, outcome, steps: [] });
+  it('a local address is not judged on https, and a public one still is', () => {
+    const https = (over: object) => buildChecklist(groupCandidates([]), { profile, facts: { ...facts, https: false }, homeOk: true, browserRan: true, isFile: false, ...over }).find((r) => r.key === 'https')!.state;
+    expect(https({ localAddress: true })).toBe('not-applicable');
+    expect(https({ localAddress: false })).toBe('failed');
+    expect(https({})).toBe('failed');
+  });
+
   const flows = (journeys: ReturnType<typeof ran>[], groups = groupCandidates([])) => buildChecklist(groups, { profile, facts, homeOk: true, browserRan: true, isFile: false, journeys }).find((i) => i.key === 'business-flows');
 
   it('every journey working passes "Critical flows complete"; one not verified leaves it untested', () => {

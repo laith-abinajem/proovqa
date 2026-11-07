@@ -45,6 +45,8 @@ interface Repo {
   port: number;
   /** What this project's forms take. The lab's apps keep it in memory and send nothing. */
   testPhone?: string;
+  /** Pages an app really has: reaching them is what a login is for, and what a score cannot hide. */
+  mustReach?: string[];
   pulls: Record<string, { planted: Planted[]; wrongPass?: string[] }>;
 }
 const lab = JSON.parse(readFileSync(`${ROOT}bugzoo/lab/expected.json`, 'utf8')) as { owner: string; repos: Repo[] };
@@ -153,7 +155,9 @@ async function runOne(repo: Repo, label: string, pr?: { number: number; title: s
     const change = ((row.coverage ?? {}) as { change?: { ticket?: { key: string }; results: { name: string; outcome: string; reason?: string; steps: string[] }[]; notes: string[] } }).change;
     const usd = ledger?.spentUsd ?? 0;
     spent += usd;
-    const result = { repo: repo.name, label, scanId, status: done.status, error: row.error ?? null, seconds: Math.round((Date.now() - started) / 1000), usd, verdict: row.verdict, pagesTested: ((row.coverage ?? {}) as { pagesTested?: number }).pagesTested ?? null, change, findings };
+    const visitedRows = await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId));
+    const visited = [...new Set(visitedRows.map((p: { url: string | null }) => (p.url ?? '').replace(base.replace(/\/$/, ''), '')))];
+    const result = { visited, repo: repo.name, label, scanId, status: done.status, error: row.error ?? null, seconds: Math.round((Date.now() - started) / 1000), usd, verdict: row.verdict, pagesTested: ((row.coverage ?? {}) as { pagesTested?: number }).pagesTested ?? null, change, findings };
     writeFileSync(out, JSON.stringify(result, null, 2));
     return result;
   } finally {
@@ -179,6 +183,12 @@ for (const repo of lab.repos) {
   }
   say(`\n## ${repo.name} — ${repo.kind}`);
   const baseline = await runOne(repo, 'main');
+  if (repo.mustReach) {
+    const seen = (baseline as { visited?: string[] }).visited ?? [];
+    const never = repo.mustReach.filter((m) => !seen.includes(m));
+    if (never.length) code = 1;
+    say(`- reach: ${repo.mustReach.length - never.length} of ${repo.mustReach.length} pages${never.length ? ` (never saw: ${never.join(', ')})` : ''}`);
+  }
   const known = new Set(baseline.findings.map((f) => f.fingerprint));
   const open = (await github(`/repos/${lab.owner}/${repo.name}/pulls?state=open`)) as { number: number; title: string; body: string | null; head: { ref: string } }[];
   for (const pr of open) {

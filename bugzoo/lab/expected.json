@@ -213,6 +213,74 @@
         }
       },
       "testPhone": "0500000000"
+    },
+    {
+      "name": "proov-lab-workspace",
+      "kind": "An app behind a login on one address, a workspace picker of plain boxes, a popup and a menu of buttons",
+      "port": 4209,
+      "mustReach": [
+        "/app",
+        "/app/customers",
+        "/app/invoices",
+        "/app/reports",
+        "/app/settings"
+      ],
+      "pulls": {
+        "feature/easier-invoices-and-settings": {
+          "planted": [
+            {
+              "id": "the reports page crashes",
+              "look": "js-uncaught-error.*(map|months|undefined)|Reports.*(crash|blank|TypeError|not shown)"
+            },
+            {
+              "id": "the invoice list rounds its amounts",
+              "look": "value-differs-across-pages|INV-\\d+.*(not shown|differs)|1,251\\.00"
+            },
+            {
+              "id": "saving settings loses the phone",
+              "look": "form-saved-field-lost.*Phone|Phone.*(not saved|not kept|lost)|value read before the action"
+            }
+          ],
+          "wrongPass": [
+            "settings.*(keep|save).*phone|phone.*(kept|saved)",
+            "invoice.*(match|same)"
+          ]
+        },
+        "feature/customer-count": {
+          "planted": []
+        }
+      }
+    },
+    {
+      "name": "proov-lab-portal",
+      "kind": "Held out: an Arabic portal with a two-screen login, a branch form, #/ pages and icon-only buttons. Not for developing against.",
+      "port": 4210,
+      "mustReach": [
+        "/#/patients",
+        "/#/appointments",
+        "/#/bills",
+        "/#/profile"
+      ],
+      "pulls": {
+        "feature/patient-contact-cleanup": {
+          "planted": [
+            {
+              "id": "the patient list shows undefined for a phone",
+              "look": "content-broken-value|undefined"
+            },
+            {
+              "id": "the past appointments tab does nothing",
+              "look": "js-uncaught-error|المنتهية|Past"
+            }
+          ],
+          "wrongPass": [
+            "الهاتف|phone"
+          ]
+        },
+        "feature/patient-count": {
+          "planted": []
+        }
+      }
     }
   ]
 }

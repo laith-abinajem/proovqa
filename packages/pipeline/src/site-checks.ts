@@ -1,6 +1,7 @@
 // Site-level checks that need the network (run once per scan, on the start URL):
 // TLS certificate, http->https redirect, soft-404, robots/sitemap, favicon, broken links.
 
+import { isPrivateOrReservedHost } from '@proov/safety';
 import { connect } from 'node:tls';
 import type { CrawlResult } from '@proov/crawler';
 import type { DetectorCandidate } from '@proov/detectors';
@@ -84,7 +85,8 @@ export async function runSiteChecks(
     } else if (ssl.daysLeft !== null && ssl.daysLeft < 21) {
       add({ ruleId: 'golive-ssl-expiring', category: 'security', severity: ssl.daysLeft < 7 ? 'S2' : 'S3', oracle: 'standards', title: `TLS certificate expires in ${ssl.daysLeft} day(s)`, locator: u.hostname });
     }
-  } else {
+  } else if (!isPrivateOrReservedHost(u.hostname)) {
+    // A local or private address is not where visitors arrive: its going live is not being judged.
     add({ ruleId: 'golive-not-https', category: 'security', severity: 'S2', oracle: 'standards', title: 'Site is served over plain http (no encryption)', locator: u.origin });
   }
 

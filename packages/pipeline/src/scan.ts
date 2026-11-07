@@ -1760,7 +1760,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const fixed = steps.unfinished ? [] : fixedSince(currentFps, hist, (url) => lookedAt.has(normalizeUrl(url) ?? url));
 
     // ---- 7. checklist, verdict, scores --------------------------------------------------
-    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:'), apiChecksThatWork: apiCallsThatWork + (apiSpec?.answered ?? 0), homeMissing: !!crawl?.startApi && !apiToken } } : {}) });
+    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, localAddress: !isFile && isPrivateOrReservedHost(new URL(startUrl).hostname), journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:'), apiChecksThatWork: apiCallsThatWork + (apiSpec?.answered ?? 0), homeMissing: !!crawl?.startApi && !apiToken } } : {}) });
     if (steps.unfinished) checklist.push(unfinishedRow(steps));
     const verdict = computeVerdict(
       checklist,

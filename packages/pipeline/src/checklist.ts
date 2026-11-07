@@ -18,7 +18,7 @@ const rule = (r: string | RegExp) => (g: GroupedFinding) => (typeof r === 'strin
 
 export function buildChecklist(
   groups: GroupedFinding[],
-  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; journeys?: ChangeCheckResult[]; apiOnly?: { https: boolean; apiChecksThatWork: number; homeMissing: boolean } },
+  ctx: { profile: SiteProfile; facts: SiteFacts | null; homeOk: boolean; browserRan: boolean; isFile: boolean; localAddress?: boolean; journeys?: ChangeCheckResult[]; apiOnly?: { https: boolean; apiChecksThatWork: number; homeMissing: boolean } },
 ): ChecklistRow[] {
   // A backend with no pages: the rows about pages say nothing, and its API is what decides.
   if (ctx.apiOnly) {
@@ -58,7 +58,7 @@ export function buildChecklist(
     push({ key: 'payments', label: 'Payment step works', blocking: true, state: 'not-testable', note: 'Proov stops before paying; paying needs a test site with a payment sandbox' });
   }
 
-  if (ctx.isFile) {
+  if (ctx.isFile || ctx.localAddress) {
     push({ key: 'https', label: 'HTTPS + valid certificate', blocking: true, state: 'not-applicable' });
   } else {
     const httpsBad = !facts?.https || has(groups, rule(/^golive-ssl-(expired|invalid)$/));
