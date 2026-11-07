@@ -1298,6 +1298,19 @@ h2.sec {
     grid-template-columns: 1fr;
   }
 }
+.scan-steps {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+@media (max-width: 1000px) {
+  .scan-steps {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+}
+.live-column {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
 .live-badge {
   color: var(--verdict-not-ready);
   font-size: 12px;

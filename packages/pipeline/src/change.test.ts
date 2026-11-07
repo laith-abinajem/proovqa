@@ -317,6 +317,41 @@ describe('the comment a tested ticket gets', () => {
     expect(changeComment([], ['AI is off.'])).toBe('<!-- proov:change-test -->\n**⚪ Proov could not run a check on this change.**\n\n> AI is off.');
   });
 
+  it('one thing is said once: a page broken for several checks, or the same missing text on one route', () => {
+    const row = (name: string, path: string, reason: string, steps: string[] = [], more: object = {}) => ({ name, verify: 'x', startUrl: `${O}${path}`, outcome: 'failed' as const, steps, reason, ...more });
+    const md = changeComment(
+      [
+        row('Search opens', '/search', 'It shows a crash.'),
+        row('Search forgives spaces', '/search', 'The page shows a TypeError.'),
+        row('Price on product', '/p/1', '"96 SAR" is not shown.', ['1. Check']),
+        row('Price in cart', '/p/2', '"96 SAR" is not shown.', ['1. Click', '2. Check']),
+        row('Other text', '/p/1', '"Add" is not shown.', ['1. Check']),
+        row('Search as admin', '/search', 'It shows a crash.', [], { role: 'admin' }),
+        row('API: Search', '/search', 'It answered 500.', ['1. GET'], { curl: "curl -X GET 'a'" }),
+        row('API: Search again', '/search', 'It answered 500.', ['1. GET'], { curl: "curl -X GET 'b'" }),
+      ],
+      [],
+    );
+    expect(md.split('\n').filter((l) => l.startsWith('- ❌'))).toEqual([
+      '- ❌ Search opens · Search forgives spaces: It shows a crash.',
+      '- ❌ Price on product · Price in cart: "96 SAR" is not shown.',
+      '- ❌ Other text: "Add" is not shown.',
+      '- ❌ Search as admin: It shows a crash.',
+      '- ❌ API: Search: It answered 500.',
+      '- ❌ API: Search again: It answered 500.',
+    ]);
+    expect(md).toContain('8 of 8 checks failed');
+    expect(md).toContain("`curl -X GET 'b'`");
+  });
+
+  it('a scan that did not finish never says OK to merge, however well the checks went', () => {
+    const md = changeComment([check('a', 'passed'), check('b', 'passed')], ['A note.'], undefined, [], ['You stopped the scan, so these did not finish: Forms.']);
+    expect(md).not.toContain('OK to merge');
+    expect(md.split('\n')[1]).toBe('**⚪ A person should look before merging:** nothing failed, but the scan did not finish.');
+    expect(md).toContain('> You stopped the scan, so these did not finish: Forms.');
+    expect(changeComment([check('a', 'failed', 'x')], [], undefined, [], ['You stopped the scan.']).split('\n')[1]).toBe("**❌ Don't merge yet:** 1 of 1 check failed.");
+  });
+
   it('the first line says what to do', () => {
     const first = (...a: Parameters<typeof changeComment>) => changeComment(...a).split('\n')[1];
     expect(first([check('a', 'passed'), check('b', 'passed')], [])).toBe('**✅ OK to merge, as far as Proov tested:** all 2 checks work.');

@@ -144,6 +144,23 @@ describe('the second look at what a call answered', () => {
   });
 });
 
+describe('a browser lost halfway', () => {
+  it('keeps the calls already made, and says the others could not be', async () => {
+    const site = access(() => ({ text: '{"a":1}' }));
+    let calls = 0;
+    const runs = await runApiChecks({
+      ...site,
+      checks: [get('First', '/api/a'), get('Second', '/api/b')],
+      newContext: async () => {
+        if (calls++ > 0) throw new Error('the scan was stopped');
+        return site.newContext();
+      },
+    });
+    expect(runs.map((r) => r.result.outcome)).toEqual(['passed', 'not-verified']);
+    expect(runs[1]!.result.reason).toBe('The call could not be made: the scan was stopped');
+  });
+});
+
 describe('the endpoints no plan chose', () => {
   it('a failure among them carries the request that reproduces it', async () => {
     const runs = await runApiChecks({ ...access(() => ({ status: 500, text: '{}' })), checks: [], sweep: [get('Other', '/api/other')] });

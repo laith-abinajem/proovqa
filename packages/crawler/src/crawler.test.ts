@@ -102,6 +102,12 @@ describe('url helpers', () => {
 });
 
 describe('crawlSite', () => {
+  it('stops between batches when asked, with what it has so far', async () => {
+    let asked = 0;
+    const r = await crawlSite('https://shop.test/', { fetchImpl: fakeFetch, maxPages: 20, shouldStop: () => asked++ >= 1 });
+    expect(r.pages.map((p) => p.url)).toEqual(['https://shop.test/']);
+  });
+
   it('discovers pages from sitemap + links, finds broken links, respects robots, clusters templates', async () => {
     const r = await crawlSite('https://shop.test/', { fetchImpl: fakeFetch, maxPages: 20 });
     const urls = r.pages.map((p) => p.url);

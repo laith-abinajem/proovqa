@@ -16,7 +16,8 @@ import { PageDrawer } from '../components/PageDrawer.js';
 import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, findingTitle, hostOf, plural, SEVERITY_LABEL, shortUrl, siteKindText, verdictHeadline } from '../format.js';
 import { href, navigate } from '../router.js';
 import { Bar, CategoryTag, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
-import { tr } from '../i18n.js';
+import { currentLang, tr } from '../i18n.js';
+import { pictureIsLive, quietness, stepIndex, stepName } from '../scan-progress.js';
 
 const TABS = [
   { key: 'overview', label: () => tr('Summary', 'الملخص'), icon: <Layers size={14} /> },
@@ -76,12 +77,10 @@ const STEPS = [
   { key: 'crawl', label: () => tr('Find pages', 'اكتشاف الصفحات'), hint: () => tr('robots, sitemaps, links', 'robots وخرائط الموقع والروابط') },
   { key: 'site', label: () => tr('Site checks', 'فحوصات الموقع'), hint: () => tr('TLS, headers, links', 'TLS والترويسات والروابط') },
   { key: 'pages', label: () => tr('Test pages', 'اختبار الصفحات'), hint: () => tr('real browser, 11 screens', 'متصفح حقيقي، 11 شاشة') },
+  { key: 'steps', label: () => tr('More checks', 'فحوصات إضافية'), hint: () => tr('browsers, forms, journeys', 'المتصفحات والنماذج والرحلات') },
   { key: 'verify', label: () => tr('Verify', 'التحقق'), hint: () => tr('group, reproduce, verdict', 'تجميع وإعادة إنتاج وإصدار الحكم') },
   { key: 'store', label: () => tr('Save report', 'حفظ التقرير'), hint: () => tr('screenshots + results', 'لقطات الشاشة + النتائج') },
 ];
-// "login" (logging in with the site's test accounts) runs between the site checks and the page tests.
-const stepIndex = (stage?: string) =>
-  stage === 'browser' || stage === 'light' ? 3 : stage === 'login' ? 2 : stage === 'queued' || !stage ? -1 : STEPS.findIndex((x) => x.key === stage);
 const DEPTH: Record<string, () => string> = { full: () => tr('full test', 'اختبار كامل'), light: () => tr('light check', 'فحص خفيف'), html: () => tr('HTML check', 'فحص HTML') };
 
 /** The same scan again: address, size, environment and the logged-in choice. */
@@ -111,29 +110,66 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
   const groups = new Map<string, NonNullable<typeof p.pages>>();
   for (const pg of pages) groups.set(pg.kind, [...(groups.get(pg.kind) ?? []), pg]);
   const done = pages.filter((x) => x.state === 'done' || x.state === 'error').length;
+  // The list starts once the first check does: before that, none of it is news.
+  const checks = p.steps?.some((c) => c.state !== 'todo') ? p.steps : [];
+  const checksDone = checks.filter((c) => c.state === 'done' || c.state === 'skipped').length;
+  const checkNow = checks.find((c) => c.state === 'active');
+  const stopping = !!s.stopRequestedAt || p.stopping === 'asked';
+  const quiet = quietness(p.activeAt);
+  const toast = useToast();
+  const [asked, setAsked] = useState(false);
+  const stop = async () => {
+    setAsked(true);
+    try {
+      await api.stopScan(s.id);
+    } catch (e) {
+      setAsked(false);
+      toast((e as Error).message, true);
+    }
+  };
   return (
     <>
       <div className="page-head">
         <div style={{ flex: '1 1 420px', minWidth: 0 }}>
-          <div className="eyebrow lead">{tr('Scan in progress', 'الفحص قيد التشغيل')}</div>
+          <div className="eyebrow lead">{stopping ? tr('Stopping', 'جارٍ الإيقاف') : tr('Scan in progress', 'الفحص قيد التشغيل')}</div>
           <h1><span dir="ltr">{hostOf(s.target)}</span></h1>
           <div className="sub">{tr('You can leave this page — the scan keeps running and appears in Scans when it finishes.', 'يمكنك مغادرة هذه الصفحة — يستمر الفحص ويظهر في الفحوصات عند انتهائه.')}</div>
         </div>
-        <div className="num" style={{ fontSize: 34, fontWeight: 700, letterSpacing: '-0.03em' }}>
-          {p.percent ?? 0}%
+        <div className="row" style={{ gap: 14 }}>
+          <button className="btn sm" disabled={asked || stopping} title={tr('Ends the scan now and keeps what it has found so far.', 'ينهي الفحص الآن ويحتفظ بما وجده حتى الآن.')} onClick={() => void stop()}>
+            {asked || stopping ? tr('Stopping…', 'جارٍ الإيقاف…') : tr('Stop scan', 'إيقاف الفحص')}
+          </button>
+          <div className="num" style={{ fontSize: 34, fontWeight: 700, letterSpacing: '-0.03em' }}>
+            {p.percent ?? 0}%
+          </div>
         </div>
       </div>
       <div className="panel">
         <div className="panel-pad" style={{ paddingBottom: 14 }}>
           <div className="muted ellipsis" style={{ marginBottom: 10 }}>
-            {s.status === 'queued' ? tr('Waiting for a worker…', 'بانتظار خادم متاح…') : p.message ?? tr('Starting…', 'جارٍ البدء…')}
+            {stopping
+              ? tr('Finishing up and saving what it found…', 'جارٍ الإنهاء وحفظ ما تم العثور عليه…')
+              : s.status === 'queued'
+                ? tr('Waiting for a worker…', 'بانتظار خادم متاح…')
+                : checkNow
+                  ? tr(p.message ?? stepName(checkNow.key, 'en'), stepName(checkNow.key, 'ar'))
+                  : (p.message ?? tr('Starting…', 'جارٍ البدء…'))}
           </div>
           <Bar value={Math.max(2, p.percent ?? 0)} color="var(--info)" />
+          {p.activeAt ? (
+            <div className={quiet === 'moving' ? 'faint' : undefined} style={{ fontSize: 12, marginTop: 8, color: quiet === 'moving' ? undefined : 'var(--verdict-risks)' }}>
+              {quiet === 'moving'
+                ? tr(`Last activity ${duration(p.activeAt, null)} ago`, `آخر نشاط قبل ${duration(p.activeAt, null)}`)
+                : quiet === 'slow'
+                  ? tr(`Nothing has moved for ${duration(p.activeAt, null)}. If it stays like this for 5 minutes, Proov closes this check and moves on.`, `لم يتغير شيء منذ ${duration(p.activeAt, null)}. إذا استمر ذلك 5 دقائق، يغلق Proov هذا الفحص وينتقل إلى التالي.`)
+                  : tr(`Nothing has moved for ${duration(p.activeAt, null)}, so the worker may have stopped. It is picked up again when a worker returns.`, `لم يتغير شيء منذ ${duration(p.activeAt, null)}، فربما توقف الخادم. سيُستأنف الفحص عند عودته.`)}
+            </div>
+          ) : null}
         </div>
-        <div className="grid-cells" style={{ gridTemplateColumns: 'repeat(6, minmax(0,1fr))', borderTop: '1px solid var(--border)' }}>
+        <div className="grid-cells scan-steps" style={{ borderTop: '1px solid var(--border)' }}>
           {STEPS.map((st, i) => {
             const state = i < cur ? 'done' : i === cur ? 'active' : 'todo';
-            const hint = st.key === 'pages' && p.pagesTotal ? tr(`${p.pagesDone ?? 0} of ${p.pagesTotal} pages`, `${p.pagesDone ?? 0} من ${p.pagesTotal} صفحة`) : st.key === 'crawl' && p.stage === 'crawl' && p.pagesDone ? tr(`${p.pagesDone} found`, `تم اكتشاف ${p.pagesDone}`) : st.hint();
+            const hint = st.key === 'steps' && checks.length ? tr(`${checksDone} of ${checks.length} done`, `اكتمل ${checksDone} من ${checks.length}`) : st.key === 'pages' && p.pagesTotal ? tr(`${p.pagesDone ?? 0} of ${p.pagesTotal} pages`, `${p.pagesDone ?? 0} من ${p.pagesTotal} صفحة`) : st.key === 'crawl' && p.stage === 'crawl' && p.pagesDone ? tr(`${p.pagesDone} found`, `تم اكتشاف ${p.pagesDone}`) : st.hint();
             return (
               <div key={st.key} className="stat" style={{ padding: '12px 14px', background: state === 'active' ? 'color-mix(in srgb, var(--info) 7%, var(--surface))' : undefined }}>
                 <div className="row" style={{ gap: 7, fontWeight: 600, fontSize: 12.5, color: state === 'todo' ? 'var(--text-faint)' : 'var(--text)' }}>
@@ -149,7 +185,11 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
         </div>
         <div className="grid-cells cols-4" style={{ borderTop: '1px solid var(--border)' }}>
           <Stat label={tr('Pages tested', 'الصفحات المختبرة')} value={p.pagesTotal ? `${p.pagesDone ?? 0}/${p.pagesTotal}` : '—'} />
-          <Stat label={tr('Testing now', 'قيد الاختبار الآن')} value={p.active?.length ?? 0} hint={tr('pages at the same time', 'صفحات في الوقت نفسه')} />
+          {checkNow ? (
+            <Stat label={tr('Checking now', 'يفحص الآن')} value={duration(checkNow.startedAt, null)} hint={stepName(checkNow.key, currentLang())} />
+          ) : (
+            <Stat label={tr('Testing now', 'قيد الاختبار الآن')} value={p.active?.length ?? 0} hint={tr('pages at the same time', 'صفحات في الوقت نفسه')} />
+          )}
           <Stat label={tr('Raw results', 'النتائج الأولية')} value={p.issuesSoFar ?? '—'} hint={tr('before grouping and verifying', 'قبل التجميع والتحقق')} />
           <Stat label={tr('Elapsed', 'الوقت المنقضي')} value={duration(s.startedAt, null)} />
         </div>
@@ -157,6 +197,50 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
 
       {pages.length || p.liveShot ? (
         <div className="live-grid" style={{ marginTop: 16 }}>
+          <div className="live-column">
+          {checks.length ? (
+            <div className="panel">
+              <div className="panel-head">
+                <span className="title">{tr('More checks', 'فحوصات إضافية')}</span>
+                <span className="faint" style={{ fontSize: 12 }}>
+                  {tr(`${checksDone} of ${checks.length} done`, `اكتمل ${checksDone} من ${checks.length}`)}
+                </span>
+              </div>
+              <div>
+                {checks.map((c) => (
+                  <div key={c.key} className="item" style={{ padding: '7px 18px' }}>
+                    {c.state === 'active' ? (
+                      <RefreshCcw size={13} className="spin" color="var(--info)" />
+                    ) : c.state === 'done' ? (
+                      <CheckCircle2 size={13} color="var(--verdict-ready)" />
+                    ) : c.state === 'skipped' ? (
+                      <AlertTriangle size={13} color="var(--verdict-risks)" />
+                    ) : (
+                      <span className="dot not-tested" style={{ opacity: 0.5 }} />
+                    )}
+                    <span className={`ellipsis ${c.state === 'todo' ? 'faint' : 'muted'}`} style={{ flex: 1, fontSize: 13 }}>
+                      {stepName(c.key, currentLang())}
+                    </span>
+                    <span className="faint num" style={{ fontSize: 12, textAlign: 'end' }}>
+                      {c.state === 'active'
+                        ? duration(c.startedAt, null)
+                        : c.state === 'done'
+                          ? duration(new Date(0).toISOString(), new Date(c.ms ?? 0).toISOString())
+                          : c.state === 'todo'
+                            ? tr('if it applies', 'إن انطبق')
+                            : c.note === 'unavailable'
+                              ? tr('cannot run on this server', 'لا يعمل على هذا الخادم')
+                              : c.note === 'hung'
+                                ? tr('stopped responding', 'توقف عن الاستجابة')
+                                : c.note === 'time'
+                                  ? tr('out of time', 'انتهى الوقت')
+                                  : tr('stopped', 'أُوقف')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <div className="panel">
             <div className="panel-head">
               <span className="title">{tr('Pages', 'الصفحات')}</span>
@@ -199,12 +283,18 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
               ))}
             </div>
           </div>
+          </div>
           <div className="panel">
             <div className="panel-head">
-              <span className="live-badge">{tr('Live', 'مباشر')}</span>
-              <span className="faint ellipsis" style={{ fontSize: 12 }} dir={p.recent?.[0] ? 'ltr' : undefined}>
-                {p.recent?.[0] ? shortUrl(p.recent[0].url) : tr('waiting for the first page', 'بانتظار الصفحة الأولى')}
+              {pictureIsLive(p.liveAt) ? <span className="live-badge">{tr('Live', 'مباشر')}</span> : <span className="title">{tr('Latest picture', 'أحدث لقطة')}</span>}
+              <span className="faint ellipsis" style={{ flex: 1, fontSize: 12 }} dir={p.liveUrl ?? p.recent?.[0] ? 'ltr' : undefined}>
+                {p.liveUrl ? shortUrl(p.liveUrl) : p.recent?.[0] ? shortUrl(p.recent[0].url) : tr('waiting for the first page', 'بانتظار الصفحة الأولى')}
               </span>
+              {p.liveAt && !pictureIsLive(p.liveAt) ? (
+                <span className="faint num" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                  {tr(`${duration(p.liveAt, null)} ago`, `قبل ${duration(p.liveAt, null)}`)}
+                </span>
+              ) : null}
             </div>
             <div style={{ padding: 14 }}>
               {p.liveShot ? (

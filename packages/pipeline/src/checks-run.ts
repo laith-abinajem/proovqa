@@ -73,10 +73,11 @@ export async function runChecks(o: {
     const steps = flow.steps.map((s, k) => `${k + 1}. ${describeStep(s)}`);
     let weak: string | undefined;
     // A pass is looked at once more by a call that did not write it: steps that reached the
-    // result another way prove nothing about the promise.
+    // result another way prove nothing about the promise, and one nobody could look at is not called working.
     if (outcome === 'passed') {
       const judged = await judgeCheck(o.gateway, check, steps, r.finalUrl);
-      if (judged && !judged.tests) {
+      if (!judged) [outcome, reason] = ['not-verified', 'It ran to the end, but the second look at its steps was not available.'];
+      else if (!judged.tests) {
         [outcome, reason] = ['not-verified', `${WEAK_TEST}${judged.why}`];
         weak = judged.why;
       }
@@ -96,12 +97,16 @@ export async function runChecks(o: {
     };
   };
 
+  // Its browser gone: this check says nothing, and the ones already finished keep what they proved.
+  const safely = (check: ChangeCheck, i: number, refused?: string): Promise<{ run: CheckRun; weak?: string }> =>
+    attempt(check, i, refused).catch((e: unknown) => ({ run: { result: { ...check, outcome: 'not-verified' as const, steps: [], reason: `It could not be finished: ${(e as Error).message.split('\n')[0]}` } } }));
+
   for (const [i, check] of o.checks.entries()) {
     await o.onCheck?.(i, check);
-    const first = await attempt(check, i);
+    const first = await safely(check, i);
     // A test too weak to count is Proov's fault, not the change's: it writes one more, told why. A
     // second try that could not write any steps says less than the first did.
-    const second = first.weak ? await attempt(check, i, first.weak) : null;
+    const second = first.weak ? await safely(check, i, first.weak) : null;
     runs.push(second?.run.result.steps.length ? second.run : first.run);
   }
   return runs;

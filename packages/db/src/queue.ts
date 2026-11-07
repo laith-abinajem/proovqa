@@ -64,6 +64,11 @@ export async function heartbeat(db: Db, id: string): Promise<void> {
   await db.update(jobs).set({ lockedAt: new Date() }).where(sql`${jobs.id} = ${id} AND ${jobs.status} = 'running'`);
 }
 
+/** A scan's job still waiting will not run after all. */
+export async function cancelScanJob(db: Db, scanId: string, reason: string): Promise<void> {
+  await db.update(jobs).set({ status: 'failed', lockedAt: null, lastError: reason }).where(sql`${jobs.status} = 'queued' AND ${jobs.payload}->>'scanId' = ${scanId}`);
+}
+
 export async function complete(db: Db, id: string): Promise<void> {
   await db.update(jobs).set({ status: 'done', lockedAt: null }).where(eq(jobs.id, id));
 }

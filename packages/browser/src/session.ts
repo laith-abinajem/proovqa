@@ -138,6 +138,42 @@ export function inBrowserScope<T>(browsers: Set<BrowserSession>, work: () => Pro
   return scanBrowsers.run(browsers, work);
 }
 
+/** The browsers of the scan running here, if any. */
+export const browsersInScope = (): Set<BrowserSession> | undefined => scanBrowsers.getStore();
+
+const activityOf = new WeakMap<Set<BrowserSession>, () => void>();
+
+/** Called on every request a browser in `browsers` makes: how a watchdog tells a slow step from a stuck one. */
+export function onBrowserActivity(browsers: Set<BrowserSession>, fn: () => void): void {
+  activityOf.set(browsers, fn);
+}
+
+const refused = new WeakSet<Set<BrowserSession>>();
+
+/** From now on no browser of this scan opens or makes a session: nothing can reach the site after a stop. */
+export function refuseBrowsers(browsers: Set<BrowserSession>): void {
+  refused.add(browsers);
+}
+
+const STOPPED = 'the scan was stopped';
+const NEW_CONTEXT_MS = 60_000;
+
+/** A browser that cannot make a new session must fail, not hang what asked (a saved login opens a page to restore). */
+async function limited(opening: Promise<BrowserContext>, engine: Engine): Promise<BrowserContext> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const over = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the ${engine} browser did not open a session within ${NEW_CONTEXT_MS / 1000}s`)), NEW_CONTEXT_MS);
+  });
+  try {
+    return await Promise.race([opening, over]);
+  } catch (e) {
+    opening.then((late) => late.close()).catch(() => {});
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Closes every browser in `browsers`, each given `ms`; returns how many did not close in time. */
 export async function closeBrowsers(browsers: Set<BrowserSession>, ms = 15_000): Promise<number> {
   const closed = await Promise.all(
@@ -166,9 +202,16 @@ export class BrowserSession {
   /** Starts the browser; a launch that does not finish in `timeoutMs` fails instead of waiting on
    *  (Playwright's own default is three minutes; a busy machine or a missing library can hang it). */
   async open(opts: { timeoutMs?: number } = {}): Promise<void> {
+    const scope = scanBrowsers.getStore();
+    if (scope && refused.has(scope)) throw new Error(STOPPED);
     this.browser = await LAUNCHER[this.engine].launch({ headless: true, timeout: opts.timeoutMs ?? 60_000 });
-    this.scope = scanBrowsers.getStore();
+    if (scope) this.scope = scope;
     this.scope?.add(this);
+    // A stop while it was starting found nothing to close.
+    if (scope && refused.has(scope)) {
+      await this.close();
+      throw new Error(STOPPED);
+    }
   }
 
   get isOpen(): boolean {
@@ -180,6 +223,28 @@ export class BrowserSession {
     return this.browser?.isConnected() ?? false;
   }
 
+  /** Why this browser cannot open a page, or null when it can: a browser can start and still hang on every page. */
+  async pageProblem(ms = 30_000): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const trying = (async (): Promise<null> => {
+      const ctx = await this.newContext({ allowPrivate: true });
+      await ctx.newPage();
+      await ctx.close();
+      return null;
+    })();
+    const over = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(`it did not open a page within ${ms / 1000}s`), ms);
+    });
+    try {
+      return await Promise.race([trying, over]);
+    } catch (e) {
+      return (e as Error).message.split('\n')[0] ?? 'it could not open a page';
+    } finally {
+      clearTimeout(timer);
+      trying.catch(() => {});
+    }
+  }
+
   /** Browser engine and version, for the report's run context (e.g. "Chromium 130.0.6723.31"). */
   version(): string | null {
     return this.browser ? `${{ chromium: 'Chromium', webkit: 'WebKit', firefox: 'Firefox' }[this.engine]} ${this.browser.version()}` : null;
@@ -188,8 +253,9 @@ export class BrowserSession {
   /** Fresh, isolated context (no shared cookies/storage between pages, scans or customers). */
   async newContext(opts: ContextOptions = {}): Promise<BrowserContext> {
     if (!this.browser) throw new Error('session not open');
+    if (this.scope && refused.has(this.scope)) throw new Error(STOPPED);
     const v = opts.viewport ?? VIEWPORTS[2]!;
-    const ctx = await this.browser.newContext({
+    const opening = this.browser.newContext({
       locale: opts.locale ?? 'en',
       viewport: { width: v.width, height: v.height },
       userAgent: opts.userAgent ?? USER_AGENT[this.engine],
@@ -202,6 +268,9 @@ export class BrowserSession {
       timezoneId: opts.timezoneId ?? 'UTC',
       ...(opts.recordVideoDir ? { recordVideo: { dir: opts.recordVideoDir, size: { width: 960, height: Math.round((960 * v.height) / v.width) } } } : {}),
     });
+    const ctx = await limited(opening, this.engine);
+    const scope = this.scope;
+    if (scope) ctx.on('request', () => activityOf.get(scope)?.());
     // Popups/new tabs opened by the page are closed immediately.
     ctx.on('page', (p) => {
       void p

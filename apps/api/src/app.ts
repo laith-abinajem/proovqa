@@ -5,6 +5,7 @@
 //   POST /api/scans {target,maxPages,...}   queue a scan -> {scanId}
 //   GET  /api/scans                          recent scans (with live progress)
 //   GET  /api/scans/:id                      scan detail: verdict, scores, checklist, findings, pages
+//   POST /api/scans/:id/stop                 ends a scan early; one running keeps what it found
 //   GET  /api/scans/:id/report               HTML report (?lang=en|ar&mode=developer|owner)
 //   GET  /api/scans/:id/report.pdf           PDF report (same query)
 //   PATCH /api/findings/:id {customerStatus} review action -> verdict recomputed
@@ -27,7 +28,7 @@ import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { buildReportData, changeContextFrom, cleanupScan, contextsOf, countJudgement, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
+import { requestStop, buildReportData, changeContextFrom, cleanupScan, contextsOf, countJudgement, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -318,6 +319,13 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   // ---- review actions ---------------------------------------------------------------------------
   // Delete the test records this scan's forms created (only marked records with their own
   // address; see packages/pipeline/src/cleanup.ts).
+  app.post('/api/scans/:id/stop', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    if (!(await orgScan(ctx, req, id))) return reply.code(404).send({ error: 'scan not found' });
+    return { result: await requestStop(db, id) };
+  });
+
   app.post('/api/scans/:id/cleanup', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });

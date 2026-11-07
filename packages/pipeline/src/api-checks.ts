@@ -168,12 +168,20 @@ export async function runApiChecks(
       into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: refused }, candidates: [], proved: 0 });
       continue;
     }
-    const ctx = await o.newContext(signsInAs(role, o));
-    if (!ctx) {
-      into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: `the "${role}" test login did not work in this scan` }, candidates: [], proved: 0 });
+    const couldNot = (e: unknown): ApiCheckResult => ({ result: { ...as, outcome: 'not-verified', steps: [], reason: `The call could not be made: ${(e as Error).message.split('\n')[0]}` }, candidates: [], proved: 0 });
+    let ctx: Context | null;
+    let visitor: Context | null;
+    try {
+      ctx = await o.newContext(signsInAs(role, o));
+      if (!ctx) {
+        into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: `the "${role}" test login did not work in this scan` }, candidates: [], proved: 0 });
+        continue;
+      }
+      visitor = role ? await o.newContext() : null;
+    } catch (e) {
+      into.push(couldNot(e));
       continue;
     }
-    const visitor = role ? await o.newContext() : null;
     try {
       const bearer = await bearerFor(ctx, role, o);
       const run = await runApiCheck(check, {
@@ -212,6 +220,8 @@ export async function runApiChecks(
         candidates: run.candidates,
         proved: (inSweep ? run.answered : run.outcome === 'passed') ? 1 : 0,
       });
+    } catch (e) {
+      into.push(couldNot(e));
     } finally {
       await visitor?.close().catch(() => {});
       await ctx.close().catch(() => {});

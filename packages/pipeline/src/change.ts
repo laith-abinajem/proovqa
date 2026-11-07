@@ -638,29 +638,43 @@ function shortReason(reason: string): string {
 }
 
 /** The first line: what to do with this change. */
-function decision(checks: number, failed: number, unproved: number, also: AlsoFound[]): string {
+function decision(checks: number, failed: number, unproved: number, also: AlsoFound[], unfinished: boolean): string {
   const severe = also.filter((f) => f.severity === 'S1' || f.severity === 'S2');
   const bugs = severe.filter((f) => !f.review).length;
   const toJudge = severe.length - bugs;
   if (failed || bugs) return `**❌ Don't merge yet:** ${listed([failed ? `${failed} of ${count(checks, 'check')} failed` : '', bugs ? `${count(bugs, 'serious new bug')} found` : '', toJudge ? `${toJudge} for a person to judge` : ''])}.`;
-  if (unproved || toJudge) return `**⚪ A person should look before merging:** nothing failed, but ${listed([unproved ? `${unproved} of ${count(checks, 'check')} could not be proved` : '', toJudge ? `${count(toJudge, 'new finding')} ${toJudge === 1 ? 'needs' : 'need'} judging` : ''])}.`;
+  if (unproved || toJudge || unfinished) return `**⚪ A person should look before merging:** nothing failed, but ${listed([unfinished ? 'the scan did not finish' : '', unproved ? `${unproved} of ${count(checks, 'check')} could not be proved` : '', toJudge ? `${count(toJudge, 'new finding')} ${toJudge === 1 ? 'needs' : 'need'} judging` : ''])}.`;
   return checks ? `**✅ OK to merge, as far as Proov tested:** ${checks === 1 ? 'the check works' : `all ${checks} checks work`}.` : '**⚪ Proov could not run a check on this change.**';
+}
+
+/** What failed, each thing said once: a page broken for several checks, or one missing text on one route,
+ *  is one line. A failed call keeps its own, with its own request. */
+function failedLines(failed: ChangeCheckResult[]): string[] {
+  const lines = new Map<string, ChangeCheckResult[]>();
+  failed.forEach((r, i) => {
+    const said = r.steps.length ? `said ${r.reason ?? ''}` : 'broken';
+    const key = r.curl ? `call ${i}` : `${r.role ?? ''} ${routePattern(r.startUrl)} ${said}`;
+    lines.set(key, [...(lines.get(key) ?? []), r]);
+  });
+  return [...lines.values()].map((rows) => {
+    const { reason, curl } = rows[0]!;
+    return `- ❌ ${rows.map((r) => inert(r.name)).join(' · ')}${reason ? `: ${inert(reason)}` : ''}${curl ? `\n  \`${curl.replace(/[`\r\n\u2028\u2029]/g, ' ')}\`` : ''}`;
+  });
 }
 
 /** The comment a tested ticket gets: what to do, what failed, what else the scan found, what works,
  *  what could not be proved, and the full report when its address is known. */
-export function changeComment(results: ChangeCheckResult[], notes: string[], reportUrl?: string, alsoFound: AlsoFound[] = []): string {
+export function changeComment(results: ChangeCheckResult[], notes: string[], reportUrl?: string, alsoFound: AlsoFound[] = [], unfinished: string[] = []): string {
   const checks = results.filter((r) => !(r.sweep && r.outcome === 'passed'));
   const failed = checks.filter((r) => r.outcome === 'failed').sort((a, b) => Number(!!b.security) - Number(!!a.security));
   const works = checks.filter((r) => r.outcome === 'passed');
   const unproved = checks.filter((r) => r.outcome === 'not-verified');
-  const failedLines = failed.map((r) => `- ❌ ${inert(r.name)}${r.reason ? `: ${inert(r.reason)}` : ''}${r.curl ? `\n  \`${r.curl.replace(/[`\r\n\u2028\u2029]/g, ' ')}\`` : ''}`);
   const also = alsoFound.slice(0, MAX_ALSO_FOUND).map((f) => `- ${f.review ? '❓' : '❌'} ${f.severity} ${inert(f.title)}${f.review ? ' — for a person to judge' : ''}`);
   const more = alsoFound.length - also.length;
   const alsoSection = also.length ? `**Also found while testing it**, not in the last scan:\n${also.join('\n')}${more > 0 ? `\n- and ${more} more in the full report` : ''}` : '';
   const worksSection = works.length ? `**Works (${works.length}):** ${works.map((r) => inert(r.name)).join(' · ')}` : '';
   const unprovedSection = unproved.length ? `**Not proved, so not counted (${unproved.length}):**\n${unproved.map((r) => `- ⚪ ${inert(r.name)}${r.reason ? `: ${inert(shortReason(r.reason))}` : ''}`).join('\n')}` : '';
-  const sections = [`${COMMENT_MARK}\n${decision(checks.length, failed.length, unproved.length, alsoFound)}`, failedLines.join('\n'), alsoSection, worksSection, unprovedSection, notes.map((n) => `> ${inert(n)}`).join('\n'), reportUrl ? `[Full report](${reportUrl})` : ''];
+  const sections = [`${COMMENT_MARK}\n${decision(checks.length, failed.length, unproved.length, alsoFound, unfinished.length > 0)}`, failedLines(failed).join('\n'), alsoSection, worksSection, unprovedSection, [...unfinished, ...notes].map((n) => `> ${inert(n)}`).join('\n'), reportUrl ? `[Full report](${reportUrl})` : ''];
   return sections.filter(Boolean).join('\n\n');
 }
 

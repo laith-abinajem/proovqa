@@ -82,6 +82,7 @@ function scripted(): ModelGateway & { turns: string[] } {
         }
         return Promise.resolve({ text: p.includes('✗ Click button "Print"') ? click('button', 'Print all') : click('button', 'Print') });
       }
+      if (req.system.startsWith('You review one browser test')) return Promise.resolve({ text: '{"tests":true}' });
       return Promise.resolve({ text: '{"verdict":"unsure"}' });
     },
   };

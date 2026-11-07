@@ -130,6 +130,38 @@ describe('running a check (end to end)', () => {
     expect(r!.result.steps.length).toBeGreaterThan(0);
   }, 120_000);
 
+  it('a pass nobody could look at again is not called working, and spends no second try', async () => {
+    const gateway = scripted({ next: [{ check: { kind: 'expect-text', text: 'Home' } }, { done: true, expect: [] }], pass: [{}] });
+    const [r] = await run(gateway, '/');
+    expect(r!.result).toMatchObject({ outcome: 'not-verified', reason: 'It ran to the end, but the second look at its steps was not available.' });
+    expect(r!.result.steps.length).toBeGreaterThan(0);
+    expect(gateway.heard.filter((p) => p.includes('a review turned down'))).toEqual([]);
+  }, 120_000);
+
+  it('a browser lost halfway keeps what the finished checks proved', async () => {
+    const gateway = scripted({ next: [{ check: { kind: 'expect-text', text: 'Home' } }, { done: true, expect: [] }] });
+    let lost = false;
+    const runs = await runChecks({
+      gateway,
+      checks: [
+        { name: 'First', verify: 'It works', startUrl: `${base}/` },
+        { name: 'Second', verify: 'It works', startUrl: `${base}/` },
+      ],
+      newContext: async () => {
+        if (lost) throw new Error('the scan was stopped');
+        return session.newContext({ allowPrivate: true });
+      },
+      allowWrites: true,
+      origin: base,
+      saveShot: async () => null,
+      onCheck: async (i) => {
+        lost = i === 1;
+      },
+    });
+    expect(runs.map((r) => r.result.outcome)).toEqual(['passed', 'not-verified']);
+    expect(runs[1]!.result.reason).toBe('It could not be finished: the scan was stopped');
+  }, 120_000);
+
   it('a page plainly broken fails once a review agrees, and only then', async () => {
     const broken = { next: [{ broken: 'Every task link reads undefined.' }] };
     const [real] = await run(scripted(broken), '/broken');

@@ -106,6 +106,7 @@ function scripted(): ModelGateway {
         if (!did('Click button "Search"')) return Promise.resolve({ text: click('button', 'Search') });
         return Promise.resolve({ text: JSON.stringify({ done: true, expect: [{ kind: 'expect-text', text: 'Phone case' }] }) });
       }
+      if (req.system.startsWith('You review one browser test')) return Promise.resolve({ text: '{"tests":true}' });
       return Promise.resolve({ text: '{"verdict":"unsure"}' });
     },
   };

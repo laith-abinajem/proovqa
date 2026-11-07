@@ -344,6 +344,8 @@ export const scans = pgTable(
      *  (packages/pipeline/src/plan-limits.ts giveScanBack). */
     counted: boolean('counted').notNull().default(true),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /** Someone asked to stop: the scan ends early and keeps what it found. */
+    stopRequestedAt: timestamp('stop_requested_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => ({ byProject: index('scans_project').on(t.projectId) }),

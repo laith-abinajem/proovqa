@@ -69,6 +69,8 @@ const NOT_A_PAGE = new Set([400, 401, 403, 404, 405]);
 const API_PATHS = ['/graphql', '/gql', '/health', '/healthz', '/openapi.json', '/swagger.json', '/api', '/v1', '/api/v1', '/status'];
 
 export interface CrawlOptions {
+  /** Asked before each batch: true ends the crawl with what it has. */
+  shouldStop?: () => boolean;
   maxPages?: number;
   maxDepth?: number;
   concurrency?: number;
@@ -242,7 +244,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     return out;
   };
 
-  while (queue.length && pages.length < maxPages) {
+  while (queue.length && pages.length < maxPages && !opts.shouldStop?.()) {
     const batch = takeBatch(Math.min(conc, maxPages - pages.length));
     await Promise.all(
       batch.map(async (item) => {

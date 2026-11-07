@@ -33,7 +33,6 @@ export function startWorker(
     pollMs?: number;
     log?: (m: string) => void;
     concurrency?: number;
-    scanMaxMs?: number;
     /** When a stopped scan will not let go: ends the process for the supervisor to restart. */
     onStuck?: () => void;
   },

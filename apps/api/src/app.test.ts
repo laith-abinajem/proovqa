@@ -258,6 +258,7 @@ describe('each organization sees only its own', () => {
       ['GET', `/api/scans/${scan.scanId}/report`],
       ['GET', `/api/scans/${scan.scanId}/export.json`],
       ['POST', `/api/scans/${scan.scanId}/share`, {}],
+      ['POST', `/api/scans/${scan.scanId}/stop`, {}],
       ['GET', `/api/projects/${site.id}/logins`],
       ['GET', `/api/projects/${site.id}/verification`],
       ['GET', `/api/projects/${site.id}/access`],

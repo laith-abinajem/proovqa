@@ -13,6 +13,7 @@ export { checkScrolling } from './scrolling.js';
 export { checkStuckLoading } from './stuck-loading.js';
 export { checkMedia } from './media.js';
 
+import type { BrowserContext } from 'playwright';
 import { runAxe } from './axe.js';
 import type { DetectorCandidate } from './browser-types.js';
 import { checkNonLatinContrast } from './contrast.js';
@@ -32,6 +33,8 @@ import { BrowserSession, type ConsoleEntry, type ContextOptions, type NetworkEnt
 
 export interface PageScanOptions extends ContextOptions {
   screenshots?: boolean;
+  /** Given the page's picture as soon as it is taken, for the person watching the scan. */
+  onShot?: (body: Uint8Array) => void;
   elementShots?: boolean;
   /** Acting on the page: searching its list, then clicking its controls (dead clicks, errors
    *  after a click). Only on verified / local targets. */
@@ -50,6 +53,8 @@ export interface PageScanOptions extends ContextOptions {
 }
 
 export interface PageScanResult {
+  /** The browser could not make a session: nothing here says anything about the page. */
+  browserProblem?: true;
   url: string;
   finalUrl: string;
   httpStatus: number | null;
@@ -93,9 +98,31 @@ async function closeWithin(ctx: { close(): Promise<void> }, ms: number): Promise
  *  mixed content, element screenshots, page screenshots, then (optionally) element exercise. */
 export async function scanPageInBrowser(session: BrowserSession, url: string, opts: PageScanOptions = {}): Promise<PageScanResult> {
   const deadline = opts.deadlineMs ?? (opts.light ? 45_000 : 150_000);
-  const ctx = await session.newContext(opts);
   let step = 'load';
   const checkErrors: string[] = [];
+  const failed = (e: unknown): PageScanResult => ({
+    url,
+    finalUrl: url,
+    httpStatus: null,
+    headers: {},
+    html: '',
+    candidates: [],
+    shots: [],
+    metrics: null,
+    elements: { tested: 0, total: 0, skipped: [] },
+    checkErrors,
+    screens: [],
+    evidence: { console: [], network: [] },
+    api: [],
+    libraries: [],
+    error: firstLine(e),
+  });
+  let ctx: BrowserContext;
+  try {
+    ctx = await session.newContext(opts);
+  } catch (e) {
+    return { ...failed(e), browserProblem: true };
+  }
   const check = async <T>(name: string, run: () => Promise<T>, fallback: T): Promise<T> => {
     step = name;
     try {
@@ -114,6 +141,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       const candidates = [...captureToCandidates(capture, url, !!opts.storageState), ...resp.candidates, ...vulnerableLibraryCandidates(libraries)];
       const shots =
         opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false, ...(opts.shotSizes ? { sizes: opts.shotSizes } : {}) }), [] as PageShot[]);
+      const picture = shots.find((s) => s.viewport === 'desktop') ?? shots[0];
+      if (picture) opts.onShot?.(picture.body);
       const html = await check('read html', () => page.content(), '');
       const none = { tested: 0, total: 0, skipped: [] };
       return {
@@ -193,23 +222,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     // Promise.race also handles a late rejection of `work` (it rejects once the context closes).
     return await Promise.race([work, timeout]);
   } catch (e) {
-    return {
-      url,
-      finalUrl: url,
-      httpStatus: null,
-      headers: {},
-      html: '',
-      candidates: [],
-      shots: [],
-      metrics: null,
-      elements: { tested: 0, total: 0, skipped: [] },
-      checkErrors,
-      screens: [],
-      evidence: { console: [], network: [] },
-      api: [],
-      libraries: [],
-      error: firstLine(e),
-    };
+    return failed(e);
   } finally {
     clearTimeout(timer);
     // A context that will not close means the browser is wedged: relaunch it for the next page.
@@ -237,6 +250,6 @@ export { inPage } from './in-page.js';
 export { bounded, TookTooLong } from './bounded.js';
 export { checkTimeZone, STAMP, TZ_VISITORS, type TimeZoneResult } from './time-zone.js';
 export { safeRoute } from './safe-route.js';
-export { closeBrowsers, inBrowserScope } from './session.js';
+export { browsersInScope, closeBrowsers, inBrowserScope, onBrowserActivity, refuseBrowsers } from './session.js';
 export { checkPhone, keyboardFindings, keyboardHides, KEYBOARD_PX, PHONE, type KeyboardProblem, type PhoneResult } from './phone.js';
 export { findForms, phoneTail, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';

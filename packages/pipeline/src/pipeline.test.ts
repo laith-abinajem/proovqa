@@ -134,13 +134,18 @@ describe('scores', () => {
 });
 
 describe('history', () => {
-  const h: HistoryBase = { previousScanId: 's1', previous: new Map([['a', 'A'], ['b', 'B']]), older: new Set(['c']) };
+  const h: HistoryBase = { previousScanId: 's1', previous: new Map([['a', 'A'], ['b', 'B']]), older: new Set(['c']), previousUrl: new Map() };
   it('classifies new / existing / regressed', () => {
     expect(classify('a', h)).toBe('existing');
     expect(classify('c', h)).toBe('regressed');
     expect(classify('z', h)).toBe('new');
   });
   it('lists what was fixed since the previous scan', () => {
-    expect(fixedSince(new Set(['a']), h)).toEqual([{ fingerprint: 'b', title: 'B' }]);
+    expect(fixedSince(new Set(['a']), h, () => true)).toEqual([{ fingerprint: 'b', title: 'B' }]);
+  });
+  it('does not call fixed what this scan never looked at', () => {
+    const on = { ...h, previousUrl: new Map([['b', 'https://shop.test/b']]) };
+    expect(fixedSince(new Set(['a']), on, (url) => url === 'https://shop.test/b')).toEqual([{ fingerprint: 'b', title: 'B' }]);
+    expect(fixedSince(new Set(['a']), on, (url) => url === 'https://shop.test/other')).toEqual([]);
   });
 });

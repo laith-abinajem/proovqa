@@ -1,5 +1,6 @@
 // Typed client for the Proov API (same origin; Vite proxies it in development).
 
+import type { ScanStepView } from '@proov/core';
 import { tr } from './i18n.js';
 
 export type Verdict = 'ready' | 'ready-with-risks' | 'not-ready';
@@ -19,6 +20,13 @@ export interface Progress {
   active?: string[];
   pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean; role?: string }[];
   liveShot?: string;
+  liveUrl?: string;
+  liveAt?: string;
+  /** The checks after the page pass, in order. */
+  steps?: ScanStepView[];
+  /** The last time anything happened in the scan. */
+  activeAt?: string;
+  stopping?: 'asked' | 'time';
 }
 
 export interface ScanListItem {
@@ -55,6 +63,7 @@ export interface Scan {
   verdictReasons: string[] | null;
   error: string | null;
   progress: Progress | null;
+  stopRequestedAt?: string | null;
   options: Record<string, unknown> | null;
   checklist: ChecklistRow[] | null;
   scores: Record<string, number | null> | null;
@@ -705,6 +714,7 @@ export const api = {
   stopRecorder: (sid: string) => request<{ ok: boolean }>(`/api/recorder/${sid}`, { method: 'DELETE' }),
   runFlow: (id: string) => request<FlowRun>(`/api/flows/${id}/run`, json('POST')),
   deleteFlow: (id: string) => request<{ ok: boolean }>(`/api/flows/${id}`, { method: 'DELETE' }),
+  stopScan: (scanId: string) => request<{ result: 'stopped' | 'stopping' | 'finished' }>(`/api/scans/${scanId}/stop`, json('POST')),
   cleanupScan: (scanId: string) => request<{ summary: CleanupSummary; reports: FormReport[] }>(`/api/scans/${scanId}/cleanup`, json('POST')),
   access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),
   rotateBypass: (projectId: string) => request<{ header: string; value: string }>(`/api/projects/${projectId}/access/bypass`, json('POST')),
@@ -781,7 +791,7 @@ export const PRESETS = {
       return tr('Deep', 'معمّق');
     },
     get note() {
-      return tr('≈150 pages · ~12 min', '≈150 صفحة · ~12 د');
+      return tr('≈150 pages · ~12 min · also in Safari and Firefox', '≈150 صفحة · ~12 د · وأيضًا في سفاري وفايرفوكس');
     },
   },
 } as const;

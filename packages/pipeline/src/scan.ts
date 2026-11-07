@@ -15,10 +15,10 @@ import { analyzeApi, graphqlEndpoint, runSpecChecks, sweepChecks, writeRefusal, 
 import type { VaultKey } from '@proov/auth-kit';
 import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
-import { advisoriesFor, bounded, BrowserSession, checkConditions, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
+import { advisoriesFor, bounded, BrowserSession, browsersInScope, checkConditions, closeBrowsers, inBrowserScope, onBrowserActivity, refuseBrowsers, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow, type FlowStep, type Pressed } from '@proov/replay';
 import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawledPage, type CrawlResult } from '@proov/crawler';
-import { schema, type Db } from '@proov/db';
+import { cancelScanJob, schema, type Db } from '@proov/db';
 import { amountsOf, runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
 import { gatekeeperCheck } from '@proov/gatekeeper';
 import { profileSite } from '@proov/profiler';
@@ -26,6 +26,7 @@ import { isPrivateOrReservedHost } from '@proov/safety';
 import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, computeScores } from './checklist.js';
+import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from './scan-steps.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { engineGapFinding, missingIn } from './engine-gaps.js';
 import { applyLessons, contextsOf } from './lessons.js';
@@ -75,6 +76,10 @@ export interface RunOptions {
   inbox?: TestInbox;
   /** AI step: a fresh per-scan gateway (own budget, the site's organization's monthly allowance), told the site's saved secrets to strip from every prompt. Absent = AI off. */
   ai?: { makeGateway: (orgId: string, knownSecrets: string[]) => ModelGateway };
+  /** How long nothing may move before a stuck browser is closed (IDLE_MS). */
+  idleMs?: number;
+  /** The scan's time limit: near it, what has not begun is skipped, so its results are still saved. */
+  scanMaxMs?: number;
   /** Reads the ticket a change names from the site's tracker (trackers' findTicket). Absent = not read. */
   findTicket?: FindTicket;
   /** Posts a change test's result on its ticket (trackers' commentOnIssueChecked). Absent = not posted. */
@@ -120,8 +125,10 @@ export interface Progress {
   active?: string[];
   /** Every page of the run and where it is (the live page list). */
   pages?: { url: string; kind: string; state: 'queued' | 'testing' | 'done' | 'error'; issues: number; full: boolean; role?: string }[];
-  /** Screenshot of the page tested most recently (the live preview). */
+  /** The picture Proov took most recently, the page it shows and when. */
   liveShot?: string;
+  liveUrl?: string;
+  liveAt?: string;
 }
 
 interface PageWork {
@@ -192,6 +199,18 @@ async function scanWithRetry(session: BrowserSession, url: string, o: PageScanOp
 const viewportOf = (c: DetectorCandidate) => c.viewport ?? (/at mobile/.test(c.title) ? 'mobile' : /at tablet/.test(c.title) ? 'tablet' : 'desktop');
 
 /** A scan that cannot finish: failed with the reason the dashboard shows, and never charged. */
+/** Someone asked to stop a scan: one waiting never begins, and one running ends early with what it found. */
+export async function requestStop(db: Db, scanId: string): Promise<'stopped' | 'stopping' | 'finished'> {
+  const [scan] = await db.select({ status: schema.scans.status }).from(schema.scans).where(eq(schema.scans.id, scanId));
+  if (!scan || scan.status === 'done' || scan.status === 'failed') return 'finished';
+  await db.update(schema.scans).set({ stopRequestedAt: new Date() }).where(eq(schema.scans.id, scanId));
+  if (scan.status !== 'queued') return 'stopping';
+  const why = 'You stopped the scan before it began.';
+  await cancelScanJob(db, scanId, why);
+  await failScan(db, scanId, why);
+  return 'stopped';
+}
+
 export async function failScan(db: Db, scanId: string, msg: string): Promise<void> {
   const [failed] = await db
     .update(schema.scans)
@@ -224,6 +243,8 @@ function withEngines(
 const addressOfRoute = (origin: string, route: string) => `${origin}${route.split(' ')[1] ?? ''}`;
 
 export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSummary> {
+  const browsers = browsersInScope();
+  if (!browsers) return inBrowserScope(new Set(), () => runScan(scanId, opts));
   const { db, storage } = opts;
   const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   if (!scan || !scan.target) throw new Error(`scan ${scanId} not found`);
@@ -240,16 +261,39 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   const envType = so.envType ?? 'production';
   const isFile = !/^https?:\/\//i.test(target);
   // One gateway, so every AI step of this scan draws on the same budget and the same month.
-  const gateway = opts.ai ? opts.ai.makeGateway(site.orgId, opts.vaultKey ? await siteSecrets(db, opts.vaultKey, scan.projectId) : []) : null;
+  const madeGateway = opts.ai ? opts.ai.makeGateway(site.orgId, opts.vaultKey ? await siteSecrets(db, opts.vaultKey, scan.projectId) : []) : null;
+  const steps = new ScanSteps(
+    () => stepChanged(),
+    Date.now,
+    () => doubtCutStep(),
+  );
+  // A model thinking is the scan working, so the watchdog hears about each call.
+  const gateway: ModelGateway | null = madeGateway && {
+    run: async (req) => {
+      steps.touch();
+      try {
+        return await madeGateway.run(req);
+      } finally {
+        steps.touch();
+      }
+    },
+  };
 
   let lastWrite = 0;
   let stage = 'start';
+  let shown: Progress = { stage: 'start', percent: 0, message: '' };
+  let rawResults = () => shown.issuesSoFar ?? 0;
+  // The steps and the last activity go with every save; a page list stays once its pass is over.
+  const withSteps = (): Record<string, unknown> => ({ ...shown, issuesSoFar: rawResults(), steps: steps.view(), activeAt: new Date(steps.lastActivity).toISOString(), ...(steps.stopping ? { stopping: steps.stopping } : {}) });
   const progress = async (p: Progress, force = false) => {
     stage = p.stage;
+    steps.touch();
+    // Worked out here, so the bar only ever moves forward, whatever a step says about itself.
+    shown = { ...shown, ...p, stage: steps.during ? 'steps' : p.stage, percent: Math.max(shown.percent, steps.during ? steps.percent() : p.percent) };
     const now = Date.now();
     if (!force && now - lastWrite < 600) return;
     lastWrite = now;
-    const write = db.update(schema.scans).set({ progress: p as unknown as Record<string, unknown> }).where(eq(schema.scans.id, scanId));
+    const write = db.update(schema.scans).set({ progress: withSteps() }).where(eq(schema.scans.id, scanId));
     if (force) return void (await write);
     // A passing update (fired from the crawler, logins and forms without waiting): if the database
     // is briefly unreachable the dashboard just shows an older step; the scan carries on.
@@ -260,6 +304,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: msg };
   };
 
+  // Asked to stop, then restarted after a crash: nothing more goes to the site.
+  if (scan.stopRequestedAt) return await fail('You stopped the scan before it finished.');
   // Not a scan already stopped (past its time limit) or finished: that one stays as it is.
   const [started] = await db
     .update(schema.scans)
@@ -268,8 +314,41 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     .returning({ id: schema.scans.id });
   if (!started) return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: 'the scan was stopped or finished before this run began' };
 
+  let stepStart = 0;
+  let doubtCutStep = () => {};
+  const stepChanged = () => {
+    stepStart = rawResults();
+    progress({ stage: 'steps', percent: 0, message: steps.current ? `${stepLabel(steps.current)}…` : shown.message }, true).catch((e: unknown) => console.warn(`[scan] progress of ${scanId} not saved: ${(e as Error).message}`));
+  };
   const sessions: BrowserSession[] = [];
   let browserLaunchError: string | null = null;
+  const engines = useBrowser ? (so.engines ?? []) : [];
+  steps.ruleOut([
+    ...(engines.includes('webkit') ? [] : (['safari'] as const)),
+    ...(engines.includes('firefox') ? [] : (['firefox'] as const)),
+    ...(so.change ? [] : (['checks', 'change-api', 'change-login'] as const)),
+    ...(gateway && useBrowser ? [] : (['checks', 'journeys'] as const)),
+    ...(useBrowser ? [] : (['settings', 'times', 'privacy', 'outage', 'touch', 'forms', 'flows', 'amounts', 'many', 'phone-logins'] as const)),
+  ]);
+  onBrowserActivity(browsers, () => steps.touch());
+  const stopWatching = watchScan(steps, {
+    idleMs: opts.idleMs,
+    softLimitAt: opts.scanMaxMs && opts.scanMaxMs > 2 * FINISH_MARGIN_MS ? Date.now() + opts.scanMaxMs - FINISH_MARGIN_MS : undefined,
+    stopRequested: async () => {
+      const [row] = await db.select({ at: schema.scans.stopRequestedAt }).from(schema.scans).where(eq(schema.scans.id, scanId));
+      return !!row?.at;
+    },
+    openBrowsers: () => browsers.size,
+    closeBrowsers: () => closeBrowsers(browsers),
+    stopBrowsers: () => {
+      refuseBrowsers(browsers);
+      return closeBrowsers(browsers);
+    },
+    flush: async () => {
+      await db.update(schema.scans).set({ progress: withSteps() }).where(and(eq(schema.scans.id, scanId), eq(schema.scans.status, 'running')));
+    },
+    log: (m) => console.warn(`[scan] ${scanId}: ${m}`),
+  });
   try {
     // ---- 0. gatekeeper -------------------------------------------------------------------
     await progress({ stage: 'gatekeeper', percent: 2, message: 'Checking the site is safe and reachable…' }, true);
@@ -339,6 +418,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         fetchImpl: sf,
         maxPages,
         userAgent: opts.userAgent,
+        shouldStop: () => steps.stopping !== null,
         onProgress: (d, t) =>
           void progress({ stage: 'crawl', percent: 5 + Math.round((25 * d) / Math.max(t, 1)), message: `Discovering pages… ${d} found`, pagesDone: d, pagesTotal: t }),
       });
@@ -363,6 +443,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
     const cands: ScopedCandidate[] = [];
+    rawResults = () => cands.length;
+    // A browser closed under a step can look like the site failing: a person judges what it found.
+    doubtCutStep = () => {
+      for (const c of cands.slice(stepStart)) c.needsReview = true;
+    };
     const scope = (c: DetectorCandidate, p: { url: string; key: string; critical: boolean; locale: string; role?: string }, browser: string, viewport = 'desktop'): ScopedCandidate => ({
       ...c,
       pageUrl: p.url,
@@ -396,7 +481,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const roles = new Map<string, RoleSession>();
     const logins: LoginCoverage[] = [];
     const loginNotes: string[] = [];
-    if (!isFile && crawl && so.logins !== false) {
+    if (!isFile && crawl && so.logins !== false && !steps.stopping) {
       const saved = await loginsForScan(db, scan.projectId, so.roles, storage);
       const what = `Pages behind your ${saved.length === 1 ? `"${saved[0]?.role}" test login` : `${saved.length} test logins`}`;
       if (!saved.length) {
@@ -429,7 +514,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             await progress({ stage: 'login', percent: 33, message: creds.kind === 'session' ? `Checking the saved session of "${role}"…` : `Logging in as "${role}"…` }, true);
             const run = new RoleSession(row.id, role, creds, { allowPrivate, ...siteOpt });
             const out = await run.login(loginBrowser);
-            await recordLoginResult(db, row.id, out);
+            // A browser closed under it says nothing about the password.
+            if (loginBrowser.isOpen) await recordLoginResult(db, row.id, out);
             if (!out.ok) {
               logins.push({ role, ok: false, message: out.message, pages: 0, skippedLinks: 0, relogins: 0 });
               loginNotes.push(`Pages behind the "${role}" test login — ${out.message}`);
@@ -587,7 +673,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const engineVersion = sessions[0]?.version() ?? null;
     const recent: NonNullable<Progress['recent']> = [];
     const active = new Set<string>();
-    let liveShot: string | undefined;
     const pageStates = (): NonNullable<Progress['pages']> =>
       testable.map((p) => ({
         url: p.url,
@@ -597,13 +682,20 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         full: p.full,
         ...(p.role ? { role: p.role } : {}),
       }));
+    const showPicture = (url: string, key: string) => {
+      shown = { ...shown, liveShot: `/artifacts/${key}?at=${Date.now()}`, liveUrl: url, liveAt: new Date().toISOString() };
+    };
+    const showLive = async (url: string, body: Uint8Array) => {
+      const key = `scans/${scanId}/live.jpg`;
+      if (await saveShot(key, body)) showPicture(url, key);
+    };
     let next = 0;
     let done = 0;
     const report = () =>
       progress(
         {
           stage: 'browser',
-          percent: 35 + Math.round((50 * done) / Math.max(1, testable.length)),
+          percent: 35 + Math.round((25 * done) / Math.max(1, testable.length)),
           message: `Testing ${active.size || 1} page${active.size === 1 ? '' : 's'} at a time — ${done} of ${testable.length} done`,
           pagesDone: done,
           pagesTotal: testable.length,
@@ -611,7 +703,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           recent,
           active: [...active],
           pages: pageStates(),
-          ...(liveShot ? { liveShot: `/artifacts/${liveShot}` } : {}),
         },
         true,
       );
@@ -638,6 +729,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           locale: p.locale,
           allowPrivate: allowPrivate || isFile,
           screenshots: true,
+          onShot: (body) => void showLive(p.url, body),
           exercise: verified ? { envType } : false,
         });
         p.result = r;
@@ -669,11 +761,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     await Promise.all(
       Array.from({ length: Math.max(1, sessions.length) }, async (_, w) => {
         const session = sessions[w] ?? null;
-        while (next < testable.length) {
+        while (next < testable.length && !steps.stopping) {
           const p = testable[next++]!;
+          // The watchdog closed this browser: the next page gets a fresh one.
+          if (session && !session.isOpen) await session.open().catch((e: unknown) => console.warn(`[scan] reopening a browser failed: ${(e as Error).message}`));
           active.add(p.url);
           await report();
-          const found = await testPage(p, session);
+          // One page cannot end the scan, whatever happens to its browser.
+          const found = await testPage(p, session).catch((e: unknown) => {
+            p.notTestedReason = `browser: ${(e as Error).message.split('\n')[0]}`;
+            p.full = false;
+            return [] as ScopedCandidate[];
+          });
           cands.push(...found);
           p.tested = true;
           p.issues = found.length;
@@ -685,7 +784,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             if (await saveShot(key, shot.body)) p.savedShots.push({ viewport: shot.viewport, key });
           }
           if (p.result) p.result.shots = [];
-          liveShot = p.savedShots.find((x) => x.viewport === 'desktop')?.key ?? p.savedShots[0]?.key ?? liveShot;
+          const picture = p.savedShots.find((x) => x.viewport === 'desktop') ?? p.savedShots[0];
+          if (picture) showPicture(p.url, picture.key);
           active.delete(p.url);
           done++;
           const depth = p.full ? 'full' : lightBrowser && session && !p.result?.error ? 'light' : 'html';
@@ -697,6 +797,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     );
     await Promise.all(sessions.map((s) => s.close().catch((e: unknown) => console.warn(`[scan] closing a browser failed: ${(e as Error).message}`))));
     sessions.length = 0;
+    if (steps.stopping) for (const p of testable) if (!p.tested) p.notTestedReason ??= 'the scan was stopped before this page';
     const browserRan = pages.some((p) => p.full && p.result && !p.result.error);
 
     // ---- 4b. other engines: the key pages again in Safari's engine (as an iPhone) and Firefox --
@@ -705,8 +806,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const enginesUsed: string[] = [];
     const engineNotes: string[] = [];
     const keyPages = pages.filter((p) => p.full && p.result && !p.result.error);
-    for (const engine of useBrowser ? (so.engines ?? []) : []) {
+    for (const engine of engines) {
       if (!keyPages.length) break;
+      if (!steps.begin(engine === 'webkit' ? 'safari' : 'firefox')) continue;
       const name = ENGINE_NAME[engine];
       const s = new BrowserSession(engine);
       try {
@@ -716,6 +818,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         const why = (e as Error).message.split('\n')[0]!.replace(/^browserType\.launch:\s*/, '').trim();
         console.warn(`[scan] ${name} did not start: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`);
         engineNotes.push(`${name}: the browser could not start on this server${why ? ` (${why})` : ''} — the key pages were not checked in it.`);
+        steps.skip('unavailable');
+        continue;
+      }
+      // Started is not working: one that cannot open a page would fail each page, and hang on a saved login.
+      const cannot = await s.pageProblem();
+      if (cannot) {
+        console.warn(`[scan] ${name} cannot open pages: ${cannot}`);
+        engineNotes.push(`${name}: this server cannot open pages in it (${cannot}) — the key pages were not checked in it.`);
+        steps.skip('unavailable');
+        await s.close().catch((e: unknown) => console.warn(`[scan] closing ${name} failed: ${(e as Error).message}`));
         continue;
       }
       enginesUsed.push(s.version()!);
@@ -723,85 +835,97 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       const screen = SCREENS.find((x) => x.width === view.width && x.height === view.height)!;
       let nextKey = 0;
       let doneKey = 0;
-      await Promise.all(
-        Array.from({ length: Math.min(3, keyPages.length) }, async () => {
-          while (nextKey < keyPages.length) {
-            const p = keyPages[nextKey++]!;
-            await progress({ stage: 'browser', percent: 86, message: `Checking the key pages in ${name} — ${doneKey} of ${keyPages.length} done` });
-            const r = await browse(s, p, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true, screens: [screen], shotSizes: [view], viewport: view, mobile: engine === 'webkit' });
-            doneKey++;
-            if (r.error) {
-              // Loaded in Chromium, failed here twice (the load is retried once).
-              cands.push(
-                scope(
-                  {
-                    detector: 'engines',
-                    ruleId: 'browser-page-fails',
-                    category: 'functional',
-                    severity: 'S2',
-                    oracle: 'product',
-                    deterministic: false,
-                    reproductions: 2,
-                    title: `Page does not load in ${name}`,
-                    locator: 'page',
-                    detail: `It loads in Chrome, but in ${name} it failed twice: ${r.error}`,
-                  },
-                  p,
-                  engine,
-                  view.name,
-                ),
-              );
-              continue;
-            }
-            for (const c of r.candidates) cands.push(scope(c, p, engine, viewportOf(c)));
-            // What Chrome showed at this size that this engine does not.
-            const chrome = p.result?.screens.find((x) => x.name === screen.name)?.controls;
-            const missing = missingIn(chrome, r.screens[0]?.controls);
-            if (missing.length) cands.push(scope(engineGapFinding(name, view.name, chrome!, missing), p, engine, view.name));
-            const idx = pages.indexOf(p);
-            for (const shot of r.shots) {
-              const label = `${engine}-${shot.viewport}`;
-              const key = `scans/${scanId}/pages/${idx}-${label}.jpg`;
-              if (await saveShot(key, shot.body)) (p.savedShots ??= []).push({ viewport: label, key });
-              // Next to Chrome's picture at the same size: what this engine lays out another way.
-              const chromeKey = p.savedShots?.find((x) => x.viewport === shot.viewport)?.key;
-              const chromeShot = chromeKey ? await storage.get(chromeKey).catch(() => null) : null;
-              const look = chromeShot ? compareLayouts(chromeShot.body, shot.body) : null;
-              if (!look) continue;
-              const diffKey = `scans/${scanId}/pages/${idx}-${label}-vs-chrome.jpg`;
-              const keep = look.differentPercent >= 1 && (await saveShot(diffKey, look.diff));
-              (p.engineLooks ??= []).push({ engine, viewport: shot.viewport, differentPercent: look.differentPercent, ...(keep ? { diffKey } : {}) });
-              // Reported for Firefox only: it runs as a desktop browser, as Chrome's picture was
-              // taken. Safari's engine runs as an iPhone (touch, mobile rendering) against a
-              // narrowed desktop Chrome — too different a setting to judge; it is shown, not reported.
-              if (engine === 'firefox' && look.differentPercent >= ENGINE_LOOKS_DIFFERENT) {
+      try {
+        await Promise.all(
+          Array.from({ length: Math.min(3, keyPages.length) }, async () => {
+            while (nextKey < keyPages.length && !steps.stopping) {
+              const p = keyPages[nextKey++]!;
+              await progress({ stage: 'browser', percent: 86, message: `Checking the key pages in ${name} — ${doneKey} of ${keyPages.length} done` });
+              const r = await browse(s, p, { locale: p.locale, allowPrivate: allowPrivate || isFile, light: true, screens: [screen], shotSizes: [view], viewport: view, mobile: engine === 'webkit' });
+              doneKey++;
+              // Its browser was closed or could not make a session: that says nothing about the page.
+              if (r.error && (r.browserProblem || !s.isOpen)) {
+                engineNotes.push(`${name}: ${p.url} was not checked: ${r.error}`);
+                continue;
+              }
+              if (r.error) {
+                // Loaded in Chromium, failed here twice (the load is retried once).
                 cands.push(
                   scope(
                     {
                       detector: 'engines',
-                      ruleId: 'engine-looks-different',
-                      category: 'visual',
-                      severity: 'S3',
+                      ruleId: 'browser-page-fails',
+                      category: 'functional',
+                      severity: 'S2',
                       oracle: 'product',
                       deterministic: false,
-                      // Pictures differ for good reasons too (a slider at another slide, a banner that came later).
-                      needsReview: true,
-                      title: `The page looks different in ${name} than in Chrome`,
+                      reproductions: 2,
+                      title: `Page does not load in ${name}`,
                       locator: 'page',
-                      viewport: shot.viewport,
-                      detail: `At the same screen size, ${look.differentPercent}% of what is on the page in ${name} has nothing like it in Chrome's picture (allowing for text drawn differently and lines that wrap elsewhere): a section missing, unstyled or laid out another way. The picture marks it.`,
-                      shot: look.diff,
+                      detail: `It loads in Chrome, but in ${name} it failed twice: ${r.error}`,
                     },
                     p,
                     engine,
-                    shot.viewport,
+                    view.name,
                   ),
                 );
+                continue;
+              }
+              for (const c of r.candidates) cands.push(scope(c, p, engine, viewportOf(c)));
+              // What Chrome showed at this size that this engine does not.
+              const chrome = p.result?.screens.find((x) => x.name === screen.name)?.controls;
+              const missing = missingIn(chrome, r.screens[0]?.controls);
+              if (missing.length) cands.push(scope(engineGapFinding(name, view.name, chrome!, missing), p, engine, view.name));
+              const idx = pages.indexOf(p);
+              for (const shot of r.shots) {
+                const label = `${engine}-${shot.viewport}`;
+                const key = `scans/${scanId}/pages/${idx}-${label}.jpg`;
+                if (await saveShot(key, shot.body)) {
+                  (p.savedShots ??= []).push({ viewport: label, key });
+                  showPicture(p.url, key);
+                }
+                // Next to Chrome's picture at the same size: what this engine lays out another way.
+                const chromeKey = p.savedShots?.find((x) => x.viewport === shot.viewport)?.key;
+                const chromeShot = chromeKey ? await storage.get(chromeKey).catch(() => null) : null;
+                const look = chromeShot ? compareLayouts(chromeShot.body, shot.body) : null;
+                if (!look) continue;
+                const diffKey = `scans/${scanId}/pages/${idx}-${label}-vs-chrome.jpg`;
+                const keep = look.differentPercent >= 1 && (await saveShot(diffKey, look.diff));
+                (p.engineLooks ??= []).push({ engine, viewport: shot.viewport, differentPercent: look.differentPercent, ...(keep ? { diffKey } : {}) });
+                // Reported for Firefox only: it runs as a desktop browser, as Chrome's picture was
+                // taken. Safari's engine runs as an iPhone (touch, mobile rendering) against a
+                // narrowed desktop Chrome — too different a setting to judge; it is shown, not reported.
+                if (engine === 'firefox' && look.differentPercent >= ENGINE_LOOKS_DIFFERENT) {
+                  cands.push(
+                    scope(
+                      {
+                        detector: 'engines',
+                        ruleId: 'engine-looks-different',
+                        category: 'visual',
+                        severity: 'S3',
+                        oracle: 'product',
+                        deterministic: false,
+                        // Pictures differ for good reasons too (a slider at another slide, a banner that came later).
+                        needsReview: true,
+                        title: `The page looks different in ${name} than in Chrome`,
+                        locator: 'page',
+                        viewport: shot.viewport,
+                        detail: `At the same screen size, ${look.differentPercent}% of what is on the page in ${name} has nothing like it in Chrome's picture (allowing for text drawn differently and lines that wrap elsewhere): a section missing, unstyled or laid out another way. The picture marks it.`,
+                        shot: look.diff,
+                      },
+                      p,
+                      engine,
+                      shot.viewport,
+                    ),
+                  );
+                }
               }
             }
-          }
-        }),
-      );
+          }),
+        );
+      } catch (e) {
+        engineNotes.push(`${name}: the key pages could not be checked: ${(e as Error).message.split('\n')[0]}`);
+      }
       await s.close().catch((e: unknown) => console.warn(`[scan] closing ${name} failed: ${(e as Error).message}`));
     }
 
@@ -809,7 +933,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const conditionNotes: string[] = [];
     let conditions: { pages: number; darkMode: boolean; slowLcp: number | null; saudi?: { lang: string; sameAsEnglish: boolean } } | null = null;
     const conditionPages = pages.filter((p) => p.full && p.tested && !p.result?.error).slice(0, 3);
-    if (useBrowser && so.conditions !== false && conditionPages.length) {
+    if (useBrowser && so.conditions !== false && conditionPages.length && steps.begin('settings')) {
       const cs = new BrowserSession();
       try {
         await cs.open();
@@ -856,7 +980,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const hasStamp = (p: PageWork) => STAMP.test(p.result?.html ?? '');
     const hasTimeField = (p: PageWork) => (p.result?.api ?? []).some((c) => Object.keys(c.shape ?? {}).some((k) => TIME_FIELD.test(k.split(/[.[\]]+/).filter(Boolean).pop() ?? '')));
     const timePages = [...pages.filter((p) => p.tested && !p.result?.error && hasStamp(p)), ...pages.filter((p) => p.tested && !p.result?.error && !hasStamp(p) && hasTimeField(p))].slice(0, 4);
-    if (useBrowser && timePages.length) {
+    if (useBrowser && timePages.length && steps.begin('times')) {
       const ts = new BrowserSession();
       try {
         await ts.open();
@@ -885,7 +1009,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // ---- 4b3. consent and trackers on the home page, as a first-time visitor (privacy.ts) ----
     let privacy: { trackers: string[]; cookies: string[]; banner: string | null; privacyLink: boolean } | null = null;
     const firstPage = pages.find((p) => !p.role && p.tested && !p.result?.error);
-    if (useBrowser && firstPage) {
+    if (useBrowser && firstPage && steps.begin('privacy')) {
       const ps = new BrowserSession();
       try {
         await ps.open();
@@ -902,7 +1026,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // ---- 4b4. when a third party is down: home + one key page (resilience.ts) ---------------
     let resilience: { pages: number; hosts: { host: string; held: boolean }[] } | null = null;
     const resiliencePages = pages.filter((p) => !p.role && p.full && p.tested && !p.result?.error).slice(0, 2);
-    if (useBrowser && resiliencePages.length) {
+    if (useBrowser && resiliencePages.length && steps.begin('outage')) {
       const rs = new BrowserSession();
       try {
         await rs.open();
@@ -939,7 +1063,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...[...roles.keys()].slice(0, 2).flatMap((role) => pages.filter((p) => p.role === role && p.full && p.tested && !p.result?.error).slice(0, 1)),
     ];
     if (useBrowser && phonePages.length && !verified) conditionNotes.push('The phone menu and sliders were not tried — tapping and swiping need a verified site, as clicking controls does.');
-    if (useBrowser && phonePages.length && verified) {
+    if (useBrowser && phonePages.length && verified && steps.begin('touch')) {
       const ph = new BrowserSession();
       try {
         await ph.open();
@@ -992,7 +1116,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           },
           saveShot: async (i, shot) => {
             const key = `scans/${scanId}/${o.shots}/${i}.jpg`;
-            return (await saveShot(key, shot)) ? key : null;
+            if (!(await saveShot(key, shot))) return null;
+            showPicture(checks[i]?.startUrl ?? startUrl, key);
+            return key;
           },
           onCheck: (i, c) => progress({ stage: 'browser', percent: 90, message: o.message(i, c) }, true),
         });
@@ -1003,7 +1129,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const pageOf = (c: ChangeCheck) => pages.find((x) => x.url === c.startUrl && (x.role ?? undefined) === c.role) ?? pages.find((x) => x.url === c.startUrl) ?? home;
 
     const changeResults: ChangeCheckResult[] = [];
-    if (change && gateway && change.plan.checks.length) {
+    if (change && gateway && change.plan.checks.length && steps.begin('checks')) {
       const n = change.plan.checks.length;
       if (!useBrowser) change.notes.push(`The ${n} change check(s) need the browser pass, so they did not run.`);
       else if (!verified) change.notes.push(`The ${n} change check(s) were not run: Proov clicks through a site only after its owner is verified (Sites → Verify).`);
@@ -1041,7 +1167,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // The money tour and a logged-in app's main area, on top of every page already tested.
     let journeys: { results: ChangeCheckResult[]; notes: string[] } | null = null;
-    if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage))) {
+    if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage)) && steps.begin('journeys')) {
       journeys = { results: [], notes: [] };
       if (!verified) journeys.notes.push('The main journeys were not walked: Proov clicks through a site only after its owner is verified (Sites → Verify).');
       else {
@@ -1106,7 +1232,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       .filter((p) => p.tested && !p.result?.error && /<(form|input|textarea|select)\b/i.test(p.result?.html || p.html || ''))
       .sort((a, b) => Number(b.full) - Number(a.full))
       .slice(0, 25);
-    if (useBrowser && so.forms !== false && formPages.length) {
+    if (useBrowser && so.forms !== false && formPages.length && steps.begin('forms')) {
       const fs = new BrowserSession();
       try {
         await fs.open();
@@ -1170,7 +1296,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const savedFlows = isFile ? [] : await listFlows(db, scan.projectId);
     if (savedFlows.length && (!useBrowser || !verified)) {
       flowNotes.push(`${savedFlows.length} recorded flow(s) were not replayed: ${!verified ? 'flows run only on sites whose owner is verified' : 'they need the browser pass'}.`);
-    } else if (savedFlows.length) {
+    } else if (savedFlows.length && steps.begin('flows')) {
       // Writes as for forms: with the owner's permission, or on a test site.
       const allowWrites = sendForms || envType === 'test';
       const fl = new BrowserSession();
@@ -1292,7 +1418,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       return { ...found, items: found.items.map((i) => ({ ...i, href: normalizeUrl(i.href) ?? i.href })) };
     };
     const differences = valueDifferences(pages.flatMap((p) => (p.result?.html && p.status === 200 ? [{ url: p.url, ...(p.role ? { role: p.role } : {}), amounts: seenAmounts(p.result.html, p.url) }] : [])));
-    if (differences.length && useBrowser) {
+    if (differences.length && useBrowser && steps.begin('amounts')) {
       await progress({ stage: 'browser', percent: 90, message: 'Looking again at amounts that differ between pages…' }, true);
       const vb = new BrowserSession();
       try {
@@ -1361,7 +1487,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     let apiSpec: SpecCheckResult | null = null;
     let apiCallsThatWork = 0;
     const apiNotes: string[] = [];
-    if (verified && !isFile && /^https?:/.test(target)) {
+    if (verified && !isFile && /^https?:/.test(target) && steps.begin('api')) {
       await progress({ stage: 'api', percent: 87, message: "Looking for the site's API description and checking its documented reads…" }, true);
       try {
         apiSpec = await runSpecChecks({ origin: new URL(target).origin, fetch: sf, userAgent: opts.userAgent });
@@ -1375,7 +1501,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     // ---- 4c3a. the change's API calls, past the UI (api-checks.ts) ----------------------------
-    if (change) {
+    if (change && steps.begin('change-api')) {
       const apiAccounts = [...roles.keys(), ...(apiToken ? [API_TOKEN_ROLE] : [])];
       const planned = change.plan.api ?? [];
       const n = planned.length;
@@ -1451,7 +1577,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     // ---- 4c3b. a change to sign-in: the fixed login checks, from each test account (auth-checks.ts) ----
-    if (change && authChanged(change.ctx)) {
+    if (change && authChanged(change.ctx) && steps.begin('change-login')) {
       if (!roles.size) {
         if (!apiToken) change.notes.push('This change touches signing in, but the site has no saved test login, so Proov could not test it. Add one (Sites → Logins).');
       }
@@ -1513,7 +1639,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const loadNotes: string[] = [];
     const wantSessions = so.concurrency?.sessions;
     if (wantSessions && !verified) loadNotes.push('The many-users test was asked for, but it only runs on sites whose owner is verified.');
-    if (wantSessions && verified && useBrowser) {
+    if (wantSessions && verified && useBrowser && steps.begin('many')) {
       const ls = new BrowserSession();
       try {
         await ls.open();
@@ -1548,7 +1674,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // CAPTCHA or an unreachable page on the phone is noted, not reported.
     const phoneLogins: { role: string; ok: boolean }[] = [];
     const tryLogins = [...roles].filter(([role]) => logins.find((l) => l.role === role)?.ok);
-    if (useBrowser && tryLogins.length) {
+    if (useBrowser && tryLogins.length && steps.begin('phone-logins')) {
       const lb = new BrowserSession();
       try {
         await lb.open();
@@ -1598,8 +1724,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     // ---- 5. group, 6. history ------------------------------------------------------------
+    steps.end();
+    if (steps.stopping === 'asked' && !pages.some((p) => p.tested)) return await fail('You stopped the scan before any page was tested.');
     await progress(
-      { stage: 'verify', percent: 88, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
+      { stage: 'verify', percent: 91, message: 'Grouping and verifying findings…', pagesDone: testable.length, pagesTotal: testable.length, issuesSoFar: cands.length, recent },
       true,
     );
     await recheckFailedResources(cands, { userAgent: opts.userAgent, fetchImpl: sf });
@@ -1620,7 +1748,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
       try {
         const kindHint = [profile?.platform, profile?.primary].filter(Boolean).join(' ') || 'any';
-        const { lessons } = await abstractFindings(gateway, groups, kindHint);
+        const { lessons } = steps.stopping ? { lessons: [] } : await abstractFindings(gateway, groups, kindHint);
         if (lessons.length) await curate(dbLessonStore(db), lessons, makeGrader(gateway));
       } catch (e) {
         console.warn(`[scan] AI lesson learning skipped: ${(e as Error).message.split('\n')[0]}`);
@@ -1628,10 +1756,12 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
     for (const g of groups) g.finding.historyStatus = classify(g.finding.fingerprint, hist);
     const currentFps = new Set(groups.filter((g) => g.finding.type !== 'needs-review').map((g) => g.finding.fingerprint));
-    const fixed = fixedSince(currentFps, hist);
+    const lookedAt = new Set(pages.filter((p) => p.tested && !p.result?.error).map((p) => normalizeUrl(p.url) ?? p.url));
+    const fixed = steps.unfinished ? [] : fixedSince(currentFps, hist, (url) => lookedAt.has(normalizeUrl(url) ?? url));
 
     // ---- 7. checklist, verdict, scores --------------------------------------------------
     const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:'), apiChecksThatWork: apiCallsThatWork + (apiSpec?.answered ?? 0), homeMissing: !!crawl?.startApi && !apiToken } } : {}) });
+    if (steps.unfinished) checklist.push(unfinishedRow(steps));
     const verdict = computeVerdict(
       checklist,
       groups
@@ -1788,7 +1918,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         bugPages.set(key, e);
       });
       const toRecord = [...bugPages.entries()].sort((a, b) => a[1].worst - b[1].worst).slice(0, 8);
-      if (useBrowser && toRecord.length) {
+      if (useBrowser && toRecord.length && !steps.stopping) {
         await progress({ stage: 'store', percent: 95, message: 'Recording a video and trace of the pages with bugs…' }, true);
         const es = new BrowserSession();
         try {
@@ -1844,7 +1974,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- coverage + finish ----
     const tested = pages.filter((p) => p.tested);
-    const notCovered: string[] = [...valueNotes, ...(apiOnly ? [crawl?.startApi ? `The home address answered no page, and ${crawl.startApi} answers as an API, so only its API was tested.` : 'This address answers JSON and has no pages, so only its API was tested.'] : [])];
+    const notCovered: string[] = [...steps.notCovered(), ...valueNotes, ...(apiOnly ? [crawl?.startApi ? `The home address answered no page, and ${crawl.startApi} answers as an API, so only its API was tested.` : 'This address answers JSON and has no pages, so only its API was tested.'] : [])];
     if (crawl?.capped) notCovered.push(so.onlyPage ? `Only this page was tested (as asked); ${crawl.notOpened} linked page(s) were not opened.` : `${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;
@@ -1894,7 +2024,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     changeResults.splice(0, changeResults.length, ...withContradictions(changeResults, foundWithRules));
     // A ticket that asked for this test (its webhook) gets the result as a comment.
     if (change?.ctx.reportTo && opts.commentOnTicket && opts.vaultKey) {
-      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(foundWithRules, !!hist.previousScanId));
+      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(foundWithRules, !!hist.previousScanId), steps.unfinished ? steps.notCovered() : []);
       change.notes.push(await postTicketComment(db, opts.vaultKey, change.ctx.trackerProjectId ?? scan.projectId, change.ctx.reportTo, comment, opts.commentOnTicket));
     }
     const coverage = {
@@ -1984,5 +2114,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   } catch (e) {
     await Promise.all(sessions.map((s) => s.close().catch(() => undefined)));
     return await fail(`Scan error during ${stage}: ${(e as Error).message}`);
+  } finally {
+    stopWatching();
   }
 }
