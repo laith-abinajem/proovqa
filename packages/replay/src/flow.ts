@@ -26,7 +26,11 @@ export type FlowStep =
   /** These texts are shown in this order: for a sort. */
   | { kind: 'expect-order'; texts: string[] }
   /** The page's text changed after the last action: for a filter or a toggle whose result is not known. */
-  | { kind: 'expect-change' };
+  | { kind: 'expect-change' }
+  /** Reads a field's value and keeps it in the replay: a model never sees it. */
+  | { kind: 'remember'; target: Target }
+  /** The value last remembered is still shown: for what must survive a save. */
+  | { kind: 'expect-remembered' };
 
 export interface Flow {
   name: string;
@@ -59,5 +63,9 @@ export function describeStep(s: FlowStep): string {
       return `Check ${s.texts.map((t) => `"${t}"`).join(', then ')} are shown in this order`;
     case 'expect-change':
       return 'Check the page changed after the last step';
+    case 'remember':
+      return `Remember the value of ${what(s.target)}`;
+    case 'expect-remembered':
+      return 'Check the remembered value is still shown';
   }
 }

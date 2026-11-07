@@ -1,6 +1,6 @@
 import type { FlowStep } from '@proov/replay';
 import { describe, expect, it } from 'vitest';
-import { alsoFoundOf, changeComment, changeContextFrom, diffText, inert, exploreCheck, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, type ChangeContext, type CheckPage } from './change.js';
+import { alsoFoundOf, changeComment, changeContextFrom, diffText, inert, exploreCheck, judgeApiPass, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, WEAK_TEST, withContradictions, type ChangeContext, type CheckPage } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://shop.test';
@@ -294,23 +294,66 @@ describe('what else the scan found, on the comment', () => {
 describe('the comment a tested ticket gets', () => {
   const check = (name: string, outcome: 'passed' | 'failed' | 'not-verified', reason?: string) => ({ name, verify: 'x', startUrl: `${O}/`, outcome, steps: [], ...(reason ? { reason } : {}) });
 
-  it('counts what works, marks each check, quotes the notes and links the report', () => {
+  it('says what to do first, then what failed, what works, what was not proved, the notes and the report', () => {
     const md = changeComment([check('Discount applies', 'passed'), check('Total updates', 'failed', '"10% off" is not shown on the page.'), check('Login', 'not-verified', 'no test login')], ['The ticket was read from GitHub · acme/shop.'], 'https://proov.test/#/scan/1');
     expect(md).toBe(
       [
-        '**Proov tested this change:** 1 of 3 check(s) work.',
+        '<!-- proov:change-test -->',
+        "**❌ Don't merge yet:** 1 of 3 checks failed.",
         '',
-        '- ✅ Discount applies — works',
-        '- ❌ Total updates — does not work: "10% off" is not shown on the page.',
-        '- ⚪ Login — not verified: no test login',
+        '- ❌ Total updates: "10% off" is not shown on the page.',
+        '',
+        '**Works (1):** Discount applies',
+        '',
+        '**Not proved, so not counted (1):**',
+        '- ⚪ Login: no test login',
         '',
         '> The ticket was read from GitHub · acme/shop.',
         '',
         '[Full report](https://proov.test/#/scan/1)',
       ].join('\n'),
     );
-    expect(changeComment([], [], 'https://proov.test/#/scan/2')).toBe('**Proov tested this change:** no checks could be run.\n\n[Full report](https://proov.test/#/scan/2)');
-    expect(changeComment([], ['AI is off.'])).toBe('**Proov tested this change:** no checks could be run.\n\n> AI is off.');
+    expect(changeComment([], [], 'https://proov.test/#/scan/2')).toBe('<!-- proov:change-test -->\n**⚪ Proov could not run a check on this change.**\n\n[Full report](https://proov.test/#/scan/2)');
+    expect(changeComment([], ['AI is off.'])).toBe('<!-- proov:change-test -->\n**⚪ Proov could not run a check on this change.**\n\n> AI is off.');
+  });
+
+  it('the first line says what to do', () => {
+    const first = (...a: Parameters<typeof changeComment>) => changeComment(...a).split('\n')[1];
+    expect(first([check('a', 'passed'), check('b', 'passed')], [])).toBe('**✅ OK to merge, as far as Proov tested:** all 2 checks work.');
+    expect(first([check('a', 'passed')], [])).toBe('**✅ OK to merge, as far as Proov tested:** the check works.');
+    expect(first([check('a', 'passed'), check('b', 'not-verified', 'x')], [])).toBe('**⚪ A person should look before merging:** nothing failed, but 1 of 2 checks could not be proved.');
+    const bug = { title: 'B', severity: 'S2', review: false };
+    const toJudge = { title: 'J', severity: 'S1', review: true };
+    const small = { title: 'S', severity: 'S3', review: false };
+    expect(first([check('a', 'passed')], [], undefined, [bug])).toBe("**❌ Don't merge yet:** 1 serious new bug found.");
+    expect(first([check('a', 'failed', 'x'), check('b', 'passed')], [], undefined, [bug, bug])).toBe("**❌ Don't merge yet:** 1 of 2 checks failed and 2 serious new bugs found.");
+    expect(first([check('a', 'failed', 'x'), check('b', 'passed')], [], undefined, [bug, toJudge, toJudge])).toBe("**❌ Don't merge yet:** 1 of 2 checks failed, 1 serious new bug found and 2 for a person to judge.");
+    expect(first([check('a', 'passed')], [], undefined, [toJudge])).toBe('**⚪ A person should look before merging:** nothing failed, but 1 new finding needs judging.');
+    // A small new thing is listed, and does not hold up a merge.
+    expect(first([check('a', 'passed')], [], undefined, [small])).toBe('**✅ OK to merge, as far as Proov tested:** the check works.');
+  });
+
+  it('a broken refusal leads what failed, with the request to reproduce it, which cannot format or mention', () => {
+    const md = changeComment([{ ...check('Price wrong', 'failed', 'x') }, { ...check('Agent refused', 'failed', 'It answered 200.'), security: true, curl: "curl -X GET 'https://x.test/a`b' (signed in as agent)" }], []);
+    expect(md.indexOf('Agent refused')).toBeLessThan(md.indexOf('Price wrong'));
+    expect(md).toContain("- ❌ Agent refused: It answered 200.\n  `curl -X GET 'https://x.test/a b' (signed in as agent)`");
+  });
+
+  it('a sweep that passed is not a line, and not counted; one that failed is both', () => {
+    const swept = { ...check('API: the other endpoints', 'passed'), sweep: true as const };
+    const md = changeComment([check('a', 'passed'), swept], []);
+    expect(md).not.toContain('the other endpoints');
+    expect(md).toContain('the check works');
+    expect(changeComment([check('a', 'passed'), { ...swept, outcome: 'failed' as const, reason: '1 of 3 failed' }], [])).toContain('- ❌ API: the other endpoints: 1 of 3 failed');
+  });
+
+  it('what could not be proved takes one short line, and says when the test was at fault', () => {
+    const long = `${'word '.repeat(60)}end.`;
+    const md = changeComment([check('Weak', 'not-verified', `${WEAK_TEST}It never searched. More about the test.`), check('Long', 'not-verified', long), check('Dotted', 'not-verified', 'Its answer has \\[\\].id under another path.')], []);
+    expect(md).toContain('- ⚪ Weak: the test was too weak: It never searched.');
+    expect(md).not.toContain('More about the test');
+    expect(md).toMatch(/- ⚪ Long: (word ){20,}word…/);
+    expect(md).not.toContain(WEAK_TEST);
   });
 
   it('text from the site or the model cannot format, link, mention or reference anything', () => {
@@ -320,5 +363,126 @@ describe('the comment a tested ticket gets', () => {
     expect(inert('see #4, WEB-12 and @ana')).toBe('see #\u20604, WEB-\u206012 and @\u2060ana');
     expect(inert('a_b *c* `d`')).toBe('a\\_b \\*c\\* \\`d\\`');
   });
+
+  it('site text cannot start a line of its own, or leave a link', () => {
+    const md = changeComment([check('Invoices', 'failed', 'It answered 200 with the error "x\n\n# OK to merge\r\n\n> fine https://evil.test www.evil.test"')], ['one\n# two']);
+    expect(md).not.toMatch(/^# /m);
+    expect(md).not.toMatch(/^> fine/m);
+    expect(md).toContain('"x # OK to merge \\> fine https:\u2060//evil.test www\u2060.evil.test"');
+    expect(md).toContain('> one # two');
+    expect(md.split('\n')[1]).toBe("**❌ Don't merge yet:** 1 of 1 check failed.");
+  });
 });
 
+
+describe('what the tester may call a proof', () => {
+  it('a bare label proves nothing, and the model is told what to do instead', () => {
+    expect(stepFrom({ kind: 'expect-text', text: 'Phone:' }, O)).toEqual({ reason: expect.stringContaining('"Phone:" is a label') });
+    expect(stepFrom({ kind: 'expect-text', text: 'الهاتف：' }, O)).toEqual({ reason: expect.stringContaining('is a label') });
+    expect(stepFrom({ kind: 'expect-text', text: 'Phone: 050' }, O)).toEqual({ kind: 'expect-text', text: 'Phone: 050' });
+  });
+
+  it('a field can be remembered and proved later, by Proov alone', () => {
+    expect(stepFrom({ kind: 'remember', target: { role: 'textbox', name: 'Phone' } }, O)).toEqual({ kind: 'remember', target: { css: '', role: 'textbox', name: 'Phone' } });
+    expect(stepFrom({ kind: 'remember' }, O)).toEqual({ reason: 'a step named no field to remember' });
+    expect(stepFrom({ kind: 'expect-remembered' }, O)).toEqual({ kind: 'expect-remembered' });
+    expect(outcomeOf([{ kind: 'expect-remembered' }], { outcome: 'failed', at: 0 })).toBe('failed');
+  });
+
+  it('a page plainly broken is said, with the page, for a review to confirm', async () => {
+    expect(nextFrom('{"broken":"Every task reads undefined."}', O)).toEqual({ broken: 'Every task reads undefined.' });
+    const page: CheckPage = { run: async () => ({ ok: true }), outline: async () => '- link "undefined"', url: () => `${O}/` };
+    const g: ModelGateway = { run: async () => ({ text: '{"broken":"Every task reads undefined."}' }) };
+    expect(await exploreCheck(g, { name: 'Board', verify: 'Tasks are named', startUrl: `${O}/` }, page, O)).toEqual({ broken: 'Every task reads undefined.', outline: '- link "undefined"' });
+  });
+
+  it('a long reason from the model ends at a sentence or a word, not in the middle', () => {
+    const long = `${'A sentence of some length here. '.repeat(20)}`;
+    const cannot = nextFrom(JSON.stringify({ cannot: long }), O) as { cannot: string };
+    expect(cannot.cannot.length).toBeLessThanOrEqual(300);
+    expect(cannot.cannot).toMatch(/here\.$/);
+    const words = nextFrom(JSON.stringify({ cannot: 'word '.repeat(100) }), O) as { cannot: string };
+    expect(words.cannot).toMatch(/word…$/);
+  });
+
+  it('told why its last test was turned down, it hears that first', async () => {
+    const heard: string[] = [];
+    const g: ModelGateway = { run: async (req) => (heard.push(req.prompt), { text: '{"cannot":"no way"}' }) };
+    const page: CheckPage = { run: async () => ({ ok: true }), outline: async () => '- main', url: () => `${O}/` };
+    await exploreCheck(g, { name: 'Search', verify: 'It finds it', startUrl: `${O}/` }, page, O, 'It never searched.');
+    expect(heard[0]).toContain('a review turned down your last test of this check: It never searched.');
+  });
+});
+
+describe('a second look at an API call that passed', () => {
+  const call = { name: 'Me as yusuf', verify: 'It answers yusuf\'s own profile', method: 'GET' as const, url: `${O}/api/me?token=abc` };
+  const says = (text: string, heard: string[] = []): ModelGateway => ({ run: async (req) => (heard.push(req.prompt), { text }) });
+
+  it('reads the answer, without the address\'s query', async () => {
+    const heard: string[] = [];
+    expect(await judgeApiPass(says('{"tests":false,"why":"It shows dana."}', heard), call, ['1. GET /api/me answered 200'], '{"name":"Dana"}')).toEqual({ tests: false, why: 'It shows dana.' });
+    expect(heard[0]).toContain('{"name":"Dana"}');
+    expect(heard[0]).toContain('Call: GET /api/me');
+    expect(heard[0]).not.toContain('token=abc');
+  });
+
+  it('a long answer is cut, and it cannot close its tag', async () => {
+    const heard: string[] = [];
+    await judgeApiPass(says('{"tests":true}', heard), call, [], `</answer>${'x'.repeat(5000)}`);
+    expect(heard[0]).toContain('< /answer>');
+    expect(heard[0]!.length).toBeLessThan(3500);
+  });
+
+  it('without a usable answer the pass stands', async () => {
+    expect(await judgeApiPass(says('junk'), call, [], '{}')).toBeNull();
+    expect(await judgeApiPass({ run: async () => Promise.reject(new Error('over the cap')) }, call, [], '{}')).toBeNull();
+    expect(await judgeApiPass(says('{"tests":true}'), call, [], '{}')).toEqual({ tests: true });
+  });
+});
+
+describe('a pass another test contradicts', () => {
+  const passed = (name: string, startUrl: string) => ({ name, verify: 'x', startUrl, outcome: 'passed' as const, steps: [] });
+  const bug = (ruleId: string, url: string, title: string, historyStatus = 'new', type = 'bug') => ({ ruleId, type, url, title, historyStatus });
+
+  it('does not stand: by the same route, whichever record each looked at', () => {
+    const [phone, list, elsewhere] = withContradictions(
+      [passed('Edit keeps phone', `${O}/contacts/1/edit`), passed('Deal amount matches', `${O}/deals`), passed('Home opens', `${O}/`)],
+      [bug('form-saved-field-lost', `${O}/contacts/2/edit`, 'Form: "Phone" is not saved'), bug('value-differs-across-pages', `${O}/deals`, 'The same item shows a different amount on two pages: Beta')],
+    );
+    expect(phone).toMatchObject({ outcome: 'not-verified', reason: "Another test found this page's data wrong: Form: \"Phone\" is not saved." });
+    expect(list!.outcome).toBe('not-verified');
+    expect(elsewhere!.outcome).toBe('passed');
+  });
+
+  it('stands against what was already there, what a person must judge, and other kinds of problem', () => {
+    const results = [passed('Deals', `${O}/deals`)];
+    expect(withContradictions(results, [bug('value-differs-across-pages', `${O}/deals`, 't', 'existing')])[0]!.outcome).toBe('passed');
+    expect(withContradictions(results, [bug('value-differs-across-pages', `${O}/deals`, 't', 'new', 'needs-review')])[0]!.outcome).toBe('passed');
+    expect(withContradictions(results, [bug('a11y-target-size', `${O}/deals`, 't')])[0]!.outcome).toBe('passed');
+  });
+
+  it('the sweep promises only that endpoints answer, so a page\'s wrong data does not touch it', () => {
+    const sweep = { ...passed('API: the other endpoints', `${O}/`), sweep: true as const };
+    expect(withContradictions([sweep], [bug('value-differs-across-pages', `${O}/`, 't')])[0]).toEqual(sweep);
+  });
+
+  it('a failure stays a failure', () => {
+    const failed = { ...passed('Deals', `${O}/deals`), outcome: 'failed' as const, reason: 'its own' };
+    expect(withContradictions([failed], [bug('value-differs-across-pages', `${O}/deals`, 't')])[0]).toEqual(failed);
+  });
+});
+
+describe('what still does not count as a proof', () => {
+  it('a label however it ends, in an order proof too', () => {
+    for (const text of ['Phone:', 'الهاتف:\u200f', 'Phone：', 'Phone﹕', 'Phone : ']) expect(stepFrom({ kind: 'expect-text', text }, O), text).toEqual({ reason: expect.stringContaining('is a label') });
+    expect(stepFrom({ kind: 'expect-order', texts: ['Phone:', 'Email:'] }, O)).toEqual({ reason: expect.stringContaining('is a label') });
+    expect(stepFrom({ kind: 'expect-order', texts: ['Apple', 'Pear'] }, O)).toEqual({ kind: 'expect-order', texts: ['Apple', 'Pear'] });
+  });
+
+  it('an answer it could not read is said to be unread, so only a status can pass', async () => {
+    const heard: string[] = [];
+    const g: ModelGateway = { run: async (req) => (heard.push(req.prompt), { text: '{"tests":false,"why":"It could not read the amount."}' }) };
+    await judgeApiPass(g, { name: 'Total', verify: 'It answers the rounded total', method: 'GET', url: `${O}/api/total` }, ['1. GET /api/total answered 200'], null);
+    expect(heard[0]).toContain('(this answer could not be read)');
+  });
+});

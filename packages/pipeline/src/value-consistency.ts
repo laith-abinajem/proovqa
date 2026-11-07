@@ -47,18 +47,22 @@ export function valueDifferences(pages: PageForValues[]): ValueDifference[] {
       seen.add(key);
       out.push({ label, href, ...(role ? { role } : {}), on, shows: shows.text, elsewhere, showsThere: showsThere.text });
     };
+    // Words that lead to several places ("Book now") are a button's, and name no item, even with one on each page.
+    const leadsTo = new Map<string, Set<string>>();
+    for (const item of group.flatMap((p) => p.amounts.items)) leadsTo.set(item.label, (leadsTo.get(item.label) ?? new Set()).add(item.href));
     for (const page of group) {
       for (const item of page.amounts.items) {
+        const label = (leadsTo.get(item.label)?.size ?? 0) > 1 ? '' : item.label;
         const own = byUrl.get(item.href);
         if (own && own !== page) {
           const d = disagree(item.amounts, own.amounts.all);
-          if (d) add(item.label, item.href, page.url, d.first, own.url, d.second);
+          if (d) add(label, item.href, page.url, d.first, own.url, d.second);
         }
         for (const other of group) {
           if (other === page || other.url === item.href) continue;
           const same = other.amounts.items.find((i) => i.href === item.href);
           const d = same && disagree(item.amounts, same.amounts);
-          if (d) add(item.label, item.href, page.url, d.first, other.url, d.second);
+          if (d) add(label, item.href, page.url, d.first, other.url, d.second);
         }
       }
     }

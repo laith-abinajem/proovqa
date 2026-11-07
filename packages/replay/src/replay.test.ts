@@ -5,7 +5,7 @@ import type { Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Flow, FlowStep } from './flow.js';
 import { Recorder } from './recorder.js';
-import { openStepSession, orderProblem, replayFlow } from './replay.js';
+import { amountsInsteadOf, openStepSession, orderProblem, replayFlow, showsValue } from './replay.js';
 
 let server: Server;
 let base = '';
@@ -420,4 +420,31 @@ describe('a step session (one step at a time, for a tester that looks before eac
       await ctx.close();
     }
   }, 60_000);
+});
+
+describe('what a failed proof can say', () => {
+  it('names the amounts a page shows in the same currency', () => {
+    expect(amountsInsteadOf('96.00 SAR', 'Lantern 120.00 SAR, Tent 300 SAR, shipping 5 USD')).toEqual(['120.00 SAR', '300 SAR']);
+    expect(amountsInsteadOf('$12.50', 'Now $15.00 or $9')).toEqual(['$15.00', '$9']);
+    expect(amountsInsteadOf('230.00 ر.س', 'الكشف 200.00 ر.س')).toEqual(['200.00 ر.س']);
+    expect(amountsInsteadOf('Signed in as Yusuf', 'Signed in as Dana 5 SAR')).toEqual([]);
+    expect(amountsInsteadOf('SAR', 'Lantern 120 SAR')).toEqual([]);
+  });
+});
+
+describe('showsValue', () => {
+  it('finds a number however the page wrote it', () => {
+    expect(showsValue(['Phone: 050 000-0012'], '+966500000012')).toBe(true);
+    expect(showsValue(['٠٥٠٠٠٠٠٠١٢'], '0500000012')).toBe(true);
+    expect(showsValue(['Phone:'], '0500000012')).toBe(false);
+    expect(showsValue(['Order 500000099'], '0500000012')).toBe(false);
+    // Digits from two numbers on one page are no number.
+    expect(showsValue(['Order 5000\nItem 00012'], '0500000012')).toBe(false);
+  });
+
+  it('finds other text as a person reads it, in a field too', () => {
+    expect(showsValue(['Email  QA@Example.test  here'], 'qa@example.test')).toBe(true);
+    expect(showsValue(['nothing', 'Sara Haddad'], 'sara haddad')).toBe(true);
+    expect(showsValue(['Sara'], 'Sara Haddad')).toBe(false);
+  });
 });

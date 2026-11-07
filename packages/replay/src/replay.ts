@@ -4,7 +4,7 @@
 // "stopped", not failed — sending was off), and a step that deletes, cancels or logs out is
 // never pressed in a replay.
 
-import { inPage, safeRoute } from '@proov/browser';
+import { inPage, phoneTail, safeRoute } from '@proov/browser';
 import { endsSession, isDestructive, isOnSite } from '@proov/safety';
 import type { BrowserContext, ElementHandle, Page, Route } from 'playwright';
 import { describeStep, type Flow, type FlowStep } from './flow.js';
@@ -157,6 +157,50 @@ type StepProblem = { problem: string; never?: true } | null;
 
 const bodyText = (page: Page) => page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
 
+// responseStatus: Chromium 109+ (not yet in TypeScript's DOM types); 0 where a browser lacks it.
+const navigationStatus = inPage((): number => (performance.getEntriesByType('navigation')[0] as (PerformanceEntry & { responseStatus?: number }) | undefined)?.responseStatus ?? 0);
+const fieldValues = inPage((): string[] => Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')).map((e) => e.value));
+
+const CURRENCY = /SAR|USD|EUR|AED|GBP|ر\.س|ريال|\$|€|£/;
+const MAX_AMOUNTS_SHOWN = 3;
+
+/** The amounts a page shows in the currency of a missing amount: what a person wants to know next. */
+export function amountsInsteadOf(expected: string, shown: string): string[] {
+  const unit = CURRENCY.exec(expected)?.[0];
+  if (!unit || !/\d/.test(expected)) return [];
+  const u = unit.replace(/[.$]/g, '\\$&');
+  const amounts = shown.match(new RegExp(`${u}\\s?\\d[\\d,.]*|\\d[\\d,.]*\\s?${u}`, 'g')) ?? [];
+  return [...new Set(amounts)].slice(0, MAX_AMOUNTS_SHOWN);
+}
+
+/** Why a text may be missing: the page itself failed, or it shows another amount. */
+async function whyMissing(page: Page, expected: string): Promise<string> {
+  const status = await page.evaluate(navigationStatus).catch(() => 0);
+  if (status >= 400) return ` The page answered ${status}.`;
+  const instead = amountsInsteadOf(expected, await bodyText(page));
+  return instead.length ? ` It shows ${instead.join(', ')}.` : '';
+}
+
+const PHONE_LIKE = /^[\d٠-٩۰-۹\s()+.-]+$/;
+const WRITTEN_NUMBER = /[\d٠-٩۰-۹][\d٠-٩۰-۹ ()+.-]*/g;
+
+const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+
+/** Is this value among what a page shows? A phone number however it is written, each number on the page
+ *  read by itself, as digits from two of them are no number. */
+export function showsValue(shown: string[], value: string): boolean {
+  const tail = PHONE_LIKE.test(value) ? phoneTail(latinDigits(value)) : null;
+  if (tail) return shown.some((s) => (s.match(WRITTEN_NUMBER) ?? []).some((n) => latinDigits(n).replace(/\D/g, '').includes(tail)));
+  const plain = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  return shown.some((s) => plain(s).includes(plain(value)));
+}
+
+const documentLoaded = inPage((): number => performance.timeOrigin);
+
+/** Each page's remembered value, and the document it was read from. Proov writes it into no step, reason or
+ *  prompt; the page itself may show it, as any page's own text reaches the outline and a screenshot. */
+const remembered = new WeakMap<Page, { value: string; document: number }>();
+
 /** Why these texts are not shown in this order, or null when they are. */
 export function orderProblem(texts: string[], shown: string): string | null {
   const page = shown.toLowerCase();
@@ -232,7 +276,7 @@ async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p:
           () => true,
           () => false,
         );
-      return shown ? null : { problem: `"${step.text}" is not shown on the page.` };
+      return shown ? null : { problem: `"${step.text}" is not shown on the page.${await whyMissing(page, step.text)}` };
     }
     case 'expect-url': {
       const deadline = Date.now() + timeout;
@@ -260,6 +304,26 @@ async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p:
         await page.waitForTimeout(250);
       }
       return null;
+    }
+    case 'remember': {
+      const found = await locate(page, step.target, timeout);
+      if (!found) return { problem: `Could not find ${describeStep(step).replace(/^Remember the value of /, '')} on the page.` };
+      const value = await found.inputValue({ timeout }).catch(() => found.innerText({ timeout }));
+      if (!value.trim()) return { problem: 'That field is empty, so there is no value to remember.' };
+      remembered.set(page, { value, document: await page.evaluate(documentLoaded) });
+      return null;
+    }
+    case 'expect-remembered': {
+      const kept = remembered.get(page);
+      if (!kept) return { problem: 'No value was remembered before this check.' };
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        // A field on the page it was read from may hold it only because the save did nothing.
+        const loadedSince = (await page.evaluate(documentLoaded).catch(() => kept.document)) !== kept.document;
+        if (showsValue([await bodyText(page), ...(loadedSince ? await page.evaluate(fieldValues).catch(() => []) : [])], kept.value)) return null;
+        if (Date.now() > deadline) return { problem: 'The value read before the action is no longer shown on the page.' };
+        await page.waitForTimeout(250);
+      }
     }
   }
 }

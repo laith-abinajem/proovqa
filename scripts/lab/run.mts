@@ -45,7 +45,7 @@ interface Repo {
   port: number;
   /** What this project's forms take. The lab's apps keep it in memory and send nothing. */
   testPhone?: string;
-  pulls: Record<string, { planted: Planted[] }>;
+  pulls: Record<string, { planted: Planted[]; wrongPass?: string[] }>;
 }
 const lab = JSON.parse(readFileSync(`${ROOT}bugzoo/lab/expected.json`, 'utf8')) as { owner: string; repos: Repo[] };
 
@@ -170,6 +170,7 @@ const say = (s: string) => {
   lines.push(s);
 };
 let code = 0;
+let wrongPasses = 0;
 for (const repo of lab.repos) {
   if (ONLY && repo.name !== ONLY) continue;
   if (spent > MAX_USD) {
@@ -186,13 +187,21 @@ for (const repo of lab.repos) {
     if (!truth) continue;
     const run = await runOne(repo, `pr${pr.number}`, { number: pr.number, title: pr.title, body: pr.body ?? '', head: pr.head.ref });
     const fresh = run.findings.filter((f) => !known.has(f.fingerprint));
-    const changeResults = (run as { change?: { results: { name: string; outcome: string; reason?: string }[] } }).change?.results ?? [];
+    const changeResults = (run as { change?: { results: { name: string; verify?: string; outcome: string; reason?: string }[] } }).change?.results ?? [];
     const texts = [...fresh.map((f) => `${f.ruleId} ${f.title} ${f.actual}`.replace(/\s+/g, ' ')), ...changeResults.filter((r) => r.outcome === 'failed').map((r) => `${r.name} ${r.reason ?? ''}`.replace(/\s+/g, ' '))];
     say(`\n### PR #${pr.number} ${pr.title} (${truth.planted.length ? `${truth.planted.length} bugs planted` : 'clean'})`);
     for (const p of truth.planted) {
       const caught = texts.some((t) => new RegExp(p.look, 'i').test(t));
       if (!caught) code = 1;
       say(`- ${caught ? 'caught' : '**MISSED**'}: ${p.id}`);
+    }
+    // A check that says a planted bug's behaviour works: the bug may be caught elsewhere, and the line is still wrong.
+    for (const r of changeResults) {
+      if (r.outcome === 'passed' && truth.wrongPass?.some((w) => new RegExp(w, 'i').test(`${r.name} ${r.verify ?? ''}`))) {
+        code = 1;
+        wrongPasses++;
+        say(`- **WRONG PASS**: ${r.name}`);
+      }
     }
     const bugs = fresh.filter((f) => f.type === 'bug');
     if (!truth.planted.length) {
@@ -204,6 +213,7 @@ for (const repo of lab.repos) {
     say(`- checks: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ') || 'none'}; new findings: ${fresh.length} (${bugs.length} bugs)`);
   }
 }
-say(`\nAI spent in this run: $${spent.toFixed(4)}`);
+say(`\nWrong passes: ${wrongPasses}`);
+say(`AI spent in this run: $${spent.toFixed(4)}`);
 writeFileSync(join(RESULTS, 'summary.md'), `${lines.join('\n')}\n`);
 process.exit(code);

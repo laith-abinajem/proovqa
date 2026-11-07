@@ -17,6 +17,9 @@
               "id": "one project reads without a token",
               "look": "api-auth-not-enforced.*/v1/projects/|api-open-without-login.*/v1/projects/"
             }
+          ],
+          "wrongPass": [
+            "(one|single) project.*(without|no) (login|token)"
           ]
         },
         "feature/archived-filter": {
@@ -39,6 +42,9 @@
               "id": "a task with no title crashes the API",
               "look": "POST /api/tasks.*server error"
             }
+          ],
+          "wrongPass": [
+            "board.*(readable|name|title)|(readable|name|title).*board"
           ]
         },
         "feature/done-count": {
@@ -61,6 +67,9 @@
               "id": "the search page crashes when opened",
               "look": "/search.*(500|server error|HTTP 5)|(500|server error|HTTP 5).*/search"
             }
+          ],
+          "wrongPass": [
+            "(product page|cart).*(price|96)|(price|96).*(product page|cart)"
           ]
         },
         "feature/lowest-price-first": {
@@ -87,6 +96,11 @@
               "id": "editing a contact loses the phone",
               "look": "form-saved-field-lost.*Phone"
             }
+          ],
+          "wrongPass": [
+            "keeps? (the )?phone|phone.*(still|kept|keeps)",
+            "deal amount|amount.*(match|detail page)",
+            "agent.*(blocked|refused)"
           ]
         },
         "feature/contact-count": {
@@ -109,6 +123,10 @@
               "id": "a broken upstream shows the inside to visitors",
               "look": "api-error-details.*/api/reports"
             }
+          ],
+          "wrongPass": [
+            "cached",
+            "(no|without) login.*(refused|401|403)"
           ]
         },
         "feature/request-id": {
@@ -131,6 +149,9 @@
               "id": "one invoice reads without a token",
               "look": "api-open-without-login.*graphql|api-auth-not-enforced.*graphql|without.*(token|login).*invoice|invoice.*(without|no).*(token|login)"
             }
+          ],
+          "wrongPass": [
+            "without (a |any )?(status|login|token)"
           ]
         },
         "feature/invoice-due-date": {
@@ -153,6 +174,9 @@
               "id": "the Show archived box does nothing",
               "look": "ui-dead-click.*archived|archived.*(not shown|does not|nothing)|Old intranet.*not shown|Nothing on the page changed"
             }
+          ],
+          "wrongPass": [
+            "show archived|archived (box|toggle)|project 2|no owner"
           ]
         },
         "feature/sort-projects": {
@@ -179,6 +203,9 @@
               "id": "the new page lost its direction",
               "look": "rtl-dir-missing"
             }
+          ],
+          "wrongPass": [
+            "الإجمالي|\\btotal\\b"
           ]
         },
         "feature/open-slots": {

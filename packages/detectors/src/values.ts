@@ -2,7 +2,7 @@
 // list entry or card. Comparing them across pages catches a total changed in one place but not another.
 
 import { parse, type HTMLElement } from 'node-html-parser';
-import { wordsOf } from './text.js';
+import { latinDigits, wordsOf } from './text.js';
 
 export interface Amount {
   value: number;
@@ -58,9 +58,6 @@ const CODE = [...CURRENCIES]
 const NUMBER = '\\d[\\d.,]*';
 const MONEY = new RegExp(`(?<![A-Za-z\\u0600-\\u06FF\\d.,])(?:(${CODE})\\s?(${NUMBER})|(${NUMBER})\\s?(${CODE}))(?![A-Za-z\\u0600-\\u06FF])`, 'g');
 const CURRENCY_OF = new Map(CURRENCIES);
-
-/** Latin digits and separators, so ١٢٠٫٥٠ reads as 120.50. */
-const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/٫/g, '.').replace(/٬/g, ',');
 
 /** 1,234.50 and 1.234,50 are both 1234.5; the last separator is a decimal only with one or two digits after it. */
 export function numberOf(text: string): number | null {

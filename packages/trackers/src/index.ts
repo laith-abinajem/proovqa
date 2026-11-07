@@ -145,11 +145,14 @@ async function call(f: typeof fetch, url: string, init: RequestInit, what: strin
   }
 }
 
+const githubHeaders = (t: GithubTracker) => ({ authorization: `Bearer ${t.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' });
+const gitlabHeaders = (t: GitlabTracker) => ({ 'private-token': t.token, accept: 'application/json' });
+
 const github = (t: GithubTracker, path: string, f: typeof fetch, init: RequestInit = {}) =>
   call(
     f,
     `https://api.github.com/repos/${t.repo}${path}`,
-    { ...init, headers: { authorization: `Bearer ${t.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' } },
+    { ...init, headers: { ...githubHeaders(t), 'content-type': 'application/json' } },
     'GitHub',
   );
 
@@ -167,7 +170,7 @@ const gitlab = (t: GitlabTracker, path: string, f: typeof fetch, init: RequestIn
   call(
     f,
     `${t.host.replace(/\/+$/, '')}/api/v4/projects/${encodeURIComponent(t.project)}${path}`,
-    { ...init, redirect: 'error', headers: { 'private-token': t.token, accept: 'application/json', 'content-type': 'application/json' } },
+    { ...init, redirect: 'error', headers: { ...gitlabHeaders(t), 'content-type': 'application/json' } },
     'GitLab',
   );
 
@@ -511,25 +514,77 @@ export function ticketRefs(t: TrackerConfig, texts: string[]): string[] {
   return out;
 }
 
+// A comment that opens with Proov's mark replaces Proov's last one with it, so a ticket shows one result.
+const OWN_MARK = /^<!-- proov:[a-z-]+ -->\n?/;
+const COMMENTS_PER_PAGE = 100;
+const MAX_COMMENT_PAGES = 10;
+
+interface PostedComment {
+  id: number;
+  body?: string;
+  author: string | undefined;
+}
+
+/** The id of this token's own last comment with this mark, or null. A comment by anyone else with
+ *  the same words is left alone. If it cannot be told, a new comment goes up, as losing a result is worse. */
+async function ownLast(whoAmI: () => Promise<string | undefined>, comments: (page: number) => Promise<PostedComment[]>, mark: string): Promise<number | null> {
+  try {
+    const me = await whoAmI();
+    let last: number | null = null;
+    for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
+      const read = await comments(page);
+      last = read.filter((c) => me && c.author === me && c.body?.startsWith(mark)).at(-1)?.id ?? last;
+      if (read.length < COMMENTS_PER_PAGE) return last;
+    }
+    // More than could be read: the last one found may not be the newest, so it is left as it is.
+    return null;
+  } catch (e) {
+    console.warn(`[trackers] Proov's last comment could not be found, so a new one goes up: ${(e as Error).message}`);
+    return null;
+  }
+}
+
 /** Adds a comment (Markdown; Jira gets its document format) to an existing ticket. */
 export async function commentOnIssue(t: TrackerConfig, raw: string, markdown: string, f: typeof fetch = fetch): Promise<void> {
   const key = checkedKey(t, raw);
+  const mark = OWN_MARK.exec(markdown)?.[0].trim();
+  const plain = markdown.replace(OWN_MARK, '');
   if (t.kind === 'github') {
-    await github(t, `/issues/${key.replace(/^#/, '')}/comments`, f, { method: 'POST', body: JSON.stringify({ body: markdown }) });
+    const issue = key.replace(/^#/, '');
+    const body = JSON.stringify({ body: markdown });
+    const last = mark
+      ? await ownLast(
+          async () => ((await call(f, 'https://api.github.com/user', { headers: githubHeaders(t) }, 'GitHub')) as { login?: string }).login,
+          async (page) => ((await github(t, `/issues/${issue}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`, f)) as { id: number; body?: string; user?: { login?: string } }[]).map((c) => ({ id: c.id, ...(c.body ? { body: c.body } : {}), author: c.user?.login })),
+          mark,
+        )
+      : null;
+    if (last) await github(t, `/issues/comments/${last}`, f, { method: 'PATCH', body });
+    else await github(t, `/issues/${issue}/comments`, f, { method: 'POST', body });
     return;
   }
   if (t.kind === 'gitlab') {
-    await gitlab(t, `/issues/${key.replace(/^#/, '')}/notes`, f, { method: 'POST', body: JSON.stringify({ body: markdown }) });
+    const issue = key.replace(/^#/, '');
+    const body = JSON.stringify({ body: markdown });
+    const last = mark
+      ? await ownLast(
+          async () => ((await call(f, `${t.host.replace(/\/+$/, '')}/api/v4/user`, { redirect: 'error', headers: gitlabHeaders(t) }, 'GitLab')) as { username?: string }).username,
+          async (page) => ((await gitlab(t, `/issues/${issue}/notes?per_page=${COMMENTS_PER_PAGE}&page=${page}&sort=asc`, f)) as { id: number; body?: string; author?: { username?: string } }[]).map((c) => ({ id: c.id, ...(c.body ? { body: c.body } : {}), author: c.author?.username })),
+          mark,
+        )
+      : null;
+    if (last) await gitlab(t, `/issues/${issue}/notes/${last}`, f, { method: 'PUT', body });
+    else await gitlab(t, `/issues/${issue}/notes`, f, { method: 'POST', body });
     return;
   }
   if (t.kind === 'jira') {
-    await jira(t, `/issue/${encodeURIComponent(key)}/comment`, f, { method: 'POST', body: JSON.stringify({ body: toJiraDoc(markdown) }) });
+    await jira(t, `/issue/${encodeURIComponent(key)}/comment`, f, { method: 'POST', body: JSON.stringify({ body: toJiraDoc(plain) }) });
     return;
   }
   const data = await linear(t, 'query Issue($id: String!) { issue(id: $id) { id } }', { id: key }, f);
   const id = (data['issue'] as { id?: string } | undefined)?.id;
   if (!id) throw new TrackerError(`Linear could not find ${key}`);
-  await linear(t, 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: id, body: markdown } }, f);
+  await linear(t, 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: id, body: plain } }, f);
 }
 
 /** commentOnIssue, after checking again that the team's own tracker address leads to the internet. */

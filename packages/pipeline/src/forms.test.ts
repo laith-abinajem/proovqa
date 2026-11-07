@@ -3,7 +3,7 @@
 import type { CaseOutcome, FormField, FoundForm } from '@proov/browser';
 import { describe, expect, it } from 'vitest';
 import { namesOneRecord, showsMarker } from './cleanup.js';
-import { casesFor, freshEntry, judge, markerOf, noTestValue, resourceOf, withoutNumber } from './forms.js';
+import { casesFor, freshEntry, judge, markerOf, noTestValue, resourceOf, titleOf, withoutNumber } from './forms.js';
 
 const EMAIL = 'qa-forms@inbox.proovqa.com';
 
@@ -200,5 +200,14 @@ describe('freshEntry', () => {
     expect(String(out['company']).length).toBeLessThanOrEqual(14);
     // An address is tagged in whichever field holds it.
     expect([out['mail'], out['email']]).toEqual(['qa+c1x9@inbox.proovqa.com', 'qa+c1x9@inbox.proovqa.com']);
+  });
+});
+
+describe('a form\'s name in a finding', () => {
+  it('is its route, so one form on two records is one issue', () => {
+    const f = form([], { submitLabel: 'Save contact' });
+    expect(titleOf(f, 'https://x.test/contacts/1/edit')).toBe('Form "Save contact" on /contacts/:id/edit');
+    expect(titleOf(f, 'https://x.test/contacts/2/edit')).toBe(titleOf(f, 'https://x.test/contacts/1/edit'));
+    expect(titleOf(f, 'https://x.test/contact')).toBe('Form "Save contact" on /contact');
   });
 });

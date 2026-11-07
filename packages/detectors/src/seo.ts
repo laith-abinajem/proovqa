@@ -1,5 +1,5 @@
 import { parse } from 'node-html-parser';
-import { wordsOf } from './text.js';
+import { latinDigits, wordsOf } from './text.js';
 import type { Detector } from './types.js';
 
 // SEO detector (HTML-level, deterministic). Standards/structure oracle.
@@ -126,12 +126,7 @@ function structuredPrices(data: unknown[]): number[] {
 function shownText(html: string): string {
   const root = parse(html);
   root.querySelectorAll('script, style, noscript, template').forEach((n) => n.remove());
-  return wordsOf(root)
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/\u066b/g, '.')
-    .replace(/\u066c/g, ',')
-    .replace(/\s+/g, ' ');
+  return latinDigits(wordsOf(root)).replace(/\s+/g, ' ');
 }
 
 /** How a price can be written: 1250, 1250.00, 1,250, 1,250.00, 1.250,00, 1250,00. */

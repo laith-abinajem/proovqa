@@ -364,6 +364,10 @@ describe('arabicTitle', () => {
     for (const k of keep) expect(ar).toContain(k);
   });
 
+  it('an amount that differs on an item with no name ends without a colon', () => {
+    expect(arabicTitle('value-differs-across-pages', 'The same item shows a different amount on two pages')).toMatch(/صفحتين$/);
+  });
+
   it('every rule id has an entry', () => {
     const missing = RULE_IDS.filter((r) => {
       const title = sampleTitle(r);

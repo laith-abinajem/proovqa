@@ -150,14 +150,16 @@ describe('runApiCheck', () => {
       steps: ['1. GET /api/invoices/7 as admin answered 200', '2. With a malformed id it answered 404', '3. With no login it answered 401'],
       candidates: [],
       answered: true,
+      answer: '{"total":120}',
     });
   });
 
-  it('a server error on bad input, twice, is a bug with the request to reproduce it', async () => {
+  it('a server error on bad input, twice, is a bug of its own with the request to reproduce it: the call it tested still works', async () => {
     const s = site((req) => (req.url.endsWith('/not-a-real-id') ? json(500, { error: 'boom' }) : json(200, { total: 120 })));
     const run = await runApiCheck(read, { send: s.send, ...rules() });
-    expect(run.outcome).toBe('failed');
-    expect(run.reason).toMatch(/With a malformed id it answered 500, a server error, twice/);
+    expect(run.outcome).toBe('passed');
+    expect(run.reason).toBeUndefined();
+    expect(run.crashes).toEqual([{ where: 'GET /api/invoices/not-a-real-id', label: 'a malformed id', status: 500, url: `${O}/api/invoices/not-a-real-id`, curl: expect.stringContaining(`curl -X GET '${O}/api/invoices/not-a-real-id'`) }]);
     expect(s.calls.filter((c) => c.url.endsWith('/not-a-real-id'))).toHaveLength(2);
     expect(run.candidates).toHaveLength(1);
     expect(run.candidates[0]).toMatchObject({ ruleId: 'api-bad-input-server-error', severity: 'S2', reproductions: 2, title: 'GET /api/invoices/not-a-real-id answers a server error on bad input' });
@@ -571,5 +573,78 @@ describe('what is never taken for a GraphQL read, and what is never sent', () =>
     const list: ApiCheck = { name: 'List', method: 'GET', url: `${O}/api/me`, verify: 'It answers', expectStatus: [200, 401] };
     expect((await runApiCheck(list, { ...rules(), send: site(() => json(401, {})).send })).answered).toBeUndefined();
     expect((await runApiCheck(list, { ...rules(), send: site(() => json(200, {})).send })).answered).toBe(true);
+  });
+});
+
+describe('what a check says is what it promised', () => {
+  it('one endpoint gets each bad input once, however many checks reach it', async () => {
+    const tried = new Set<string>();
+    const s = site((req) => (req.url.endsWith('/not-a-real-id') ? json(500, {}) : json(200, { total: 1 })));
+    const first = await runApiCheck(read, { send: s.send, triedBadInput: tried, ...rules() });
+    const again = await runApiCheck({ ...read, name: 'Read it once more', verify: 'It still holds the total' }, { send: s.send, triedBadInput: tried, ...rules() });
+    expect(first.crashes).toHaveLength(1);
+    expect(again.crashes).toBeUndefined();
+    expect(s.calls.filter((c) => c.url.endsWith('/not-a-real-id'))).toHaveLength(2);
+  });
+
+  it('an answer that holds another test account cannot count as working, and is reported', async () => {
+    const run = await runApiCheck(read, { send: site(() => json(200, { total: 1, name: 'Dana Haddad' })).send, otherAccounts: ['Dana Haddad'], ...rules() });
+    expect(run.outcome).toBe('not-verified');
+    expect(run.reason).toMatch(/another test account/);
+    expect(run.reason).not.toContain('Dana');
+    expect(run.candidates[0]).toMatchObject({ ruleId: 'api-other-account-data', severity: 'S1' });
+    expect(run.answer).toBeUndefined();
+  });
+
+  it('answering someone it promised to refuse is the worst kind, with the request', async () => {
+    const check: ApiCheck = { name: 'Settings refused for an agent', method: 'GET', url: `${O}/api/settings`, role: 'agent', verify: 'It refuses an agent', expectStatus: [403] };
+    const run = await runApiCheck(check, { send: site(() => json(200, { secret: 1 })).send, ...rules() });
+    expect(run).toMatchObject({ outcome: 'failed', refusalBroken: true, curl: expect.stringContaining(`curl -X GET '${O}/api/settings'`) });
+    expect(run.candidates[0]).toMatchObject({ ruleId: 'api-check-failed', severity: 'S1', category: 'security' });
+  });
+
+  it('a refusal it promised and got is no problem; another wrong status is not called a broken refusal', async () => {
+    const check: ApiCheck = { name: 'Refused', method: 'GET', url: `${O}/api/settings`, verify: 'It refuses', expectStatus: [403] };
+    expect(await runApiCheck(check, { send: site(() => json(403, {})).send, ...rules() })).toMatchObject({ outcome: 'passed' });
+    const created: ApiCheck = { ...check, expectStatus: [201] };
+    const run = await runApiCheck(created, { send: site(() => json(200, {})).send, ...rules() });
+    expect(run.outcome).toBe('failed');
+    expect(run.refusalBroken).toBeUndefined();
+    expect(run.candidates[0]).toMatchObject({ severity: 'S2', category: 'api' });
+  });
+
+  it('what it hands over has no secret or credential field, and is only ever JSON', async () => {
+    const body = { total: 1, password: 'hunter2', api_key: 'k-1', secretKey: 'k-2', Authorization: 'Bearer opaque', 'access-token': 'k-3', accessToken: 'k-4', nested: [{ client_secret: 's-1', name: 'Sara', token: 't-1' }], data: JSON.stringify({ password: 'inner-1', name: 'Mona', more: { apiKey: 'inner-2' } }) };
+    const run = await runApiCheck(read, { send: site(() => json(200, body)).send, ...rules() });
+    expect(run.answer).not.toMatch(/hunter2|k-1|k-2|k-3|k-4|opaque|s-1|t-1|inner-1|inner-2/);
+    expect(run.answer).toContain('Sara');
+    expect(run.answer).toContain('Mona');
+    expect(run.answer).toContain('"total":1');
+    // Whatever shape the answer has: a list at the top, a string that only looks like JSON.
+    const list = await runApiCheck({ ...read, expectFields: [] }, { send: site(() => json(200, [{ password: 'hunter2' }, { note: '{not json' }])).send, ...rules() });
+    expect(JSON.parse(list.answer!)).toEqual([{ password: '[HIDDEN]' }, { note: '{not json' }]);
+    const html = await runApiCheck({ ...read, expectFields: [] }, { send: site(() => ({ status: 200, contentType: 'text/html', text: '<h1>page</h1>' })).send, ...rules() });
+    expect(html.outcome).toBe('passed');
+    expect(html.answer).toBeUndefined();
+    expect(html.answeredPage).toBe(true);
+    const plain = await runApiCheck({ ...read, expectFields: [] }, { send: site(() => ({ status: 200, contentType: 'text/plain', text: 'k=v' })).send, ...rules() });
+    expect(plain.answer).toBeUndefined();
+    expect(plain.answeredPage).toBeUndefined();
+  });
+
+  it('fields under another path are only a guess, and that is said, unless the answer holds another account', async () => {
+    const guess = { ...read, expectFields: ['[].total'] };
+    const run = await runApiCheck(guess, { send: site(() => json(200, { items: [{ total: 1 }] })).send, ...rules() });
+    expect(run).toMatchObject({ outcome: 'not-verified', guessed: true, answer: '{"items":[{"total":1}]}' });
+    const lost = await runApiCheck({ ...read, expectFields: ['nothing'] }, { send: site(() => json(200, { items: [] })).send, ...rules() });
+    expect(lost.guessed).toBeUndefined();
+    const someoneElse = await runApiCheck(guess, { send: site(() => json(200, { items: [{ total: 1, name: 'Dana Haddad' }] })).send, otherAccounts: ['Dana Haddad'], ...rules() });
+    expect(someoneElse.guessed).toBeUndefined();
+    expect(someoneElse.answer).toBeUndefined();
+  });
+
+  it('only a call that passed hands over what it answered', async () => {
+    expect((await runApiCheck(read, { send: site(() => json(200, { total: 1 })).send, ...rules() })).answer).toBe('{"total":1}');
+    expect((await runApiCheck(read, { send: site(() => json(500, {})).send, ...rules() })).answer).toBeUndefined();
   });
 });

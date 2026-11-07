@@ -154,8 +154,8 @@ describe('testing a change (end to end)', () => {
     expect(told).toEqual([['x'.repeat(30)]]);
     expect(comments).toHaveLength(1);
     expect(comments[0]!.key).toBe('#45');
-    expect(comments[0]!.markdown).toMatch(/^\*\*Proov tested this change:\*\* 1 of 3 check\(s\) work\./);
-    expect(comments[0]!.markdown).toContain('- ❌ Apply a discount code — does not work');
+    expect(comments[0]!.markdown).toMatch(/^<!-- proov:change-test -->\n\*\*❌ Don't merge yet:\*\* 1 of 3 checks failed/);
+    expect(comments[0]!.markdown).toContain('- ❌ Apply a discount code: ');
     expect(comments[0]!.markdown).toContain(`[Full report](https://proov.test/#/scan/${scanId})`);
     const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
     expect((row!.coverage as ChangeCov).change!.notes).toContain('The result was posted on #45 in GitHub · acme/shop.');

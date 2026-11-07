@@ -108,6 +108,10 @@ function stepCode(s: FlowStep, origin: string): string {
       return `    await expect(page.locator('body')).toContainText(new RegExp(${q(s.texts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*'))}, 'i'));`;
     case 'expect-change':
       return '    // Proov also checks here that the page changed after the last step; this export does not.';
+    case 'remember':
+      return '    // Proov remembers a field\'s value here; this export does not.';
+    case 'expect-remembered':
+      return '    // Proov also checks here that the remembered value is still shown; this export does not.';
   }
 }
 

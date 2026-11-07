@@ -16,6 +16,7 @@
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
 import { findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { routePattern } from '@proov/crawler';
 import type { DetectorCandidate } from '@proov/detectors';
 import { arabicCaseName } from '@proov/report';
 import { buildInputs } from '@proov/inputs';
@@ -1119,15 +1120,8 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
   return out.slice(0, opts.maxForms);
 }
 
-const titleOf = (form: FoundForm, url: string) => {
-  let path = url;
-  try {
-    path = new URL(url).pathname;
-  } catch {
-    /* keep the address */
-  }
-  return `Form "${form.submitLabel || form.kind}" on ${path}`;
-};
+/** By its route: the same form on /contacts/1/edit and /contacts/2/edit is one issue, not two. */
+export const titleOf = (form: FoundForm, url: string) => `Form "${form.submitLabel || form.kind}" on ${routePattern(url)}`;
 
 /** Test every distinct form on the targets. Returns the report per form and the candidates. */
 /** The cases whose saved entries may be read back (their text carries the entry's tag), best

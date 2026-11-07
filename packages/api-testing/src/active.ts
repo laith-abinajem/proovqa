@@ -1,7 +1,7 @@
 // Calling the API a change touched, past the UI (rulebook § 12): a valid call must answer as promised,
 // bad input must get a 4xx and never a server error, and a signed-in endpoint must refuse a visitor.
 
-import { redactUrl, shapeOf, stackTraceIn, type DetectorCandidate } from '@proov/browser';
+import { answerForReview, redactUrl, shapeOf, stackTraceIn, type DetectorCandidate } from '@proov/browser';
 import { loggedInUrlRisk } from '@proov/safety';
 import { Kind, parse as parseGraphql, type SelectionSetNode } from 'graphql';
 
@@ -54,6 +54,27 @@ export interface ApiCheckRun {
   answered?: true;
   /** The failure was a field its answer does not have: the check's own guess, perhaps. */
   lacks?: { why: string; structure: string[] };
+  /** The request that reproduces the failure. */
+  curl?: string;
+  /** It promised to refuse someone, and answered them. */
+  refusalBroken?: true;
+  /** What a call that passed answered, secret fields gone, for a second look at whether it shows the
+   *  promise. Never stored. None when the answer is not JSON. */
+  answer?: string;
+  /** A call that passed answered an HTML page: a second look can read what that page shows. */
+  answeredPage?: true;
+  /** The fields it named are in the answer under another path: only its guess at the structure failed. */
+  guessed?: true;
+  /** Bad input that broke the endpoint twice: its own problem, whatever this check promised. */
+  crashes?: ApiCrash[];
+}
+
+export interface ApiCrash {
+  where: string;
+  label: string;
+  status: number;
+  url: string;
+  curl: string;
 }
 
 export const MAX_API_CHECKS = 6;
@@ -461,7 +482,7 @@ function graphqlError(a: ApiAnswer): { message: string; code: string } | null {
 const GRAPHQL_REFUSED = /unauthenticated|unauthori[sz]ed|forbidden|not authenticated|must be (signed|logged) in|permission|access denied/i;
 const GRAPHQL_BAD_REQUEST = /graphql_validation_failed|graphql_parse_failed|bad_user_input|cannot query field|unknown (argument|field|type)|syntax error/i;
 
-type Verdict = { ok: true } | { ok: false; why: string; doubt?: true; lacks?: string[] };
+type Verdict = { ok: true } | { ok: false; why: string; doubt?: true; guessed?: true; lacks?: string[] };
 
 /** What a valid call's answer proves. A 4xx or a redirect may be Proov's own request or login at fault: never a bug. */
 function judgeValid(check: ApiCheck, a: ApiAnswer): Verdict {
@@ -496,7 +517,7 @@ function judgeValid(check: ApiCheck, a: ApiAnswer): Verdict {
       const field = f.replace(/\.\d+(?=\.|$)|\[\d+\]/g, '[]').replace(/^\[\]\.?/, '');
       return Object.keys(shape).some((k) => k.endsWith(`.${field}`));
     };
-    if (missing.length && missing.every(elsewhere)) return { ok: false, doubt: true, why: `Its answer has ${missing.join(', ')} under another path: the check guessed its structure.` };
+    if (missing.length && missing.every(elsewhere)) return { ok: false, doubt: true, guessed: true, why: `Its answer has ${missing.join(', ')} under another path: the check guessed its structure.` };
     if (missing.length) return { ok: false, why: `Its answer lacks: ${missing.join(', ')}.`, lacks: missing };
   }
   return { ok: true };
@@ -539,6 +560,15 @@ async function malformedOnly(check: ApiCheck, send: ApiSend, steps: string[], ca
   }
 }
 
+/** What a check reaches: on GraphQL's one address, the field it asks for. */
+const endpointOf = (check: Pick<ApiCheck, 'method' | 'url' | 'body'>) => {
+  const field = graphqlOf(check.body)?.fields[0];
+  return `${check.method} ${new URL(check.url).pathname}${field ? ` ${field}` : ''}`;
+};
+
+/** How the finding of another account's data at what a check reaches is located. */
+export const anotherAccountAt = (check: Pick<ApiCheck, 'method' | 'url' | 'body'>) => `${endpointOf(check)}:another-account`;
+
 /** Runs one check, one call at a time. A failure is asked once more before it is reported. */
 export async function runApiCheck(
   check: ApiCheck,
@@ -548,7 +578,8 @@ export async function runApiCheck(
     allowWrites: boolean;
     pauseMs?: number;
     otherAccounts?: string[];
-    /** GraphQL addresses already sent bad input: every call goes through one, so once is enough. */
+    /** Bad input already sent, by endpoint and kind (a GraphQL address once, as every call goes through
+     *  it): one crash is one problem, however many checks reach that endpoint. */
     triedBadInput?: Set<string>;
   },
 ): Promise<ApiCheckRun> {
@@ -563,15 +594,22 @@ export async function runApiCheck(
   const valid: ApiRequest = { method: check.method, url: check.url, ...(check.body ? { body: JSON.stringify(check.body) } : {}) };
   const where = whereOf(valid);
   const doc = graphqlOf(check.body);
-  const field = doc?.fields[0];
-  const endpoint = `${check.method} ${new URL(check.url).pathname}${field ? ` ${field}` : ''}`;
+  const endpoint = endpointOf(check);
   const curl = (req: ApiRequest, role = check.role) => curlOf(req, role);
   let outcome: ApiOutcome = 'passed';
   let reason: string | undefined;
   let lacks: ApiCheckRun['lacks'];
   let answered = false;
+  let failedCurl: string | undefined;
+  let refusalBroken = false;
+  let answer: string | undefined;
+  let answeredPage = false;
+  let guessed = false;
+  const crashes: ApiCrash[] = [];
   try {
     const first = await o.send(valid);
+    answer = answerForReview(first.text) ?? undefined;
+    answeredPage = answer === undefined && /text\/html/i.test(first.contentType);
     let verdict = judgeValid(check, first);
     answered = verdict.ok && isOk(first.status);
     line(`${where}${check.role ? ` as ${check.role}` : ''} answered ${first.status}${verdict.ok ? '' : `: ${verdict.why}`}`);
@@ -585,12 +623,14 @@ export async function runApiCheck(
         verdict = second;
       } else {
         [outcome, reason] = ['failed', verdict.why];
+        failedCurl = curl(valid);
+        refusalBroken = isOk(first.status) && !!check.expectStatus?.length && check.expectStatus.every((s) => s === 401 || s === 403);
         if (verdict.lacks) lacks = { why: verdict.why, structure: Object.keys(shapeOf(parsed(first))).slice(0, 80) };
         candidates.push({
           detector: 'api-change',
           ruleId: 'api-check-failed',
-          category: 'api',
-          severity: 'S2',
+          category: refusalBroken ? 'security' : 'api',
+          severity: refusalBroken ? 'S1' : 'S2',
           oracle: 'purpose',
           deterministic: true,
           reproductions: 2,
@@ -601,6 +641,7 @@ export async function runApiCheck(
       }
     } else if (!verdict.ok) {
       [outcome, reason] = ['not-verified', verdict.why];
+      guessed = !!verdict.guessed;
     }
     const showsInside = stackTraceIn(first.text);
     if (showsInside) {
@@ -627,13 +668,16 @@ export async function runApiCheck(
         deterministic: true,
         needsReview: true,
         title: `${endpoint} shows another account's data`,
-        locator: `${endpoint}:another-account`,
+        locator: anotherAccountAt(check),
         detail: `Signed in as ${check.role}, its answer holds "${someoneElse}", another test account. If this account may see it, mark this as not a bug.\nRequest: ${curl(valid)}`,
       });
+      guessed = false;
+      if (outcome === 'passed') [outcome, reason] = ['not-verified', 'Its answer holds another test account\'s data, so it cannot count as working: a person decides whether this account may see it.'];
     }
 
-    const badCases = doc && o.triedBadInput?.has(check.url) ? [] : badInputCases(check);
-    if (doc) o.triedBadInput?.add(check.url);
+    const triedKey = (label: string) => (doc ? check.url : `${check.method} ${new URL(check.url).pathname} ${label}`);
+    const badCases = badInputCases(check).filter((c) => !o.triedBadInput?.has(triedKey(c.label)));
+    for (const c of badCases) o.triedBadInput?.add(triedKey(c.label));
     for (const c of badCases) {
       await pause();
       const a = await o.send(c.req);
@@ -644,7 +688,7 @@ export async function runApiCheck(
         const again = await o.send(c.req);
         const twice = again.status >= 500;
         if (twice) {
-          [outcome, reason] = ['failed', `With ${c.label} it answered ${a.status}, a server error, twice. A wrong request must get a 4xx with a usable message.`];
+          crashes.push({ where: c.where, label: c.label, status: a.status, url: c.req.url, curl: curl(c.req) });
           line(`With ${c.label} again it answered ${again.status}`);
         }
         candidates.push({
@@ -710,7 +754,20 @@ export async function runApiCheck(
       }
     }
   } catch (e) {
-    return { outcome: outcome === 'failed' ? 'failed' : 'not-verified', steps, reason: reason ?? `The call could not be made: ${(e as Error).message.split('\n')[0]}`, candidates };
+    return { outcome: outcome === 'failed' ? 'failed' : 'not-verified', steps, reason: reason ?? `The call could not be made: ${(e as Error).message.split('\n')[0]}`, candidates, ...(crashes.length ? { crashes } : {}) };
   }
-  return { outcome, steps, ...(reason ? { reason } : {}), candidates, ...(lacks ? { lacks } : {}), ...(answered ? { answered: true as const } : {}) };
+  return {
+    outcome,
+    steps,
+    ...(reason ? { reason } : {}),
+    candidates,
+    ...(lacks ? { lacks } : {}),
+    ...(answered ? { answered: true as const } : {}),
+    ...(failedCurl ? { curl: failedCurl } : {}),
+    ...(refusalBroken ? { refusalBroken: true as const } : {}),
+    ...((outcome === 'passed' || guessed) && answer !== undefined ? { answer } : {}),
+    ...(outcome === 'passed' && answeredPage ? { answeredPage: true as const } : {}),
+    ...(guessed ? { guessed: true as const } : {}),
+    ...(crashes.length ? { crashes } : {}),
+  };
 }

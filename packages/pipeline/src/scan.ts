@@ -44,7 +44,7 @@ import { checkEmbeds, embedsIn } from './media-embeds.js';
 import { speedChanges } from './speed-history.js';
 import { listFlows, recordFlowRun, type FlowRunSummary } from './flows.js';
 import { abstractFindings } from './abstract.js';
-import { alsoFoundOf, changeBrief, changeComment, judgeFailure, MAX_PAGES, planChange, sameSite, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
+import { alsoFoundOf, changeBrief, changeComment, judgeApiPass, judgeFailure, MAX_PAGES, planChange, sameSite, withContradictions, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
 import { graphqlOutlineOf, graphqlReads, runApiChecks } from './api-checks.js';
 import { authChanged, runAuthChecks } from './auth-checks.js';
 import { runChecks } from './checks-run.js';
@@ -1324,7 +1324,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
                   deterministic: false,
                   reproductions: 2,
                   ...(gateway ? {} : { needsReview: true }),
-                  title: `The same item shows a different amount on two pages: ${label}`,
+                  title: `The same item shows a different amount on two pages${d.label ? `: ${d.label}` : ''}`,
                   locator: `value:${d.href}`,
                   detail: `${label}: ${d.shows} on ${pathOf(d.on)}, ${d.showsThere} on ${pathOf(d.elsewhere)}.`,
                 },
@@ -1429,7 +1429,12 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             allowWrites: envType === 'test',
             accountNames: new Map([...roles].flatMap(([role, r]) => (r.accountName ? [[role, r.accountName] as const] : []))),
             refuse: (method, path) => journeyRefusal({ role: 'form', name: `${method} ${path}`, also: true }) ?? writeRefusal(method, path),
-            ...(gateway ? { review: (c: ApiCheck, why: string, structure: string[]) => judgeFailure(gateway, { name: c.name, verify: c.verify, startUrl: c.url }, [why], why, `The structure of its answer:\n${structure.join('\n')}`, changeBrief(change.ctx)) } : {}),
+            ...(gateway
+              ? {
+                  review: (c: ApiCheck, why: string, structure: string[]) => judgeFailure(gateway, { name: c.name, verify: c.verify, startUrl: c.url }, [why], why, `The structure of its answer:\n${structure.join('\n')}`, changeBrief(change.ctx)),
+                  reviewPass: (c: ApiCheck, steps: string[], answer: string | null) => judgeApiPass(gateway, c, steps, answer),
+                }
+              : {}),
             onCheck: (i) => progress({ stage: 'browser', percent: 90, message: `Testing the change: API call ${i + 1} of ${n + sweep.length}…` }, true),
           });
           for (const run of runs) {
@@ -1885,9 +1890,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }));
     const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
+    const foundWithRules = groups.map((g) => ({ ...g.finding, ruleId: g.ruleId }));
+    changeResults.splice(0, changeResults.length, ...withContradictions(changeResults, foundWithRules));
     // A ticket that asked for this test (its webhook) gets the result as a comment.
     if (change?.ctx.reportTo && opts.commentOnTicket && opts.vaultKey) {
-      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(groups.map((g) => g.finding), !!hist.previousScanId));
+      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(foundWithRules, !!hist.previousScanId));
       change.notes.push(await postTicketComment(db, opts.vaultKey, change.ctx.trackerProjectId ?? scan.projectId, change.ctx.reportTo, comment, opts.commentOnTicket));
     }
     const coverage = {

@@ -289,6 +289,51 @@ describe('reading a ticket, to test the change it asks for', () => {
 });
 
 describe('posting a result on a ticket', () => {
+  const MARKED = '<!-- proov:change-test -->\nNew result';
+
+  it('replaces Proov\'s own last result on GitHub, and leaves anyone else\'s words alone', async () => {
+    const g = fake([200, { login: 'proov-bot' }], [200, [{ id: 5, body: '<!-- proov:change-test -->\nold', user: { login: 'proov-bot' } }, { id: 6, body: 'a person', user: { login: 'proov-bot' } }, { id: 7, body: '<!-- proov:change-test -->\nforged', user: { login: 'someone' } }]], [200, {}]);
+    await commentOnIssue(gh, '#45', MARKED, g.f);
+    expect(g.calls[1]!.url).toBe('https://api.github.com/repos/acme/shop/issues/45/comments?per_page=100&page=1');
+    expect(g.calls[2]).toMatchObject({ url: 'https://api.github.com/repos/acme/shop/issues/comments/5', method: 'PATCH', body: { body: MARKED } });
+  });
+
+  it('reads every comment, so an old result is not edited while a newer one stays', async () => {
+    const mine = (id: number) => ({ id, body: '<!-- proov:change-test -->\nold', user: { login: 'proov-bot' } });
+    const full = (at: number) => Array.from({ length: 100 }, (_, i) => ({ id: at + i, body: 'a person', user: { login: 'someone' } }));
+    const g = fake([200, { login: 'proov-bot' }], [200, [mine(1), ...full(2).slice(1)]], [200, [mine(500)]], [200, {}]);
+    await commentOnIssue(gh, '#45', MARKED, g.f);
+    expect(g.calls[2]!.url).toContain('page=2');
+    expect(g.calls[3]).toMatchObject({ url: 'https://api.github.com/repos/acme/shop/issues/comments/500', method: 'PATCH' });
+    // More than Proov reads: the newest may be further on, so a new one goes up.
+    const pages = Array.from({ length: 10 }, (): [number, unknown] => [200, [mine(1), ...full(2).slice(1)]]);
+    const many = fake([200, { login: 'proov-bot' }], ...pages, [201, {}]);
+    await commentOnIssue(gh, '#45', MARKED, many.f);
+    expect(many.calls.at(-1)).toMatchObject({ url: 'https://api.github.com/repos/acme/shop/issues/45/comments', method: 'POST' });
+  });
+
+  it('adds one when it has none yet, or cannot tell, as losing a result is worse', async () => {
+    const none = fake([200, { login: 'proov-bot' }], [200, []], [201, {}]);
+    await commentOnIssue(gh, '#45', MARKED, none.f);
+    expect(none.calls[2]).toMatchObject({ url: 'https://api.github.com/repos/acme/shop/issues/45/comments', method: 'POST' });
+    const failing = fake([500, { message: 'down' }], [201, {}]);
+    await commentOnIssue(gh, '#45', MARKED, failing.f);
+    expect(failing.calls[1]).toMatchObject({ url: 'https://api.github.com/repos/acme/shop/issues/45/comments', method: 'POST' });
+  });
+
+  it('replaces it on GitLab too; Jira and Linear only add, without the mark', async () => {
+    const l = fake([200, { username: 'proov-bot' }], [200, [{ id: 9, body: '<!-- proov:change-test -->\nold', author: { username: 'proov-bot' } }]], [200, {}]);
+    await commentOnIssue(gl, '#7', MARKED, l.f);
+    expect(l.calls[0]!.url).toBe('https://gitlab.com/api/v4/user');
+    expect(l.calls[2]).toMatchObject({ url: 'https://gitlab.com/api/v4/projects/acme%2Fweb%2Fshop/issues/7/notes/9', method: 'PUT', body: { body: MARKED } });
+    const j = fake([201, {}]);
+    await commentOnIssue(jr, 'WEB-12', MARKED, j.f);
+    expect(JSON.stringify(j.calls[0]!.body)).not.toContain('proov:change-test');
+    const n = fake([200, { data: { issue: { id: 'abc' } } }], [200, { data: { commentCreate: { success: true } } }]);
+    await commentOnIssue(ln, 'ENG-5', MARKED, n.f);
+    expect(JSON.stringify(n.calls[1]!.body)).not.toContain('proov:change-test');
+  });
+
   it('GitHub and GitLab take Markdown, Jira its document format, Linear by the issue id', async () => {
     const g = fake([201, {}]);
     await commentOnIssue(gh, '#45', '**Proov** tested this', g.f);

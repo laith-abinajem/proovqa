@@ -2,7 +2,7 @@
 // steps that worked are replayed fresh for the verdict. Change tests and journeys share it.
 
 import { describeStep, openStepSession, replayFlow, type FlowStep, type Pressed, type ReplayResult } from '@proov/replay';
-import { exploreCheck, judgeCheck, judgeFailure, outcomeOf, type ChangeCheck, type ChangeCheckResult } from './change.js';
+import { exploreCheck, judgeCheck, judgeFailure, outcomeOf, WEAK_TEST, type ChangeCheck, type ChangeCheckResult } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 type Context = Parameters<typeof openStepSession>[0];
@@ -30,23 +30,24 @@ export async function runChecks(o: {
 }): Promise<CheckRun[]> {
   const runs: CheckRun[] = [];
   const rules = { allowWrites: o.allowWrites, ...(o.refuse ? { refuse: o.refuse } : {}) };
-  for (const [i, check] of o.checks.entries()) {
-    await o.onCheck?.(i, check);
+
+  /** One try at a check. `weak` says why a review turned down the steps it wrote. */
+  const attempt = async (check: ChangeCheck, i: number, refused?: string): Promise<{ run: CheckRun; weak?: string }> => {
     const look = await o.newContext(check.role);
-    if (!look) {
-      runs.push({ result: { ...check, outcome: 'not-verified', steps: [], reason: `the "${check.role}" test login did not work in this scan` } });
-      continue;
-    }
-    let planned: { steps: FlowStep[] } | { reason: string };
+    if (!look) return { run: { result: { ...check, outcome: 'not-verified', steps: [], reason: `the "${check.role}" test login did not work in this scan` } } };
+    let planned: Awaited<ReturnType<typeof exploreCheck>>;
     try {
       const live = await openStepSession(look, check.startUrl, rules);
-      planned = 'problem' in live ? { reason: live.problem } : await exploreCheck(o.gateway, check, live, o.origin).finally(() => live.close());
+      planned = 'problem' in live ? { reason: live.problem } : await exploreCheck(o.gateway, check, live, o.origin, refused).finally(() => live.close());
     } finally {
       await look.close().catch(() => {});
     }
-    if (!('steps' in planned)) {
-      runs.push({ result: { ...check, outcome: 'not-verified', steps: [], reason: planned.reason } });
-      continue;
+    if ('reason' in planned) return { run: { result: { ...check, outcome: 'not-verified', steps: [], reason: planned.reason } } };
+    // No proof could hold on it, so only a review says it is the site: an AI's word alone is no verdict.
+    if ('broken' in planned) {
+      const judged = await judgeFailure(o.gateway, check, [], 'the page itself', planned.outline, o.about);
+      if (judged?.real) return { run: { result: { ...check, outcome: 'failed', steps: [], reason: planned.broken }, failure: { message: planned.broken } } };
+      return { run: { result: { ...check, outcome: 'not-verified', steps: [], reason: judged ? `It looked broken, but the page may be right: ${judged.why}` : planned.broken } } };
     }
     const flow = { name: check.name, startUrl: check.startUrl, steps: planned.steps, ...(check.role ? { role: check.role } : {}) };
     const replay = async (): Promise<ReplayResult> => {
@@ -70,11 +71,15 @@ export async function runChecks(o: {
       r = again;
     }
     const steps = flow.steps.map((s, k) => `${k + 1}. ${describeStep(s)}`);
+    let weak: string | undefined;
     // A pass is looked at once more by a call that did not write it: steps that reached the
     // result another way prove nothing about the promise.
     if (outcome === 'passed') {
       const judged = await judgeCheck(o.gateway, check, steps, r.finalUrl);
-      if (judged && !judged.tests) [outcome, reason] = ['not-verified', `It ran to the end, but its steps do not test what was promised: ${judged.why}`];
+      if (judged && !judged.tests) {
+        [outcome, reason] = ['not-verified', `${WEAK_TEST}${judged.why}`];
+        weak = judged.why;
+      }
     }
     // A failure gets the same second look: wrong words in the test are not a bug in the site.
     if (outcome === 'failed' && r.outline) {
@@ -82,10 +87,22 @@ export async function runChecks(o: {
       if (judged && !judged.real) [outcome, reason] = ['not-verified', `It stopped at a check, but the page may be right: ${judged.why}`];
     }
     const shotKey = r.shot ? await o.saveShot(i, r.shot) : null;
-    runs.push({
-      result: { ...check, outcome, steps, ...(reason ? { reason } : {}), ...(shotKey ? { shotKey } : {}) },
-      ...(outcome === 'failed' ? { failure: { message: r.message ?? 'The expected result did not appear.', ...(r.shot ? { shot: r.shot } : {}) } } : {}),
-    });
+    return {
+      run: {
+        result: { ...check, outcome, steps, ...(reason ? { reason } : {}), ...(shotKey ? { shotKey } : {}) },
+        ...(outcome === 'failed' ? { failure: { message: r.message ?? 'The expected result did not appear.', ...(r.shot ? { shot: r.shot } : {}) } } : {}),
+      },
+      ...(weak ? { weak } : {}),
+    };
+  };
+
+  for (const [i, check] of o.checks.entries()) {
+    await o.onCheck?.(i, check);
+    const first = await attempt(check, i);
+    // A test too weak to count is Proov's fault, not the change's: it writes one more, told why. A
+    // second try that could not write any steps says less than the first did.
+    const second = first.weak ? await attempt(check, i, first.weak) : null;
+    runs.push(second?.run.result.steps.length ? second.run : first.run);
   }
   return runs;
 }

@@ -42,6 +42,29 @@ const STACK: [RegExp, string][] = [
 const MAX_SHAPE_KEYS = 150;
 const MAX_JSON_BYTES = 1_000_000;
 
+// Wider than the two lists above, which name what to report: hiding a field too many costs a review little.
+const HIDDEN_FROM_REVIEW = /pass(word|wd|phrase|_?hash)|pwd|secret|token|credential|authorization|cookie|session|jwt|otp|salt|cvv|cvc|ssn|api[-_ ]?key|private[-_ ]?key|card[-_ ]?number/i;
+
+/** An answer as an AI review may read it: JSON, with what fields named as secrets or credentials hold
+ *  gone, also in a string that holds JSON, as an answer can carry fields no page shows. Anything else is
+ *  null, as it cannot be sorted. */
+export function answerForReview(text: string): string | null {
+  const hide = (v: unknown): unknown => {
+    if (typeof v === 'string') {
+      if (!/^\s*[[{]/.test(v)) return v;
+      return answerForReview(v) ?? v;
+    }
+    if (Array.isArray(v)) return v.map(hide);
+    if (!v || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, HIDDEN_FROM_REVIEW.test(k) ? '[HIDDEN]' : hide(x)]));
+  };
+  try {
+    return JSON.stringify(hide(JSON.parse(text)));
+  } catch {
+    return null;
+  }
+}
+
 /** The structure of a JSON value: every field path with its type, at most 4 levels deep.
  *  Arrays are read from their first item. Values are never kept. */
 export function shapeOf(value: unknown, secrets: Set<string> = new Set()): Record<string, string> {

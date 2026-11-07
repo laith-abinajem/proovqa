@@ -35,11 +35,17 @@ const PLAN = {
   ],
 };
 
-const model = (asked: string[]): ModelGateway => ({
+const REVIEW_AGREES = '{"tests":true}';
+
+const model = (asked: string[], reviewed: string[], review: string): ModelGateway => ({
   run(req) {
     if (req.system.includes('planning how to test one code change')) {
       asked.push(req.prompt);
       return Promise.resolve({ text: JSON.stringify(PLAN) });
+    }
+    if (req.system.startsWith('You review one API call')) {
+      reviewed.push(req.prompt);
+      return Promise.resolve({ text: review });
     }
     return Promise.resolve({ text: '{"verdict":"unsure"}' });
   },
@@ -51,18 +57,19 @@ afterEach(async () => {
   app = null;
 });
 
-async function scanChange(bugs: InvoiceBugs, envType: 'test' | 'production') {
+async function scanChange(bugs: InvoiceBugs, envType: 'test' | 'production', review = REVIEW_AGREES) {
   app = await startInvoicesApp(bugs);
   const { projectId } = await getOrCreateProject(db, `${app.base}/`);
   await saveLogin(db, vaultKey, projectId, { role: 'admin', loginUrl: `${app.base}/login`, username: ACCOUNTS.admin.email, password: ACCOUNTS.admin.password, keepDays: 7 });
   const scanId = await createScan(db, `${app.base}/`, { maxPages: 3, maxFullPages: 1, envType, change: { summary: 'The invoices API now checks its input.', files: [{ path: 'api/invoices.ts', status: 'modified', additions: 4, deletions: 1, patch: '+  if (!isValid(body)) return badRequest();' }] } });
   const asked: string[] = [];
-  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 3, maxFullPages: 1 }, ai: { makeGateway: () => model(asked) } });
+  const reviewed: string[] = [];
+  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 3, maxFullPages: 1 }, ai: { makeGateway: () => model(asked, reviewed, review) } });
   expect(out.status).toBe('done');
   const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   const results = (row!.coverage as { change: { results: ChangeCheckResult[] } }).change.results;
   const findings = await db.select({ ruleId: schema.findings.ruleId, type: schema.findings.type, title: schema.findings.title, actual: schema.findings.actual }).from(schema.findings).where(eq(schema.findings.scanId, scanId));
-  return { results, findings, asked, outcome: Object.fromEntries(results.map((r) => [r.name, r.outcome])), apiRules: findings.filter((f) => /^api-(check|bad-input|open|accepts)/.test(f.ruleId ?? '')) };
+  return { results, findings, asked, reviewed, outcome: Object.fromEntries(results.map((r) => [r.name, r.outcome])), apiRules: findings.filter((f) => /^api-(check|bad-input|open|accepts)/.test(f.ruleId ?? '')) };
 }
 
 describe('API checks of a change (end to end)', () => {
@@ -102,12 +109,15 @@ describe('API checks of a change (end to end)', () => {
   it('finds the planted bugs in a backend-only change on a test site', async () => {
     const run = await scanChange(ALL_BUGS, 'test');
     expect(run.asked[0]).toContain('<diff>');
+    // What each check promised works; the crashes on bad input are their own lines, one per endpoint.
     expect(run.outcome).toEqual({
-      'API: Read one invoice': 'failed',
+      'API: Read one invoice': 'passed',
       'API: List the invoices': 'passed',
-      'API: Create an invoice': 'failed',
+      'API: Create an invoice': 'passed',
       'API: A guessed endpoint': 'not-verified',
       'API: Pay an invoice': 'not-verified',
+      'API: GET /api/invoices/not-a-real-id with bad input': 'failed',
+      'API: POST /api/invoices with bad input': 'failed',
       'API: the other endpoints': 'passed',
     });
     // The endpoints no plan chose are still called: the page's own /api/me, signed in and with no login.
@@ -122,7 +132,11 @@ describe('API checks of a change (end to end)', () => {
 
     const read = run.results.find((r) => r.name === 'API: Read one invoice')!;
     expect(read.steps[0]).toBe('1. GET /api/invoices/7 as admin answered 200');
-    expect(read.reason).toMatch(/With a malformed id it answered 500, a server error, twice/);
+    const crash = run.results.find((r) => r.name === 'API: GET /api/invoices/not-a-real-id with bad input')!;
+    expect(crash.reason).toMatch(/With a malformed id it answered 500, a server error, twice/);
+    expect(crash.curl).toContain('curl -X GET');
+    expect(run.results.find((r) => r.name === 'API: the other endpoints')!.sweep).toBe(true);
+    expect(crash.security).toBeUndefined();
     // Nothing that pays is ever sent, and a delete never reaches the plan.
     expect(run.results.find((r) => r.name === 'API: Pay an invoice')!.reason).toMatch(/never pressed/);
     expect(app!.apiCalls.some((c) => c.includes('/api/payment'))).toBe(false);
@@ -139,9 +153,21 @@ describe('API checks of a change (end to end)', () => {
     expect(run.apiRules).toEqual([]);
   }, 300_000);
 
+  it('a call whose answer does not show its promise is not called working, and neither is one nobody could look at', async () => {
+    const doubted = await scanChange(NO_BUGS, 'test', '{"tests":false,"why":"It shows another customer."}');
+    expect(doubted.outcome['API: Read one invoice']).toBe('not-verified');
+    expect(doubted.results.find((r) => r.name === 'API: Read one invoice')!.reason).toBe('It answered, but that does not show the promise: It shows another customer.');
+    expect(doubted.reviewed.some((p) => p.includes('Name: Read one invoice') && p.includes('"total"'))).toBe(true);
+    // The sweep is not looked at: it promises only that an endpoint answers.
+    expect(doubted.outcome['API: the other endpoints']).toBe('passed');
+    const unread = await scanChange(NO_BUGS, 'test', 'not an answer');
+    expect(unread.results.find((r) => r.name === 'API: Read one invoice')).toMatchObject({ outcome: 'not-verified', reason: 'It answered, but the second look at its answer was not available.' });
+  }, 300_000);
+
   it('never writes on a production site, and still tests its reads', async () => {
     const run = await scanChange(ALL_BUGS, 'production');
-    expect(run.outcome['API: Read one invoice']).toBe('failed');
+    expect(run.outcome['API: Read one invoice']).toBe('passed');
+    expect(run.outcome['API: GET /api/invoices/not-a-real-id with bad input']).toBe('failed');
     expect(run.outcome['API: Create an invoice']).toBe('not-verified');
     expect(run.results.find((r) => r.name === 'API: Create an invoice')!.reason).toMatch(/only on a test site/);
     expect(app!.created).toEqual([]);

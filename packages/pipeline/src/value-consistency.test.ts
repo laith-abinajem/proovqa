@@ -12,6 +12,20 @@ describe('valueDifferences', () => {
     expect(diffs).toEqual([{ label: 'Invoice 8', href: `${O}/invoices/8`, on: `${O}/invoices`, shows: '120.00 SAR', elsewhere: `${O}/invoices/8`, showsThere: '135.00 SAR' }]);
   });
 
+  it('words that lead to several places are a button\'s, and name no item', () => {
+    const list = '<table><tr><td><a href="/book/a">Book now</a></td><td>200.00 SAR</td></tr><tr><td><a href="/book/b">Book now</a></td><td>300.00 SAR</td></tr></table>';
+    const diffs = valueDifferences([page('/services', list), page('/book/a', '<p>Total: 230.00 SAR</p>')]);
+    expect(diffs).toEqual([{ label: '', href: `${O}/book/a`, on: `${O}/services`, shows: '200.00 SAR', elsewhere: `${O}/book/a`, showsThere: '230.00 SAR' }]);
+  });
+
+  it('button words that lead one place on each page name no item either', () => {
+    const service = (id: string, total: string) => page(`/services/${id}`, `<table><tr><td><a href="/book/${id}">Book now</a></td><td>${total}</td></tr></table>`);
+    const diffs = valueDifferences([service('a', '230.00 SAR'), service('b', '330.00 SAR'), page('/book/a', '<p>Total: 200.00 SAR</p>')]);
+    expect(diffs).toEqual([{ label: '', href: `${O}/book/a`, on: `${O}/services/a`, shows: '230.00 SAR', elsewhere: `${O}/book/a`, showsThere: '200.00 SAR' }]);
+    // An item's own name on two pages leads to one place, and stays.
+    expect(valueDifferences([page('/invoices', row(8, '120.00 SAR')), page('/dashboard', row(8, '135.00 SAR'))])[0]!.label).toBe('Invoice 8');
+  });
+
   it('two lists that disagree, with the item’s own page not tested', () => {
     const diffs = valueDifferences([page('/invoices', row(8, '120.00 SAR')), page('/dashboard', `<p>Latest: <a href="/invoices/8">Invoice 8</a> — 135.00 SAR</p>`)]);
     expect(diffs).toHaveLength(1);

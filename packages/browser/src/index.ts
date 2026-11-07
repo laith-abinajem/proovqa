@@ -227,7 +227,7 @@ export async function runBrowserDetectors(url: string, opts: PageScanOptions = {
     await session.close();
   }
 }
-export { apiCallOf, redactUrl, shapeOf, stackTraceIn, type ApiCall } from './api-capture.js';
+export { apiCallOf, redactUrl, answerForReview, shapeOf, stackTraceIn, type ApiCall } from './api-capture.js';
 export { recordPage, type PageRecording } from './evidence.js';
 export { checkConditions, SAUDI_VISITOR, SLOW_4G, type ConditionsResult } from './conditions.js';
 export { checkPrivacy, type PrivacyResult } from './privacy.js';

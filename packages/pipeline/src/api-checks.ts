@@ -1,7 +1,7 @@
 // A change's API calls, made in real browser contexts so a check runs with the test account's own
 // cookies, and with its bearer token when the app sends one. A token stays in memory for the check.
 
-import { GRAPHQL_SCHEMA_QUERY, graphqlOutline, graphqlSweep, runApiCheck, type ApiAnswer, type ApiCheck, type ApiRequest, type ApiSend } from '@proov/api-testing';
+import { anotherAccountAt, GRAPHQL_SCHEMA_QUERY, graphqlOutline, graphqlSweep, runApiCheck, type ApiAnswer, type ApiCheck, type ApiCrash, type ApiRequest, type ApiSend } from '@proov/api-testing';
 import type { DetectorCandidate, BrowserSession } from '@proov/browser';
 import { isOnSite } from '@proov/safety';
 import type { ChangeCheckResult } from './change.js';
@@ -42,6 +42,23 @@ async function bearerOf(ctx: Context, url: string, site: string): Promise<string
     await page.close().catch(() => {});
   }
   return token;
+}
+
+/** What a page shows a person, read in the browser: nothing hidden and no markup, which reading its HTML
+ *  cannot promise. Null when it cannot be read, or has led off the site. */
+async function shownInBrowser(ctx: Context, url: string, site: string): Promise<string | null> {
+  const page = await ctx.newPage();
+  try {
+    await page.goto(url, { waitUntil: 'load', timeout: TIMEOUT_MS });
+    const shown = await page.locator('body').innerText({ timeout: TIMEOUT_MS });
+    // After the text, as the page can move on while it is read.
+    return isOnSite(page.url(), site) ? shown : null;
+  } catch (e) {
+    console.warn(`[api-checks] the page a call answered could not be read: ${(e as Error).message.split('\n')[0]}`);
+    return null;
+  } finally {
+    await page.close().catch(() => {});
+  }
 }
 
 export interface ApiCheckResult {
@@ -127,12 +144,15 @@ export async function runApiChecks(
     refuse: (method: string, path: string) => string | null;
     /** A second look at a field a planned check did not find: the site, or the check's own guess? */
     review?: (check: ApiCheck, why: string, structure: string[]) => Promise<{ real: true } | { real: false; why: string } | null>;
+    /** A second look at a planned check that passed: does what it answered show the promise? */
+    reviewPass?: (check: ApiCheck, steps: string[], answer: string | null) => Promise<{ tests: true } | { tests: false; why: string } | null>;
     onCheck?: (i: number, check: ApiCheck) => Promise<void>;
   },
 ): Promise<ApiCheckResult[]> {
   const results: ApiCheckResult[] = [];
   const sweepRuns: ApiCheckResult[] = [];
   const triedBadInput = new Set<string>();
+  const crashes: ApiCrash[] = [];
   for (const [i, check] of [...o.checks, ...o.sweep].entries()) {
     await o.onCheck?.(i, check);
     const inSweep = i >= o.checks.length;
@@ -166,15 +186,46 @@ export async function runApiChecks(
       const judged = run.lacks && o.review && !inSweep ? await o.review(check, run.lacks.why, run.lacks.structure) : null;
       if (judged && !judged.real) {
         run.candidates = run.candidates.filter((c) => c.ruleId !== 'api-check-failed');
-        // Bad input that crashed it is still its own failure.
-        if (run.reason === run.lacks?.why) [run.outcome, run.reason] = ['not-verified', `It answered, but the check may be wrong: ${judged.why}`];
+        [run.outcome, run.reason] = ['not-verified', `It answered, but the check may be wrong: ${judged.why}`];
       }
-      into.push({ result: { ...as, outcome: run.outcome, steps: run.steps, ...(run.reason ? { reason: run.reason } : {}) }, candidates: run.candidates, proved: (inSweep ? run.answered : run.outcome === 'passed') ? 1 : 0 });
+      // A status alone says little, so a call nobody could look at again is not called working. A check
+      // that only guessed the answer's structure has this look to stand on instead.
+      if ((run.outcome === 'passed' || run.guessed) && o.reviewPass && !inSweep) {
+        const answer = run.answer ?? (run.answeredPage && method === 'GET' ? await shownInBrowser(ctx, url, o.site) : null);
+        const second = await o.reviewPass(check, run.steps, answer);
+        if (second && !second.tests) [run.outcome, run.reason] = ['not-verified', `It answered, but that does not show the promise: ${second.why}`];
+        else if (second && run.guessed) {
+          run.outcome = 'passed';
+          delete run.reason;
+        } else if (!second && !run.guessed) [run.outcome, run.reason] = ['not-verified', 'It answered, but the second look at its answer was not available.'];
+      }
+      crashes.push(...(run.crashes ?? []));
+      into.push({
+        result: {
+          ...as,
+          outcome: run.outcome,
+          steps: run.steps,
+          ...(run.reason ? { reason: run.reason } : {}),
+          ...(run.outcome === 'failed' && run.curl ? { curl: run.curl } : {}),
+          ...(run.outcome === 'failed' && run.refusalBroken ? { security: true as const } : {}),
+        },
+        candidates: run.candidates,
+        proved: (inSweep ? run.answered : run.outcome === 'passed') ? 1 : 0,
+      });
     } finally {
       await visitor?.close().catch(() => {});
       await ctx.close().catch(() => {});
     }
   }
+  // An address that gave one account someone else's data: a pass there may only mean this account asked first.
+  const leaking = new Set([...results, ...sweepRuns].flatMap((r) => r.candidates.filter((c) => c.ruleId === 'api-other-account-data').map((c) => c.locator)));
+  o.checks.forEach((check, i) => {
+    const row = results[i]!;
+    if (row.result.outcome !== 'passed' || !leaking.has(anotherAccountAt(check))) return;
+    row.result = { ...row.result, outcome: 'not-verified', reason: "Another test account got someone else's data from this address, so what it answers may depend on who asked first." };
+    row.proved = 0;
+  });
+  results.push(...crashRows(crashes));
   if (sweepRuns.length) results.push(sweepResult(sweepRuns, o.origin));
   // One crash found by several checks is one finding: the first check's evidence stands for them.
   const reported = new Set<string>();
@@ -187,6 +238,25 @@ export async function runApiChecks(
     });
   }
   return results;
+}
+
+/** Bad input that broke an endpoint twice: one line per endpoint, however many checks reached it. */
+function crashRows(crashes: ApiCrash[]): ApiCheckResult[] {
+  const byEndpoint = new Map<string, ApiCrash[]>();
+  for (const c of crashes) byEndpoint.set(c.where, [...(byEndpoint.get(c.where) ?? []), c]);
+  return [...byEndpoint].map(([where, list]) => ({
+    result: {
+      name: `API: ${where} with bad input`,
+      verify: 'A wrong request gets a 4xx with a usable message, not a server error',
+      startUrl: list[0]!.url,
+      outcome: 'failed' as const,
+      steps: list.map((c, i) => `${i + 1}. With ${c.label} it answered ${c.status}, twice`),
+      reason: `With ${list.map((c) => c.label).join(' and with ')} it answered ${[...new Set(list.map((c) => c.status))].join(' or ')}, a server error, twice. A wrong request must get a 4xx with a usable message.`,
+      curl: list[0]!.curl,
+    },
+    candidates: [],
+    proved: 0,
+  }));
 }
 
 /** One line of the report for the whole sweep: each endpoint's calls are its steps. */
@@ -202,7 +272,9 @@ function sweepResult(runs: ApiCheckResult[], origin: string): ApiCheckResult {
       startUrl: `${origin}/`,
       outcome: failed.length ? 'failed' : answered ? 'passed' : 'not-verified',
       steps,
+      sweep: true,
       ...(reason ? { reason } : {}),
+      ...(failed[0]?.result.curl ? { curl: failed[0].result.curl } : {}),
     },
     candidates: runs.flatMap((r) => r.candidates),
     proved: runs.reduce((n, r) => n + r.proved, 0),
