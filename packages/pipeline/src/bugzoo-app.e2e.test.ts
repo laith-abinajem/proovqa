@@ -13,7 +13,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createScan } from './project.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 import { serveZoo, zooDir } from './zoo-server.js';
 
 const expected = JSON.parse(readFileSync(join(zooDir('p4-app'), 'expected.json'), 'utf8')) as {
@@ -27,6 +27,7 @@ let zoo: Awaited<ReturnType<typeof serveZoo>>;
 
 beforeAll(async () => {
   zoo = await serveZoo('p4-app');
+  await freshSite(db, zoo.base);
 }, 60_000);
 
 afterAll(async () => {

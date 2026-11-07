@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createScan } from './project.js';
 import { requestStop, runScan, type RunOptions } from './scan.js';
 import { recomputeVerdict } from './report-data.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 import type { ModelGateway } from './triage.js';
 
 const db = createDb(TEST_DB_URL);
@@ -34,7 +34,9 @@ async function start(stuckForBrowsers = false): Promise<string> {
     res.writeHead(200, { 'content-type': 'text/html' }).end(html(req.url ?? ''));
   });
   await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  await freshSite(db, base);
+  return base;
 }
 
 const options = (more: Partial<RunOptions> = {}): RunOptions => ({ db, storage, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 12, maxFullPages: 12 }, ...more });
@@ -83,6 +85,7 @@ describe('a scan is never held up', () => {
     });
     await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    await freshSite(db, base);
     const scanId = await createScan(db, base, { maxPages: 1, maxFullPages: 1, submitForms: true, envType: 'test', conditions: false });
     let stoppedAt = 0;
     let testerAsked = 0;

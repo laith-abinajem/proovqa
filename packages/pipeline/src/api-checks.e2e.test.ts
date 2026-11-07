@@ -14,7 +14,7 @@ import type { ChangeCheckResult } from './change.js';
 import { saveLogin } from './logins.js';
 import { createScan, getOrCreateProject } from './project.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 import type { ModelGateway } from './triage.js';
 import { ACCOUNTS, ALL_BUGS, NO_BUGS, startInvoicesApp, type InvoiceBugs, type InvoicesApp } from './zoo-invoices.js';
 
@@ -59,6 +59,7 @@ afterEach(async () => {
 
 async function scanChange(bugs: InvoiceBugs, envType: 'test' | 'production', review = REVIEW_AGREES) {
   app = await startInvoicesApp(bugs);
+  await freshSite(db, app.base);
   const { projectId } = await getOrCreateProject(db, `${app.base}/`);
   await saveLogin(db, vaultKey, projectId, { role: 'admin', loginUrl: `${app.base}/login`, username: ACCOUNTS.admin.email, password: ACCOUNTS.admin.password, keepDays: 7 });
   const scanId = await createScan(db, `${app.base}/`, { maxPages: 3, maxFullPages: 1, envType, change: { summary: 'The invoices API now checks its input.', files: [{ path: 'api/invoices.ts', status: 'modified', additions: 4, deletions: 1, patch: '+  if (!isValid(body)) return badRequest();' }] } });
@@ -94,6 +95,7 @@ describe('API checks of a change (end to end)', () => {
 
   it('with no plan at all, the sweep finds an open endpoint and a crash the code declares', async () => {
     app = await startInvoicesApp(ALL_BUGS);
+    await freshSite(db, app.base);
     const { projectId } = await getOrCreateProject(db, `${app.base}/`);
     await saveLogin(db, vaultKey, projectId, { role: 'admin', loginUrl: `${app.base}/login`, username: ACCOUNTS.admin.email, password: ACCOUNTS.admin.password, keepDays: 7 });
     const scanId = await createScan(db, `${app.base}/`, { maxPages: 8, maxFullPages: 1, envType: 'production', change: { summary: 'x', routes: ['GET /api/invoices/:id', 'POST /api/invoices'] } });

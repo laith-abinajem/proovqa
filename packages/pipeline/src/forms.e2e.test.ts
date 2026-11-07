@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testForms, type FormReport } from './forms.js';
 import { createScan } from './project.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 
 const db = createDb(TEST_DB_URL);
 const storage = createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(), 'proov-forms-')), s3: { endpoint: 'http://unused', accessKey: '', secretKey: '', bucket: '' } });
@@ -105,6 +105,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await freshSite(db, base);
 }, 60_000);
 
 afterAll(async () => {

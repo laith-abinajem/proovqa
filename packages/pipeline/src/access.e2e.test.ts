@@ -18,7 +18,7 @@ import { saveLogin } from './logins.js';
 import { createScan } from './project.js';
 import { runScan, type LoginCoverage } from './scan.js';
 import { BYPASS_HEADER, rotateBypass, setBasicAuth } from './site-access.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 
 const db = createDb(TEST_DB_URL);
 const vaultKey = vaultKeyFrom('e2e-vault-key-0123456789abcdef0123');
@@ -77,6 +77,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  await freshSite(db, base);
 }, 60_000);
 
 afterAll(async () => {

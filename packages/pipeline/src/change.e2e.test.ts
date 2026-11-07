@@ -15,7 +15,7 @@ import type { ChangeCheckResult } from './change.js';
 import { saveTracker } from './issues.js';
 import { createScan } from './project.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 import type { ModelGateway } from './triage.js';
 
 const db = createDb(TEST_DB_URL);
@@ -44,6 +44,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await freshSite(db, base);
 }, 60_000);
 
 afterAll(async () => {

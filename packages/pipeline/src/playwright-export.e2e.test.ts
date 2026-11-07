@@ -19,7 +19,7 @@ import { playwrightProject } from './playwright-export.js';
 import { createScan } from './project.js';
 import { buildReportData } from './report-data.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 
 const run = promisify(execFile);
 const pkg = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,6 +58,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await freshSite(db, base);
 }, 60_000);
 
 afterAll(async () => {

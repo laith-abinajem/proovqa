@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createScan } from './project.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 import { serveZoo, zooDir } from './zoo-server.js';
 
 const expected = JSON.parse(readFileSync(join(zooDir('p1-small'), 'expected.json'), 'utf8')) as {
@@ -25,6 +25,7 @@ let base = '';
 
 beforeAll(async () => {
   zoo = await serveZoo('p1-small');
+  await freshSite(db, zoo.base);
   base = zoo.base;
 }, 60_000);
 

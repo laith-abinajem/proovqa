@@ -13,7 +13,7 @@ import type { ChangeCheckResult } from './change.js';
 import { saveLogin } from './logins.js';
 import { createScan, getOrCreateProject } from './project.js';
 import { runScan } from './scan.js';
-import { TEST_DB_URL } from './test-db.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
 import type { ModelGateway } from './triage.js';
 import { ACCOUNTS, NO_BUGS, startInvoicesApp, type InvoiceBugs, type InvoicesApp } from './zoo-invoices.js';
 
@@ -34,6 +34,7 @@ afterEach(async () => {
 
 async function scanAuthChange(bugs: InvoiceBugs, envType: 'test' | 'production', o: { logins?: boolean } = {}) {
   app = await startInvoicesApp(bugs);
+  await freshSite(db, app.base);
   const { projectId } = await getOrCreateProject(db, `${app.base}/`);
   if (o.logins !== false) {
     await saveLogin(db, vaultKey, projectId, { role: 'admin', loginUrl: `${app.base}/login`, username: ACCOUNTS.admin.email, password: ACCOUNTS.admin.password, keepDays: 7 });
