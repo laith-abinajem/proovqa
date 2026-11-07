@@ -75,6 +75,8 @@ describe('sweepChecks', () => {
       expect(sweepChecks({ ...base, routes: [route] })).toEqual([expect.objectContaining({ url: `${O}/api/invoices/not-a-real-id`, malformedOnly: true, role: 'admin' })]);
     }
     expect(sweepChecks({ ...base, routes: ['GET /api/health'] })[0]).toEqual(expect.objectContaining({ url: `${O}/api/health`, role: 'admin' }));
+    // A file the code serves is no endpoint, however it is routed.
+    expect(sweepChecks({ ...base, routes: ['GET /app.js', 'GET /styles.css', 'GET /logo.svg', 'GET /api/export.json'] }).map((c) => new URL(c.url).pathname)).toEqual(['/api/export.json']);
     expect(sweepChecks({ ...base, routes: ['GET /api/health'] })[0]!.malformedOnly).toBeUndefined();
   });
 

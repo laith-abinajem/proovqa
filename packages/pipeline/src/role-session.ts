@@ -7,15 +7,18 @@
 import { checkSession, hasPasswordField, looksLikeSignIn, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
 import { PHONE, type BrowserSession, type ContextOptions, type RenderedPage, type SessionState } from '@proov/browser';
 import { crawlSite, sameSite, type CrawlResult } from '@proov/crawler';
+import { openStepSession, type FlowStep, type Pressed } from '@proov/replay';
 import { loggedInUrlRisk } from '@proov/safety';
+import type { ScoutBrowser, ScoutResult } from './scout.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
 
 export const MAX_RELOGINS = 3;
 
-const RISK_REASON = {
+export const RISK_REASON = {
   'ends-session': 'would log the test account out',
   'changes-data': 'looks like it changes data (cancel, delete, remove…)',
+  'switches-account': 'would switch the account to another workspace or user',
 } as const;
 
 /** How the account signs in: Proov logs in with a password, or uses a pasted session. */
@@ -27,6 +30,9 @@ export class RoleSession {
   relogins = 0;
   private generation = 0;
   private pending: Promise<boolean> | null = null;
+  /** What stands between signing in and the app (a chooser, a popup): taken again after each new login, with
+   *  the write permission and the refusals it was first taken with. */
+  private wayIn: { steps: FlowStep[]; picks: number[]; writes: boolean; refuse: (p: Pressed) => string | null } | null = null;
 
   constructor(
     readonly loginId: string,
@@ -109,11 +115,14 @@ export class RoleSession {
 
   private async attempt(session: BrowserSession): Promise<LoginOutcome> {
     const creds = this.creds;
-    const ctx = await session.newContext({ ...this.ctxOpts, ...(creds.kind === 'session' ? { storageState: creds.state } : {}) });
+    const ctx = await session.newContext({ ...this.ctxOpts, wayIn: true, ...(creds.kind === 'session' ? { storageState: creds.state } : {}) });
     this.lastLoginAt = Date.now();
     try {
       const out = creds.kind === 'password' ? await performLogin(ctx, creds.input) : await checkSession(ctx, creds.checkUrl);
       if (out.ok) {
+        // Logged in but not back inside: the session would test, and send data to, whatever the login reached.
+        const lost = await this.walkIn(ctx, out.landingUrl);
+        if (lost) return { ...out, ok: false, message: `Logged in, but the way into the app no longer works: ${lost}` };
         this.state = await ctx.storageState();
         this.generation++;
       }
@@ -121,6 +130,57 @@ export class RoleSession {
     } finally {
       await ctx.close().catch(() => {});
     }
+  }
+
+  /** Takes the way into the app again; why it no longer works, or null. A popup shown once may be gone the second
+   *  time and is skipped; a choice that is gone is not. */
+  private async walkIn(ctx: BrowserContext, landing: string): Promise<string | null> {
+    if (!this.wayIn?.steps.length) return null;
+    const { steps, picks, writes, refuse } = this.wayIn;
+    const live = await openStepSession(ctx, landing, { allowWrites: writes, refuse });
+    if ('problem' in live) return live.problem;
+    try {
+      for (const [i, step] of steps.entries()) {
+        const r = await live.run(step);
+        if (r.ok || (live.lastStep().missing && !picks.includes(i))) continue;
+        console.warn(`[login] the way into the app as "${this.role}" no longer works: ${r.problem}`);
+        return r.problem;
+      }
+      return null;
+    } finally {
+      await live.close();
+    }
+  }
+
+  /** Scout found the way in: from now on this account starts inside the app. */
+  enteredApp(scouted: Pick<ScoutResult, 'steps' | 'state' | 'landing' | 'picks'>, again: { writes: boolean; refuse: (p: Pressed) => string | null }): void {
+    this.wayIn = { steps: scouted.steps, picks: scouted.picks, ...again };
+    if (scouted.state) this.state = scouted.state;
+    if (this.outcome && scouted.landing) this.outcome = { ...this.outcome, landingUrl: scouted.landing };
+  }
+
+  /** Live pages with this account's session, each in a browser session of its own, for Scout. */
+  scoutBrowser(session: BrowserSession, refuse: (p: Pressed) => string | null): ScoutBrowser {
+    return {
+      open: async (url, o) => {
+        const state = o.state ?? this.state;
+        const ctx = await session.newContext({ ...this.ctxOpts, ...(state ? { storageState: state } : {}), ...(o.entering ? { wayIn: true } : {}) });
+        const more = o.refuse;
+        const live = await openStepSession(ctx, url, { allowWrites: o.writes, refuse: more ? (p) => refuse(p) ?? more(p) : refuse, readPicks: o.entering === true });
+        if ('problem' in live) {
+          await ctx.close().catch(() => {});
+          return live;
+        }
+        return {
+          live,
+          state: () => ctx.storageState(),
+          close: async () => {
+            await live.close();
+            await ctx.close().catch(() => {});
+          },
+        };
+      },
+    };
   }
 
   async login(session: BrowserSession): Promise<LoginOutcome> {
@@ -176,8 +236,9 @@ export class RoleSession {
           const t0 = Date.now();
           const out = await performLogin(ctx, creds.input).catch((): LoginOutcome => ({ ok: false, landingUrl: '', message: 'the login could not run', ms: 0 }));
           const ms = Date.now() - t0;
-          if (!out.ok) await ctx.close().catch(() => {});
-          return { ctx: out.ok ? ctx : null, ok: out.ok, ms };
+          const ok = out.ok && !(await this.walkIn(ctx, out.landingUrl));
+          if (!ok) await ctx.close().catch(() => {});
+          return { ctx: ok ? ctx : null, ok, ms };
         }),
       );
       return { contexts: runs.flatMap((r) => (r.ctx ? [r.ctx] : [])), logins: runs.map(({ ok, ms }) => ({ ok, ms })), shared: false };
@@ -206,6 +267,8 @@ export class RoleSession {
       maxPages: number;
       userAgent: string;
       isPublic: (url: string) => boolean;
+      /** Addresses found by acting on the app, which no link leads to. */
+      alsoOpen?: string[];
       onProgress?: (done: number, total: number) => void;
       /** For robots.txt: adds the site's access headers. */
       fetchImpl?: typeof fetch;
@@ -244,7 +307,7 @@ export class RoleSession {
         fetchPage,
         sitemaps: false,
         maxExternalChecks: 0,
-        extraStarts: offSite || o.only ? [] : [o.startUrl],
+        extraStarts: offSite || o.only ? [] : [o.startUrl, ...(o.alsoOpen ?? [])],
         ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}),
         skipUrl: (u) => {
           const risk = loggedInUrlRisk(u);

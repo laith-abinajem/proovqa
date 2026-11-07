@@ -305,6 +305,8 @@ export function badInputCases(check: ApiCheck): { label: string; where: string; 
 /** A segment of a code route that names a record: /a/:id, /a/{id}, /a/<int:id>, /a/[id], /a/${id}, /a/42. */
 const namesRecord = (segment: string) => ID_SEGMENT.test(segment) || /[:{}<>[\]$*]/.test(segment);
 
+const STATIC_FILE = /\.(m?js|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|otf|txt)$/i;
+
 /** The reads no plan chose: what the pages themselves called, and what the changed code declares. The
  *  pages' own addresses are safe to call again as the same account; a route with an id gets a malformed
  *  one, never a guess that could be another person's record. */
@@ -339,6 +341,8 @@ export function sweepChecks(o: { origin: string; seen: { method: string; url: st
     const m = /^GET (\/\S*)$/.exec(route);
     if (!m) continue;
     const path = m[1]!;
+    // A script, a style sheet or a picture the code serves is a file, not an endpoint.
+    if (STATIC_FILE.test(path)) continue;
     const t = path.split('/').map((s) => (namesRecord(s) ? ':id' : s)).join('/');
     if (taken.has(t) || !onSite(`${o.origin}${path}`) || GRAPHQL_PATH.test(path.split('?')[0]!)) continue;
     taken.add(t);

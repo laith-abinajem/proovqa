@@ -295,6 +295,7 @@ export interface SiteAccess {
 
 /** A saved test login of a site. The password never comes back from the API. */
 export interface SiteLogin {
+  entryChoice?: string | null;
   id: string;
   role: string;
   loginUrl: string;
@@ -326,6 +327,10 @@ export interface LoginCoverage {
   pages: number;
   skippedLinks: number;
   relogins: number;
+  /** Whether Proov got past choosers and popups into the app itself, when it looked. */
+  entered?: boolean;
+  /** What the app is for, in one sentence, as Proov understood it once inside. */
+  app?: string;
 }
 
 export interface LoginTest {
@@ -694,7 +699,7 @@ export const api = {
     request<{ host: string; token: string; verifiedAt: string | null; methods: { meta: string; file: string; dns: string } }>(`/api/projects/${projectId}/verification`),
   verify: (projectId: string, method: 'meta' | 'file' | 'dns') => request<{ ok: boolean; detail: string }>(`/api/projects/${projectId}/verify`, json('POST', { method })),
   logins: (projectId: string) => request<{ logins: SiteLogin[]; blocked: string | null; keepDays: number[]; inbox: { domain: string } | null }>(`/api/projects/${projectId}/logins`),
-  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; kind?: 'password' | 'session'; session?: string; keepDays?: number | null }) =>
+  saveLogin: (projectId: string, b: { role: string; loginUrl: string; username: string; password?: string; totp?: string | null; emailLogin?: boolean; entryChoice?: string | null; kind?: 'password' | 'session'; session?: string; keepDays?: number | null }) =>
     request<SiteLogin>(`/api/projects/${projectId}/logins`, json('POST', b)),
   deleteLogin: (projectId: string, loginId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/logins/${loginId}`, json('DELETE')),
   loginCheck: (target: string) => request<{ loginWall: boolean; loginUrl?: string }>('/api/sites/login-check', json('POST', { target })),

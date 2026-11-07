@@ -47,7 +47,7 @@ export interface PhoneOptions extends ContextOptions {
   envType?: 'production' | 'test';
 }
 
-const firstLine = (e: unknown) => ((e as Error)?.message ?? String(e)).split('\n')[0] ?? 'browser error';
+const firstLine = (e: unknown) => ((e as Error)?.message ?? String(e)).split('\n')[0] || 'browser error';
 
 async function open(ctx: BrowserContext, url: string): Promise<Page> {
   const page = await ctx.newPage();

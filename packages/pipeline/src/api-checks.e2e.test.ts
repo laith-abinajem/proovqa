@@ -47,6 +47,8 @@ const model = (asked: string[], reviewed: string[], review: string): ModelGatewa
       reviewed.push(req.prompt);
       return Promise.resolve({ text: review });
     }
+    // Signing in lands in the invoices app itself: nothing stands in the way.
+    if (req.system.startsWith('You help test')) return Promise.resolve({ text: '{"inside":true,"app":"An invoices app"}' });
     return Promise.resolve({ text: '{"verdict":"unsure"}' });
   },
 });

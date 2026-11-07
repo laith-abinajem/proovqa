@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guardAction, isDestructive, SubmissionCaps, type ActionContext } from './action-guard.js';
+import { archives, guardAction, isDestructive, labelRisk, SubmissionCaps, type ActionContext } from './action-guard.js';
 
 const prod: ActionContext = { envType: 'production', permittedForms: ['contact'], denylist: ['danger-zone'] };
 const test: ActionContext = { envType: 'test', permittedForms: [], denylist: [] };
@@ -43,5 +43,25 @@ describe('SubmissionCaps', () => {
     expect(caps.tryConsume('contact')).toBe(false);
     expect(caps.tryConsume('newsletter')).toBe(true); // different form
     expect(caps.used('contact')).toBe(1);
+  });
+});
+
+describe('archiving', () => {
+  it('is a change like deleting; a list of what was archived is not', () => {
+    for (const label of ['Archive', 'Archive project', 'أرشفة']) expect(archives(label), label).toBe(true);
+    expect(archives('Archived')).toBe(false);
+    expect(guardAction({ verb: 'click', targetLabel: 'Archive' }, prod)).toEqual({ allow: false, reason: 'destructive-blocked-on-production' });
+    expect(guardAction({ verb: 'click', targetLabel: 'Switch workspace' }, test)).toEqual({ allow: false, reason: 'switches-account' });
+  });
+});
+
+describe('what pressing a control risks', () => {
+  it('names the one risk every caller refuses the same way: archiving only for what is no link', () => {
+    expect(labelRisk('Sign out')).toBe('ends-session');
+    expect(labelRisk('Delete workspace')).toBe('deletes');
+    expect(labelRisk('Archive')).toBe('deletes');
+    expect(labelRisk('Archive', 'link')).toBeNull();
+    expect(labelRisk('Switch workspace')).toBe('switches-account');
+    expect(labelRisk('Add customer')).toBeNull();
   });
 });

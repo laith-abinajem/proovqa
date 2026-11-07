@@ -37,6 +37,23 @@ const fakeFetch = (async (input: string | URL) => {
   };
 }) as unknown as typeof fetch;
 
+describe('an address with #/ is a page of its own', () => {
+  it('keeps a route and drops a place on the page', () => {
+    expect(normalizeUrl('https://a.test/#/patients')).toBe('https://a.test/#/patients');
+    expect(normalizeUrl('https://a.test/#!/patients')).toBe('https://a.test/#!/patients');
+    expect(normalizeUrl('https://a.test/docs#intro')).toBe('https://a.test/docs');
+    expect(normalizeUrl('#/patients', 'https://a.test/')).toBe('https://a.test/#/patients');
+    expect(normalizeUrl('#top', 'https://a.test/')).toBeNull();
+  });
+
+  it('is its own kind of page, with ids as ids', () => {
+    expect(routePattern('https://a.test/#/patients')).toBe('/#/patients');
+    expect(routePattern('https://a.test/#/patients/12')).toBe('/#/patients/:id');
+    expect(routePattern('https://a.test/portal#!/bills')).toBe('/portal#/bills');
+    expect(routePattern('https://a.test/docs#intro')).toBe('/docs');
+  });
+});
+
 describe('url helpers', () => {
   it('normalises and strips tracking params + hashes', () => {
     expect(normalizeUrl('/a?utm_source=x&b=2#top', 'https://x.com/')).toBe('https://x.com/a?b=2');

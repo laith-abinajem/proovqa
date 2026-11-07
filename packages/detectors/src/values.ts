@@ -12,9 +12,9 @@ export interface Amount {
 }
 
 export interface ItemAmounts {
-  /** The link's own words. */
+  /** The link's own words, or the first cell of a row that opens by a click. */
   label: string;
-  /** The page the link opens, without its fragment. */
+  /** The page the link opens, without its fragment; empty for a row with no link, known by its label. */
   href: string;
   amounts: Amount[];
 }
@@ -22,6 +22,8 @@ export interface ItemAmounts {
 export interface PageAmounts {
   items: ItemAmounts[];
   all: Amount[];
+  /** The page's main heading: an item's own page is often headed by its name. */
+  heading?: string;
 }
 
 const CURRENCIES: [string, string][] = [
@@ -124,5 +126,15 @@ export function amountsOf(html: string, pageUrl: string): PageAmounts {
     if (!seen) items.set(href, { label, href, amounts });
     else if (label.length > seen.label.length) seen.label = label;
   }
-  return { items: [...items.values()], all: moneyIn(wordsOf(main)) };
+  // A row that opens by a click has no link: its first cell names the item.
+  for (const row of main.querySelectorAll('tr')) {
+    if (row.querySelector('a[href]') || row.querySelector('th')) continue;
+    const cells = row.querySelectorAll('td');
+    const label = cells.length >= 2 ? wordsOf(cells[0]!).trim() : '';
+    if (!label || moneyIn(label).length || items.has(`name:${label}`)) continue;
+    const amounts = moneyIn(wordsOf(row));
+    if (amounts.length) items.set(`name:${label}`, { label, href: '', amounts });
+  }
+  const heading = main.querySelector('h1');
+  return { items: [...items.values()], all: moneyIn(wordsOf(main)), ...(heading ? { heading: wordsOf(heading).trim() } : {}) };
 }

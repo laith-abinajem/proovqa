@@ -5,7 +5,7 @@
 // never pressed in a replay.
 
 import { inPage, phoneTail, safeRoute } from '@proov/browser';
-import { endsSession, isDestructive, isOnSite } from '@proov/safety';
+import { isOnSite, labelRisk } from '@proov/safety';
 import type { BrowserContext, ElementHandle, Page, Route } from 'playwright';
 import { describeStep, type Flow, type FlowStep } from './flow.js';
 import { locate } from './locate.js';
@@ -17,6 +17,8 @@ export interface ReplayOptions {
   /** Controls the caller never lets be pressed (a journey never pays or makes an account), judged
    *  on the element itself; deleting, cancelling and logging out are never pressed in any case. */
   refuse?: (pressed: Pressed) => string | null;
+  /** Read what each step picked besides its own name, for `lastStep()` (a step session only): Scout asks for it. */
+  readPicks?: boolean;
 }
 
 export interface StepResult {
@@ -63,21 +65,30 @@ export interface Pressed {
   name: string;
   /** What else describes it: its label, its tooltip, what is inside it, a button's own address. */
   more?: string;
+  /** The words it shows, when its name comes from a label instead (a button's up to 200 characters, anything
+   *  else's up to 60, a label's length): guards read both. */
+  shown?: string;
   /** Not what this step itself presses (typing presses nothing; Enter presses the form's default
    *  button): the deleting, cancelling and logging-out rule leaves it alone; a caller's rule sees it. */
   also?: true;
 }
 
+/** Switching is the caller's to refuse: a way in may need a chooser's "Select organization". */
+const deletesOrEnds = (label: string, role?: string) => {
+  const risk = labelRisk(label, role);
+  return risk === 'deletes' || risk === 'ends-session';
+};
+
 /** Why a step is never replayed (it deletes, cancels or logs out), or null. */
 export function neverReplayed(step: FlowStep): string | null {
   if (step.kind !== 'click') return null;
   const label = step.target.name ?? step.target.text ?? '';
-  return label && (isDestructive(label) || endsSession(label)) ? `"${label}" deletes, cancels or logs out — never pressed in a replay.` : null;
+  return label && deletesOrEnds(label, step.target.role) ? `"${label}" deletes, cancels or logs out — never pressed in a replay.` : null;
 }
 
 /** Why this element is never pressed: it deletes, cancels or logs out, or the caller refuses it. */
 function neverPressed(p: Pressed, refuse?: (p: Pressed) => string | null): string | null {
-  if (!p.also && p.name && (isDestructive(p.name) || endsSession(p.name))) return `"${p.name.slice(0, 80)}" deletes, cancels or logs out — never pressed.`;
+  if (!p.also) for (const said of [p.name, p.shown]) if (said && deletesOrEnds(said, p.role)) return `"${said.slice(0, 80)}" deletes, cancels or logs out — never pressed.`;
   return refuse?.(p) ?? null;
 }
 
@@ -104,11 +115,13 @@ const inspect = inPage((node: Element, step: 'click' | 'enter' | 'edit'): Presse
     const role = tag === 'a' && e.hasAttribute('href') && (!own || own === 'link') ? 'link' : tag === 'button' || tag === 'input' || tag === 'a' || own === 'link' ? 'button' : (own ?? tag);
     const labelled = (e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id ? (byId(id)?.textContent ?? '') : '')).join(' ');
     const pictures = Array.from(e.querySelectorAll('img[alt]')).map((i) => i.getAttribute('alt')).join(' ');
-    const name = words([e.getAttribute('aria-label'), labelled]) || words([e.innerText, tag === 'input' ? (e as HTMLInputElement).value : '', e.getAttribute('alt'), pictures]);
+    const given = words([e.getAttribute('aria-label'), labelled]);
+    const shown = words([e.innerText, tag === 'input' ? (e as HTMLInputElement).value : '', e.getAttribute('alt'), pictures]);
+    const name = given || shown;
     const inside = Array.from(e.querySelectorAll('[aria-label]')).map((i) => i.getAttribute('aria-label')).join(' ');
     const labels = Array.from((e as HTMLInputElement).labels ?? []).map((l) => l.innerText).join(' ');
     const more = words([labels, e.getAttribute('title'), inside, e.getAttribute('formaction')]);
-    return { role, name, ...(more ? { more } : {}) };
+    return { role, name, ...(more ? { more } : {}), ...(given && shown && shown !== given && shown.length <= (role === 'button' ? 200 : 60) ? { shown } : {}) };
   };
   const formOf = (e: Element): HTMLFormElement | null => (e as HTMLInputElement).form ?? e.closest('form');
   const itself = (form: HTMLFormElement): Pressed[] => {
@@ -153,7 +166,7 @@ const focusedElement = inPage((): Element | null => {
 const focused = async (page: Page): Promise<ElementHandle | null> => (await page.evaluateHandle(focusedElement)).asElement();
 
 /** A step's problem, or null when it ran; `never` when Proov refused to press it. */
-type StepProblem = { problem: string; never?: true } | null;
+type StepProblem = { problem: string; never?: true; missing?: true } | null;
 
 const bodyText = (page: Page) => page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
 
@@ -218,7 +231,59 @@ export function orderProblem(texts: string[], shown: string): string | null {
 /** Each page's text before its last action, for a proof that the action changed anything. */
 const beforeAction = new WeakMap<Page, string>();
 
-async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p: Pressed) => string | null): Promise<StepProblem> {
+/** What a step session's last step pressed or chose; see `StepSession.lastStep`. */
+export interface LastStep {
+  pressed: string[];
+  visible: string[];
+  around: string;
+  stopped: boolean;
+  missing: boolean;
+}
+const NO_STEP: LastStep = { pressed: [], visible: [], around: '', stopped: false, missing: false };
+const NO_PICKS = { words: [], around: '', alone: false };
+
+/** What each page's last step pressed or chose, in the element's own words, and what holds it. */
+const pressedBy = new WeakMap<Page, Pick<LastStep, 'pressed' | 'visible' | 'around'>>();
+
+/** The words of what a step presses, read from the element: what it shows before any label it is given. */
+const ownWords = (pressed: Pressed[]) => pressed.filter((p) => !p.also).slice(0, 1).flatMap((p) => [p.name, p.shown ?? '']).filter(Boolean);
+// A round button or a box is read by its own label alone: its name is often only its value ("on").
+const withPicked = (own: string[], picked: { words: string[]; around: string; alone: boolean }) => ({ pressed: [...new Set([...(picked.alone ? [] : own), ...picked.words])], visible: picked.words, around: picked.around });
+
+/** In the page: what a step on this element picks besides its own name (its lines of text, a round button's or
+ *  box's own label, or what the form it sends has chosen) and the first words of what holds it (its card or row). */
+const pickedOf = inPage((node: Element): { words: string[]; around: string; alone: boolean } => {
+  const clean = (t: string) => t.replace(/\s+/g, ' ').trim();
+  const text = (node as HTMLElement).innerText ?? '';
+  const own = clean(text);
+  const words = text.split(/[\n\t]/).map(clean).filter(Boolean).slice(0, 6);
+  const c = node.closest('button, input') as HTMLInputElement | null;
+  const alone = !!c && (c.type === 'radio' || c.type === 'checkbox');
+  if (alone && c) words.push(...Array.from(c.labels ?? []).map((l) => clean(l.innerText)));
+  else if (c?.form && c.type !== 'reset') {
+    for (const s of Array.from(c.form.querySelectorAll('select'))) for (const o of Array.from(s.selectedOptions)) words.push(clean(o.label));
+    for (const r of Array.from(c.form.querySelectorAll<HTMLInputElement>('input[type=radio]:checked'))) words.push(clean(Array.from(r.labels ?? []).map((l) => l.innerText).join(' ') || r.value));
+  }
+  let around = '';
+  const CONTROLS = 'a[href], button, input[type=submit], input[type=button], [role=button], [role=link], [role=option], [role=menuitem]';
+  for (let at = node.parentElement, i = 0; at && at !== document.body && i < 4 && !around; at = at.parentElement, i++) {
+    // Only what holds this control alone: a list that holds others would give a neighbour's name.
+    if (at.querySelectorAll(CONTROLS).length > 1) break;
+    const line = (at.innerText ?? '').split('\n').map(clean).find((s) => s && s !== own);
+    if (line) around = clean(line.replace(own, '')).slice(0, 100);
+  }
+  return { words: words.filter(Boolean).slice(0, 10), around, alone };
+});
+
+/** In the page: the words of the option a choice picks, found by its value or its words. */
+const optionLabel = inPage((node: Element, value: string): string => {
+  const options = Array.from((node as HTMLSelectElement).options ?? []);
+  const o = options.find((x) => x.value === value) ?? options.find((x) => x.label === value);
+  return (o?.label ?? value).replace(/\s+/g, ' ').trim();
+});
+
+async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p: Pressed) => string | null, readPicks = false): Promise<StepProblem> {
+  pressedBy.delete(page);
   if (step.kind === 'click' || step.kind === 'fill' || step.kind === 'select' || step.kind === 'press') beforeAction.set(page, await bodyText(page));
   if (step.kind === 'goto') beforeAction.delete(page);
   switch (step.kind) {
@@ -232,13 +297,22 @@ async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p:
       const found = await locate(page, step.target, timeout);
       // The element itself, held: the one judged is the one pressed, even if the page changes.
       const el = found ? await found.elementHandle({ timeout }).catch(() => null) : null;
-      if (!el) return { problem: `Could not find ${describeStep(step).replace(/^(Click|Type "[^"]*" into|Choose "[^"]*" in) /, '')} on the page.` };
+      if (!el) return { missing: true, problem: `Could not find ${describeStep(step).replace(/^(Click|Type "[^"]*" into|Choose "[^"]*" in) /, '')} on the page.` };
       try {
         if (step.kind === 'click') {
-          const refused = refusedOf(await el.evaluate(inspect, 'click' as const), refuse);
+          const pressed = await el.evaluate(inspect, 'click' as const);
+          const refused = refusedOf(pressed, refuse);
           if (refused) return refused;
+          pressedBy.set(page, withPicked(ownWords(pressed), readPicks ? await el.evaluate(pickedOf) : NO_PICKS));
           await act(page, () => el.click({ timeout }));
         } else {
+          if (step.kind === 'select') {
+            // The option is judged as a press on it would be: a list can hold "Delete account".
+            const option = await el.evaluate(optionLabel, step.value);
+            const never = refusedOf([{ role: 'option', name: option }], refuse);
+            if (never) return never;
+            pressedBy.set(page, { pressed: [option], visible: [option], around: '' });
+          }
           // Typing or a choice presses nothing, but can send its form (a code field, a select that
           // submits on change): only a caller's own rule judges the form it is in.
           const refused = refusedOf(await el.evaluate(inspect, 'edit' as const), refuse, step.kind === 'fill' ? 'Typing here could send a form: ' : 'Choosing here could send a form: ');
@@ -259,8 +333,10 @@ async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p:
       }
       // Enter goes to the element judged, not to whatever holds the focus a moment later.
       try {
-        const refused = refusedOf(await at.evaluate(inspect, 'enter' as const), refuse, 'Enter would press or send it: ');
+        const pressed = await at.evaluate(inspect, 'enter' as const);
+        const refused = refusedOf(pressed, refuse, 'Enter would press or send it: ');
         if (refused) return refused;
+        pressedBy.set(page, withPicked(ownWords(pressed), readPicks ? { ...(await at.evaluate(pickedOf)), around: '' } : NO_PICKS));
         await act(page, () => at.press('Enter', { timeout }));
         return null;
       } finally {
@@ -354,9 +430,36 @@ export interface StepSession {
   run(step: FlowStep): Promise<SessionStep>;
   /** The page's accessibility outline: its elements by role and name. */
   outline(): Promise<string>;
+  /** What a person can click that the outline shows as plain text: a box with a click handler is no button to it. */
+  clickables(): Promise<string[]>;
+  /** What the last step pressed or chose in the element's own words (`visible`: those shown as lines on the page),
+   *  what holds it alone (its card); `stopped` when data it sent was stopped, `missing` when it was not there. */
+  lastStep(): LastStep;
+  /** The lines of text the page shows. */
+  lines(): Promise<string[]>;
   url(): string;
   close(): Promise<void>;
 }
+
+const MAX_CLICKABLES = 30;
+const clickableTexts = inPage((max: number): string[] => {
+  const NATIVE = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="option"],[role="row"]';
+  const out: string[] = [];
+  const all = document.querySelectorAll<HTMLElement>('body *');
+  for (let i = 0; i < Math.min(all.length, 5000) && out.length < max; i++) {
+    const el = all[i]!;
+    const style = getComputedStyle(el);
+    if (style.cursor !== 'pointer' && !el.hasAttribute('onclick') && el.tabIndex < 0) continue;
+    if (el.closest(NATIVE)) continue;
+    // The outermost only: what is inside it inherits the pointer.
+    if (el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer') continue;
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height || style.visibility === 'hidden') continue;
+    const text = (el.innerText ?? '').split('\n').map((s) => s.trim()).find(Boolean)?.slice(0, 100);
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out;
+});
 
 /** Opens `startUrl` for a step session, or says why it did not open. */
 export async function openStepSession(ctx: BrowserContext, startUrl: string, o: ReplayOptions): Promise<StepSession | { problem: string }> {
@@ -369,22 +472,29 @@ export async function openStepSession(ctx: BrowserContext, startUrl: string, o: 
     await page.close().catch(() => {});
     return { problem: `The start page did not open: ${(e as Error).message.split('\n')[0]}` };
   }
+  let last = NO_STEP;
   return {
     async run(step) {
+      last = NO_STEP;
       // A step Proov never takes is told to the tester, who can then try another way.
       const never = neverReplayed(step);
       if (never) return { ok: false, problem: never, stopped: false };
+      const sentBefore = blocked();
       let r: StepProblem;
       try {
-        r = await runStep(page, step, timeout, o.refuse);
+        r = await runStep(page, step, timeout, o.refuse, o.readPicks);
       } catch (e) {
-        r = { problem: (e as Error).message.split('\n')[0] ?? 'the step could not run' };
+        r = { problem: (e as Error).message.split('\n')[0] || 'the step could not run' };
       }
+      last = { ...NO_STEP, ...pressedBy.get(page), stopped: blocked() > sentBefore, missing: !!r?.missing };
       if (!r) return { ok: true };
       // As in a replay: once a write was stopped, a later failure is explained by sending being off.
       return { ok: false, problem: r.problem, stopped: !r.never && blocked() > 0 };
     },
     outline: () => page.locator('body').ariaSnapshot({ timeout: 10_000 }),
+    clickables: () => page.evaluate(clickableTexts, MAX_CLICKABLES).catch(() => []),
+    lastStep: () => last,
+    lines: async () => (await bodyText(page)).split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 400),
     url: () => page.url(),
     close: () => page.close().catch(() => {}),
   };
@@ -426,7 +536,7 @@ export async function replayFlow(ctx: BrowserContext, flow: Flow, o: ReplayOptio
     try {
       r = await runStep(page, step, timeout, o.refuse);
     } catch (e) {
-      r = { problem: (e as Error).message.split('\n')[0] ?? 'the step could not run' };
+      r = { problem: (e as Error).message.split('\n')[0] || 'the step could not run' };
     }
     result.steps.push({ index, step: describeStep(step), ok: !r, ms: Date.now() - t0, ...(r ? { note: r.problem } : {}) });
     if (r) {

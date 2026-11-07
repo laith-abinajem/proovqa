@@ -1,10 +1,12 @@
 // A change's API calls, made in real browser contexts so a check runs with the test account's own
 // cookies, and with its bearer token when the app sends one. A token stays in memory for the check.
 
-import { anotherAccountAt, GRAPHQL_SCHEMA_QUERY, graphqlOutline, graphqlSweep, runApiCheck, type ApiAnswer, type ApiCheck, type ApiCrash, type ApiRequest, type ApiSend } from '@proov/api-testing';
+import { anotherAccountAt, writeRefusal, GRAPHQL_SCHEMA_QUERY, graphqlOutline, graphqlSweep, runApiCheck, type ApiAnswer, type ApiCheck, type ApiCrash, type ApiRequest, type ApiSend } from '@proov/api-testing';
 import type { DetectorCandidate, BrowserSession } from '@proov/browser';
-import { isOnSite } from '@proov/safety';
+import { isOnSite, loggedInUrlRisk } from '@proov/safety';
 import type { ChangeCheckResult } from './change.js';
+import { journeyRefusal } from './journeys.js';
+import { RISK_REASON } from './role-session.js';
 
 type Context = Awaited<ReturnType<BrowserSession['newContext']>>;
 
@@ -59,6 +61,13 @@ async function shownInBrowser(ctx: Context, url: string, site: string): Promise<
   } finally {
     await page.close().catch(() => {});
   }
+}
+
+/** Why a planned API write to this path and query is never sent, or null: it would pay, order or make an account,
+ *  Proov never sends that write, or it would take the account to another workspace. */
+export function apiWriteRefusal(method: string, address: string): string | null {
+  const switches = loggedInUrlRisk(address, method) === 'switches-account';
+  return journeyRefusal({ role: 'form', name: `${method} ${address}`, also: true }) ?? writeRefusal(method, address.split('?')[0]!) ?? (switches ? `it ${RISK_REASON['switches-account']}` : null);
 }
 
 export interface ApiCheckResult {
@@ -140,8 +149,8 @@ export async function runApiChecks(
     allowWrites: boolean;
     /** Each test account's own name, to notice it in another account's answers. */
     accountNames?: Map<string, string>;
-    /** A write Proov never sends, by its address: paying, ordering, making an account. */
-    refuse: (method: string, path: string) => string | null;
+    /** A write Proov never sends, by its path and query: paying, ordering, making an account, switching. */
+    refuse: (method: string, address: string) => string | null;
     /** A second look at a field a planned check did not find: the site, or the check's own guess? */
     review?: (check: ApiCheck, why: string, structure: string[]) => Promise<{ real: true } | { real: false; why: string } | null>;
     /** A second look at a planned check that passed: does what it answered show the promise? */
@@ -163,7 +172,8 @@ export async function runApiChecks(
       into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: `${new URL(url).host} is not the site's own address, so nothing was sent to it.` }, candidates: [], proved: 0 });
       continue;
     }
-    const refused = method === 'GET' ? null : o.refuse(method, new URL(url).pathname);
+    const at = new URL(url);
+    const refused = method === 'GET' ? null : o.refuse(method, `${at.pathname}${at.search}`);
     if (refused) {
       into.push({ result: { ...as, outcome: 'not-verified', steps: [], reason: refused }, candidates: [], proved: 0 });
       continue;

@@ -3,13 +3,16 @@
 const SKIP_EXT = /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|zip|rar|7z|gz|tar|mp4|mp3|wav|avi|mov|webm|css|js|mjs|map|json|xml|txt|csv|woff2?|ttf|otf|eot|docx?|xlsx?|pptx?|apk|dmg|exe)$/i;
 const TRACKING = /^(utm_|fbclid$|gclid$|gbraid$|wbraid$|mc_|_ga$|_gl$|ref$|ref_src$|igshid$|msclkid$)/i;
 
+/** #/patients and #!/patients are a page of a single-page app; #top is a place on the page. */
+const HASH_ROUTE = /^#!?\//;
+
 export function normalizeUrl(href: string, base?: string): string | null {
   const h = href.trim();
-  if (!h || /^(mailto:|tel:|javascript:|data:|sms:|whatsapp:|#)/i.test(h)) return null;
+  if (!h || /^(mailto:|tel:|javascript:|data:|sms:|whatsapp:|#(?![!/]))/i.test(h)) return null;
   try {
     const u = base ? new URL(h, base) : new URL(h);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-    u.hash = '';
+    if (!HASH_ROUTE.test(u.hash)) u.hash = '';
     for (const k of [...u.searchParams.keys()]) if (TRACKING.test(k)) u.searchParams.delete(k);
     u.searchParams.sort();
     u.hostname = u.hostname.toLowerCase();
@@ -40,24 +43,32 @@ export function sameSite(a: string, b: string): boolean {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** /products/blue-shirt-123 -> /products/:slug ; /orders/42 -> /orders/:id */
+const routeOf = (path: string): string =>
+  path
+    .split('/')
+    .filter(Boolean)
+    .map((s) => {
+      const d = decodeURIComponent(s);
+      if (/^\d+$/.test(d) || UUID.test(d)) return ':id';
+      if (/^[0-9a-f]{16,}$/i.test(d)) return ':id';
+      if (d.length >= 12 && /[-_]/.test(d)) return ':slug';
+      if (/\d/.test(d) && /[a-z]/i.test(d) && d.length >= 8) return ':slug';
+      // non-latin slugs (Arabic product names) are slugs too
+      if (/[^\x00-\x7F]/.test(d) && d.length >= 6) return ':slug';
+      return d.toLowerCase();
+    })
+    .join('/');
+
+/** The kind of page an address is, by its path; an address after #/ is a page of its own. */
 export function routePattern(url: string): string {
-  let path: string;
+  let u: URL;
   try {
-    path = new URL(url).pathname;
+    u = new URL(url);
   } catch {
     return url;
   }
-  const segs = path.split('/').filter(Boolean).map((s) => {
-    const d = decodeURIComponent(s);
-    if (/^\d+$/.test(d) || UUID.test(d)) return ':id';
-    if (/^[0-9a-f]{16,}$/i.test(d)) return ':id';
-    if (d.length >= 12 && /[-_]/.test(d)) return ':slug';
-    if (/\d/.test(d) && /[a-z]/i.test(d) && d.length >= 8) return ':slug';
-    // non-latin slugs (Arabic product names) are slugs too
-    if (/[^\x00-\x7F]/.test(d) && d.length >= 6) return ':slug';
-    return d.toLowerCase();
-  });
-  return '/' + segs.join('/');
+  const path = `/${routeOf(u.pathname)}`;
+  return HASH_ROUTE.test(u.hash) ? `${path}#/${routeOf(u.hash.replace(/^#!?/, ''))}` : path;
 }
 
 /** Sections with at least this many sibling URLs (`/products/a`, `/products/b`, …) are one

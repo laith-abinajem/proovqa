@@ -27,7 +27,8 @@ export type Decision =
   | { allow: true }
   | { allow: false; reason: string };
 
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** Methods that only read. */
+export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** RFC1918 + loopback + link-local + cloud metadata + reserved ranges. */
 export function isPrivateOrReservedHost(host: string): boolean {

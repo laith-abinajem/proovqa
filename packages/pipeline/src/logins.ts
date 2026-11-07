@@ -41,6 +41,7 @@ export interface TestInbox {
 /** What the API and dashboard may see of a login: everything except the secret. */
 export interface LoginSummary {
   id: string;
+  entryChoice: string | null;
   role: string;
   loginUrl: string;
   username: string;
@@ -137,6 +138,8 @@ export interface LoginFields {
   /** The pasted session (cookie export, Cookie header or storage state); required for a new
    *  session login, left out to keep the saved one. */
   session?: string;
+  /** After signing in, the workspace, organization or branch to choose; null clears it, left out keeps it. */
+  entryChoice?: string | null;
   /** Delete automatically after this many days; null keeps it until it is deleted. Left out:
    *  an existing login keeps its date, a new one gets 30 days. */
   keepDays?: number | null;
@@ -173,6 +176,7 @@ export async function saveLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
     updatedAt: now,
     ...(totp !== undefined ? { totp } : {}),
     ...(f.emailLogin !== undefined ? { emailLogin: f.emailLogin } : {}),
+    ...(f.entryChoice !== undefined ? { entryChoice: f.entryChoice } : {}),
     // A changed password, setup key, sign-in method, account or address has not been tried yet.
     ...(secret || totp !== undefined || (f.emailLogin !== undefined && f.emailLogin !== existing?.emailLogin) || existing?.loginUrl !== f.loginUrl || existing?.username !== username
       ? { lastOk: null, lastMessage: null }
@@ -215,6 +219,7 @@ async function saveSessionLogin(db: Db, vk: VaultKey, projectId: string, f: Logi
     totp: null,
     ...(f.keepDays !== undefined || !existing ? { deleteAfter: f.keepDays === null ? null : new Date(now.getTime() + (f.keepDays ?? 30) * 86_400_000) } : {}),
     ...(secret ? { secret, sessionExpiresAt: sessionExpiresAt ?? null } : {}),
+    ...(f.entryChoice !== undefined ? { entryChoice: f.entryChoice } : {}),
     updatedAt: now,
     ...(secret || existing?.loginUrl !== f.loginUrl ? { lastOk: null, lastMessage: null } : {}),
   };

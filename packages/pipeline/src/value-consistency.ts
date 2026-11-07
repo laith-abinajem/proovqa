@@ -2,6 +2,7 @@
 // Compared only within what one visitor or one test account sees, as prices can differ per account.
 
 import type { Amount, PageAmounts } from '@proov/detectors';
+import { plainWords } from './plain-text.js';
 
 export interface PageForValues {
   url: string;
@@ -41,6 +42,8 @@ export function valueDifferences(pages: PageForValues[]): ValueDifference[] {
   for (const role of new Set(pages.map((p) => p.role))) {
     const group = pages.filter((p) => p.role === role);
     const byUrl = new Map(group.map((p) => [p.url, p]));
+    // A row with no link is known by its name: its own page is the one headed by that name.
+    const byHeading = new Map(group.flatMap((p) => (p.amounts.heading ? [[plainWords(p.amounts.heading), p] as const] : [])));
     const add = (label: string, href: string, on: string, shows: Amount, elsewhere: string, showsThere: Amount) => {
       const key = `${role ?? ''} ${href}`;
       if (seen.has(key)) return;
@@ -53,16 +56,17 @@ export function valueDifferences(pages: PageForValues[]): ValueDifference[] {
     for (const page of group) {
       for (const item of page.amounts.items) {
         const label = (leadsTo.get(item.label)?.size ?? 0) > 1 ? '' : item.label;
-        const own = byUrl.get(item.href);
+        const own = item.href ? byUrl.get(item.href) : byHeading.get(plainWords(item.label));
+        const href = item.href || own?.url || '';
         if (own && own !== page) {
           const d = disagree(item.amounts, own.amounts.all);
-          if (d) add(label, item.href, page.url, d.first, own.url, d.second);
+          if (d) add(label, href, page.url, d.first, own.url, d.second);
         }
         for (const other of group) {
-          if (other === page || other.url === item.href) continue;
-          const same = other.amounts.items.find((i) => i.href === item.href);
+          if (other === page || other === own) continue;
+          const same = other.amounts.items.find((i) => (item.href ? i.href === item.href : !i.href && plainWords(i.label) === plainWords(item.label)));
           const d = same && disagree(item.amounts, same.amounts);
-          if (d) add(label, item.href, page.url, d.first, other.url, d.second);
+          if (d) add(label, href || `name:${item.label}`, page.url, d.first, other.url, d.second);
         }
       }
     }

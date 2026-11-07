@@ -1,5 +1,6 @@
 // "What we need from you" — every gap in coverage that the customer can close, as a to-do.
 // Derived from the stored scan (checklist, coverage, profile), so old scans get it too.
+import type { HeldWrites } from './scout.js';
 
 export interface CustomerTodo {
   key: string;
@@ -50,6 +51,27 @@ export function customerTodos({ checklist, coverage, profile, isFile }: TodoInpu
       key: 'staging-payments',
       en: 'Share a staging (test) copy of the site with test-mode payments so checkout can be tested without real charges.',
       ar: 'شارك نسخة تجريبية من الموقع بوضع الدفع التجريبي حتى نختبر الدفع دون عمليات حقيقية.',
+    });
+  }
+  if (typeof coverage['appNotReached'] === 'string') {
+    out.push({
+      key: 'reach-the-app',
+      en: `${coverage['appNotReached']} If it needs choosing a workspace or branch, name it under Sites → Logins → "After signing in, choose", then scan again.`,
+      ar: 'لم يصل Proov إلى التطبيق نفسه خلف تسجيل الدخول، لذلك لا توجد درجة. إذا كان يحتاج إلى اختيار مساحة عمل أو فرع، فاكتب اسمه في المواقع ← تسجيلات الدخول ← «بعد تسجيل الدخول، اختر» ثم أعد الفحص.',
+    });
+  }
+  const held = coverage['heldWrites'] as HeldWrites | undefined;
+  if (held?.why === 'unconfirmed') {
+    out.push({
+      key: 'name-the-workspace',
+      en: `Proov could not confirm that "${held.role}" was in "${held.chose}", the place you named, so it sent no test data. If the app opens that place by itself after signing in, clear the name under Sites → Logins → "After signing in, choose"; if it asks, check the name is written as the page shows it.`,
+      ar: `لم يتمكن Proov من التأكد من أن الحساب "${held.role}" كان داخل "${held.chose}" الذي حددته، لذلك لم يرسل بيانات اختبار. إذا كان التطبيق يفتحه تلقائيًا بعد تسجيل الدخول، فامسح الاسم في المواقع ← تسجيلات الدخول ← «بعد تسجيل الدخول، اختر»؛ وإن كان يسأل، فتأكد من كتابة الاسم كما تعرضه الصفحة.`,
+    });
+  } else if (held?.why === 'self-chosen') {
+    out.push({
+      key: 'name-the-workspace',
+      en: `Proov chose "${held.chose}" by itself to test as "${held.role}", and sent no test data there. To let it test forms there, name it under Sites → Logins → "After signing in, choose".`,
+      ar: `اختار Proov "${held.chose}" بنفسه لاختباره بحساب "${held.role}" ولم يرسل إليه بيانات اختبار. للسماح باختبار النماذج هناك، اكتب اسمه في المواقع ← تسجيلات الدخول ← «بعد تسجيل الدخول، اختر».`,
     });
   }
   const notCovered = (coverage['notCovered'] as string[] | undefined) ?? [];

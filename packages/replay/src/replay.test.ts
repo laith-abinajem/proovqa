@@ -61,6 +61,12 @@ beforeAll(async () => {
           <form id="register-form" action="/enter"><label>Your name <input name="n"></label></form>
           <form action="/gift"><label>Message <input name="m"></label><button type="button">Add note</button><button type="button">Pay by card</button></form>
           <form action="/coupon"><label>Coupon <input name="c"></label><input type="image" alt="Pay now" src="data:,"></form>`);
+      case '/pick':
+        return html(`<h1>Pick</h1><button aria-label="Open settings">Delete workspace</button>
+          <label>Action <select name="a"><option value="keep">Keep</option><option value="del">Delete account</option></select></label>
+          <form action="/branch" method="post"><label>Branch <select name="b"><option value="n">North</option><option value="s" selected>South</option></select></label><button>Continue</button></form>
+          <div><strong>Acme</strong><br><button>Open</button></div>
+          <form><input type="radio" name="ws" id="wa" checked><label for="wa">Acme</label><input type="radio" name="ws" id="wb"><label for="wb">Beta</label></form>`);
       case '/results':
         return html(`<h1>Results</h1><p>${url.searchParams.get('q') === 'mug' ? '1 result' : 'No results'}</p>`);
       default:
@@ -416,6 +422,44 @@ describe('a step session (one step at a time, for a tester that looks before eac
       expect(del).toEqual({ ok: false, problem: '"Delete account" deletes, cancels or logs out — never pressed in a replay.', stopped: false });
       await s.close();
       expect(await openStepSession(ctx, 'http://127.0.0.1:1/', { allowWrites: false })).toMatchObject({ problem: expect.stringMatching(/The start page did not open/) });
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+});
+
+describe('what a step pressed, in the page’s own words', () => {
+  it('judges the words a control shows and the option a choice picks, and says what each step pressed', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const s = await openStepSession(ctx, `${base}/pick`, { allowWrites: false, stepTimeoutMs: 2000, readPicks: true });
+      if ('problem' in s) throw new Error(s.problem);
+      // Named "Open settings" for a screen reader, it shows "Delete workspace": a person reads that.
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Open settings' } })).toMatchObject({ ok: false, problem: '"Delete workspace" deletes, cancels or logs out — never pressed.' });
+      expect(await s.run({ kind: 'select', target: { css: '', role: 'combobox', name: 'Action' }, value: 'del' })).toMatchObject({ ok: false, problem: '"Delete account" deletes, cancels or logs out — never pressed.' });
+      expect(await s.run({ kind: 'select', target: { css: '', role: 'combobox', name: 'Branch' }, value: 'n' })).toEqual({ ok: true });
+      expect(s.lastStep()).toEqual({ pressed: ['North'], visible: ['North'], around: '', stopped: false, missing: false });
+      expect(await s.lines()).toEqual(expect.arrayContaining(['Pick', 'North', 'South', 'Acme', 'Open']));
+      // The form's button sends what the form chose; sending is off, so it is stopped and said to be.
+      const writesBefore = writes.length;
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Continue' } })).toEqual({ ok: true });
+      expect(s.lastStep()).toMatchObject({ pressed: ['Continue', 'North'], stopped: true });
+      expect(writes.slice(writesBefore)).toEqual([]);
+      await s.run({ kind: 'goto', url: `${base}/pick` });
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Open' } })).toEqual({ ok: true });
+      expect(s.lastStep()).toEqual({ pressed: ['Open'], visible: ['Open'], around: 'Acme', stopped: false, missing: false });
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'button', name: 'Gone' } })).toMatchObject({ ok: false });
+      expect(s.lastStep().missing).toBe(true);
+      // A round button is read by its own label, not by what the form had picked before the click.
+      expect(await s.run({ kind: 'click', target: { css: '', role: 'radio', name: 'Beta' } })).toEqual({ ok: true });
+      expect(s.lastStep().pressed).toEqual(['Beta']);
+      await s.close();
+      // A session that does not ask what a step picked keeps only the element's own words.
+      const plain = await openStepSession(ctx, `${base}/pick`, { allowWrites: false, stepTimeoutMs: 2000 });
+      if ('problem' in plain) throw new Error(plain.problem);
+      expect(await plain.run({ kind: 'click', target: { css: '', role: 'button', name: 'Open' } })).toEqual({ ok: true });
+      expect(plain.lastStep()).toEqual({ pressed: ['Open'], visible: [], around: '', stopped: false, missing: false });
+      await plain.close();
     } finally {
       await ctx.close();
     }

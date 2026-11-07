@@ -30,6 +30,8 @@ mkdirSync(RESULTS, { recursive: true });
 const FRESH = process.argv.includes('--fresh');
 const ONLY = arg('repo');
 const MAX_USD = Number(arg('max-usd') ?? 2.5);
+/** What one scan may spend at most: the gateway stops its AI there. */
+const SCAN_USD = Number(arg('scan-usd') ?? 0.5);
 
 const helper = spawnSync(process.env['PROOV_GIT_HELPER'] ?? join(homedir(), '.local/bin/proov-git-credential'), ['get'], { encoding: 'utf8' });
 const token = /^password=(.+)$/m.exec(helper.stdout ?? '')?.[1]?.trim();
@@ -47,6 +49,8 @@ interface Repo {
   testPhone?: string;
   /** Pages an app really has: reaching them is what a login is for, and what a score cannot hide. */
   mustReach?: string[];
+  /** What each test account is to choose after signing in, as an owner would name it. */
+  choose?: Record<string, string>;
   pulls: Record<string, { planted: Planted[]; wrongPass?: string[] }>;
 }
 const lab = JSON.parse(readFileSync(`${ROOT}bugzoo/lab/expected.json`, 'utf8')) as { owner: string; repos: Repo[] };
@@ -111,7 +115,7 @@ async function runOne(repo: Repo, label: string, pr?: { number: number; title: s
   const config = JSON.parse(readFileSync(join(dir, 'proov.lab.json'), 'utf8')) as LabConfig;
   const base = `http://127.0.0.1:${repo.port}/`;
   const { projectId } = await pipeline.getOrCreateProject(db, base, org!.id);
-  for (const l of config.logins) await pipeline.saveLogin(db, vaultKey, projectId, { role: l.role, loginUrl: `http://127.0.0.1:${repo.port}${l.path}`, username: l.username, password: l.password, keepDays: 1 });
+  for (const l of config.logins) await pipeline.saveLogin(db, vaultKey, projectId, { role: l.role, ...(repo.choose?.[l.role] ? { entryChoice: repo.choose[l.role] } : {}), loginUrl: `http://127.0.0.1:${repo.port}${l.path}`, username: l.username, password: l.password, keepDays: 1 });
   if (config.token) await pipeline.setApiToken(db, vaultKey, projectId, config.token.value);
   if (repo.testPhone) await pipeline.setTestPhone(db, vaultKey, projectId, repo.testPhone);
   await pipeline.saveTracker(db, vaultKey, projectId, 'github', `GitHub · ${lab.owner}/${repo.name}`, { kind: 'github', token, repo: `${lab.owner}/${repo.name}` });
@@ -141,7 +145,7 @@ async function runOne(repo: Repo, label: string, pr?: { number: number; title: s
       defaults: { maxPages: 15, maxFullPages: 3 },
       ai: {
         makeGateway: (orgId: string, knownSecrets: string[]) => {
-          const l = new BudgetLedger({ usd: 0.5 });
+          const l = new BudgetLedger({ usd: SCAN_USD });
           ledger = l;
           return new AiGateway({ ledger: l, allowance: pipeline.orgAllowance(db, orgId), client: model, knownSecrets });
         },

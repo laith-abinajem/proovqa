@@ -6,7 +6,7 @@
 // them (private addresses, and logout / data-changing links when logged in).
 
 import type { Page, Route } from 'playwright';
-import { guardRequest } from '@proov/safety';
+import { guardRequest, SAFE_METHODS } from '@proov/safety';
 import { safeRoute } from './safe-route.js';
 
 export interface NetGuardOptions {
@@ -26,7 +26,7 @@ export interface NetWatch {
   failed: { url: string; status: number }[];
 }
 
-export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+export { SAFE_METHODS };
 
 /** Installs the guard on `page` (whose address is `url`); `remove` takes it off again. */
 export async function guardNetwork(page: Page, url: string, opts: NetGuardOptions): Promise<{ net: NetWatch; remove: () => Promise<void> }> {

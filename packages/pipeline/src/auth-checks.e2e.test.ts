@@ -22,8 +22,9 @@ const vaultKey = vaultKeyFrom('e2e-vault-key-0123456789abcdef0123');
 const storage = createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(), 'proov-auth-checks-')), s3: { endpoint: 'http://unused', accessKey: '', secretKey: '', bucket: '' } });
 const AUTH_BUGS: InvoiceBugs = { ...NO_BUGS, anyPassword: true, adminPageOpen: true, clerkSeesAdmin: true, logoutKeepsSession: true };
 
+// Signing in lands in the invoices app itself, so the way in is "already inside".
 const model: ModelGateway = {
-  run: (req) => Promise.resolve({ text: req.system.includes('planning how to test one code change') ? '{"pages":[],"checks":[]}' : '{"verdict":"unsure"}' }),
+  run: (req) => Promise.resolve({ text: req.system.includes('planning how to test one code change') ? '{"pages":[],"checks":[]}' : req.system.startsWith('You help test') ? '{"inside":true,"app":"An invoices app"}' : '{"verdict":"unsure"}' }),
 };
 
 let app: InvoicesApp | null = null;

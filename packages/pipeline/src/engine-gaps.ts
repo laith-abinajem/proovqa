@@ -5,17 +5,16 @@
 // content on purpose.
 
 import type { DetectorCandidate } from '@proov/detectors';
+import { plainWords } from './plain-text.js';
 
 /** At least this many missing, and at least this share of what Chrome shows. */
 export const GAP = { min: 3, share: 0.25 };
 
-const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-
 /** Labels Chrome shows that the other engine does not, or [] when the gap is too small to say. */
 export function missingIn(chrome: string[] | undefined, other: string[] | undefined): string[] {
   if (!chrome?.length || !other) return [];
-  const there = new Set(other.map(norm));
-  const missing = chrome.filter((l) => !there.has(norm(l)));
+  const there = new Set(other.map(plainWords));
+  const missing = chrome.filter((l) => !there.has(plainWords(l)));
   return missing.length >= GAP.min && missing.length >= chrome.length * GAP.share ? missing : [];
 }
 

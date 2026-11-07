@@ -135,7 +135,7 @@ const PLAN_ESTIMATE = { inputTokens: 5000, outputTokens: 900, usd: 0.02 };
 const NEXT_ESTIMATE = { inputTokens: 4000, outputTokens: 250, usd: 0.001 };
 
 /** Text from outside, made safe inside a data tag: it cannot close the tag and speak as Proov. */
-export const asData = (text: string) => text.replace(/<(\/?)(ticket|summary|diff|impact|routes|endpoints|graphql|change|test|outline|answer|check|done|pages)\b/gi, '< $1$2');
+export const asData = (text: string) => text.replace(/<(\/?)(ticket|summary|diff|impact|routes|endpoints|graphql|change|test|outline|answer|check|done|pages|screen|clickable|known|tested)\b/gi, '< $1$2');
 
 /** An absolute address on the site's own origin, or null (another site, or not an address). */
 export function sameSite(url: unknown, origin: string): string | null {

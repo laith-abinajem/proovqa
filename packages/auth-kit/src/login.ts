@@ -421,7 +421,7 @@ export async function performLogin(ctx: BrowserContext, input: LoginInput, opts:
     ]);
     return { ...out, message: scrub(out.message, secrets), ms: Date.now() - t0 };
   } catch (e) {
-    const first = ((e as Error).message ?? String(e)).split('\n')[0] ?? 'browser error';
+    const first = ((e as Error).message ?? String(e)).split('\n')[0] || 'browser error';
     const unreachable = /net::|ERR_|ECONNREFUSED|ENOTFOUND/.test(first);
     return {
       ok: false,

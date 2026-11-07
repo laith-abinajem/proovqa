@@ -1,7 +1,7 @@
 // A change's API calls with a stand-in site: what is decided from their answers, with no browser.
 
 import { describe, expect, it } from 'vitest';
-import { runApiChecks } from './api-checks.js';
+import { apiWriteRefusal, runApiChecks } from './api-checks.js';
 
 const O = 'https://shop.test';
 type Reply = { status?: number; type?: string; text: string };
@@ -167,5 +167,16 @@ describe('the endpoints no plan chose', () => {
     const sweep = runs.find((r) => r.result.name === 'API: the other endpoints')!.result;
     expect(sweep.outcome).toBe('failed');
     expect(sweep.curl).toContain(`curl -X GET '${O}/api/other'`);
+  });
+});
+
+describe('which planned API writes are never sent', () => {
+  it('one that sets the current workspace is refused as a write, and only reading which it is goes', () => {
+    expect(apiWriteRefusal('PUT', '/api/current-team')).toContain('another workspace');
+    expect(apiWriteRefusal('POST', '/api/switch-workspace')).toContain('another workspace');
+    expect(apiWriteRefusal('GET', '/api/current-team')).toBeNull();
+    expect(apiWriteRefusal('POST', '/api/invoices')).toBeNull();
+    expect(apiWriteRefusal('POST', '/api/items?switch=team')).toContain('another workspace');
+    expect(apiWriteRefusal('POST', '/api/invoices?draft=1')).toBeNull();
   });
 });

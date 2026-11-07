@@ -30,6 +30,10 @@ describe('the main journeys', () => {
     expect(journeyRefusal({ role: 'link', name: 'Pay now' })).not.toBeNull();
     for (const name of ['Buy now', 'Book now', 'Order now', 'اطلب الآن', 'اشترِ الآن']) expect(journeyRefusal({ role: 'link', name }), name).not.toBeNull();
     expect(journeyRefusal({ role: 'link', name: 'Create an account' })).toBeNull();
+    for (const name of ['Buy', 'Purchase', 'Upgrade', 'Upgrade plan', 'Upgrade to Pro', 'شراء', 'ترقية']) expect(journeyRefusal(button(name)), name).not.toBeNull();
+    for (const name of ['Purchase orders', 'New purchase order', 'أوامر الشراء']) expect(journeyRefusal(button(name)), name).toBeNull();
+    expect(journeyRefusal({ role: 'form', name: '/purchase-orders', also: true })).toBeNull();
+    expect(journeyRefusal({ role: 'button', name: 'Continue', shown: 'Pay now' })).not.toBeNull();
     for (const name of ['/signup', '/place-order', '/order/place', '/create-account', 'create_account', '/payment/card', 'register-form']) expect(journeyRefusal({ role: 'form', name, also: true }), name).not.toBeNull();
     for (const name of ['/search', '/find', 'site-search', '/cart/update', '/newsletter/topics']) expect(journeyRefusal({ role: 'form', name, also: true }), name).toBeNull();
     // A journey also reads what else describes a control: its label, tooltip, inner labels and address.

@@ -26,6 +26,8 @@ interface Draft {
   removeTotp: boolean;
   /** Sign-in codes or links come by email to the login's Proov inbox address. */
   emailLogin: boolean;
+  /** After signing in, the workspace, organization or branch to choose. */
+  entryChoice: string;
   /** Proov logs in with a password, or uses a pasted signed-in session (Google / Microsoft). */
   kind: 'password' | 'session';
   /** The pasted session; empty keeps the saved one when editing a saved session. */
@@ -49,6 +51,7 @@ const blank = (origin: string, taken: string[], loginUrl?: string): Draft => ({
   hasTotp: false,
   removeTotp: false,
   emailLogin: false,
+  entryChoice: '',
   kind: 'password',
   session: '',
   keep: '30',
@@ -84,14 +87,13 @@ export function LoginsDialog({
     setSaving(true);
     try {
       const keep = draft.keep === 'current' ? {} : { keepDays: draft.keep === 'none' ? null : Number(draft.keep) };
+      const who = { role: draft.role.trim(), loginUrl: draft.loginUrl.trim(), username: draft.username.trim(), entryChoice: draft.entryChoice.trim() || null };
       const saved = await api.saveLogin(
         projectId,
         draft.kind === 'session'
-          ? { role: draft.role.trim(), loginUrl: draft.loginUrl.trim(), username: draft.username.trim(), kind: 'session', ...(draft.session.trim() ? { session: draft.session } : {}), ...keep }
+          ? { ...who, kind: 'session', ...(draft.session.trim() ? { session: draft.session } : {}), ...keep }
           : {
-              role: draft.role.trim(),
-              loginUrl: draft.loginUrl.trim(),
-              username: draft.username.trim(),
+              ...who,
               kind: 'password',
               ...(draft.password ? { password: draft.password } : {}),
               ...(draft.totp.trim() ? { totp: draft.totp.trim() } : draft.removeTotp ? { totp: null } : {}),
@@ -148,6 +150,7 @@ export function LoginsDialog({
       hasTotp: l.authenticator,
       removeTotp: false,
       emailLogin: l.emailLogin,
+      entryChoice: l.entryChoice ?? '',
       kind: l.kind,
       savedKind: l.kind,
       session: '',
@@ -448,6 +451,7 @@ function LoginForm({
             spellCheck={false}
           />
         </label>
+        {ENTRY_CHOICE_FIELD(draft, set('entryChoice'))}
         <label className="field">
           {tr('Keep this login', 'الاحتفاظ بهذا الحساب')}
           <select className="select" value={draft.keep} onChange={set('keep')}>
@@ -545,6 +549,15 @@ function LoginForm({
   );
 }
 
+/** Where test data may go once signed in: nothing is sent to a workspace or branch the owner did not name. */
+const ENTRY_CHOICE_FIELD = (draft: Draft, onChange: (e: { target: { value: string } }) => void) => (
+  <label className="field">
+    {tr('After signing in, choose (optional)', 'بعد تسجيل الدخول، اختر (اختياري)')}
+    <input className="input" value={draft.entryChoice} onChange={onChange} autoComplete="off" spellCheck={false} placeholder={tr('The workspace or branch to test', 'مساحة العمل أو الفرع المطلوب اختباره')} />
+    <span className="faint" style={{ fontSize: 11.5 }}>{tr('Test data is sent only to the one you name here.', 'لا تُرسل بيانات الاختبار إلا إلى ما تكتبه هنا.')}</span>
+  </label>
+);
+
 const KEEP_SELECT = (draft: Draft, onChange: (v: string) => void) => (
   <select className="select" value={draft.keep} onChange={(e) => onChange(e.target.value)}>
     {draft.editing ? (
@@ -581,6 +594,7 @@ function SessionFields({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft)
           {tr('Account (optional label)', 'الحساب (وصف اختياري)')}
           <input className="input" value={draft.username} onChange={set('username')} placeholder={tr('e.g. qa@company.com (Google)', 'مثل qa@company.com (Google)')} dir="ltr" />
         </label>
+        {ENTRY_CHOICE_FIELD(draft, set('entryChoice'))}
         <label className="field">
           {tr('Keep this login', 'الاحتفاظ بهذا الحساب')}
           {KEEP_SELECT(draft, (v) => setDraft({ ...draft, keep: v }))}

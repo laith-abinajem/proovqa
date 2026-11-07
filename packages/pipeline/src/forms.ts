@@ -20,7 +20,7 @@ import { routePattern } from '@proov/crawler';
 import type { DetectorCandidate } from '@proov/detectors';
 import { arabicCaseName } from '@proov/report';
 import { buildInputs } from '@proov/inputs';
-import { endsSession, isDestructive, isOnSite } from '@proov/safety';
+import { isOnSite, labelRisk } from '@proov/safety';
 import { entryNote, judgeReadBack, placesFor, stringsOf, tagForms, type Place, type Sent } from './read-back.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
@@ -409,7 +409,9 @@ function skipReason(form: FoundForm): Said | null {
       ar: 'نموذج دخول — يُختبر بحسابات الاختبار الخاصة بالموقع، لا بكلمات مرور مختلقة أبداً (قد تُقفل الحسابات).',
     };
   if (form.kind === 'payment') return { en: 'Payment form — never filled.', ar: 'نموذج دفع — لا يُملأ أبداً.' };
-  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel))
+  const risk = labelRisk(form.submitLabel);
+  if (risk === 'switches-account') return { en: `"${form.submitLabel}" takes the account to another workspace — never pressed.`, ar: `"${form.submitLabel}" ينقل الحساب إلى مساحة عمل أخرى — لا يُضغط أبداً.` };
+  if (risk)
     return { en: `"${form.submitLabel}" deletes, cancels or logs out — never pressed.`, ar: `"${form.submitLabel}" يحذف أو يلغي أو يسجّل الخروج — لا يُضغط أبداً.` };
   return null;
 }
@@ -684,7 +686,7 @@ async function checkOnPhone(loc: Located, desk: FoundForm, formName: string, cor
         return { kb, o, form: opened.form };
       });
     } catch (e) {
-      return { missing: (e as Error).message.split('\n')[0] ?? 'the phone check could not run' };
+      return { missing: (e as Error).message.split('\n')[0] || 'the phone check could not run' };
     } finally {
       for (const x of ctxs) await x.close().catch(() => {});
     }
@@ -808,7 +810,9 @@ function probeRefusal(loc: Located & { form: FoundForm }, kind: 'login' | 'reset
       en: 'the page needs a login, and the check runs only where a visitor arrives, so no real account is ever tried',
       ar: 'الصفحة تحتاج إلى دخول، والفحص يعمل فقط حيث يصل الزائر، فلا يُجرَّب أي حساب حقيقي أبداً',
     };
-  if (isDestructive(form.submitLabel) || endsSession(form.submitLabel)) return { en: `its button "${form.submitLabel}" deletes, cancels or logs out`, ar: `زرّه "${form.submitLabel}" يحذف أو يلغي أو يسجّل الخروج` };
+  const risk = labelRisk(form.submitLabel);
+  if (risk === 'switches-account') return { en: `its button "${form.submitLabel}" takes the account to another workspace`, ar: `زرّه "${form.submitLabel}" ينقل الحساب إلى مساحة عمل أخرى` };
+  if (risk) return { en: `its button "${form.submitLabel}" deletes, cancels or logs out`, ar: `زرّه "${form.submitLabel}" يحذف أو يلغي أو يسجّل الخروج` };
   if (kind === 'login') {
     const password = form.fields.some((f) => f.type === 'password');
     const account = form.fields.some((f) => f.type === 'email' || (f.type !== 'password' && /user|login|mail|account|phone|mobile|اسم|بريد|جوال|هاتف/i.test(`${f.name} ${f.label}`)));
@@ -1094,7 +1098,7 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
         const openers = await page.getByRole('button', { name: OPENS_FORM }).all();
         for (const b of openers.slice(0, 2)) {
           const label = ((await b.textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim();
-          if (!label || isDestructive(label) || endsSession(label)) continue;
+          if (!label || labelRisk(label)) continue;
           const loc: Located = { target: t, signature: '', openedWith: label };
           const before = new Set((await findForms(page)).map((f) => f.signature));
           const fresh = await load(t, opts, ctxs);

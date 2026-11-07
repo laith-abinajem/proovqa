@@ -2,7 +2,7 @@
 // Complements the network guard: this works at the agent-action level (click/fill/delete/submit).
 
 import type { EnvironmentType } from '@proov/core';
-import { endsSession } from './session-guard.js';
+import { endsSession, switchesAccount } from './session-guard.js';
 
 export type ActionVerb =
   | 'navigate' | 'click' | 'fill' | 'select' | 'check' | 'press' | 'hover' | 'drag'
@@ -32,6 +32,8 @@ export type ActionDecision = { allow: true } | { allow: false; reason: string };
 
 // Destructive verbs in English and Arabic (label-based signal).
 const DESTRUCTIVE = /\b(delete|remove|cancel|close account|deactivate|destroy|wipe)\b|حذف|إلغاء|إزالة|إيقاف/i;
+// Archiving changes a record as deleting does; a link named "Archive" is only a list of old posts.
+const ARCHIVE = /\barchive\b|أرشفة/i;
 
 const READ_ONLY_VERBS = new Set<ActionVerb>([
   'navigate', 'hover', 'scroll', 'wait_for', 'go_back', 'reload', 'switch_locale', 'set_viewport', 'assert', 'read_otp', 'open_inbox',
@@ -39,6 +41,20 @@ const READ_ONLY_VERBS = new Set<ActionVerb>([
 
 export function isDestructive(label: string): boolean {
   return DESTRUCTIVE.test(label);
+}
+
+/** True when a control with this label archives something; callers leave links out. */
+export function archives(label: string): boolean {
+  return ARCHIVE.test(label);
+}
+
+export type LabelRisk = 'ends-session' | 'deletes' | 'switches-account';
+
+/** What pressing a control with this label risks, or null: archiving counts for any control but a link. */
+export function labelRisk(label: string, role?: string): LabelRisk | null {
+  if (endsSession(label)) return 'ends-session';
+  if (isDestructive(label) || (role !== 'link' && archives(label))) return 'deletes';
+  return switchesAccount(label) ? 'switches-account' : null;
 }
 
 export function guardAction(action: AgentAction, ctx: ActionContext): ActionDecision {
@@ -53,8 +69,11 @@ export function guardAction(action: AgentAction, ctx: ActionContext): ActionDeci
   // Logging out would silently turn the rest of a logged-in test into a visitor test.
   if (endsSession(action.targetLabel)) return { allow: false, reason: 'ends-session' };
 
+  // Switching to another workspace moves every later test, and every write, there.
+  if (switchesAccount(action.targetLabel)) return { allow: false, reason: 'switches-account' };
+
   // Destructive actions.
-  if (action.verb === 'delete' || isDestructive(action.targetLabel)) {
+  if (action.verb === 'delete' || isDestructive(action.targetLabel) || archives(action.targetLabel)) {
     if (ctx.envType === 'production') return { allow: false, reason: 'destructive-blocked-on-production' };
     if (!action.onOwnRecord) return { allow: false, reason: 'destructive-only-on-own-records' };
     return { allow: true };

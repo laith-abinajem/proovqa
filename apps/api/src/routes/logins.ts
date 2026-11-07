@@ -30,6 +30,7 @@ interface LoginBody {
   kind?: string;
   session?: string;
   keepDays?: number | null;
+  entryChoice?: string | null;
 }
 
 export const KEEP_DAYS = [1, 7, 30, 90] as const;
@@ -98,6 +99,7 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
     if (password !== undefined && password.length > 500) return reply.code(400).send({ error: 'password too long' });
     const totp = b.totp === null ? null : typeof b.totp === 'string' && b.totp.trim() ? b.totp.trim().slice(0, 1000) : undefined;
     const emailLogin = typeof b.emailLogin === 'boolean' ? b.emailLogin : undefined;
+    const entryChoice = b.entryChoice === undefined ? undefined : typeof b.entryChoice === 'string' && b.entryChoice.trim() ? b.entryChoice.trim().slice(0, 120) : null;
     if (emailLogin && !ctx.inbox) return reply.code(400).send({ error: 'this Proov server has no test inbox set up, so email sign-in is not available' });
     const keepDays = b.keepDays === undefined ? undefined : b.keepDays === null ? null : Number(b.keepDays);
     if (typeof keepDays === 'number' && !(KEEP_DAYS as readonly number[]).includes(keepDays)) return reply.code(400).send({ error: `keepDays must be one of ${KEEP_DAYS.join(', ')} or null` });
@@ -110,6 +112,7 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
         ...(password ? { password } : {}),
         ...(totp !== undefined ? { totp } : {}),
         ...(emailLogin !== undefined ? { emailLogin } : {}),
+        ...(entryChoice !== undefined ? { entryChoice } : {}),
         ...(kind ? { kind } : {}),
         ...(session ? { session } : {}),
       });

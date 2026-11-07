@@ -249,6 +249,9 @@
         "feature/customer-count": {
           "planted": []
         }
+      },
+      "choose": {
+        "owner": "Acme Trading"
       }
     },
     {
@@ -280,6 +283,9 @@
         "feature/patient-count": {
           "planted": []
         }
+      },
+      "choose": {
+        "nurse": "فرع الشمال"
       }
     }
   ]

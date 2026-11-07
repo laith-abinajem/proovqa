@@ -26,6 +26,17 @@ describe('valueDifferences', () => {
     expect(valueDifferences([page('/invoices', row(8, '120.00 SAR')), page('/dashboard', row(8, '135.00 SAR'))])[0]!.label).toBe('Invoice 8');
   });
 
+  it('a row that opens by a click, with no link, is paired with the page headed by its name', () => {
+    const rows = '<table><thead><tr><th>Invoice</th><th>Amount</th></tr></thead><tbody><tr><td>INV-1001</td><td>1,251.00 SAR</td></tr><tr><td>INV-1002</td><td>480.25 SAR</td></tr></tbody></table>';
+    const diffs = valueDifferences([page('/app/invoices', rows), page('/app/invoices/INV-1001', '<h1>INV-1001</h1><p>Amount: 1,250.50 SAR</p>'), page('/app/invoices/INV-1002', '<h1>INV-1002</h1><p>Amount: 480.25 SAR</p>')]);
+    expect(diffs).toEqual([{ label: 'INV-1001', href: `${O}/app/invoices/INV-1001`, on: `${O}/app/invoices`, shows: '1,251.00 SAR', elsewhere: `${O}/app/invoices/INV-1001`, showsThere: '1,250.50 SAR' }]);
+  });
+
+  it('a row with no link and no page headed by its name is compared with nothing', () => {
+    const rows = '<table><tbody><tr><td>Open</td><td>1,251.00 SAR</td></tr></tbody></table>';
+    expect(valueDifferences([page('/app/invoices', rows), page('/app/settings', '<h1>Settings</h1><p>Plan: 49.00 SAR</p>')])).toEqual([]);
+  });
+
   it('two lists that disagree, with the item’s own page not tested', () => {
     const diffs = valueDifferences([page('/invoices', row(8, '120.00 SAR')), page('/dashboard', `<p>Latest: <a href="/invoices/8">Invoice 8</a> — 135.00 SAR</p>`)]);
     expect(diffs).toHaveLength(1);

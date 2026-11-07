@@ -5,9 +5,18 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
-import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk } from '@proov/safety';
+import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk, SAFE_METHODS } from '@proov/safety';
 import { apiCallOf, type ApiCall } from './api-capture.js';
 import { safeRoute } from './safe-route.js';
+
+/** Never sent while logged in: what ends the session, a page load that changes data, and a page load or a write
+ *  that switches the account, but on the way in, where a chooser does. */
+function blockedWhileLoggedIn(req: Request, wayIn: boolean): boolean {
+  const risk = loggedInUrlRisk(req.url(), req.method());
+  if (risk === 'ends-session') return true;
+  if (risk === 'changes-data') return req.isNavigationRequest();
+  return risk === 'switches-account' && !wayIn && (req.isNavigationRequest() || !SAFE_METHODS.has(req.method().toUpperCase()));
+}
 
 /** A logged-in session (cookies + local storage) to start a context with. */
 export type SessionState = Exclude<NonNullable<Parameters<Browser['newContext']>[0]>['storageState'], string | undefined>;
@@ -114,6 +123,9 @@ export interface ContextOptions {
    *  end the session (logout URLs) are then blocked, and so are page loads of plain links that
    *  change data (…/cancel, …/delete), so a logged-in test can never press them. */
   storageState?: SessionState;
+  /** Getting into the app: a chooser's link that switches the account is how the account gets in, so it is
+   *  followed; pages that end the session or change data stay blocked. */
+  wayIn?: boolean;
   /** Headers for the site's own requests only (its host and subdomains): the firewall bypass
    *  header and the staging password. Third-party requests never carry them. */
   siteHeaders?: { site: string; headers: Record<string, string> };
@@ -238,7 +250,7 @@ export class BrowserSession {
     try {
       return await Promise.race([trying, over]);
     } catch (e) {
-      return (e as Error).message.split('\n')[0] ?? 'it could not open a page';
+      return (e as Error).message.split('\n')[0] || 'it could not open a page';
     } finally {
       clearTimeout(timer);
       trying.catch(() => {});
@@ -290,10 +302,7 @@ export class BrowserSession {
         } catch {
           /* not a URL — let it through */
         }
-        if (loggedIn) {
-          const risk = loggedInUrlRisk(u);
-          if (risk === 'ends-session' || (risk === 'changes-data' && req.isNavigationRequest())) return route.abort('blockedbyclient');
-        }
+        if (loggedIn && blockedWhileLoggedIn(req, opts.wayIn === true)) return route.abort('blockedbyclient');
         if (site && isOnSite(u, site.site)) return route.continue({ headers: { ...req.headers(), ...site.headers } });
         return route.continue();
       }));
@@ -314,7 +323,7 @@ export class BrowserSession {
       const body = /html/i.test(contentType || 'text/html') ? await page.content() : null;
       return { status: res?.status() ?? 0, finalUrl: page.url(), contentType, body, headers };
     } catch (e) {
-      return { status: 0, finalUrl: url, contentType: '', body: null, headers: {}, error: ((e as Error).message ?? String(e)).split('\n')[0] ?? 'browser error' };
+      return { status: 0, finalUrl: url, contentType: '', body: null, headers: {}, error: ((e as Error).message ?? String(e)).split('\n')[0] || 'browser error' };
     } finally {
       await page.close().catch(() => {});
     }

@@ -13,7 +13,7 @@ export { checkScrolling } from './scrolling.js';
 export { checkStuckLoading } from './stuck-loading.js';
 export { checkMedia } from './media.js';
 
-import type { BrowserContext } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
 import { runAxe } from './axe.js';
 import type { DetectorCandidate } from './browser-types.js';
 import { checkNonLatinContrast } from './contrast.js';
@@ -55,6 +55,8 @@ export interface PageScanOptions extends ContextOptions {
 export interface PageScanResult {
   /** The browser could not make a session: nothing here says anything about the page. */
   browserProblem?: true;
+  /** The start of what a person sees on the page, read in the browser. */
+  shows?: string;
   url: string;
   finalUrl: string;
   httpStatus: number | null;
@@ -77,7 +79,7 @@ export interface PageScanResult {
   error?: string;
 }
 
-const firstLine = (e: unknown) => ((e as Error)?.message ?? String(e)).split('\n')[0] ?? 'browser error';
+const firstLine = (e: unknown) => ((e as Error)?.message ?? String(e)).split('\n')[0] || 'browser error';
 
 async function closeWithin(ctx: { close(): Promise<void> }, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -93,6 +95,22 @@ async function closeWithin(ctx: { close(): Promise<void> }, ms: number): Promise
   clearTimeout(timer);
   return closed;
 }
+
+/** The page's one picture for the scan: its desktop shot, or the first it has. */
+function sendPicture(shots: PageShot[], onShot?: (body: Uint8Array) => void): void {
+  const picture = shots.find((s) => s.viewport === 'desktop') ?? shots[0];
+  if (picture) onShot?.(picture.body);
+}
+
+const SHOWS_CHARS = 600;
+const shownOn = (page: Page): Promise<string> =>
+  page
+    .locator('body')
+    .innerText({ timeout: 3000 })
+    .then(
+      (text) => text.replace(/\s+/g, ' ').trim().slice(0, SHOWS_CHARS),
+      () => '',
+    );
 
 /** Full browser pass for ONE page in a fresh context: perf, axe, responsive, console/network,
  *  mixed content, element screenshots, page screenshots, then (optionally) element exercise. */
@@ -141,9 +159,9 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       const candidates = [...captureToCandidates(capture, url, !!opts.storageState), ...resp.candidates, ...vulnerableLibraryCandidates(libraries)];
       const shots =
         opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false, ...(opts.shotSizes ? { sizes: opts.shotSizes } : {}) }), [] as PageShot[]);
-      const picture = shots.find((s) => s.viewport === 'desktop') ?? shots[0];
-      if (picture) opts.onShot?.(picture.body);
+      sendPicture(shots, opts.onShot);
       const html = await check('read html', () => page.content(), '');
+      const shows = await shownOn(page);
       const none = { tested: 0, total: 0, skipped: [] };
       return {
         url,
@@ -151,6 +169,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         httpStatus: capture.mainStatus,
         headers: capture.mainHeaders,
         html,
+        shows,
         candidates,
         shots,
         metrics: null,
@@ -175,7 +194,9 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const candidates: DetectorCandidate[] = [...back, ...stuck, ...axe, ...contrast, ...resp.candidates, ...consoleNet, ...(metrics ? perfCandidates(metrics) : []), ...vulnerableLibraryCandidates(libraries)];
     if (opts.elementShots !== false) await check('element screenshots', () => attachElementShots(page, candidates), undefined);
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
+    sendPicture(shots, opts.onShot);
     const html = await check('read html', () => page.content(), '');
+    const shows = await shownOn(page);
     const finalUrl = page.url();
     // Videos and sound files: after the screenshots, as loading them changes the page.
     candidates.push(...(await check('media', () => checkMedia(page, { allowPrivate: !!opts.allowPrivate }), [] as DetectorCandidate[])));
@@ -202,6 +223,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       httpStatus: capture.mainStatus,
       headers: capture.mainHeaders,
       html,
+      shows,
       candidates,
       shots,
       metrics,

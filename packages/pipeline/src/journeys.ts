@@ -26,11 +26,15 @@ const plain = (s: string) => s.normalize('NFKC').replace(/[\u064B-\u0652\u0640]/
 /** A form's own address names what it does: /payment, /order/place. */
 const FORM_SENDS = /\b(payment|order place|checkout complete|checkout confirm)\b/i;
 
+/** Buying or upgrading, as a control's own words, is paying; a journey may be named for what it buys, and a menu
+ *  of purchase orders is no purchase. */
+const BUYS = /^(buy|purchase|upgrade)( now| it| this| plan| to [\w ]{1,20})?$|^(شراء|ترقية)( الان)?$/i;
+
 /** Why a journey never presses this control (it would pay, order, book or make an account), or
  *  null. Judged on the element the step reaches; a link only opens a page, so most links pass. */
 export function journeyRefusal(p: Pressed): string | null {
-  const name = plain(`${p.name} ${p.more ?? ''}`);
-  const refused = p.role === 'link' ? PAY_LINK.test(name) : NEVER.test(name) || (p.role === 'form' && FORM_SENDS.test(name));
+  const name = plain(`${p.name} ${p.shown ?? ''} ${p.more ?? ''}`);
+  const refused = p.role === 'link' ? PAY_LINK.test(name) : NEVER.test(name) || (p.role !== 'form' && [p.name, p.shown].some((w) => !!w && BUYS.test(plain(w)))) || (p.role === 'form' && FORM_SENDS.test(name));
   return refused ? `"${p.name.slice(0, 80)}" is never pressed: Proov never pays, orders, books or creates an account — prove what the journey reached instead` : null;
 }
 

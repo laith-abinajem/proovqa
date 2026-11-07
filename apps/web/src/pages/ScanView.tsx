@@ -948,6 +948,17 @@ function LoginsPanel({ logins }: { logins: LoginCoverage[] }) {
                   {tr(`${plural(l.skippedLinks, 'link')} not opened (log out, cancel, delete…)`, `لم يُفتح ${l.skippedLinks} رابط (تسجيل الخروج، الإلغاء، الحذف…)`)}
                 </div>
               ) : null}
+              {l.ok && l.entered === false ? (
+                <div className="faint" style={{ fontSize: 12.5 }}>
+                  {tr('Logged in, but Proov did not get into the app itself, so it sent no test data there.', 'تم تسجيل الدخول، لكن Proov لم يصل إلى التطبيق نفسه، فلم يرسل إليه بيانات اختبار.')}
+                </div>
+              ) : null}
+              {l.ok && l.app ? (
+                <div className="faint" style={{ fontSize: 12.5 }}>
+                  {tr('Inside, Proov found: ', 'وجد Proov في الداخل: ')}
+                  {l.app}
+                </div>
+              ) : null}
             </div>
           </div>
         ))}

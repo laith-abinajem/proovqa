@@ -251,6 +251,8 @@ export const siteLogins = pgTable(
     totp: jsonb('totp').$type<{ v: 1; kid: string; dek: string; data: string }>(),
     /** The site sends sign-in codes or links by email, to this login's Proov inbox address. */
     emailLogin: boolean('email_login').notNull().default(false),
+    /** After signing in, the workspace, organization or branch to choose: named by the owner, so test data may go there. */
+    entryChoice: text('entry_choice'),
     /** 'password' (Proov logs in) or 'session' (a pasted signed-in session, for sites whose only
      *  sign-in is Google / Microsoft; `secret` then holds the session, `login_url` a page only
      *  that account can open). */

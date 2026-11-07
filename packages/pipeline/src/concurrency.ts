@@ -250,7 +250,7 @@ export async function runConcurrency(o: ConcurrencyOptions): Promise<{ report: C
         const toLogin = !!run && !!location && status >= 300 && status < 400 && run.isLoggedOut(new URL(location, url).href, undefined, undefined, url);
         return { status, ms: Date.now() - s, ...(run && (toLogin || status === 401 || status === 403) ? { loggedOut: true } : {}) };
       } catch (e) {
-        return { status: 0, ms: Date.now() - s, error: (e as Error).message.split('\n')[0] ?? 'failed' };
+        return { status: 0, ms: Date.now() - s, error: (e as Error).message.split('\n')[0] || 'failed' };
       }
     };
 

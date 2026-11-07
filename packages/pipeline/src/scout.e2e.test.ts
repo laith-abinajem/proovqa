@@ -1,0 +1,132 @@
+// An app with no links behind its login (needs Postgres and Chromium), with a scripted model: the crawler alone sees
+// nothing, and Scout gets in through boxes that are no buttons. Whatever it chose by itself gets no test data.
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { vaultKeyFrom } from '@proov/auth-kit';
+import { createDb, schema } from '@proov/db';
+import { createStorage } from '@proov/storage';
+import { eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { saveLogin } from './logins.js';
+import { createScan, getOrCreateProject } from './project.js';
+import { runScan, type LoginCoverage } from './scan.js';
+import { freshSite, TEST_DB_URL } from './test-db.js';
+import type { ModelGateway } from './triage.js';
+
+const db = createDb(TEST_DB_URL);
+const vaultKey = vaultKeyFrom('e2e-vault-key-0123456789abcdef0123');
+const storage = createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(), 'proov-scout-')), s3: { endpoint: 'http://unused', accessKey: '', secretKey: '', bucket: '' } });
+
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Books</title><style>.card{cursor:pointer;padding:12px}</style></head><body><div id="app"></div><script>
+const root = document.getElementById('app');
+const go = (p) => { history.pushState({}, '', p); draw(); };
+function draw() {
+  const token = localStorage.getItem('token');
+  if (!token) {
+    root.innerHTML = '<main><h1>Sign in</h1><form id="f"><label>Email <input name="email" type="email" autocomplete="username"></label><label>Password <input name="password" type="password" autocomplete="current-password"></label><button>Log in</button></form></main>';
+    document.getElementById('f').onsubmit = async (e) => {
+      e.preventDefault();
+      const r = await fetch('/api/login', { method: 'POST' });
+      localStorage.setItem('token', (await r.json()).token);
+      draw();
+    };
+    return;
+  }
+  if (!localStorage.getItem('workspace')) {
+    root.innerHTML = '<main><h1>Your workspaces</h1><div class="card" id="w"><strong>Acme</strong></div></main>';
+    document.getElementById('w').onclick = () => { localStorage.setItem('workspace', 'acme'); go('/app'); };
+    return;
+  }
+  const path = location.pathname === '/' || location.pathname === '/login' ? '/app' : location.pathname;
+  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button><button data-go="/app/people">People</button></nav>';
+  const body = path === '/app/notes' ? '<form id="note"><label>Note <input name="note" required></label><button>Save note</button></form>' : path === '/app/people' ? '<p>Nobody yet.</p>' : '<p>Welcome back.</p>';
+  root.innerHTML = menu + '<main><h1>' + path + '</h1>' + body + '</main>';
+  for (const b of root.querySelectorAll('[data-go]')) b.onclick = () => go(b.dataset.go);
+  const note = document.getElementById('note');
+  if (note) note.onsubmit = async (e) => { e.preventDefault(); await fetch('/api/notes', { method: 'POST', body: '{}' }); };
+}
+draw();
+</script></body></html>`;
+
+const scripted: ModelGateway = {
+  run: async (req) => {
+    if (req.system.startsWith('You help test')) return { text: req.prompt.includes('Your workspaces') ? '{"next":{"kind":"click","target":{"text":"Acme"}},"choosing":"Acme"}' : '{"inside":true,"app":"A notes app"}' };
+    if (req.system.startsWith('You map a web app')) return { text: '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"}]}' };
+    return { text: '{"verdict":"unsure"}' };
+  },
+};
+
+let server: Server | null = null;
+afterEach(async () => {
+  server?.closeAllConnections();
+  await new Promise((r) => (server ? server.close(r) : r(null)));
+  server = null;
+});
+
+async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway }) {
+  const posts: string[] = [];
+  server = createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/api/login') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"token":"t"}');
+    if (req.method !== 'GET') posts.push(`${req.method} ${req.url}`);
+    if ((req.url ?? '').startsWith('/api/')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
+  });
+  await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  await freshSite(db, base);
+  const { projectId } = await getOrCreateProject(db, base);
+  await saveLogin(db, vaultKey, projectId, { role: 'owner', loginUrl: `${base}login`, username: 'o@books.test', password: 'Owner-Pass-1', keepDays: 1, ...(o.entryChoice ? { entryChoice: o.entryChoice } : {}) });
+  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: 'test', submitForms: true, journeys: false, conditions: false });
+  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}) });
+  const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
+  const visited = (await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId))).map((p) => new URL(p.url ?? '').pathname);
+  const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string };
+  return { out, row: row!, cov, visited, posts };
+}
+
+describe('an app with no links behind its login', () => {
+  it('with no AI nothing inside is seen, there is no score, and it says so', async () => {
+    const { out, row, cov, visited } = await scan({ ai: false });
+    expect(visited).not.toContain('/app/notes');
+    expect(row.scores).toEqual({});
+    expect(out.verdict?.verdict).toBe('not-ready');
+    expect(cov.appNotReached).toMatch(/may not have been tested/);
+  }, 200_000);
+
+  it('Scout gets in through a box that is no button and finds the screens, and what it chose gets no test data', async () => {
+    const { out, row, cov, visited, posts } = await scan({ ai: true });
+    expect(cov.logins[0]).toMatchObject({ entered: true, app: 'A notes app' });
+    expect(cov.logins[0]!.message).toContain('Proov then went in: Click "Acme"');
+    expect(visited).toEqual(expect.arrayContaining(['/app', '/app/notes', '/app/people']));
+    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'Acme', why: 'self-chosen' });
+    expect(cov.appNotReached).toBeUndefined();
+    expect(Object.keys(row.scores as object).length).toBeGreaterThan(0);
+    expect(out.status).toBe('done');
+    expect(posts).toEqual([]);
+  }, 300_000);
+
+  it('the AI saying it picked nothing is not taken on its word: what it clicked still gets no test data', async () => {
+    const quiet: ModelGateway = { run: async (req) => (req.system.startsWith('You help test') && req.prompt.includes('Your workspaces') ? { text: '{"next":{"kind":"click","target":{"text":"Acme"}},"choosing":false}' } : scripted.run(req)) };
+    const { cov, posts } = await scan({ ai: true, gateway: quiet });
+    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'Acme', why: 'self-chosen' });
+    expect(posts).toEqual([]);
+  }, 300_000);
+
+  it('an AI whose answers lead nowhere leaves the account outside, and nothing is sent, as it is not known where it is', async () => {
+    const lost: ModelGateway = { run: async (req) => (req.system.startsWith('You help test') ? { text: '{"verdict":"unsure"}' } : scripted.run(req)) };
+    const { cov, posts } = await scan({ ai: true, gateway: lost });
+    expect(cov.logins[0]).toMatchObject({ entered: false });
+    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'the way in', why: 'outside' });
+    expect(cov.notCovered.join('\n')).toContain('could not get into the app (the way in could not be worked out), so it sent no test data there');
+    expect(posts).toEqual([]);
+  }, 300_000);
+
+  it('once the owner names it, test data may go there', async () => {
+    const { cov, posts } = await scan({ ai: true, entryChoice: 'Acme' });
+    expect(cov.heldWrites).toBeUndefined();
+    expect(posts).toContain('POST /api/notes');
+  }, 300_000);
+});
