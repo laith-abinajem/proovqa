@@ -61,6 +61,9 @@ const PAYMENTS: Array<[string, RegExp]> = [
   ['Apple Pay', /apple-pay|applepay/i],
 ];
 
+/** Below this many links, a page's own HTML is likely only a shell its scripts draw the page into. */
+export const FEW_LINKS = 5;
+
 export function profileSite(homeHtml: string, discoveredUrls: string[] = []): SiteProfile {
   const root = parse(homeHtml);
   const lowerHtml = homeHtml;
@@ -93,7 +96,7 @@ export function profileSite(homeHtml: string, discoveredUrls: string[] = []): Si
     allLinks.some((h) => /\/(cart|basket|checkout|bag)(\b|\/|$)/.test(h)) || /add to cart|أضف إلى السلة|السلة/.test(linkText);
   const hasProductSchema = /"@type"\s*:\s*"(Product|Offer)"/.test(lowerHtml) || root.querySelectorAll('[itemtype*="Product"]').length > 0;
   const spa = frameworks.some((f) => ['Next.js', 'Nuxt', 'React', 'Vue', 'Angular', 'Svelte'].includes(f)) &&
-    root.querySelectorAll('a[href]').length < 5;
+    root.querySelectorAll('a[href]').length < FEW_LINKS;
 
   const pageCount = Math.max(1, discoveredUrls.length);
   const profiles: Profile[] = [];
@@ -119,3 +122,20 @@ export function profileSite(homeHtml: string, discoveredUrls: string[] = []): Si
     signals: { hasLoginForm, hasSignup, hasCart, hasProductSchema, paymentProviders, forms, spa },
   };
 }
+
+const SHOWN_FIELD = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="image"]):not([type="reset"]), select, textarea';
+const MAX_WALL_LINKS = 8;
+
+/** A page that only asks for a password before showing the site (a staging or pre-launch lock): a form whose one
+ *  field is a password, on a page with almost no links. A login also names the account; a reset asks twice. */
+export function isPasswordWall(html: string): boolean {
+  if (!/type\s*=\s*["']?password/i.test(html)) return false;
+  const root = parse(html);
+  if (root.querySelectorAll('a[href]').length > MAX_WALL_LINKS) return false;
+  const holders = root.querySelectorAll('form');
+  return (holders.length ? holders : [root]).some((holder) => {
+    const fields = holder.querySelectorAll(SHOWN_FIELD);
+    return fields.length === 1 && (fields[0]!.getAttribute('type') ?? '').toLowerCase() === 'password';
+  });
+}
+

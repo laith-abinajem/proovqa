@@ -132,6 +132,16 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Prom
   await Promise.all(workers);
 }
 
+/** The site's own pages that a page's HTML links to (no scripts, styles or pictures), each once. */
+export function siteLinks(html: string, pageUrl: string, site: string): string[] {
+  const out = new Set<string>();
+  for (const a of parse(html).querySelectorAll('a[href]')) {
+    const n = normalizeUrl(a.getAttribute('href') ?? '', pageUrl);
+    if (n && !isAsset(n) && sameSite(n, site)) out.add(n);
+  }
+  return [...out];
+}
+
 export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Promise<CrawlResult> {
   const maxPages = opts.maxPages ?? 40;
   const maxDepth = opts.maxDepth ?? 3;

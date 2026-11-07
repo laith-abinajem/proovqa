@@ -375,6 +375,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
   const browsers = (ctx.engines?.length ? ctx.engines : ctx.engine ? [ctx.engine] : ['Chromium']).map((e) => e.replace(/^(\S+ \d+)[.\d]*$/, '$1'));
   const checklist = s.checklist ?? [];
   const pagesTested = Number(cov['pagesTested'] ?? detail.pages.length);
+  const checksRun = cov['checksRun'] as { checked: number; of: number } | undefined;
   const headline = verdictHeadline({
     verdict: verdict.verdict,
     openBySeverity: counts,
@@ -426,6 +427,13 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
           <div className="stack" style={{ gap: 6 }}>
             <div className="eyebrow">{tr('Score', 'الدرجة')}</div>
             <Grade score={score} large />
+            {checksRun ? (
+              <div className="faint" style={{ fontSize: 12 }}>
+                {typeof cov['tooLittleTested'] === 'string'
+                  ? tr(`Too little tested for a score: ${checksRun.checked} of ${checksRun.of} checks`, `اختُبر القليل فلا درجة: ${checksRun.checked} من ${checksRun.of} فحصًا`)
+                  : tr(`From ${checksRun.checked} of ${checksRun.of} checks on ${pagesTested} pages`, `من ${checksRun.checked} من ${checksRun.of} فحصًا على ${pagesTested} صفحة`)}
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

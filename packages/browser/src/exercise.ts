@@ -34,6 +34,8 @@ export const ERROR_WORDING =
 export interface ExerciseResult {
   total: number;
   tested: number;
+  /** Controls clicked and then watched for an error message (toggles are only checked for doing anything). */
+  clicked: number;
   skipped: { label: string; reason: string }[];
   candidates: DetectorCandidate[];
 }
@@ -292,7 +294,7 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
   const guard = await guardNetwork(page, url, opts);
   const net = guard.net;
 
-  const result: ExerciseResult = { total: 0, tested: 0, skipped: [], candidates: [] };
+  const result: ExerciseResult = { total: 0, tested: 0, clicked: 0, skipped: [], candidates: [] };
   try {
     let tagged = await tagClickables(page);
     result.total = tagged.length;
@@ -317,6 +319,7 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
         let shot: Uint8Array | undefined;
         const first = await clickOnce(page, t.selector, page.url(), net);
         result.tested++;
+        result.clicked++;
         const failure = errorAfterClick(t.label, t.selector, first);
         if (failure) {
           const pageShot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 3000 }).catch(() => undefined);

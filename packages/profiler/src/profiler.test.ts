@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { profileSite } from './index.js';
+import { isPasswordWall, profileSite } from './index.js';
 
 describe('profileSite', () => {
   it('profiles the bug zoo as a small Arabic page (P1)', () => {
@@ -38,3 +38,20 @@ describe('profileSite', () => {
     expect(profileSite('<html lang="en"></html>', urls).profiles).toContain('P2');
   });
 });
+
+describe('a page that only asks for a password', () => {
+  const page = (body: string) => `<!doctype html><html><body>${body}</body></html>`;
+  it('is a lock on the whole site, with or without a form around the box', () => {
+    expect(isPasswordWall(page('<h1>Opening soon</h1><form method="post" action="/password"><input type="hidden" name="t" value="1"><label>Password <input type="password" name="password"></label><button>Enter</button></form><a href="/admin">Owner? Log in</a>'))).toBe(true);
+    expect(isPasswordWall(page('<p>This site is private.</p><input type="password" id="pw"><button>Unlock</button>'))).toBe(true);
+    expect(isPasswordWall(page('<form><input type="email" name="notify"><button>Notify me</button></form><form><input type="password" name="password"><button>Enter</button></form>'))).toBe(true);
+  });
+  it('is not a login, a new-password page, or a site with its menus', () => {
+    expect(isPasswordWall(page('<form><input type="email" name="email"><input type="password" name="password"><button>Log in</button></form>'))).toBe(false);
+    expect(isPasswordWall(page('<form><input type="password" name="new"><input type="password" name="confirm"><button>Save</button></form>'))).toBe(false);
+    const menu = Array.from({ length: 9 }, (_, i) => `<a href="/p${i}">Page ${i}</a>`).join('');
+    expect(isPasswordWall(page(`<nav>${menu}</nav><form><input type="password" name="post_password"><button>Enter</button></form>`))).toBe(false);
+    expect(isPasswordWall(page('<h1>Welcome</h1><p>No form here.</p>'))).toBe(false);
+  });
+});
+

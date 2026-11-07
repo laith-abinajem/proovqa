@@ -6,6 +6,9 @@ import { groupCandidates } from './findings.js';
 import { defaultJourneys, journeyRefusal, MAX_JOURNEYS, planJourneys } from './journeys.js';
 import type { ModelGateway } from './triage.js';
 
+/** A scan where every kind of check ran. */
+const RAN = { pages: 3, controls: 4, actionsChecked: 3, entriesReadBack: 1, listsSearched: 1, timesChecked: 2, mediaChecked: 1 };
+
 const O = 'https://shop.test';
 const shop = { profiles: ['P1', 'P2', 'P3'] as ('P1' | 'P2' | 'P3' | 'P4')[], primary: 'P3' as const, platform: 'Salla', signals: { hasLoginForm: false, hasSignup: true, hasCart: true, hasProductSchema: true, paymentProviders: [], forms: 2, spa: false } };
 const app = { ...shop, profiles: ['P1', 'P4'] as ('P1' | 'P2' | 'P3' | 'P4')[], primary: 'P4' as const, platform: null, signals: { ...shop.signals, hasCart: false, hasLoginForm: true } };
@@ -105,13 +108,13 @@ describe('journeys in the go-live checklist', () => {
   const profile = { ...shop, frameworks: [], locales: ['en'], primaryLocale: 'en', rtl: false, pageCount: 5 };
   const ran = (outcome: 'passed' | 'failed' | 'not-verified') => ({ name: 'Money tour', verify: 'x', startUrl: `${O}/`, outcome, steps: [] });
   it('a local address is not judged on https, and a public one still is', () => {
-    const https = (over: object) => buildChecklist(groupCandidates([]), { profile, facts: { ...facts, https: false }, homeOk: true, browserRan: true, isFile: false, ...over }).find((r) => r.key === 'https')!.state;
+    const https = (over: object) => buildChecklist(groupCandidates([]), { profile, facts: { ...facts, https: false }, homeOk: true, browserRan: true, isFile: false, ran: RAN, ...over }).find((r) => r.key === 'https')!.state;
     expect(https({ localAddress: true })).toBe('not-applicable');
     expect(https({ localAddress: false })).toBe('failed');
     expect(https({})).toBe('failed');
   });
 
-  const flows = (journeys: ReturnType<typeof ran>[], groups = groupCandidates([])) => buildChecklist(groups, { profile, facts, homeOk: true, browserRan: true, isFile: false, journeys }).find((i) => i.key === 'business-flows');
+  const flows = (journeys: ReturnType<typeof ran>[], groups = groupCandidates([])) => buildChecklist(groups, { profile, facts, homeOk: true, browserRan: true, isFile: false, ran: RAN, journeys }).find((i) => i.key === 'business-flows');
 
   it('every journey working passes "Critical flows complete"; one not verified leaves it untested', () => {
     expect(flows([ran('passed')])).toMatchObject({ state: 'passed', note: '1 of 1 main journey(s) work' });
@@ -123,7 +126,7 @@ describe('journeys in the go-live checklist', () => {
     const failed = groupCandidates([
       { detector: 'journeys', ruleId: 'journey-failed', category: 'functional', severity: 'S2', oracle: 'purpose', deterministic: false, reproductions: 2, title: 'A main journey does not work: Money tour', locator: 'journey:0', pageUrl: `${O}/`, pageKey: 'p0', critical: true, viewport: 'desktop', browser: 'chromium', locale: 'en' },
     ]);
-    const items = buildChecklist(failed, { profile, facts, homeOk: true, browserRan: true, isFile: false, journeys: [ran('failed')] });
+    const items = buildChecklist(failed, { profile, facts, homeOk: true, browserRan: true, isFile: false, ran: RAN, journeys: [ran('failed')] });
     expect(items.find((i) => i.key === 'business-flows')?.state).toBe('failed');
     expect(computeVerdict(items, []).verdict).toBe('not-ready');
   });

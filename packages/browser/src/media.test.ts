@@ -71,7 +71,7 @@ afterAll(async () => {
   server.close();
 });
 
-async function media(path: string) {
+async function looked(path: string) {
   const ctx = await session.newContext({ allowPrivate: true });
   try {
     const page = await ctx.newPage();
@@ -82,8 +82,13 @@ async function media(path: string) {
     await ctx.close();
   }
 }
+const media = async (path: string) => (await looked(path)).candidates;
 
 describe('videos and sound files', () => {
+  it('counts a file as looked at once its address answered', async () => {
+    expect((await looked('/plays')).checked).toBe(1);
+  }, 60_000);
+
   it('a sound file that plays, an MP4 (its playing is not judged), and a stream are not reported', async () => {
     for (const p of ['/plays', '/h264', '/stream']) expect([p, await media(p)]).toEqual([p, []]);
   }, 60_000);

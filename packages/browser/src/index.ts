@@ -66,6 +66,9 @@ export interface PageScanResult {
   shots: PageShot[];
   metrics: PerfMetrics | null;
   elements: { tested: number; total: number; skipped: { label: string; reason: string }[] };
+  /** What some checks found to check: a list searched, videos or sound files looked at, controls clicked and watched
+   *  for an error (none means not tested). */
+  checked: { listSearched: boolean; media: number; actions: number };
   /** Checks that failed on this page — the page result is partial, and the report says so. */
   checkErrors: string[];
   /** Responsive result per screen size (empty when the check could not run). */
@@ -128,6 +131,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     shots: [],
     metrics: null,
     elements: { tested: 0, total: 0, skipped: [] },
+    checked: { listSearched: false, media: 0, actions: 0 },
     checkErrors,
     screens: [],
     evidence: { console: [], network: [] },
@@ -174,6 +178,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         shots,
         metrics: null,
         elements: none,
+        checked: { listSearched: false, media: 0, actions: 0 },
         checkErrors,
         screens: resp.screens,
         evidence: { console: capture.console, network: capture.network },
@@ -199,7 +204,9 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const shows = await shownOn(page);
     const finalUrl = page.url();
     // Videos and sound files: after the screenshots, as loading them changes the page.
-    candidates.push(...(await check('media', () => checkMedia(page, { allowPrivate: !!opts.allowPrivate }), [] as DetectorCandidate[])));
+    const media = await check('media', () => checkMedia(page, { allowPrivate: !!opts.allowPrivate }), { candidates: [] as DetectorCandidate[], checked: 0 });
+    candidates.push(...media.candidates);
+    const checked = { listSearched: false, media: media.checked, actions: 0 };
     // Scrolling moves the page (and may reload it): after the screenshots and the HTML.
     candidates.push(...(await check('scrolling', () => checkScrolling(page, finalUrl), [] as DetectorCandidate[])));
     let elements: PageScanResult['elements'] = { tested: 0, total: 0, skipped: [] };
@@ -208,12 +215,14 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       const search = await check('list search', () => checkListSearch(page, finalUrl, exercise), null);
       if (search) {
         candidates.push(...search.candidates);
+        checked.listSearched = search.searched;
         // The search left the page filtered (or on its results): the controls are clicked on the page as it loads.
         if (search.typed) await check('reload after list search', () => page.goto(finalUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }), null);
       }
       const ex = await check('element exercise', () => exerciseElements(page, finalUrl, exercise), null);
       if (ex) {
         elements = { tested: ex.tested, total: ex.total, skipped: ex.skipped };
+        checked.actions = ex.clicked;
         candidates.push(...ex.candidates);
       }
     }
@@ -228,6 +237,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       shots,
       metrics,
       elements,
+      checked,
       checkErrors,
       screens: resp.screens,
       evidence: { console: capture.console, network: capture.network },

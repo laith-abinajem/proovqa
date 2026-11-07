@@ -118,8 +118,9 @@ describe('list search on a page', () => {
   it('a search box that does nothing is reported; a page without one is not tested', async () => {
     const dead = await run('/dead');
     expect(dead.candidates.map((c) => [c.ruleId, c.reproductions])).toEqual([['list-search-does-nothing', 2]]);
+    expect(dead.searched).toBe(true);
     expect(dead.candidates[0]!.detail).toBe('Searched "Haddad", a word from one row. All 4 rows stayed as they were, 3 of them without "Haddad".');
     const none = await run('/no-box');
-    expect(none).toEqual({ note: 'List search not tested: no search box beside a list of rows.', typed: false, candidates: [] });
+    expect(none).toEqual({ note: 'List search not tested: no search box beside a list of rows.', typed: false, searched: false, candidates: [] });
   }, 90_000);
 });

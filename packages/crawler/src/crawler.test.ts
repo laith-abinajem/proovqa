@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crawlSite, isDisallowed, normalizeUrl, parseRobots, parseSitemap, routePattern, sameSite } from './index.js';
+import { crawlSite, isDisallowed, normalizeUrl, parseRobots, parseSitemap, routePattern, sameSite, siteLinks } from './index.js';
 
 // A tiny fake website served by a fake fetch.
 const SITE: Record<string, { status: number; body: string; ct?: string }> = {
@@ -296,5 +296,12 @@ describe('page cap', () => {
     const small = await crawlSite('https://cap.test/', { fetchImpl: f, maxPages: 1, sitemaps: false, maxExternalChecks: 0 });
     expect(small.capped).toBe(true);
     expect(small.notOpened).toBe(2);
+  });
+});
+
+describe('the site\'s own links in a page', () => {
+  it('are its pages, each once, without other sites, scripts or pictures', () => {
+    const html = '<a href="/a">A</a><a href="/a#top">A again</a><a href="https://other.test/x">X</a><a href="/logo.png">Logo</a><a href="b">B</a>';
+    expect(siteLinks(html, 'https://shop.test/dir/', 'https://shop.test/').sort()).toEqual(['https://shop.test/a', 'https://shop.test/dir/b']);
   });
 });

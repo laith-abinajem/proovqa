@@ -117,6 +117,7 @@ describe('reading saved entries back', () => {
     expect(r.reports[0]!.note).not.toContain('"Complete, correct entry"');
     expect(r.reports[0]!.note).not.toContain("the form's page");
     expect(r.reports[0]!.noteAr).toContain('يُقرأ كما كُتب');
+    expect(r.reports[0]!.readBack).toBe(1);
   }, 120_000);
 
   it('text escaped twice is reported with what was typed and what came back, in English and Arabic', async () => {
@@ -138,5 +139,7 @@ describe('reading saved entries back', () => {
     const hidden = await run('hidden');
     expect(hidden.candidates.filter((c) => c.candidate.ruleId.startsWith('form-saved-'))).toEqual([]);
     expect(hidden.reports[0]!.note).toContain('was not found to read back — looked at the form\'s page');
+    // Saved, but found nowhere to read back: it was not read back.
+    expect(hidden.reports[0]!.readBack ?? 0).toBe(0);
   }, 180_000);
 });

@@ -183,6 +183,7 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
       elementsTested: Number(cov['elementsTested'] ?? 0),
       elementsTotal: Number(cov['elementsTotal'] ?? 0),
       notCovered: (cov['notCovered'] as string[] | undefined) ?? [],
+      ...(cov['checksRun'] ? { checksRun: cov['checksRun'] as ReportData['coverage']['checksRun'] } : {}),
     },
     scores: (scan.scores ?? undefined) as Record<string, number | null> | undefined,
     checklist: (scan.checklist ?? undefined) as ReportData['checklist'],

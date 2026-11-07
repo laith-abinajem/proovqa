@@ -108,6 +108,8 @@ describe('error after a click', () => {
       const errors = r.candidates.filter((c) => c.ruleId === 'ui-error-after-click');
       expect(errors.map((c) => c.title).sort()).toEqual(['Clicking "Load report" ends in an error', 'Clicking "Refresh list" ends in an error']);
       expect(errors.every((c) => c.reproductions === 2)).toBe(true);
+      // Each control clicked was watched for an error message afterwards.
+      expect(r.clicked).toBeGreaterThanOrEqual(2);
       expect(errors.find((c) => c.title.includes('Refresh'))?.detail).toBe('The page showed: "Something went wrong. Please try again.".');
       expect(errors.find((c) => c.title.includes('Load report'))?.detail).toBe(`The site's server answered HTTP 500 for ${base}/api/report.`);
       // "Save view" posted, Proov blocked it on production, and the page said it failed: Proov's doing.

@@ -66,6 +66,8 @@ export interface FormReport {
   shotKey?: string;
   /** Entries that reached the server and were accepted: test records the site now holds. */
   created: number;
+  /** Of those, the entries found again on the site and compared with what was typed. */
+  readBack?: number;
   /** The ledger of those records, for cleanup. */
   records?: CreatedRecord[];
   /** The form on a phone: the keyboard, and the correct entry (never sent). */
@@ -1175,7 +1177,7 @@ function otherValues(values: FormValues, form: FoundForm, tag: string): { label:
 
 /** Step 7: the saved entry, read back where the site shows it. A missing entry at its own address
  *  is read once more a few seconds later (a site that saves in the background) before it counts. */
-async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: Said; nowhere?: true; judgement?: Judgement }> {
+async function readBackEntry(loc: Located, sent: Sent, resource: string | undefined, named: boolean, formName: string, opts: FormTestOptions): Promise<{ note: Said; nowhere?: true; judgement?: Judgement ; failed?: true}> {
   const ctxs: BrowserContext[] = [];
   try {
     return await within(opts.caseLimitMs ?? CASE_LIMIT_MS, 'reading the saved entry back', async () => {
@@ -1196,7 +1198,7 @@ async function readBackEntry(loc: Located, sent: Sent, resource: string | undefi
       return { ...first, judgement: { ...first.judgement, reproductions: 2 } };
     });
   } catch (e) {
-    return { note: entryNote(sent.caseName, 'failed', (e as Error).message.split('\n')[0] ?? '') };
+    return { note: entryNote(sent.caseName, 'failed', (e as Error).message.split('\n')[0] ?? ''), failed: true };
   } finally {
     for (const x of ctxs) await x.close().catch(() => {});
   }
@@ -1371,6 +1373,7 @@ export async function testForms(
       const rb = await readBackEntry(loc, s.sent, s.resource, s.named, formName, opts);
       if (rb.nowhere && i < inOrder.length - 1) continue;
       addNote(report, rb.note);
+      if (!rb.nowhere && !rb.failed) report.readBack = (report.readBack ?? 0) + 1;
       if (rb.judgement) candidates.push({ target: loc.target, candidate: { detector: 'forms-live', locator: `${formName} — ${s.sent.caseName}, read back`, ...rb.judgement } as DetectorCandidate });
       break;
     }

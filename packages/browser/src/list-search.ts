@@ -16,6 +16,8 @@ export interface ListSearchResult {
   note: string;
   /** Something was typed into the page's search box: the page is no longer as it loaded. */
   typed: boolean;
+  /** A list was searched and what it showed judged; false when there was none to search, or it could not be. */
+  searched: boolean;
   candidates: DetectorCandidate[];
 }
 
@@ -238,10 +240,10 @@ async function searchOnce(page: Page, url: string, opts: NetGuardOptions): Promi
  *  freshly loaded page before it counts. Leaves the page on whatever the search showed. */
 export async function checkListSearch(page: Page, url: string, opts: NetGuardOptions): Promise<ListSearchResult> {
   const first = await searchOnce(page, url, opts);
-  if ('skip' in first) return { note: `List search not tested: ${first.skip}.`, typed: first.typed, candidates: [] };
+  if ('skip' in first) return { note: `List search not tested: ${first.skip}.`, typed: first.typed, searched: false, candidates: [] };
   const note = `List search: "${first.list.boxLabel}" searched for "${first.word}" over ${first.list.rows.length} rows.`;
   const verdict = judgeSearch(first.word, first.list.rows, first.after, first.anywhere, first.list.boxLabel);
-  if (!verdict) return { note, typed: true, candidates: [] };
+  if (!verdict) return { note, typed: true, searched: true, candidates: [] };
   // Once more on a freshly loaded page before it counts as a bug; seen once it stays "needs review".
   const repeated = async () => {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -250,8 +252,8 @@ export async function checkListSearch(page: Page, url: string, opts: NetGuardOpt
     return !('skip' in again) && judgeSearch(again.word, again.list.rows, again.after, again.anywhere, again.list.boxLabel)?.ruleId === verdict.ruleId;
   };
   try {
-    return { note, typed: true, candidates: [{ ...verdict, reproductions: (await repeated()) ? 2 : 1 }] };
+    return { note, typed: true, searched: true, candidates: [{ ...verdict, reproductions: (await repeated()) ? 2 : 1 }] };
   } catch (e) {
-    return { note: `${note} The second try could not run: ${(e as Error).message.split('\n')[0]}.`, typed: true, candidates: [{ ...verdict, reproductions: 1 }] };
+    return { note: `${note} The second try could not run: ${(e as Error).message.split('\n')[0]}.`, typed: true, searched: true, candidates: [{ ...verdict, reproductions: 1 }] };
   }
 }

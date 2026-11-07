@@ -17,7 +17,7 @@ import { computeVerdict, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
 import { advisoriesFor, bounded, BrowserSession, browsersInScope, checkConditions, closeBrowsers, inBrowserScope, onBrowserActivity, refuseBrowsers, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow, type FlowStep, type Pressed } from '@proov/replay';
-import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawledPage, type CrawlResult } from '@proov/crawler';
+import { crawlSite, isCriticalPath, normalizeUrl, routePattern, type CrawledPage, type CrawlOptions, type CrawlResult } from '@proov/crawler';
 import { cancelScanJob, schema, type Db } from '@proov/db';
 import { amountsOf, runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
 import { gatekeeperCheck } from '@proov/gatekeeper';
@@ -25,9 +25,11 @@ import { profileSite } from '@proov/profiler';
 import { isOnSite, isPrivateOrReservedHost } from '@proov/safety';
 import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
-import { buildChecklist, computeScores } from './checklist.js';
+import { buildChecklist, checksRunOf, computeScores, tooLittleToScore, type ScanActivity } from './checklist.js';
 import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from './scan-steps.js';
 import { heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult } from './scout.js';
+import { lockedOut } from './locked-out.js';
+import { crawlDrawn } from './drawn-pages.js';
 import { askSkeptic } from './skeptic.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
 import { engineGapFinding, missingIn } from './engine-gaps.js';
@@ -472,14 +474,17 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ];
     } else {
       await progress({ stage: 'crawl', percent: 5, message: 'Discovering pages (robots.txt, sitemap, links)…' }, true);
-      crawl = await crawlSite(startUrl, {
+      const crawlOpts: CrawlOptions = {
         fetchImpl: sf,
         maxPages,
         userAgent: opts.userAgent,
         shouldStop: () => steps.stopping !== null,
         onProgress: (d, t) =>
           void progress({ stage: 'crawl', percent: 5 + Math.round((25 * d) / Math.max(t, 1)), message: `Discovering pages… ${d} found`, pagesDone: d, pagesTotal: t }),
-      });
+      };
+      crawl = await crawlSite(startUrl, crawlOpts);
+      // Pages drawn by scripts show their links only in a browser.
+      if (useBrowser && !steps.stopping) crawl = (await crawlDrawn(startUrl, crawl, crawlOpts, { allowPrivate, ...siteOpt })) ?? crawl;
       pages = crawl.pages.map((p, i) => workOf(p, `p${i}`));
     }
     if (crawl?.robots.blocksProov) return await fail("The site's robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /). Remove that rule to scan it.");
@@ -745,6 +750,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // restart that worker's browser, never the pages other workers are testing.
     const testable = pages.filter((p) => p.status === 200 && p.html);
     for (const p of pages) if (!(p.status === 200 && p.html)) p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
+    // Nothing to test behind a refusal or a password: the scan could not run, which is no verdict on the site.
+    const locked = apiOnly ? null : lockedOut(home, testable, { bypassHeader: !!access[BYPASS_HEADER], stagingPassword: !!access['authorization'] });
+    if (locked) return await fail(`Could not scan: ${locked}`);
     const workerCount = Math.max(1, Math.min(opts.pageConcurrency ?? 3, testable.length));
     if (pages.some((p) => p.full) || lightBrowser) {
       for (let w = 0; w < workerCount; w++) {
@@ -1849,13 +1857,23 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const fixed = steps.unfinished ? [] : fixedSince(currentFps, hist, (url) => lookedAt.has(normalizeUrl(url) ?? url));
 
     // ---- 7. checklist, verdict, scores --------------------------------------------------
-    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, localAddress: !isFile && isPrivateOrReservedHost(new URL(startUrl).hostname), journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:'), apiChecksThatWork: apiCallsThatWork + (apiSpec?.answered ?? 0), homeMissing: !!crawl?.startApi && !apiToken } } : {}) });
+    const tested = pages.filter((p) => p.tested);
+    const ran: ScanActivity = {
+      pages: tested.length,
+      controls: pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0),
+      actionsChecked: pages.reduce((s, p) => s + (p.result?.checked.actions ?? 0), 0),
+      entriesReadBack: formReports.reduce((n, f) => n + (f.readBack ?? 0), 0),
+      listsSearched: pages.filter((p) => p.result?.checked.listSearched).length,
+      timesChecked: timeZone?.checked ?? 0,
+      mediaChecked: pages.reduce((s, p) => s + (p.result?.checked.media ?? 0), 0) + (embedsSeen?.checked ?? 0),
+    };
+    const checklist = buildChecklist(groups, { profile, facts, homeOk, browserRan, isFile, ran, localAddress: !isFile && isPrivateOrReservedHost(new URL(startUrl).hostname), journeys: journeys?.results ?? [], ...(apiOnly ? { apiOnly: { https: startUrl.startsWith('https:'), apiChecksThatWork: apiCallsThatWork + (apiSpec?.answered ?? 0), homeMissing: !!crawl?.startApi && !apiToken } } : {}) });
     if (steps.unfinished) checklist.push(unfinishedRow(steps));
     // Before any score: did this scan test the app, or only its front door?
     const skeptic = so.onlyPage || so.change || apiOnly || isFile || steps.stopping
       ? null
       : await askSkeptic(gateway, {
-          pages: pages.filter((p) => p.tested).map((p) => ({ path: new URL(p.url).pathname + new URL(p.url).hash, title: p.title ?? null, ...(p.role ? { role: p.role } : {}), shows: p.result?.shows ?? '' })),
+          pages: tested.map((p) => ({ path: new URL(p.url).pathname + new URL(p.url).hash, title: p.title ?? null, ...(p.role ? { role: p.role } : {}), shows: p.result?.shows ?? '' })),
           logins: logins.map((l) => ({ role: l.role, ok: l.ok, ...(l.landingUrl ? { landing: l.landingUrl } : {}), ...(l.entered !== undefined ? { entered: l.entered } : {}) })),
           notes: loginNotes,
         });
@@ -1867,8 +1885,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         .filter((g) => g.finding.type === 'bug')
         .map((g) => ({ severity: g.finding.severity, owner: g.finding.owner, onCriticalFlow: g.finding.onCriticalFlow, customerStatus: g.finding.customerStatus })),
     );
-    // A score of a sign-in page says nothing about the app, so there is none.
-    const scores = appNotReached ? {} : computeScores(groups, { browserRan, rtl: profile.rtl || profile.locales.includes('ar') });
+    const checksRun = checksRunOf(checklist);
+    const tooLittleTested = tooLittleToScore(checksRun);
+    // A score of a sign-in page says nothing about the app, and one of too little tested says too little: neither is given.
+    const scores = appNotReached || tooLittleTested ? {} : computeScores(groups, checklist);
 
     // ---- 8. store pages + results + screenshots ------------------------------------------
     await progress({ stage: 'store', percent: 93, message: 'Saving screenshots and comparing them with the last scan…' }, true);
@@ -2073,8 +2093,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     // ---- coverage + finish ----
-    const tested = pages.filter((p) => p.tested);
-    const notCovered: string[] = [...(appNotReached ? [appNotReached] : []), ...steps.notCovered(), ...valueNotes, ...(apiOnly ? [crawl?.startApi ? `The home address answered no page, and ${crawl.startApi} answers as an API, so only its API was tested.` : 'This address answers JSON and has no pages, so only its API was tested.'] : [])];
+    const notCovered: string[] = [...(appNotReached ? [appNotReached] : []), ...(tooLittleTested ? [tooLittleTested] : []), ...steps.notCovered(), ...valueNotes, ...(apiOnly ? [crawl?.startApi ? `The home address answered no page, and ${crawl.startApi} answers as an API, so only its API was tested.` : 'This address answers JSON and has no pages, so only its API was tested.'] : [])];
     if (crawl?.capped) notCovered.push(so.onlyPage ? `Only this page was tested (as asked); ${crawl.notOpened} linked page(s) were not opened.` : `${crawl.notOpened} more page(s) were discovered but not tested (page cap ${maxPages}).`);
     if (crawl?.skippedByRobots.length) notCovered.push(`${crawl.skippedByRobots.length} page(s) skipped because robots.txt disallows them.`);
     const lightOnly = tested.filter((p) => !p.full).length;
@@ -2118,7 +2137,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       version: l.version,
       advisories: advisoriesFor(l.id, l.version).length,
     }));
-    const elementsTested = pages.reduce((s, p) => s + (p.result?.elements.tested ?? 0), 0);
+    const elementsTested = ran.controls;
     const elementsTotal = pages.reduce((s, p) => s + (p.result?.elements.total ?? 0), 0);
     const foundWithRules = groups.map((g) => ({ ...g.finding, ruleId: g.ruleId }));
     changeResults.splice(0, changeResults.length, ...withContradictions(changeResults, foundWithRules));
@@ -2195,6 +2214,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       previousScanId: hist.previousScanId,
       facts,
       ...(appNotReached ? { appNotReached } : {}),
+      checksRun,
+      ...(tooLittleTested ? { tooLittleTested } : {}),
       ...(heldWrites ? { heldWrites } : {}),
     };
     await db

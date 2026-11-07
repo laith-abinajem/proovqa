@@ -69,4 +69,9 @@ describe('what the owner can do about it', () => {
     expect(held!.ar).toContain('"Acme"');
     expect(todos({})).not.toContain('name-the-workspace');
   });
+
+  it('says how to let Proov test more when too little ran for a score', () => {
+    expect(todos({ tooLittleTested: 'Proov could run only 3 of the 9 checks.' })).toContain('test-more');
+    expect(todos({})).not.toContain('test-more');
+  });
 });

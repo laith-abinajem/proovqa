@@ -93,6 +93,8 @@ export interface ReportData {
     pagesTested: number;
     pagesTotal: number;
     notCovered: string[];
+    /** The checks that ran (passed or failed) of those that apply to the site. */
+    checksRun?: { checked: number; of: number };
     pagesFull?: number;
     elementsTested?: number;
     elementsTotal?: number;
@@ -196,6 +198,7 @@ const T = {
     loggedInAs: 'logged in as',
     coverage: 'Coverage',
     pagesTested: 'Pages tested',
+    checksRun: 'Checks run',
     fullTested: 'fully tested in a real browser',
     controls: 'controls clicked',
     notCovered: 'Not covered',
@@ -245,6 +248,7 @@ const T = {
     loggedInAs: 'بحساب',
     coverage: 'التغطية',
     pagesTested: 'الصفحات المفحوصة',
+    checksRun: 'الفحوص التي أُجريت',
     fullTested: 'فُحصت كاملاً في متصفح حقيقي',
     controls: 'عنصر تم النقر عليه',
     notCovered: 'غير مُغطّى',
@@ -452,7 +456,7 @@ ${data.change ? changeHtml(data.change, lang) : ''}${data.journeys ? journeysHtm
   const scores = data.scores ? `<div class="sec">${t.scores}</div>${scoreTiles(data.scores, lang)}` : '';
   const cov = data.coverage;
   const coverageHtml = `<div class="sec">${t.coverage}</div>
-<div class="meta">${t.pagesTested}: <b>${cov.pagesTested} / ${cov.pagesTotal}</b>${cov.pagesFull !== undefined ? ` · ${cov.pagesFull} ${t.fullTested}` : ''}${
+<div class="meta">${t.pagesTested}: <b>${cov.pagesTested} / ${cov.pagesTotal}</b>${cov.checksRun ? ` · ${t.checksRun}: <b>${cov.checksRun.checked} / ${cov.checksRun.of}</b>` : ''}${cov.pagesFull !== undefined ? ` · ${cov.pagesFull} ${t.fullTested}` : ''}${
     cov.elementsTested ? ` · ${cov.elementsTested}/${cov.elementsTotal} ${t.controls}` : ''
   }</div>
 ${cov.notCovered.length ? `<div class="meta" style="margin-top:8px"><b>${t.notCovered}:</b></div><ul class="nc">${cov.notCovered.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}`;

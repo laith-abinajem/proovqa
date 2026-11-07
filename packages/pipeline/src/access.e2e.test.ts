@@ -26,6 +26,8 @@ const storage = createStorage({ driver: 'fs', fsRoot: mkdtempSync(join(tmpdir(),
 const STAGING = { user: 'preview', pass: 'pr3view-Pass' };
 const SESSIONS = new Set(['valid-google-session']);
 let bypass = '';
+/** Past the staging password, the site shows only a page asking for its own password. */
+let locked = false;
 let site: Server;
 let thirdParty: Server;
 let base = '';
@@ -56,6 +58,7 @@ beforeAll(async () => {
     if (req.headers.authorization !== `Basic ${Buffer.from(`${STAGING.user}:${STAGING.pass}`).toString('base64')}`) {
       return send(401, 'Staging', { 'www-authenticate': 'Basic realm="staging"' });
     }
+    if (locked) return send(200, doc('Opening soon', '<h1>Opening soon</h1><form method="post" action="/unlock"><label>Password <input type="password" name="password"></label><button>Enter</button></form>'));
     const sess = /(?:^|;\s*)sess=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
     const signedIn = !!sess && SESSIONS.has(sess);
     const nav = '<nav><a href="/">Home</a> <a href="/about">About</a> <a href="/dashboard">Dashboard</a></nav>';
@@ -105,6 +108,33 @@ describe('protected sites (end to end)', () => {
     expect(out.error).toContain('bot-protection');
     expect(out.error).toContain('Sites → Access');
   }, 120_000);
+
+  it('a site password Proov does not have, or that is wrong, is a scan that could not run, not a site that is not ready', async () => {
+    const { scanId, projectId } = await freshScan();
+    bypass = (await rotateBypass(db, vaultKey, projectId)).value;
+    const out = await run(scanId);
+    expect(out).toMatchObject({ status: 'failed', verdict: null });
+    expect(out.error).toMatch(/^Could not scan: the site asks for a username and password .*HTTP 401.*Sites → Access/);
+
+    const again = await freshScan();
+    bypass = (await rotateBypass(db, vaultKey, again.projectId)).value;
+    await setBasicAuth(db, vaultKey, again.projectId, STAGING.user, 'not-the-password');
+    expect((await run(again.scanId)).error).toMatch(/did not accept the staging password/);
+  }, 240_000);
+
+  it('a site that shows only a page asking for its password could not be scanned, and says how to let Proov past', async () => {
+    const { scanId, projectId } = await freshScan();
+    bypass = (await rotateBypass(db, vaultKey, projectId)).value;
+    await setBasicAuth(db, vaultKey, projectId, STAGING.user, STAGING.pass);
+    locked = true;
+    try {
+      const out = await run(scanId);
+      expect(out.status).toBe('failed');
+      expect(out.error).toMatch(/^Could not scan: the site shows only a page asking for a password/);
+    } finally {
+      locked = false;
+    }
+  }, 240_000);
 
   it('passes the firewall and the staging password, signs in with a pasted session, and keeps both secrets on the site', async () => {
     const { scanId, projectId } = await freshScan();

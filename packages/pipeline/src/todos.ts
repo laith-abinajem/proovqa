@@ -53,6 +53,13 @@ export function customerTodos({ checklist, coverage, profile, isFile }: TodoInpu
       ar: 'شارك نسخة تجريبية من الموقع بوضع الدفع التجريبي حتى نختبر الدفع دون عمليات حقيقية.',
     });
   }
+  if (typeof coverage['tooLittleTested'] === 'string') {
+    out.push({
+      key: 'test-more',
+      en: `${coverage['tooLittleTested']} The other to-dos here say what would let Proov test more.`,
+      ar: 'لم يتمكن Proov من إجراء إلا عدد قليل من الفحوص التي تناسب هذا الموقع، وهو أقل من أن يعطي درجة عادلة؛ وتبيّن قائمة الفحص ما لم يُختبر وسببه، وتقول المهام الأخرى هنا ما يتيح لـ Proov أن يختبر أكثر.',
+    });
+  }
   if (typeof coverage['appNotReached'] === 'string') {
     out.push({
       key: 'reach-the-app',

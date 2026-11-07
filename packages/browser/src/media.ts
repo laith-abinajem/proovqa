@@ -91,9 +91,11 @@ const what = (m: MediaElement) => (m.kind === 'audio' ? 'sound file' : 'video');
 
 /** The page's videos and sound files: missing, a web page instead of the file, or a supported
  *  format that does not load; and videos set to play by themselves that are not muted. */
-export async function checkMedia(page: Page, opts: { allowPrivate?: boolean } = {}): Promise<DetectorCandidate[]> {
+/** What the page's videos and sound files did, and how many of them were looked at (`checked`: none means not tested). */
+export async function checkMedia(page: Page, opts: { allowPrivate?: boolean } = {}): Promise<{ candidates: DetectorCandidate[]; checked: number }> {
   const out: DetectorCandidate[] = [];
   const media = await page.evaluate(findMedia);
+  let checked = 0;
   for (const m of media) {
     const base = { detector: 'media', category: 'functional' as const, oracle: 'purpose' as const, locator: m.name };
     const broken = (why: string, reproductions: number, deterministic: boolean) =>
@@ -107,6 +109,8 @@ export async function checkMedia(page: Page, opts: { allowPrivate?: boolean } = 
         detail: `The page's ${what(m)} (${m.name}) uses ${m.src}: ${why}.`,
       });
     const file = await askFile(page, m.src, !!opts.allowPrivate);
+    // Only a file whose address answered was looked at; one Proov could not ask is not checked.
+    if (file) checked++;
     if (file && (file.status >= 400 || file.type === 'text/html')) {
       const again = await askFile(page, m.src, !!opts.allowPrivate);
       const same = !!again && again.status === file.status && again.type === file.type;
@@ -135,5 +139,5 @@ export async function checkMedia(page: Page, opts: { allowPrivate?: boolean } = 
       });
     }
   }
-  return out;
+  return { candidates: out, checked };
 }
