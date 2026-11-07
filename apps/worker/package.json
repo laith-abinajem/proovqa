@@ -16,6 +16,7 @@
     "@proov/notify": "workspace:*",
     "@proov/pipeline": "workspace:*",
     "@proov/report": "workspace:*",
+    "@proov/safety": "workspace:*",
     "@proov/storage": "workspace:*",
     "@proov/trackers": "workspace:*"
   }

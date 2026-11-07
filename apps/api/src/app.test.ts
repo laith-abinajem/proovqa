@@ -3,6 +3,8 @@
 // one organization never reading or changing another's site, scan, finding or file.
 
 import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AiGateway, AllowanceExceededError, BudgetLedger, type Allowance, type ModelClient } from '@proov/ai-gateway';
@@ -19,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp, PUBLIC_ROUTES } from './app.js';
 
 import { API_TEST_DB_URL } from './test-db.js';
+import { cleanTarget } from './context.js';
 
 const db = createDb(API_TEST_DB_URL);
 const mail: EmailMessage[] = [];
@@ -781,3 +784,39 @@ describe('team', () => {
     expect((await call('GET', '/api/auth/me', { cookie: cookieOf(left) })).json()).toMatchObject({ org: { name: 'mu.test' }, orgs: [{ name: 'mu.test' }] });
   });
 });
+
+describe('what may be scanned', () => {
+  it('an http(s) address anywhere; a file on the scanning machine only in local development, and only a web page', () => {
+    expect(cleanTarget('https://shop.test/')).toEqual({ target: 'https://shop.test/' });
+    expect(cleanTarget('/etc/passwd')).toMatchObject({ error: expect.stringMatching(/starting with https/) });
+    expect(cleanTarget('shop.test')).toMatchObject({ error: expect.stringMatching(/starting with https/) });
+    expect(cleanTarget('/srv/site/index.html', { localFiles: true })).toEqual({ target: '/srv/site/index.html' });
+    expect(cleanTarget('/proc/self/environ', { localFiles: true })).toMatchObject({ error: expect.stringMatching(/\.html or \.htm/) });
+    expect(cleanTarget('javascript:alert(1)', { localFiles: true })).toMatchObject({ error: expect.any(String) });
+  });
+});
+
+describe('proving a site is yours', () => {
+  it('the home page may move within the site; a tag found on another site proves nothing', async () => {
+    const owner = await account('owner@verify.test');
+    let token = '';
+    let away = false;
+    const site = createServer((req, res) => {
+      if (req.url === '/') return res.writeHead(302, { location: away ? 'http://elsewhere.test/' : '/home' }).end();
+      res.writeHead(200, { 'content-type': 'text/html' }).end(`<html><head><meta name="proov-verification" content="${token}"></head><body>Home</body></html>`);
+    });
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    try {
+      const target = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
+      const { id } = (await call('POST', '/api/sites', { cookie: owner, body: { target } })).json() as { id: string };
+      token = ((await call('GET', `/api/projects/${id}/verification`, { cookie: owner })).json() as { token: string }).token;
+      // Found through the move to /home, and then held back only because the site is not on HTTPS.
+      expect((await call('POST', `/api/projects/${id}/verify`, { cookie: owner, body: { method: 'meta' } })).json()).toEqual({ ok: false, detail: 'verification found, but active testing requires HTTPS' });
+      away = true;
+      expect((await call('POST', `/api/projects/${id}/verify`, { cookie: owner, body: { method: 'meta' } })).json()).toMatchObject({ ok: false, detail: expect.stringMatching(/sends visitors to elsewhere\.test, another site/) });
+    } finally {
+      await new Promise<void>((r) => site.close(() => r()));
+    }
+  });
+});
+

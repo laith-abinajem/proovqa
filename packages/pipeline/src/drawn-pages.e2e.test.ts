@@ -29,14 +29,14 @@ const paths = (c: { pages: { url: string }[] }) => c.pages.map((p) => new URL(p.
 
 describe('pages drawn by scripts', () => {
   it('a site whose HTML holds no links is crawled again in a browser, which finds its pages', async () => {
-    const first = await crawlSite(`${base}/`, { maxPages: 10, sitemaps: false });
+    const first = await crawlSite(`${base}/`, { maxPages: 10, sitemaps: false, fetchImpl: fetch });
     expect(paths(first)).toEqual(['/']);
-    const drawn = await crawlDrawn(`${base}/`, first, { maxPages: 10, sitemaps: false }, { allowPrivate: true });
+    const drawn = await crawlDrawn(`${base}/`, first, { maxPages: 10, sitemaps: false, fetchImpl: fetch }, { allowPrivate: true });
     expect(drawn && paths(drawn)).toEqual(['/', '/about', '/contact', '/pricing']);
   }, 120_000);
 
   it('a site whose HTML already links its pages is left to the first crawl', async () => {
-    const first = await crawlSite(`${base}/blog/`, { maxPages: 10, sitemaps: false });
-    expect(await crawlDrawn(`${base}/blog/`, first, { maxPages: 10, sitemaps: false }, { allowPrivate: true })).toBeNull();
+    const first = await crawlSite(`${base}/blog/`, { maxPages: 10, sitemaps: false, fetchImpl: fetch });
+    expect(await crawlDrawn(`${base}/blog/`, first, { maxPages: 10, sitemaps: false, fetchImpl: fetch }, { allowPrivate: true })).toBeNull();
   }, 60_000);
 });

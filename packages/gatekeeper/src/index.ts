@@ -4,9 +4,8 @@
 // 3. one GET to check reachability, final URL after redirects, bot walls / CAPTCHA
 // Returns only a small verdict + facts. Local files (bug zoo) bypass the network checks.
 
-import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { isPrivateOrReservedHost, readCappedText } from '@proov/safety';
+import { guardedFetch, inwardAddress, isPrivateOrReservedHost, readCappedText } from '@proov/safety';
 
 export type GateVerdict = 'safe' | 'unsafe' | 'blocked';
 
@@ -59,16 +58,13 @@ export async function gatekeeperCheck(target: string, opts: GateOptions = {}): P
   // DNS → every resolved address must be public (unless private is explicitly allowed).
   if (!opts.allowPrivate && !isIP(url.hostname)) {
     try {
-      const addrs = await lookup(url.hostname, { all: true });
-      if (addrs.some((a) => isPrivateOrReservedHost(a.address))) {
-        return { verdict: 'unsafe', kind: 'url', reason: 'resolves-to-private-address' };
-      }
+      if (await inwardAddress(url.hostname)) return { verdict: 'unsafe', kind: 'url', reason: 'resolves-to-private-address' };
     } catch {
       return { verdict: 'blocked', kind: 'url', reason: 'dns-lookup-failed' };
     }
   }
 
-  const f = opts.fetchImpl ?? fetch;
+  const f = opts.fetchImpl ?? guardedFetch({ allowPrivate: opts.allowPrivate === true });
   try {
     const res = await f(url.toString(), {
       redirect: 'follow',

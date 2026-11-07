@@ -64,7 +64,6 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
   app.post('/api/sites', async (req, reply) => {
     const t = cleanTarget((req.body as { target?: string } | null)?.target);
     if ('error' in t) return reply.code(400).send(t);
-    if (!/^https?:\/\//i.test(t.target)) return reply.code(400).send({ error: 'only websites (http/https) can have test logins' });
     const p = await getOrCreateProject(ctx.db, t.target, memberOf(req).orgId);
     return { id: p.projectId, origin: p.origin };
   });

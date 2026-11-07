@@ -139,3 +139,11 @@ export function isPasswordWall(html: string): boolean {
   });
 }
 
+/** What each `<meta name="…">` of that name says in the page's head: real elements only, never text in a comment, a
+ *  script or another tag's attribute. */
+export function metaContents(html: string, name: string): string[] {
+  return parse(html)
+    .querySelectorAll('head meta')
+    .filter((m) => m.getAttribute('name')?.toLowerCase() === name.toLowerCase())
+    .map((m) => m.getAttribute('content') ?? '');
+}

@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@proov/core": "workspace:*"
+    "@proov/core": "workspace:*",
+    "undici": "^7.30.2"
   }
 }

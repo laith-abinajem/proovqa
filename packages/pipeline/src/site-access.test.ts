@@ -90,4 +90,23 @@ describe('siteFetch', () => {
     ]);
     expect(siteFetch({}, 'https://shop.test', base)).toBe(base); // nothing to add: plain fetch
   });
+
+  it('never sends them as plain text, nor to another site a redirect leads to', async () => {
+    const seen: [string, string | null][] = [];
+    const base = (async (input: string, init?: RequestInit) => {
+      seen.push([input, new Headers(init?.headers).get(BYPASS_HEADER)]);
+      if (input === 'https://shop.test/login') return new Response(null, { status: 302, headers: { location: 'https://sso.other.test/start' } });
+      if (input === 'https://sso.other.test/start') return new Response(null, { status: 302, headers: { location: 'https://shop.test/back' } });
+      return new Response('ok');
+    }) as unknown as typeof fetch;
+    const g = siteFetch({ [BYPASS_HEADER]: 's3cret' }, 'https://shop.test/', base);
+    expect((await g('https://shop.test/login')).status).toBe(200);
+    await g('http://shop.test/');
+    expect(seen).toEqual([
+      ['https://shop.test/login', 's3cret'],
+      ['https://sso.other.test/start', null],
+      ['https://shop.test/back', 's3cret'],
+      ['http://shop.test/', null],
+    ]);
+  });
 });

@@ -92,7 +92,6 @@ export function registerMonitorRoutes(app: FastifyInstance, ctx: ApiContext, ale
     const b = (req.body ?? {}) as MonitorBody;
     const t = cleanTarget(b.target);
     if ('error' in t) return reply.code(400).send(t);
-    if (!/^https?:\/\//i.test(t.target)) return reply.code(400).send({ error: 'monitors watch websites (http/https)' });
     const f = monitorFields({ intervalHours: 24, ...b });
     if ('error' in f) return reply.code(400).send(f);
     const options: ScanOptions = {};

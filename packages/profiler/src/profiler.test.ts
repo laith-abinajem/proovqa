@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { isPasswordWall, profileSite } from './index.js';
+import { isPasswordWall, metaContents, profileSite } from './index.js';
 
 describe('profileSite', () => {
   it('profiles the bug zoo as a small Arabic page (P1)', () => {
@@ -52,6 +52,17 @@ describe('a page that only asks for a password', () => {
     const menu = Array.from({ length: 9 }, (_, i) => `<a href="/p${i}">Page ${i}</a>`).join('');
     expect(isPasswordWall(page(`<nav>${menu}</nav><form><input type="password" name="post_password"><button>Enter</button></form>`))).toBe(false);
     expect(isPasswordWall(page('<h1>Welcome</h1><p>No form here.</p>'))).toBe(false);
+  });
+});
+
+describe('a meta tag in the page head', () => {
+  it('is read from real elements only, never from a comment, a script or another attribute', () => {
+    const head = (inside: string) => `<!doctype html><html><head>${inside}</head><body></body></html>`;
+    expect(metaContents(head('<meta name="proov-verification" content="TOKEN">'), 'proov-verification')).toEqual(['TOKEN']);
+    expect(metaContents(head('<!-- <meta name="proov-verification" content="TOKEN"> -->'), 'proov-verification')).toEqual([]);
+    expect(metaContents(head('<script>var s = \'<meta name="proov-verification" content="TOKEN">\';</script>'), 'proov-verification')).toEqual([]);
+    expect(metaContents(head('<meta name="description" content="name=\'proov-verification\' content=\'TOKEN\'">'), 'proov-verification')).toEqual([]);
+    expect(metaContents('<html><body><meta name="proov-verification" content="TOKEN"></body></html>', 'proov-verification')).toEqual([]);
   });
 });
 

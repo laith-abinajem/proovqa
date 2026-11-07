@@ -71,12 +71,13 @@ export function isEmail(s: string): boolean {
   return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s);
 }
 
-export function createNotifier(opts: { smtpHost: string; smtpPort: number; from: string; fetchImpl?: typeof fetch }): Notifier {
+/** `fetchImpl` sends webhooks: the caller gives one that reaches only public addresses (the guarded fetch). */
+export function createNotifier(opts: { smtpHost: string; smtpPort: number; from: string; fetchImpl: typeof fetch }): Notifier {
   // A mail server that stops answering gets seconds, not nodemailer's default minutes.
   const transport = nodemailer.createTransport({ host: opts.smtpHost, port: opts.smtpPort, secure: opts.smtpPort === 465, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 });
   /** A webhook gets 15 s to answer. */
   const post = (url: string, body: unknown) => doFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.fetchImpl;
   return {
     async email(msg) {
       if (!isEmail(msg.to)) throw new Error(`invalid email address: ${msg.to}`);

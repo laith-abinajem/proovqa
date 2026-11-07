@@ -1,7 +1,7 @@
 // Site-level checks that need the network (run once per scan, on the start URL):
 // TLS certificate, http->https redirect, soft-404, robots/sitemap, favicon, broken links.
 
-import { isPrivateOrReservedHost } from '@proov/safety';
+import { isPrivateOrReservedHost, publicLookup } from '@proov/safety';
 import { connect } from 'node:tls';
 import type { CrawlResult } from '@proov/crawler';
 import type { DetectorCandidate } from '@proov/detectors';
@@ -32,9 +32,16 @@ export const AI_CRAWLERS: Record<string, string> = {
   ccbot: 'CCBot (Common Crawl)',
 };
 
-function certInfo(host: string): Promise<{ valid: boolean; daysLeft: number | null; error?: string }> {
+/** The certificate the site's own address shows. Outside local development the connection goes only to an address its
+ *  name was checked to resolve to, and is dropped unread if it reached a private one. */
+export function certInfo(host: string, allowPrivate: boolean): Promise<{ valid: boolean; daysLeft: number | null; error?: string }> {
   return new Promise((resolve) => {
-    const sock = connect({ host, port: 443, servername: host, timeout: 10_000, rejectUnauthorized: false }, () => {
+    if (!allowPrivate && isPrivateOrReservedHost(host)) return resolve({ valid: false, daysLeft: null, error: `${host} is a private or reserved address` });
+    const sock = connect({ host, port: 443, servername: host, timeout: 10_000, rejectUnauthorized: false, ...(allowPrivate ? {} : { lookup: publicLookup }) }, () => {
+      if (!allowPrivate && isPrivateOrReservedHost(sock.remoteAddress ?? '')) {
+        sock.destroy();
+        return resolve({ valid: false, daysLeft: null, error: `${host} leads to a private or reserved address` });
+      }
       const cert = sock.getPeerCertificate();
       const authorized = sock.authorized;
       const err = sock.authorizationError ? String(sock.authorizationError) : undefined;
@@ -67,8 +74,10 @@ export async function runSiteChecks(
   crawl: CrawlResult,
   homeHtml: string,
   ua: string,
-  /** Adds the site's access headers (bypass header, staging password) to the site's requests. */
-  fetchImpl: typeof fetch = fetch,
+  /** Adds the site's access headers (bypass header, staging password) to the site's requests, and reaches only
+   *  public addresses outside local development. */
+  fetchImpl: typeof fetch,
+  allowPrivate: boolean,
 ): Promise<{ facts: SiteFacts; candidates: DetectorCandidate[] }> {
   const u = new URL(startUrl);
   const out: DetectorCandidate[] = [];
@@ -77,7 +86,7 @@ export async function runSiteChecks(
   const https = u.protocol === 'https:';
   let ssl: SiteFacts['ssl'] = null;
   if (https) {
-    ssl = await certInfo(u.hostname);
+    ssl = await certInfo(u.hostname, allowPrivate);
     if (!ssl.valid && ssl.daysLeft !== null && ssl.daysLeft < 0) {
       add({ ruleId: 'golive-ssl-expired', category: 'security', severity: 'S1', oracle: 'standards', title: `TLS certificate expired ${-ssl.daysLeft} day(s) ago`, locator: u.hostname });
     } else if (!ssl.valid) {

@@ -11,7 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { seal, unseal, type VaultKey } from '@proov/auth-kit';
 import { schema, type Db } from '@proov/db';
-import { isOnSite } from '@proov/safety';
+import { carriesSiteSecrets } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 
 export const BYPASS_HEADER = 'x-proov-bypass';
@@ -130,14 +130,32 @@ export async function siteHeaders(db: Db, vk: VaultKey, projectId: string): Prom
   return h;
 }
 
-/** `fetch` that adds `headers` to requests on `site` (and its subdomains) only. */
-export function siteFetch(headers: Record<string, string>, site: string, base: typeof fetch = fetch): typeof fetch {
+const MAX_HOPS = 20;
+
+/** `fetch` that adds `headers` to requests on `site` (and its subdomains, over its own scheme) only. Redirects are
+ *  followed here, hop by hop, so a hop that leaves the site goes without them. */
+export function siteFetch(headers: Record<string, string>, site: string, base: typeof fetch): typeof fetch {
   if (!Object.keys(headers).length) return base;
-  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (!isOnSite(url, site)) return base(input, init);
+  const send = (url: string, init: RequestInit | undefined, follow: RequestRedirect) => {
+    if (!carriesSiteSecrets(url, site)) return base(url, { ...init, redirect: follow });
     const merged = new Headers(init?.headers);
     for (const [k, v] of Object.entries(headers)) merged.set(k, v);
-    return base(input, { ...init, headers: merged });
+    return base(url, { ...init, headers: merged, redirect: 'manual' });
+  };
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const follow = init?.redirect ?? 'follow';
+    let at = url;
+    let ask = init;
+    let res = await send(at, ask, follow);
+    for (let hop = 0; follow === 'follow' && res.status >= 300 && res.status < 400 && hop < MAX_HOPS; hop++) {
+      const location = res.headers.get('location');
+      if (!location) break;
+      at = new URL(location, at).toString();
+      // As a browser does: 307 and 308 keep the method and body; the others ask again with GET (a HEAD stays a HEAD).
+      if (res.status !== 307 && res.status !== 308) ask = { ...ask, method: ask?.method?.toUpperCase() === 'HEAD' ? 'HEAD' : 'GET', body: null };
+      res = await send(at, ask, follow);
+    }
+    return res;
   }) as typeof fetch;
 }

@@ -1,7 +1,7 @@
 // Before a score is shown: did this scan really test the app, or only its front door? Proov asks itself, so a
 // person never has to find out that a good score was about a sign-in page.
-import { asData } from './change.js';
-import { jsonFromModel } from './model-json.js';
+
+import { asData, jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 const SYSTEM = [

@@ -17,9 +17,16 @@ describe('isPrivateOrReservedHost', () => {
     }
   });
   it('allows public addresses', () => {
-    for (const h of ['93.184.216.34', 'shop.example.com', '8.8.8.8']) {
+    for (const h of ['93.184.216.34', 'shop.example.com', '8.8.8.8', 'fdic.gov', 'fe-shop.test', '2606:4700::6810:84e5', '[2a00:1450:4001:80b::200e]']) {
       expect(isPrivateOrReservedHost(h), h).toBe(false);
     }
+  });
+  it('catches an inward address however it is written', () => {
+    const inward = [
+      '::ffff:7f00:1', '[::ffff:127.0.0.1]', '::ffff:a9fe:a9fe', '[::]', '0.0.0.0', 'fe90::1', 'febf::1', 'fd12:3456::1', 'fe80::1%eth0',
+      '2130706433', '0x7f.1', '017700000001', '127.1', '198.18.0.1', '192.0.0.8', '203.0.113.5', '240.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::', 'localhost.', '::7f00:1', '::ffff:0:7f00:1', '::127.0.0.1', '127。0。0。1', '１２７.0.0.1', '', 'bad host',
+    ];
+    for (const h of inward) expect(isPrivateOrReservedHost(h), h).toBe(true);
   });
 });
 

@@ -13,6 +13,7 @@ import { commentOnIssueChecked, findTicketChecked, type TrackerConfig } from '@p
 import { buildApp } from './app.js';
 import { breachCount } from './auth.js';
 import type { ApiContext } from './context.js';
+import { guardedFetch } from '@proov/safety';
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
@@ -26,7 +27,7 @@ const vaultKey = vaultKeyFrom(cfg.VAULT_KEY);
 const mailUrl = inboxUrl(cfg);
 const inbox = mailUrl ? { inbox: new MailpitInbox(mailUrl), domain: cfg.INBOX_DOMAIN } : undefined;
 const ctx: Omit<ApiContext, 'systemDb'> = { cfg, db, storage, vaultKey, ...(inbox ? { inbox } : {}), breaches: (password) => breachCount(password) };
-const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
+const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM, fetchImpl: guardedFetch({ allowPrivate: cfg.LOCAL_DEV_TRUST_TARGETS }) });
 
 const runOpts = {
   db,

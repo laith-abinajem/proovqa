@@ -7,7 +7,7 @@
 import { parse } from 'node-html-parser';
 import { isAsset, isCriticalPath, normalizeUrl, noteSection, pageKind, routePattern, sameSite, skeletonHash } from './urls.js';
 import { isDisallowed, parseRobots, parseSitemap, type Robots } from './robots.js';
-import { readCappedText } from '@proov/safety';
+import { guardedFetch, readCappedText } from '@proov/safety';
 
 export * from './urls.js';
 export * from './robots.js';
@@ -77,6 +77,7 @@ export interface CrawlOptions {
   maxExternalChecks?: number;
   representativesPerTemplate?: number;
   userAgent?: string;
+  /** How pages and files are fetched; by default only public addresses are reached. */
   fetchImpl?: typeof fetch;
   /** Load pages through this instead of plain HTTP (robots.txt and sitemaps still use HTTP).
    *  Used for logged-in discovery: a browser with the session renders each page, so links
@@ -147,7 +148,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const maxDepth = opts.maxDepth ?? 3;
   const conc = opts.concurrency ?? 4;
   const ua = opts.userAgent ?? 'ProovBot/0.1 (+https://proovqa.com/bot)';
-  const f = opts.fetchImpl ?? fetch;
+  const f = opts.fetchImpl ?? guardedFetch();
   const start = normalizeUrl(startUrl) ?? startUrl;
   const origin = new URL(start).origin;
 

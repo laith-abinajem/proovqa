@@ -4,8 +4,8 @@
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
-import { isOnSite, isPrivateOrReservedHost, loggedInUrlRisk, SAFE_METHODS } from '@proov/safety';
+import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request, type Route } from 'playwright';
+import { carriesSiteSecrets, type EgressProxy, isPrivateOrReservedHost, loggedInUrlRisk, SAFE_METHODS, startEgressProxy } from '@proov/safety';
 import { apiCallOf, type ApiCall } from './api-capture.js';
 import { safeRoute } from './safe-route.js';
 
@@ -205,8 +205,53 @@ export async function closeBrowsers(browsers: Set<BrowserSession>, ms = 15_000):
   return closed.filter((ok) => !ok).length;
 }
 
+/** Chromium keeps its own sandbox on (it needs a user other than root). WebRTC sends UDP, which no proxy carries, so
+ *  both engines send none outside the proxy; Firefox also proxies this machine's own names, as Chromium's bypass does. */
+const LAUNCH_EXTRAS: Record<Engine, Parameters<(typeof chromium)['launch']>[0]> = {
+  chromium: { chromiumSandbox: true, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] },
+  firefox: { firefoxUserPrefs: { 'network.proxy.allow_hijacking_localhost': true, 'media.peerconnection.ice.proxy_only': true } },
+  webkit: {},
+};
+/** Chromium skips a proxy for loopback names unless told otherwise. */
+const PROXY_BYPASS: Partial<Record<Engine, string>> = { chromium: '<-loopback>' };
+
+
+/** The page a request comes from, or null (a service worker's has none). */
+function pageOf(req: Request): Page | null {
+  try {
+    return req.frame().page();
+  } catch {
+    return null;
+  }
+}
+
+const MAX_HOPS = 20;
+
+/** A request with the site's secrets, sent so that no hop off the site gets them. A browser sends headers added to a
+ *  request on along its redirects, and Playwright routes none of those hops, so a read's redirects are followed here
+ *  first: one that leaves the site sends the browser straight there without them; one that stays on the site is then
+ *  taken by the browser itself, so the page keeps its own address. A write is sent once, and its redirect is followed
+ *  by the browser without them. */
+async function sendWithSecrets(route: Route, req: Request, site: { site: string; headers: Record<string, string> }): Promise<void> {
+  const headersFor = (url: string) => ({ ...req.headers(), ...(carriesSiteSecrets(url, site.site) ? site.headers : {}) });
+  let url = req.url();
+  let response = await route.fetch({ headers: headersFor(url), maxRedirects: 0 });
+  if (!SAFE_METHODS.has(req.method().toUpperCase())) return route.fulfill({ response });
+  for (let hop = 0; hop < MAX_HOPS; hop++) {
+    const location = response.headers()['location'];
+    if (response.status() < 300 || response.status() >= 400 || !location) break;
+    const next = new URL(location, url).toString();
+    if (!carriesSiteSecrets(next, site.site)) return route.fulfill({ response, headers: { ...response.headers(), location: next } });
+    url = next;
+    response = await route.fetch({ url, headers: headersFor(url), maxRedirects: 0 });
+  }
+  return url === req.url() ? route.fulfill({ response }) : route.continue({ headers: headersFor(req.url()) });
+}
+
 export class BrowserSession {
   private browser: Browser | null = null;
+  /** Every context that may not reach private addresses sends all it requests through this. */
+  private egress: EgressProxy | null = null;
   private scope: Set<BrowserSession> | undefined;
 
   constructor(readonly engine: Engine = 'chromium') {}
@@ -216,7 +261,14 @@ export class BrowserSession {
   async open(opts: { timeoutMs?: number } = {}): Promise<void> {
     const scope = scanBrowsers.getStore();
     if (scope && refused.has(scope)) throw new Error(STOPPED);
-    this.browser = await LAUNCHER[this.engine].launch({ headless: true, timeout: opts.timeoutMs ?? 60_000 });
+    this.egress ??= await startEgressProxy();
+    try {
+      this.browser = await LAUNCHER[this.engine].launch({ headless: true, timeout: opts.timeoutMs ?? 60_000, ...LAUNCH_EXTRAS[this.engine] });
+    } catch (e) {
+      await this.egress.close();
+      this.egress = null;
+      throw e;
+    }
     if (scope) this.scope = scope;
     this.scope?.add(this);
     // A stop while it was starting found nothing to close.
@@ -264,10 +316,13 @@ export class BrowserSession {
 
   /** Fresh, isolated context (no shared cookies/storage between pages, scans or customers). */
   async newContext(opts: ContextOptions = {}): Promise<BrowserContext> {
-    if (!this.browser) throw new Error('session not open');
+    if (!this.browser || !this.egress) throw new Error('session not open');
     if (this.scope && refused.has(this.scope)) throw new Error(STOPPED);
     const v = opts.viewport ?? VIEWPORTS[2]!;
+    const bypass = PROXY_BYPASS[this.engine];
+    const egress = opts.allowPrivate ? {} : { proxy: { server: this.egress.url, ...(bypass ? { bypass } : {}) } };
     const opening = this.browser.newContext({
+      ...egress,
       locale: opts.locale ?? 'en',
       viewport: { width: v.width, height: v.height },
       userAgent: opts.userAgent ?? USER_AGENT[this.engine],
@@ -290,23 +345,35 @@ export class BrowserSession {
         .then((o) => (o ? p.close() : undefined))
         .catch(() => {});
     });
+    // The pages Proov opens itself. A tab a page opens (a link or a form with target=_blank, window.open) has none of
+    // the guards a test sets on its own page, so whatever it asks for is refused before it is sent, and it is closed.
+    const ours = new WeakSet<Page>();
+    const openPage = ctx.newPage.bind(ctx);
+    ctx.newPage = async () => {
+      const page = await openPage();
+      ours.add(page);
+      return page;
+    };
     const loggedIn = !!opts.storageState;
     const site = opts.siteHeaders && Object.keys(opts.siteHeaders.headers).length ? opts.siteHeaders : null;
-    if (!opts.allowPrivate || loggedIn || site) {
-      await ctx.route('**/*', safeRoute((route) => {
-        const req = route.request();
-        const u = req.url();
-        if (!/^https?:/i.test(u)) return route.continue();
-        try {
-          if (!opts.allowPrivate && isPrivateOrReservedHost(new URL(u).hostname)) return route.abort('blockedbyclient');
-        } catch {
-          /* not a URL — let it through */
-        }
-        if (loggedIn && blockedWhileLoggedIn(req, opts.wayIn === true)) return route.abort('blockedbyclient');
-        if (site && isOnSite(u, site.site)) return route.continue({ headers: { ...req.headers(), ...site.headers } });
-        return route.continue();
-      }));
-    }
+    await ctx.route('**/*', safeRoute(async (route) => {
+      const req = route.request();
+      const from = pageOf(req);
+      if (!from || !ours.has(from)) {
+        if (from) void from.close().catch(() => undefined);
+        return route.abort('blockedbyclient');
+      }
+      const u = req.url();
+      if (!/^https?:/i.test(u)) return route.continue();
+      try {
+        if (!opts.allowPrivate && isPrivateOrReservedHost(new URL(u).hostname)) return route.abort('blockedbyclient');
+      } catch {
+        /* not a URL — let it through */
+      }
+      if (loggedIn && blockedWhileLoggedIn(req, opts.wayIn === true)) return route.abort('blockedbyclient');
+      if (site && carriesSiteSecrets(u, site.site)) return sendWithSecrets(route, req, site);
+      return route.continue();
+    }));
     return ctx;
   }
 
@@ -407,6 +474,9 @@ export class BrowserSession {
     this.scope?.delete(this);
     const b = this.browser;
     this.browser = null;
+    const egress = this.egress;
+    this.egress = null;
+    await egress?.close();
     if (!b) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const closing = b.close();

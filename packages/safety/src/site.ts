@@ -14,3 +14,22 @@ export function isOnSite(url: string, site: string): boolean {
     return false;
   }
 }
+
+/** True when the site's own secrets (bypass header, staging password) may go with a request to `url`: it is on the
+ *  site, and on the scheme of the saved address, so an https site's secrets never travel as plain text. */
+export function carriesSiteSecrets(url: string, site: string): boolean {
+  if (!isOnSite(url, site)) return false;
+  try {
+    return new URL(url).protocol === new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).protocol;
+  } catch {
+    return false;
+  }
+}
+
+/** Why this local file may not be scanned, or null. A file is read on the machine that runs the scan, so only on
+ *  one trusted for local development (`allowed`), and only a web page: never a key, a setting or a system file. */
+export function localFileRefusal(target: string, allowed: boolean): string | null {
+  if (!allowed) return 'only http(s) addresses can be scanned: enter the full address, starting with https://';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return 'only http(s) addresses or local files can be scanned';
+  return /\.html?$/i.test(target) ? null : 'only a web page (a .html or .htm file) can be scanned from this machine';
+}

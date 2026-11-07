@@ -48,6 +48,10 @@ describe('anonymity guard', () => {
     expect(anonymityHits({ ...sample, symptom: 'broken like #5084' })).not.toEqual([]);
     expect(anonymityHits({ ...sample, trigger: 'seen in crm-core first' })).not.toEqual([]);
     expect(anonymityHits({ ...sample, title: 'a ShopHawk bug' })).not.toEqual([]);
+    for (const leak of ['see https://shop.test/x', 'on acme.com checkout', 'mail sara@acme.test', 'call +966 55 123 4567', 'order 1048576 failed', 'www.acme']) {
+      expect(anonymityHits({ ...sample, symptom: leak }), leak).not.toEqual([]);
+    }
+    expect(anonymityHits({ ...sample, symptom: 'the main content paints after 4 s on a 3G phone' })).toEqual([]);
     expect(() => assertAnonymous({ ...sample, catch: 'repro from acme-llc' })).toThrow(/anonymous/);
   });
 });

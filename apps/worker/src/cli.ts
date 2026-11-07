@@ -13,6 +13,7 @@ import { buildReportData, createScan, orgAllowance, runScan, shutDownWithin, sta
 import { renderReportHtml } from '@proov/report';
 import { createStorage } from '@proov/storage';
 import { commentOnIssueChecked, findTicketChecked, type TrackerConfig } from '@proov/trackers';
+import { guardedFetch } from '@proov/safety';
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
@@ -21,7 +22,7 @@ const storage = createStorage({
   fsRoot: cfg.STORAGE_FS_ROOT,
   s3: { endpoint: cfg.S3_ENDPOINT, accessKey: cfg.S3_ACCESS_KEY, secretKey: cfg.S3_SECRET_KEY, bucket: cfg.S3_BUCKET },
 });
-const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM });
+const alerts = createNotifier({ smtpHost: cfg.SMTP_HOST, smtpPort: cfg.SMTP_PORT, from: cfg.SMTP_FROM, fetchImpl: guardedFetch({ allowPrivate: cfg.LOCAL_DEV_TRUST_TARGETS }) });
 const runOpts = {
   db,
   storage,

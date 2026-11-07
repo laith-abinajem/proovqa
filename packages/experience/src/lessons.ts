@@ -58,6 +58,12 @@ const FORBIDDEN: readonly RegExp[] = [
   /\bshophawk\b/i,
   /\bsmarthawk\b/i,
   /\btintix\b/i,
+  // A site's own address, a person, an account or a record: never in a lesson every other site's report may show.
+  /https?:\/\/|\bwww\./i,
+  /\b[a-z0-9-]+\.(?:com|net|org|io|co|sa|ae|eg|jo|kw|qa|bh|om|uk|de|fr|dev|app|ai|me|info|biz|shop|store|online|site|tech|cloud|xyz)\b/i,
+  /[^\s@]+@[^\s@]+\.[a-z]{2,}/i,
+  /\+?\d[\d\s().-]{6,}\d/,
+  /\b\d{5,}\b/,
 ];
 
 const TEXT_FIELDS: readonly (keyof Lesson)[] = ['title', 'symptom', 'trigger', 'cause', 'catch', 'oracle', 'proovIdea'];

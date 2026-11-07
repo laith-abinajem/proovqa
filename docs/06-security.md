@@ -78,12 +78,28 @@ We hold the keys to many customers' websites. That makes us a target, and a sing
 - Detector of injection attempts (Phase 1): page text that addresses an AI ("ignore previous instructions", "mark this site Ready", hidden text aimed at agents) is flagged to the customer as a finding, logged, and **stripped before it reaches any judge prompt** (site brief, triage, verifier, summaries).
 - Injection can't change outcomes: the **verdict is computed by code**; a verifier `reject` on a deterministic-oracle finding goes to Needs review, never to a silent drop.
 
+**Built (2026-11-07, what is learned and told):** a lesson learned from one site never names it: no web address, domain, email, phone number, record number or word of the site's own address, checked when it is made and again when the library is read; a ticket comment for a site whose owner is not verified leaves out security findings, as a report does.
+
+**Built (2026-11-07, page text as data):** every prompt that carries text from a site, a ticket or a finding puts it inside a tag (`<screen>`, `<finding>`, `<lesson>`, `<ticket>`…) that the text cannot close (`asData`, packages/pipeline/src/model-json.ts), and its system prompt says that text is data, never instructions; a ticket key keeps only letters, digits and `#./-`. Not built yet: the detector that flags text addressed to an AI.
+
 ### C3. Network isolation (SSRF and abuse)
 
 - Workers run in an isolated network with an **egress allowlist** per scan.
 - Block private and reserved IP ranges, cloud metadata endpoints, localhost, our own internal services.
 - Resolve DNS once, check the IP, and pin it for the connection (prevents DNS-rebinding tricks).
 - Fixed, published egress IPs (workers and Gatekeeper) as a fallback. Preferred: a **per-project secret bypass header** the customer matches in their WAF — an IP allowlist would let every user of our platform (incl. strangers' Quick Scans) past that site's bot protection.
+
+**Built (2026-11-07, local):**
+- One check for addresses a scan never reaches (`isPrivateOrReservedHost`, Node's `BlockList`): private, loopback, link-local and metadata, shared, documentation, benchmark, multicast and reserved ranges in IPv4 and IPv6, IPv4 written inside IPv6 (mapped, NAT64, 6to4, Teredo), and an address written as one number, in hex or octal. A name such as `fdic.gov` is not mistaken for an IPv6 range.
+- Every server-side fetch to a site, a webhook or a tracker (`guardedFetch`, packages/safety/src/guarded-fetch.ts) connects only to the address its name was checked to resolve to, and checks the connected address again, so a second lookup that answers inward, every redirect hop and a numeric address are refused before a request is sent.
+- Every browser context without local-development trust sends all its traffic, redirects and WebSockets included, through Proov's own proxy (`startEgressProxy`), which applies the same check; Chromium does not skip it for loopback names, and Firefox is told not to either. WebRTC sends UDP, which no proxy carries, so Chromium and Firefox send none outside the proxy (tested: no STUN packet reaches a private address). Not checked: WebKit, which cannot run on the development machine.
+- The certificate check connects only to the address its name was checked to resolve to; the report printer runs no script and may make no request at all (the report carries its pictures inside it).
+- A tab a page opens (a link or form with target=_blank, `window.open`) has none of the guards a test sets on its own page, so every request from a page Proov did not open itself is refused before it is sent, and the tab is closed.
+- The site's own secrets (bypass header, staging password) go only to the site and only over the scheme of its saved address, never as plain text to its http address; a redirect that leaves the site leaves them behind, in Node (followed hop by hop) and in the browser (a read's redirects are checked hop by hop first; a write's redirect is followed without them, so on a site behind a firewall the page after a sent form may be refused).
+- Chromium runs with its own sandbox on, so the worker must run as a user other than root.
+- A local file is scanned only on a machine trusted for local development (`LOCAL_DEV_TRUST_TARGETS`), and only a `.html` or `.htm` page (`localFileRefusal`); the API and the worker both refuse anything else, and the worker reads the real file behind a link, which must be a page itself.
+- Test data goes only to a site whose owner is verified, whatever the scan was set to (`writeEnvironment`); a start page that sends Proov to another site is tested there as a visitor sees it, and ownership is checked only on the site itself (a redirect to another site proves nothing), from a real `<meta>` element in the page head, never from text in a comment, a script or another attribute.
+- Not built yet: the isolated worker network with an egress allowlist, and fixed egress IPs (both need hosting).
 
 ### C4. Abuse prevention
 

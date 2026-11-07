@@ -3,8 +3,9 @@
 
 import type { SiteProfile } from '@proov/profiler';
 import type { Pressed } from '@proov/replay';
-import { asData, planFrom, type ChangeCheck } from './change.js';
+import { planFrom, type ChangeCheck } from './change.js';
 import type { ModelGateway } from './triage.js';
+import { asData } from './model-json.js';
 
 export const MAX_JOURNEYS = 3;
 

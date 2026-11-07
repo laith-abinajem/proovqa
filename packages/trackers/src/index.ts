@@ -3,6 +3,7 @@
 // customer's own token; nothing here stores or logs the token. Errors come back as plain
 // sentences ("the token was refused") that the dashboard can show as they are.
 
+import { guardedFetch } from '@proov/safety';
 import { privateTrackerHost, type ResolveHost } from './host.js';
 import { ticketKey } from './keys.js';
 
@@ -226,7 +227,7 @@ function jiraInline(line: string): Record<string, unknown>[] {
 }
 
 /** Check the token and the target (repository, project, team) without creating anything. */
-export async function checkTracker(t: TrackerConfig, f: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function checkTracker(t: TrackerConfig, f: typeof fetch = guardedFetch()): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
     if (t.kind === 'github') {
       const repo = (await github(t, '', f)) as { has_issues?: boolean; permissions?: { push?: boolean; triage?: boolean } };
@@ -247,7 +248,7 @@ export async function checkTracker(t: TrackerConfig, f: typeof fetch = fetch): P
 }
 
 /** Create one issue. Throws an Error with a plain-language message when the tracker refuses. */
-export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof fetch = fetch): Promise<CreatedIssue> {
+export async function createIssue(t: TrackerConfig, issue: NewIssue, f: typeof fetch = guardedFetch()): Promise<CreatedIssue> {
   if (t.kind === 'github') {
     const out = (await github(t, '/issues', f, { method: 'POST', body: JSON.stringify({ title: issue.title, body: issue.body, labels: issue.labels ?? [] }) })) as {
       number: number;
@@ -297,7 +298,7 @@ export type FoundAgain = 'open' | 'reopened' | 'commented' | 'closed-after';
 /** Proov found a problem again whose issue the team had closed: GitHub and GitLab reopen the
  *  issue; Jira and Linear get a comment (reopening there goes through each team's own workflow). An issue
  *  that is still open is left as it is. */
-export async function issueFoundAgain(t: TrackerConfig, raw: string, comment: string, seenAt: Date, f: typeof fetch = fetch): Promise<FoundAgain> {
+export async function issueFoundAgain(t: TrackerConfig, raw: string, comment: string, seenAt: Date, f: typeof fetch = guardedFetch()): Promise<FoundAgain> {
   const key = checkedKey(t, raw);
   const after = (closed: string | null | undefined) => !!closed && new Date(closed).getTime() > seenAt.getTime();
   if (t.kind === 'github') {
@@ -415,7 +416,7 @@ export function jiraFieldText(v: unknown): string {
 }
 
 /** Read a ticket (an issue's title, description and first comments) with the team's own token. */
-export async function readIssue(t: TrackerConfig, raw: string, f: typeof fetch = fetch): Promise<Ticket> {
+export async function readIssue(t: TrackerConfig, raw: string, f: typeof fetch = guardedFetch()): Promise<Ticket> {
   const key = checkedKey(t, raw);
   if (t.kind === 'github') {
     const n = key.replace(/^#/, '');
@@ -545,7 +546,7 @@ async function ownLast(whoAmI: () => Promise<string | undefined>, comments: (pag
 }
 
 /** Adds a comment (Markdown; Jira gets its document format) to an existing ticket. */
-export async function commentOnIssue(t: TrackerConfig, raw: string, markdown: string, f: typeof fetch = fetch): Promise<void> {
+export async function commentOnIssue(t: TrackerConfig, raw: string, markdown: string, f: typeof fetch = guardedFetch()): Promise<void> {
   const key = checkedKey(t, raw);
   const mark = OWN_MARK.exec(markdown)?.[0].trim();
   const plain = markdown.replace(OWN_MARK, '');
@@ -603,7 +604,7 @@ export async function findTicketChecked(t: TrackerConfig, texts: string[], o: { 
 
 /** The first ticket these texts name that the tracker can open, or null when they name none. A
  *  named ticket the tracker refuses is reported, not skipped, so a wrong key is noticed. */
-export async function findTicket(t: TrackerConfig, texts: string[], f: typeof fetch = fetch): Promise<Ticket | null> {
+export async function findTicket(t: TrackerConfig, texts: string[], f: typeof fetch = guardedFetch()): Promise<Ticket | null> {
   const refs = ticketRefs(t, texts).slice(0, 3);
   let lastError: Error | null = null;
   for (const key of refs) {

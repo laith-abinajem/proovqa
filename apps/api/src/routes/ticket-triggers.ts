@@ -29,7 +29,7 @@ function settingFrom(b: Record<string, unknown>, kind: string, before: TicketTri
   if (s.status && (kind === 'github' || kind === 'gitlab')) return { error: 'GitHub and GitLab issues are started by a label, not a status' };
   if (!s.status && !s.label && !s.pullRequests) return { error: kind === 'github' ? 'name the label that means "ready to test", or test pull requests' : kind === 'gitlab' ? 'name the label that means "ready to test"' : 'name the status or the label that means "ready to test"' };
   const t = cleanTarget(s.testUrl);
-  if ('error' in t || !/^https?:\/\//i.test(t.target)) return { error: 'the address to test must be a website address (http or https)' };
+  if ('error' in t) return { error: 'the address to test must be a website address (http or https)' };
   return { ...s, testUrl: t.target };
 }
 

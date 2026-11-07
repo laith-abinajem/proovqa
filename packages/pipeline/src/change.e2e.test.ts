@@ -111,7 +111,7 @@ describe('testing a change (end to end)', () => {
     ]);
     // The export is a page deeper: the model saw the invoice's own page before pressing it.
     const second = model.turns.find((t) => t.includes('Name: Export an invoice') && t.includes('1. Click link "Invoice 7" — done'))!;
-    expect(second).toContain(`Address now: ${base}/invoices/7`);
+    expect(second).toContain(`Address now: <address>${base}/invoices/7</address>`);
     expect(second).toContain('button "Export PDF"');
     expect(change.results[0]!.steps).toEqual(['1. Click link "Invoice 7"', '2. Click button "Export PDF"', '3. Check "Exported" is shown']);
     expect(change.results[1]!.steps).toEqual(['1. Type "SAVE10" into textbox "Code"', '2. Click button "Apply code"', '3. Check "Discount applied" is shown']);

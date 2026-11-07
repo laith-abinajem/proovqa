@@ -1,7 +1,7 @@
 import { anonymityHits } from '@proov/experience';
 import type { Finding } from '@proov/core';
 import { describe, expect, it } from 'vitest';
-import { abstractFindings, lessonFrom } from './abstract.js';
+import { abstractFindings, lessonFrom, siteWords } from './abstract.js';
 import type { GroupedFinding } from './findings.js';
 import type { ModelGateway } from './triage.js';
 
@@ -59,6 +59,10 @@ describe('lessonFrom', () => {
     expect(lessonFrom(JSON.stringify({ ...JSON.parse(GOOD), symptom: '' }), 'id')).toBeNull();
     expect(lessonFrom(JSON.stringify({ ...JSON.parse(GOOD), proov: 'no', proovIdea: '' }), 'id')).toBeNull();
     expect(lessonFrom(JSON.stringify({ ...JSON.parse(GOOD), title: 'A bug like crm-core had' }), 'id')).toBeNull();
+    // The tested site's own name, from its address, never goes into a lesson another site's report may show.
+    expect(siteWords('https://shop.acmetrading.com/checkout')).toEqual(['acmetrading']);
+    expect(lessonFrom(JSON.stringify({ ...JSON.parse(GOOD), symptom: 'Acmetrading checkout shows a blank total' }), 'id', ['acmetrading'])).toBeNull();
+    expect(lessonFrom(GOOD, 'id', ['acmetrading'])).not.toBeNull();
   });
 });
 

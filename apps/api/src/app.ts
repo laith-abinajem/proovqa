@@ -52,7 +52,8 @@ import { registerTeamRoutes } from './routes/team.js';
 import { registerTicketTriggerRoutes, TICKET_HOOK_ROUTE } from './routes/ticket-triggers.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
 import { sharedBrowser } from './shared-browser.js';
-import { readCappedText } from '@proov/safety';
+import { guardedFetch, isOnSite, readCappedText } from '@proov/safety';
+import { metaContents } from '@proov/profiler';
 
 /** Routes open without signing in: health, sign-in itself, the README badge (a verdict and a grade,
  *  nothing else) and the page a share link opens (outside /api). */
@@ -158,7 +159,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   // ---- scans ---------------------------------------------------------------------------------
   app.post('/api/scans', async (req, reply) => {
     const b = (req.body ?? {}) as { target?: string; maxPages?: number; maxFullPages?: number; envType?: string; browser?: boolean; lightBrowser?: boolean; logins?: boolean; roles?: unknown; engines?: unknown; forms?: boolean; submitForms?: boolean; concurrency?: { sessions?: unknown }; writeTogether?: boolean; rateLimits?: boolean; onlyPage?: boolean; change?: unknown; journeys?: boolean };
-    const t = cleanTarget(b.target);
+    const t = cleanTarget(b.target, { localFiles: cfg.LOCAL_DEV_TRUST_TARGETS });
     if ('error' in t) return reply.code(400).send(t);
     const target = t.target;
     const options: ScanOptions = {};
@@ -294,7 +295,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     return reply.type('text/html').send(html);
   });
 
-  const pdfBrowser = sharedBrowser(() => chromium.launch({ headless: true }), (b) => b.isConnected());
+  const pdfBrowser = sharedBrowser(() => chromium.launch({ headless: true, chromiumSandbox: true }), (b) => b.isConnected());
   app.get('/api/scans/:id/report.pdf', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
@@ -302,8 +303,10 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     const scan = await orgScan(ctx, req, id);
     const html = scan ? await reportHtml(scan, lang, mode, true, 'light') : null;
     if (!html) return reply.code(404).send({ error: 'scan not found' });
-    const printer = await (await pdfBrowser.get()).newContext();
+    const printer = await (await pdfBrowser.get()).newContext({ javaScriptEnabled: false });
     try {
+      // The report carries its pictures inside it and runs no script: the printer may ask nothing of any network.
+      await printer.route('**/*', (route) => route.abort('blockedbyclient'));
       const page = await printer.newPage();
       await page.setContent(html, { waitUntil: 'networkidle', timeout: 60_000 });
       const pdf = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '12mm', right: '12mm' } });
@@ -462,16 +465,28 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     const r = await verificationRow(id);
     if (!r) return reply.code(400).send({ error: 'only websites can be verified' });
     const origin = r.project.origin!;
+    const get = guardedFetch({ allowPrivate: cfg.LOCAL_DEV_TRUST_TARGETS });
     let ok = false;
     let detail = '';
     try {
       if (method === 'meta') {
-        const res = await fetch(origin + '/', { redirect: 'follow', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': cfg.SCANNER_USER_AGENT } });
-        const head = ((await readCappedText(res, 300_000)).text.split(/<\/head>/i)[0] ?? '');
-        ok = new RegExp(`<meta[^>]+name=["']proov-verification["'][^>]+content=["']${r.v.token}["']`, 'i').test(head);
+        // The home page may move to www or https on the same site; a tag on another site proves nothing about this one.
+        const open = (u: string) => get(u, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': cfg.SCANNER_USER_AGENT } });
+        let at = `${origin}/`;
+        let res = await open(at);
+        for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {
+          const location = res.headers.get('location');
+          if (!location) break;
+          if (hop === 5) throw new Error('the home page redirects more than 5 times');
+          const next = new URL(location, at).toString();
+          if (!isOnSite(next, origin)) throw new Error(`the home page sends visitors to ${new URL(next).host}, another site: put the tag on ${origin}/ itself`);
+          at = next;
+          res = await open(at);
+        }
+        ok = metaContents((await readCappedText(res, 300_000)).text, 'proov-verification').includes(r.v.token);
         detail = ok ? 'meta tag found in <head>' : 'meta tag not found in the root page <head>';
       } else if (method === 'file') {
-        const res = await fetch(origin + '/.well-known/proov-verification.txt', { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+        const res = await get(origin + '/.well-known/proov-verification.txt', { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
         ok = res.status === 200 && (await readCappedText(res, 10_000)).text.includes(r.v.token);
         detail = ok ? 'file found' : `file not found at the exact path (HTTP ${res.status}, redirects not allowed)`;
       } else {

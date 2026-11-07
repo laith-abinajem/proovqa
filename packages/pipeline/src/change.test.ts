@@ -158,7 +158,7 @@ describe('exploreCheck (step by step, across pages)', () => {
     });
     // The second turn saw the invoice's own page, and what had been done.
     expect(g.prompts[1]).toContain('button "Export PDF"');
-    expect(g.prompts[1]).toContain(`Address now: ${O}/invoices/7`);
+    expect(g.prompts[1]).toContain(`Address now: <address>${O}/invoices/7</address>`);
     expect(g.prompts[1]).toContain('1. Click link "Invoice 7" — done');
   });
 
@@ -264,11 +264,12 @@ describe('exploreCheck, when the tester goes round', () => {
 });
 
 describe('what else the scan found, on the comment', () => {
-  const finding = (ruleId: string, type: string, severity: string, historyStatus: string, title = ruleId) => ({ ruleId, type, severity, historyStatus, title });
+  const finding = (ruleId: string, type: string, severity: string, historyStatus: string, title = ruleId, category = 'functional') => ({ ruleId, type, severity, historyStatus, title, category });
 
   it('only what the last scan did not have, worst first, without what the checks already said', () => {
     const found = alsoFoundOf(
       [finding('a', 'bug', 'S3', 'new'), finding('b', 'needs-review', 'S1', 'new'), finding('c', 'bug', 'S1', 'regressed'), finding('old', 'bug', 'S1', 'existing'), finding('small', 'bug', 'S4', 'new'), finding('note', 'observation', 'S2', 'new'), finding('change-check-failed', 'bug', 'S1', 'new'), finding('api-check-failed', 'bug', 'S1', 'new')],
+      true,
       true,
     );
     expect(found.map((f) => f.title)).toEqual(['c', 'b', 'a']);
@@ -276,7 +277,13 @@ describe('what else the scan found, on the comment', () => {
   });
 
   it('says nothing with no last scan to compare with', () => {
-    expect(alsoFoundOf([finding('a', 'bug', 'S1', 'new')], false)).toEqual([]);
+    expect(alsoFoundOf([finding('a', 'bug', 'S1', 'new')], false, true)).toEqual([]);
+  });
+
+  it('tells a site whose owner is not verified nothing that would help an attacker', () => {
+    const found = [finding('open-admin', 'bug', 'S1', 'new', 'Admin page open', 'security'), finding('leak', 'bug', 'S2', 'new', 'Email in page', 'privacy'), finding('slow', 'bug', 'S2', 'new', 'Slow', 'performance')];
+    expect(alsoFoundOf(found, true, false).map((f) => f.title)).toEqual(['Email in page', 'Slow']);
+    expect(alsoFoundOf(found, true, true).map((f) => f.title)).toEqual(['Admin page open', 'Email in page', 'Slow']);
   });
 
   it('is on the comment, capped, inert, and marks what a person must judge', () => {

@@ -1,5 +1,6 @@
 // Shared state and helpers for the API route modules.
 
+import { localFileRefusal } from '@proov/safety';
 import type { VaultKey } from '@proov/auth-kit';
 import type { Config } from '@proov/config';
 import type { TestInbox } from '@proov/pipeline';
@@ -150,13 +151,15 @@ export async function reportDataFor(
   return buildReportData(ctx.db, scan.id, { assetSrc: opts.assetSrc ?? artifactPath, hideSecurity: hide });
 }
 
-/** Validate a scan/monitor target typed by a user: an http(s) URL or a local file path. */
-export function cleanTarget(raw: unknown): { target: string } | { error: string } {
+/** Validate a scan/monitor target typed by a user: an http(s) URL, or, where `localFiles` (local development only),
+ *  a web page file on the machine that runs the scan. */
+export function cleanTarget(raw: unknown, o: { localFiles?: boolean } = {}): { target: string } | { error: string } {
   const target = String(raw ?? '').trim();
   if (!target) return { error: 'target is required' };
   if (target.length > 2000) return { error: 'target too long' };
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target) && !/^https?:\/\//i.test(target)) return { error: 'only http(s) addresses or local files can be scanned' };
-  return { target };
+  if (/^https?:\/\//i.test(target)) return { target };
+  const refused = localFileRefusal(target, o.localFiles === true);
+  return refused ? { error: refused } : { target };
 }
 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];

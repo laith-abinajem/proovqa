@@ -88,7 +88,7 @@ describe('notify', () => {
   });
 
   it('refuses to email an invalid address', async () => {
-    const n = createNotifier({ smtpHost: 'localhost', smtpPort: 1025, from: 'Proov <a@b.co>' });
+    const n = createNotifier({ smtpHost: 'localhost', smtpPort: 1025, from: 'Proov <a@b.co>', fetchImpl: fetch });
     await expect(n.email({ to: 'nope', subject: 's', text: 't' })).rejects.toThrow('invalid email');
   });
 });

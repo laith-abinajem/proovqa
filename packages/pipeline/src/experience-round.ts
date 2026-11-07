@@ -2,7 +2,7 @@
 // site and surfaced as recommended checks — the point where each scan makes the next one smarter.
 
 import { schema, type Db } from '@proov/db';
-import { loadLessons, type Kind, type Lesson } from '@proov/experience';
+import { anonymityHits, loadLessons, type Kind, type Lesson } from '@proov/experience';
 import { eq } from 'drizzle-orm';
 
 export interface RecommendedCheck {
@@ -37,7 +37,8 @@ export async function loadLibrary(db: Db): Promise<Lesson[]> {
   for (const l of await loadLessons()) byId.set(l.id, l);
   for (const r of rows) {
     const l = r.lesson as unknown as Lesson;
-    if (l?.id) byId.set(l.id, l);
+    // Learned under an older check, a lesson that names anything specific is not shown to anyone.
+    if (l?.id && !anonymityHits(l).length) byId.set(l.id, l);
   }
   return [...byId.values()];
 }

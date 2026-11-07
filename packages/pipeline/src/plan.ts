@@ -4,7 +4,7 @@
 import { crawlSite } from '@proov/crawler';
 import { gatekeeperCheck } from '@proov/gatekeeper';
 import { profileSite } from '@proov/profiler';
-import { isPrivateOrReservedHost } from '@proov/safety';
+import { guardedFetch, isPrivateOrReservedHost } from '@proov/safety';
 
 interface Plannable {
   status: number;
@@ -57,10 +57,11 @@ export async function previewPlan(
   if (!/^https?:\/\//i.test(target)) return { ok: false, reason: 'Preview needs a website address (http:// or https://).', ...empty };
   const host = new URL(target).hostname;
   const allowPrivate = (host === 'localhost' || isPrivateOrReservedHost(host)) && opts.trustTargets;
-  const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
+  const fetchImpl = opts.fetchImpl ?? guardedFetch({ allowPrivate });
+  const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent, fetchImpl });
   if (gate.verdict !== 'safe') return { ok: false, reason: gate.reason ?? gate.verdict, ...empty };
   const startUrl = gate.finalUrl ?? target;
-  const crawl = await crawlSite(startUrl, { maxPages: opts.maxPages, userAgent: opts.userAgent, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
+  const crawl = await crawlSite(startUrl, { maxPages: opts.maxPages, userAgent: opts.userAgent, fetchImpl });
   if (crawl.robots.blocksProov) return { ok: false, reason: "robots.txt opts out of ProovBot (User-agent: ProovBot / Disallow: /).", startUrl, ...empty };
   const home = crawl.pages[0];
   if (!home && crawl.startIsApi) return { ok: true, apiOnly: true, startUrl, ...empty, estimateSeconds: API_ONLY_SECONDS };

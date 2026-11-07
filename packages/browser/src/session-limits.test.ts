@@ -5,7 +5,10 @@ import { BrowserSession, inBrowserScope, refuseBrowsers } from './session.js';
 /** A session whose browser accepts the call and never answers, as WebKit does on an old Linux. */
 const hanging = (newContext: () => Promise<unknown> = () => new Promise(() => {})) => {
   const s = new BrowserSession();
-  (s as unknown as { browser: unknown }).browser = { newContext };
+  const inside = s as unknown as { browser: unknown; egress: unknown };
+  inside.browser = { newContext };
+  // An open session also holds its way out; this one is never used, as nothing is sent.
+  inside.egress = { url: 'http://127.0.0.1:9', close: async () => undefined };
   return s;
 };
 
@@ -27,7 +30,7 @@ describe('a stopped scan', () => {
 
   it('another scan is not touched', async () => {
     refuseBrowsers(new Set());
-    const ctx = { on: () => undefined, route: async () => undefined };
+    const ctx = { on: () => undefined, route: async () => undefined, newPage: async () => ({}) };
     expect(await hanging(async () => ctx).newContext({ allowPrivate: true })).toBe(ctx);
   });
 });

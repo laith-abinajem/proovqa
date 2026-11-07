@@ -9,7 +9,7 @@
 // pages only that account can see; step 4 tests them logged in, logging in again if the site
 // ends the session. The AI flow agent (checkout, sign-up journeys) plugs in after step 4.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { analyzeApi, graphqlEndpoint, runSpecChecks, sweepChecks, type ApiCheck, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
@@ -22,13 +22,14 @@ import { cancelScanJob, schema, type Db } from '@proov/db';
 import { amountsOf, runPageDetectors, runSiteDetectors, type DetectorCandidate } from '@proov/detectors';
 import { gatekeeperCheck } from '@proov/gatekeeper';
 import { profileSite } from '@proov/profiler';
-import { isOnSite, isPrivateOrReservedHost } from '@proov/safety';
+import { guardedFetch, isOnSite, isPrivateOrReservedHost, localFileRefusal } from '@proov/safety';
 import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, checksRunOf, computeScores, tooLittleToScore, type ScanActivity } from './checklist.js';
 import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from './scan-steps.js';
 import { heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult } from './scout.js';
 import { lockedOut } from './locked-out.js';
+import { writeEnvironment } from './writes.js';
 import { crawlDrawn } from './drawn-pages.js';
 import { askSkeptic } from './skeptic.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
@@ -426,7 +427,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         accessNotes.push(`The site's access settings (bypass header / staging password) could not be opened: ${(e as Error).message} — set them again in Sites → Access.`);
       }
     }
-    const sf = siteFetch(access, target);
+    const sf = siteFetch(access, target, guardedFetch({ allowPrivate }));
     const siteOpt = Object.keys(access).length ? { siteHeaders: { site: target, headers: access } } : {};
     const gate = await gatekeeperCheck(target, { allowPrivate, userAgent: opts.userAgent, fetchImpl: sf });
     await db.insert(schema.gatekeeperChecks).values({
@@ -446,12 +447,20 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       return await fail(`Could not scan: ${gate.reason}${help}`);
     }
     const startUrl = isFile ? target : (gate.finalUrl ?? target);
+    // A start page that sends Proov to another site: what this site's owner allowed does not go with it.
+    const movedAway = !isFile && !isOnSite(startUrl, target);
+    if (movedAway) accessNotes.push(`The start page sent Proov to ${new URL(startUrl).host}, another site, so that site was tested as a visitor sees it: no test logins, forms or test data.`);
 
     // ---- 1. discover pages ---------------------------------------------------------------
     let crawl: CrawlResult | null = null;
     let pages: PageWork[];
     if (isFile) {
-      const abs = resolve(target);
+      // Asked of the API too: a scan queued some other way is refused here, before the file is read.
+      const refused = localFileRefusal(target, opts.trustTargets === true);
+      if (refused) return await fail(`Could not scan: ${refused}.`);
+      // A link named like a page can point anywhere: what is read is the real file, and it must be a page itself.
+      const abs = realpathSync(resolve(target));
+      if (!statSync(abs).isFile() || localFileRefusal(abs, true)) return await fail(`Could not scan: ${target} is not a web page file on this machine.`);
       const html = readFileSync(abs, 'utf8');
       pages = [
         {
@@ -504,7 +513,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     for (const p of pages) p.locale = langOf(p.html, profile.primaryLocale);
     await db.update(schema.scans).set({ profile: profile as unknown as Record<string, unknown>, profiles: profile.profiles }).where(eq(schema.scans.id, scanId));
 
-    const verified = isFile || opts.trustTargets || (await isVerified(db, scan.projectId));
+    const verified = isFile || (!movedAway && (opts.trustTargets || (await isVerified(db, scan.projectId))));
     const cands: ScopedCandidate[] = [];
     rawResults = () => cands.length;
     // A browser closed under a step can look like the site failing: a person judges what it found.
@@ -526,7 +535,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     let facts: SiteFacts | null = null;
     if (!isFile && crawl && !apiOnly) {
       await progress({ stage: 'site', percent: 32, message: 'Checking TLS, redirects, robots, sitemap and links…' }, true);
-      const sc = await runSiteChecks(startUrl, crawl, homeHtml, opts.userAgent, sf);
+      const sc = await runSiteChecks(startUrl, crawl, homeHtml, opts.userAgent, sf, !!allowPrivate);
       facts = sc.facts;
       for (const c of sc.candidates) {
         const brokenUrl = c.ruleId === 'link-broken-internal' ? c.locator : null;
@@ -549,7 +558,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // what the first run wrote to the site is not written a second time.
     const wroteBefore = (scan.coverage as { writesBegan?: boolean } | null)?.writesBegan === true;
     // Getting into the app may need a write (a branch chosen by a form): only where this scan may write.
-    const entryWrites = envType === 'test' || (so.submitForms === true && !wroteBefore);
+    const entryWrites = verified && (envType === 'test' || (so.submitForms === true && !wroteBefore));
     // What the lists Scout chose from offered besides: no later test presses them.
     const elsewhere: string[] = [];
     let scoutRan = false;
@@ -674,7 +683,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    const writeEnv = heldWrites ? ('production' as const) : envType;
+    const writeEnv = writeEnvironment(envType, { verified, held: !!heldWrites });
+    if (envType === 'test' && !verified) accessNotes.push('This scan was set to Staging / test, but the site’s owner is not verified, so Proov sent it no test data.');
     const apiToken = so.change && opts.vaultKey ? await apiTokenOf(db, opts.vaultKey, scan.projectId) : null;
     const savedPhone = opts.vaultKey ? await testPhoneOf(db, opts.vaultKey, scan.projectId) : null;
 
@@ -1394,8 +1404,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (savedFlows.length && (!useBrowser || !verified)) {
       flowNotes.push(`${savedFlows.length} recorded flow(s) were not replayed: ${!verified ? 'flows run only on sites whose owner is verified' : 'they need the browser pass'}.`);
     } else if (savedFlows.length && steps.begin('flows')) {
-      // Writes as for forms: with the owner's permission, or on a test site.
-      const allowWrites = sendForms || writeEnv === 'test';
+      // Writes as for forms: with the owner's permission, or on a verified test site.
+      const allowWrites = checkWrites;
       const fl = new BrowserSession();
       try {
         await fl.open();
@@ -2143,7 +2153,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     changeResults.splice(0, changeResults.length, ...withContradictions(changeResults, foundWithRules));
     // A ticket that asked for this test (its webhook) gets the result as a comment.
     if (change?.ctx.reportTo && opts.commentOnTicket && opts.vaultKey) {
-      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(foundWithRules, !!hist.previousScanId), steps.unfinished ? steps.notCovered() : []);
+      const comment = changeComment(changeResults, change.notes, opts.reportUrl?.(scanId), alsoFoundOf(foundWithRules, !!hist.previousScanId, verified), steps.unfinished ? steps.notCovered() : []);
       change.notes.push(await postTicketComment(db, opts.vaultKey, change.ctx.trackerProjectId ?? scan.projectId, change.ctx.reportTo, comment, opts.commentOnTicket));
     }
     const coverage = {
