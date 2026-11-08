@@ -4,17 +4,16 @@
 // re-renders the whole app (see LangProvider), so even labels built outside components follow.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { browserStorage } from './storage.js';
+import { arrival } from './website-handoff.js';
 
 export type Lang = 'en' | 'ar';
 
 const KEY = 'proov.lang';
 
+/** The language a visitor from the website read it in, else the one this browser chose before. */
 function stored(): Lang {
-  try {
-    return localStorage.getItem(KEY) === 'ar' ? 'ar' : 'en';
-  } catch {
-    return 'en';
-  }
+  return arrival?.lang ?? (browserStorage()?.getItem(KEY) === 'ar' ? 'ar' : 'en');
 }
 
 let current: Lang = stored();
@@ -42,9 +41,9 @@ export function LangProvider({ children }: { children: (lang: Lang) => ReactNode
   apply(lang);
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, lang);
-    } catch {
-      // Private mode or blocked storage: the language just is not remembered.
+      browserStorage()?.setItem(KEY, lang);
+    } catch (e) {
+      console.warn('[proov] the language could not be remembered:', e);
     }
   }, [lang]);
   return <LangContext.Provider value={{ lang, setLang }}>{children(lang)}</LangContext.Provider>;

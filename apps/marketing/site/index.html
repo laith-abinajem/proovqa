@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proov · know if your website is ready to launch</title>
+<meta name="description" content="Proov tests your website in a real browser and gives you a go-live verdict: Ready, Ready with risks, or Not ready, in Arabic and English, with the evidence for each finding.">
+<link rel="canonical" href="{{SITE}}/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{SITE}}/">
+<meta property="og:title" content="Proov · know if your website is ready to launch">
+<meta property="og:description" content="A go-live verdict for your website, with the evidence for each finding. Arabic and English.">
+<meta property="og:image" content="{{SITE}}/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<script>document.documentElement.classList.add('js')</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+
+:root{
+  --font:"Inter",system-ui,-apple-system,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,monospace;
+  --font-ar:"IBM Plex Sans Arabic","Inter",system-ui,sans-serif;
+
+  /* near-pure black, monochrome */
+  --bg:#000000; --surface:#0a0a0b; --border:#1a1a1d;
+  --text:#fafafa; --muted:#878790; --faint:#77777f;
+  --line:rgba(255,255,255,.035);
+  --status:#3ecf8e;             /* only the live-status dot */
+  --btn-bg:#fafafa; --btn-fg:#000;
+  --radius:12px;
+}
+
+*{box-sizing:border-box} html,body{margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:var(--font);line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:hidden;position:relative}
+html[dir="rtl"] body{font-family:var(--font-ar)}
+h1,h2,h3{margin:0;letter-spacing:-.035em;line-height:1.05;font-weight:600;text-wrap:balance}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1060px;margin:0 auto;padding:0 24px}
+.muted{color:var(--muted)}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
+html[dir="rtl"] .eyebrow{font-family:var(--font-ar);letter-spacing:0}
+
+/* ambient: one faint spotlight + grain + faint grid */
+.spot{position:fixed;top:-280px;left:50%;transform:translateX(-50%);width:1100px;height:620px;z-index:-2;pointer-events:none;
+  background:radial-gradient(50% 50% at 50% 50%,rgba(255,255,255,.07),transparent 70%)}
+.grid{position:fixed;inset:0;z-index:-2;pointer-events:none;
+  background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+  background-size:72px 72px;mask-image:radial-gradient(76% 46% at 50% 0%,#000 10%,transparent 72%)}
+.grain{position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.045;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* buttons */
+.btn{font:inherit;font-weight:500;font-size:14px;border-radius:9px;padding:10px 16px;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--text);transition:.16s ease}
+.btn:hover{border-color:color-mix(in srgb,var(--text) 40%,var(--border))}
+.btn.sm{padding:7px 13px;font-size:13px}
+.btn.primary{background:var(--btn-bg);color:var(--btn-fg);border-color:transparent}
+.btn.primary:hover{opacity:.9}
+
+/* nav */
+nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 70%,transparent);border-bottom:1px solid var(--border)}
+.nav{display:flex;align-items:center;gap:24px;height:60px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:16px;letter-spacing:-.02em}
+.logo{width:25px;height:25px;border-radius:7px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-weight:700;font-size:14px}
+.navlinks{display:flex;gap:28px;color:var(--muted);font-size:14px}
+.navlinks a{position:relative}
+.navlinks a:hover{color:var(--text)}
+.sp{flex:1}
+@media(max-width:780px){.navlinks{display:none}}
+.menu{display:none;position:relative}
+@media(max-width:780px){.menu{display:block}}
+.menu summary{list-style:none;cursor:pointer}
+.menu summary::-webkit-details-marker{display:none}
+.menu-links{position:absolute;top:calc(100% + 8px);inset-inline-end:0;min-width:190px;display:grid;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:10px;z-index:60}
+.menu-links a{padding:9px 11px;border-radius:7px;color:var(--muted);font-size:14px}
+.menu-links a:hover{color:var(--text);background:var(--bg)}
+@media(max-width:520px){.nav{gap:10px}.nav .nav-signin{display:none}}
+
+/* hero */
+.hero{position:relative;text-align:center;padding:120px 0 70px}
+.pill{display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:12px;letter-spacing:.04em;color:var(--muted);
+  border:1px solid var(--border);border-radius:999px;padding:6px 14px;margin-bottom:30px}
+html[dir="rtl"] .pill{font-family:var(--font-ar)}
+.sdot{width:6px;height:6px;border-radius:50%;background:var(--status);box-shadow:0 0 8px var(--status)}
+.hero h1{font-size:clamp(40px,6vw,66px);font-weight:600;letter-spacing:-.04em}
+.sub{color:var(--muted);font-size:clamp(16px,2.1vw,19px);max-width:540px;margin:24px auto 0}
+.scanbox{max-width:500px;margin:36px auto 0;display:flex;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:6px}
+.scanbox:focus-within{border-color:color-mix(in srgb,var(--text) 35%,var(--border))}
+.scanbox input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font:inherit;font-size:15px;padding:9px 12px}
+.scanbox input::placeholder{color:var(--faint)}
+@media(max-width:520px){.scanbox{flex-direction:column}}
+.trust{display:flex;gap:26px;justify-content:center;flex-wrap:wrap;color:var(--faint);font-size:13px;margin-top:22px;font-family:var(--mono)}
+html[dir="rtl"] .trust{font-family:var(--font-ar)}
+.trust span{display:flex;align-items:center;gap:8px}
+.tk{opacity:.75}
+
+/* hero product shot */
+.shot{max-width:680px;margin:72px auto 0;perspective:1800px}
+.panel{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;text-align:start;
+  transform:rotateX(15deg);transform-origin:50% 0;transition:transform .6s ease;
+  box-shadow:0 50px 90px -40px rgba(0,0,0,.9)}
+.phead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.verdict{display:inline-flex;align-items:center;gap:8px;font-weight:500;font-size:14px;color:#ff5f6d;border:1px solid color-mix(in srgb,#ff5f6d 30%,transparent);border-radius:8px;padding:6px 12px}
+.verdict .d{width:7px;height:7px;border-radius:50%;background:#ff5f6d}
+.phead .meta{color:var(--faint);font-size:12.5px;font-family:var(--mono)}
+html[dir="rtl"] .phead .meta{font-family:var(--font-ar)}
+.fp{display:flex;gap:11px;padding:12px 0;border-top:1px solid var(--border);font-size:13.5px}
+.fp:first-of-type{margin-top:16px}
+.sev{font-family:var(--mono);font-size:10.5px;border-radius:5px;padding:2px 7px;height:fit-content;border:1px solid}
+.sev.s1{color:#ff5f6d;border-color:color-mix(in srgb,#ff5f6d 45%,transparent)}
+.sev.s2{color:#e0a44c;border-color:color-mix(in srgb,#e0a44c 45%,transparent)}
+.sev.s3{color:var(--muted);border-color:var(--border)}
+.shot-label{display:block;text-align:center;margin-bottom:14px}
+
+/* sections */
+section{padding:88px 0;border-top:1px solid var(--border);position:relative}
+.center{text-align:center}
+.h2{font-size:clamp(28px,4.4vw,44px);margin-top:16px;font-weight:600}
+.lead{color:var(--muted);max-width:580px;font-size:17px;margin-top:16px}
+.center .lead{margin-inline:auto}
+.js .reveal{opacity:0;transform:translateY(16px);transition:opacity .7s ease,transform .7s cubic-bezier(.2,.7,.2,1)}
+.js .reveal.in{opacity:1;transform:none}
+
+.steps,.features{display:grid;gap:1px;margin-top:48px;background:var(--border);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.steps{grid-template-columns:repeat(3,1fr)}
+.features{grid-template-columns:repeat(3,1fr)}
+@media(max-width:820px){.steps{grid-template-columns:1fr}.features{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.features{grid-template-columns:1fr}}
+.cell{background:var(--bg);padding:30px;transition:background .2s}
+.cell:hover{background:var(--surface)}
+.cell .n{font-family:var(--mono);font-size:13px;color:var(--faint)}
+.cell h3{font-size:18px;margin:14px 0 8px;font-weight:600}
+.fcard{background:var(--bg);padding:26px;transition:background .2s}
+.fcard:hover{background:var(--surface)}
+.fcard svg{width:22px;height:22px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:stroke .2s}
+.fcard:hover svg{stroke:var(--text)}
+.fcard h3{font-size:15.5px;font-weight:600;margin:16px 0 6px}
+.fcard p{color:var(--muted);font-size:13px;margin:0;line-height:1.5}
+.paid{display:inline-block;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:1px 8px;margin-bottom:8px}
+html[dir="rtl"] .paid{font-family:var(--font-ar);letter-spacing:0}
+
+.split{display:grid;grid-template-columns:1fr 1fr;gap:60px;align-items:center}
+@media(max-width:820px){.split{grid-template-columns:1fr;gap:36px}}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:26px;transition:border-color .2s}
+.card:hover{border-color:color-mix(in srgb,var(--text) 18%,var(--border))}
+.row{display:flex;gap:12px;align-items:flex-start;margin-top:16px;font-size:15px}
+.row .ic{color:var(--muted);font-family:var(--mono);font-size:12px;margin-top:3px}
+
+/* pricing */
+.prices{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin:48px auto 0;max-width:760px}
+@media(max-width:820px){.prices{grid-template-columns:1fr}}
+.price{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px;display:flex;flex-direction:column}
+.price.feat{border-color:color-mix(in srgb,var(--text) 32%,var(--border))}
+.tag{position:absolute;top:-9px;inset-inline-end:20px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;background:var(--text);color:var(--bg);padding:3px 10px;border-radius:999px}
+html[dir="rtl"] .tag{font-family:var(--font-ar)}
+.price .name{font-family:var(--mono);font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em}
+html[dir="rtl"] .price .name{font-family:var(--font-ar)}
+.price .amt{font-size:32px;font-weight:600;margin:16px 0 2px;letter-spacing:-.03em}
+.price .per{color:var(--faint);font-size:12.5px;font-family:var(--mono)}
+html[dir="rtl"] .price .per{font-family:var(--font-ar)}
+.price ul{list-style:none;padding:0;margin:18px 0 22px;color:var(--muted);font-size:14px;display:grid;gap:10px}
+.price li{display:flex;gap:10px}.price li::before{content:"—";color:var(--faint)}
+.price .btn{margin-top:auto}
+
+.faq{max-width:720px;margin:36px auto 0;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.q{padding:20px 22px;border-top:1px solid var(--border)}.q:first-child{border-top:0}
+.q h3{font-size:16px;letter-spacing:-.01em;line-height:1.4}
+.q b{font-weight:600}.q p{margin:9px 0 0;color:var(--muted);font-size:14.5px}
+
+.cta{text-align:center;padding:40px 0 0}
+.cta h2{font-size:clamp(28px,5vw,50px);font-weight:600}
+.note{color:var(--faint);font-size:12px;margin-top:16px;font-family:var(--mono)}
+html[dir="rtl"] .note{font-family:var(--font-ar)}
+
+footer{border-top:1px solid var(--border);padding:32px 0;color:var(--faint);font-size:13px}
+.foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;align-items:center}
+.foot-links{display:flex;gap:20px;flex-wrap:wrap}
+.foot-links a:hover{color:var(--text)}
+
+/* ---- animations ---- */
+@keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+.hero .pill{animation:rise .7s .05s both cubic-bezier(.2,.7,.2,1)}
+.hero h1{animation:rise .8s .14s both cubic-bezier(.2,.7,.2,1)}
+.hero .sub{animation:rise .8s .24s both cubic-bezier(.2,.7,.2,1)}
+.hero .scanbox{animation:rise .8s .34s both cubic-bezier(.2,.7,.2,1)}
+.hero .trust{animation:rise .8s .44s both cubic-bezier(.2,.7,.2,1)}
+.hero .shot{animation:rise 1s .56s both cubic-bezier(.2,.7,.2,1)}
+
+/* status dot pulse */
+.sdot{animation:pulse 2.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--status) 55%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+
+/* nav underline */
+.navlinks a::after{content:"";position:absolute;left:0;right:0;bottom:-6px;height:1px;background:var(--text);transform:scaleX(0);transform-origin:center;transition:transform .25s ease}
+.navlinks a:hover::after{transform:scaleX(1)}
+
+/* button sheen */
+.btn.primary{position:relative;overflow:hidden}
+.btn.primary::after{content:"";position:absolute;top:0;left:-120%;width:60%;height:100%;transform:skewX(-20deg);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);transition:left .6s ease}
+.btn.primary:hover::after{left:140%}
+
+/* hero panel: tilt flattens on scroll (JS-driven), rotating sheen border */
+.panel::before{content:"";position:absolute;inset:0;border-radius:14px;padding:1px;pointer-events:none;opacity:.6;
+  background:conic-gradient(from var(--a,0deg),transparent 0deg,rgba(255,255,255,.35) 40deg,transparent 110deg,transparent 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+  animation:spin 6s linear infinite}
+@property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
+@keyframes spin{to{--a:360deg}}
+
+/* reveal with slight stagger for grouped children */
+.steps.in .cell,.features.in .fcard{animation:rise .6s both cubic-bezier(.2,.7,.2,1)}
+.steps.in .cell:nth-child(2),.features.in .fcard:nth-child(2){animation-delay:.06s}
+.steps.in .cell:nth-child(3),.features.in .fcard:nth-child(3){animation-delay:.12s}
+.features.in .fcard:nth-child(4){animation-delay:.18s}.features.in .fcard:nth-child(5){animation-delay:.24s}
+.features.in .fcard:nth-child(6){animation-delay:.30s}.features.in .fcard:nth-child(7){animation-delay:.36s}
+.features.in .fcard:nth-child(8){animation-delay:.42s}.features.in .fcard:nth-child(9){animation-delay:.48s}
+
+@media(prefers-reduced-motion:reduce){
+  .js .reveal{opacity:1;transform:none;transition:none}html{scroll-behavior:auto}
+  .hero .pill,.hero h1,.hero .sub,.hero .scanbox,.hero .trust,.hero .shot,
+  .panel::before,.sdot,.steps.in .cell,.features.in .fcard{animation:none}
+}
+
+/* screen-reader text, focus */
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+a:focus-visible,.btn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+
+/* light, when the visitor's system asks for it */
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#ffffff; --surface:#fafafa; --border:#eaeaea;
+    --text:#0a0a0a; --muted:#6b6b73; --faint:#6e6e76; --line:rgba(0,0,0,.05);
+    --status:#1a9f6b; --btn-bg:#0a0a0a; --btn-fg:#fff;
+  }
+  .spot{background:radial-gradient(50% 50% at 50% 50%,rgba(0,0,0,.04),transparent 70%)}
+  .btn.primary::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent)}
+}
+</style>
+</head>
+<body>
+<div class="spot" aria-hidden="true"></div><div class="grid" aria-hidden="true"></div><div class="grain" aria-hidden="true"></div>
+
+<nav aria-label="Main"><div class="wrap nav">
+  <a class="brand" href="/"><span class="logo" aria-hidden="true">P</span> Proov</a>
+  <div class="navlinks">
+    <a href="#how" data-en="How it works" data-ar="كيف يعمل">How it works</a>
+    <a href="#check" data-en="What it checks" data-ar="ماذا يفحص">What it checks</a>
+    <a href="#pricing" data-en="Pricing" data-ar="الأسعار">Pricing</a>
+    <a href="#faq" data-en="Questions" data-ar="أسئلة">Questions</a>
+  </div>
+  <span class="sp"></span>
+  <a class="btn sm" id="lang" href="?lang=ar" lang="ar" hreflang="ar">العربية</a>
+  <details class="menu">
+    <summary class="btn sm"><span aria-hidden="true">☰</span><span class="sr" data-en="Sections" data-ar="الأقسام">Sections</span></summary>
+    <div class="menu-links">
+      <a href="#how" data-en="How it works" data-ar="كيف يعمل">How it works</a>
+      <a href="#check" data-en="What it checks" data-ar="ماذا يفحص">What it checks</a>
+      <a href="#pricing" data-en="Pricing" data-ar="الأسعار">Pricing</a>
+      <a href="#faq" data-en="Questions" data-ar="أسئلة">Questions</a>
+    </div>
+  </details>
+  <a data-app class="btn sm nav-signin" href="{{APP}}/#/signin" data-en="Sign in" data-ar="تسجيل الدخول">Sign in</a>
+  <a data-app class="btn primary sm" href="{{APP}}/#/signup" data-en="Start free" data-ar="ابدأ مجاناً">Start free</a>
+</div></nav>
+
+<main>
+<header class="hero"><div class="wrap">
+  <span class="pill"><span class="sdot" aria-hidden="true"></span> <span data-en="Every finding comes with its evidence" data-ar="كل نتيجة تأتي مع دليلها">Every finding comes with its evidence</span></span>
+  <h1 data-html data-en="Know if your site is<br>ready to launch." data-ar="اعرف إن كان موقعك<br>جاهزاً للإطلاق.">Know if your site is<br>ready to launch.</h1>
+  <p class="sub" data-en="Proov tests your website in a real browser: its pages, forms, phone sizes, speed, accessibility, security headers and Arabic layout. Then it gives you a clear verdict: Ready, Ready with risks, or Not ready." data-ar="يختبر Proov موقعك في متصفح حقيقي: صفحاته ونماذجه ومقاسات الجوال والسرعة وإمكانية الوصول وترويسات الأمان والتخطيط العربي. ثم يعطيك قراراً واضحاً: جاهز، أو جاهز مع مخاطر، أو غير جاهز.">Proov tests your website in a real browser: its pages, forms, phone sizes, speed, accessibility, security headers and Arabic layout. Then it gives you a clear verdict: Ready, Ready with risks, or Not ready.</p>
+  <form class="scanbox" action="{{APP}}/#/signup" method="get">
+    <label class="sr" for="scan-top" data-en="Your website's address" data-ar="عنوان موقعك">Your website's address</label>
+    <input id="scan-top" name="scan" type="text" inputmode="url" autocomplete="url" required pattern=".*\S.*" maxlength="2000" dir="ltr" placeholder="https://yourstore.com">
+    <input type="hidden" name="lang" value="en">
+    <button class="btn primary" type="submit" data-en="Scan my site free" data-ar="افحص موقعي مجاناً">Scan my site free</button>
+  </form>
+  <div class="trust">
+    <span><i class="tk" aria-hidden="true">✓</i> <span data-en="Free account" data-ar="حساب مجاني">Free account</span></span>
+    <span><i class="tk" aria-hidden="true">✓</i> <span data-en="Arabic &amp; English reports" data-ar="تقارير بالعربية والإنجليزية">Arabic &amp; English reports</span></span>
+    <span><i class="tk" aria-hidden="true">✓</i> <span data-en="Safe on live sites" data-ar="آمن على المواقع الحية">Safe on live sites</span></span>
+  </div>
+
+  <div class="shot">
+    <span class="eyebrow shot-label" data-en="An example report" data-ar="مثال على تقرير">An example report</span>
+    <div class="panel">
+      <div class="phead">
+        <span class="verdict"><span class="d" aria-hidden="true"></span> <span data-en="Not ready" data-ar="غير جاهز">Not ready</span></span>
+        <span class="meta" data-en="yourstore.example · 1 blocker · 3 issues" data-ar="yourstore.example · مشكلة حرجة · ٣ ملاحظات">yourstore.example · 1 blocker · 3 issues</span>
+      </div>
+      <div class="fp"><span class="sev s1">S1</span><span data-en="The checkout button keeps loading and never finishes" data-ar="زر إتمام الطلب يبقى في التحميل ولا ينتهي">The checkout button keeps loading and never finishes</span></div>
+      <div class="fp"><span class="sev s2">S2</span><span data-en="The same product shows two different prices" data-ar="المنتج نفسه يظهر بسعرين مختلفين">The same product shows two different prices</span></div>
+      <div class="fp"><span class="sev s2">S2</span><span data-en="Arabic text and numbers appear in the wrong order" data-ar="النص العربي والأرقام يظهران بترتيب خاطئ">Arabic text and numbers appear in the wrong order</span></div>
+      <div class="fp"><span class="sev s3">S3</span><span data-en="The page scrolls sideways on a 320px phone" data-ar="الصفحة تتحرك أفقياً على جوال بعرض 320 بكسل">The page scrolls sideways on a 320px phone</span></div>
+    </div>
+  </div>
+</div></header>
+
+<section id="how"><div class="wrap">
+  <div class="center reveal"><span class="eyebrow" data-en="How it works" data-ar="كيف يعمل">How it works</span>
+  <h2 class="h2" data-en="Three steps" data-ar="ثلاث خطوات">Three steps</h2></div>
+  <div class="steps reveal">
+    <div class="cell"><div class="n">01</div><h3 data-en="Give your address" data-ar="أعطنا عنوان موقعك">Give your address</h3><p class="muted" data-en="A whole site, one page, or just the change you shipped. Add a test login when the app is behind one." data-ar="الموقع كاملاً، أو صفحة واحدة، أو التغيير الذي أطلقته فقط. وأضف حساب اختبار إن كان التطبيق خلف تسجيل دخول.">A whole site, one page, or just the change you shipped. Add a test login when the app is behind one.</p></div>
+    <div class="cell"><div class="n">02</div><h3 data-en="Proov tests it" data-ar="Proov يختبره">Proov tests it</h3><p class="muted" data-en="Every page it can reach, at 11 screen sizes. A bug it finds by exploring must happen again before it is reported, more times the more serious it is." data-ar="كل صفحة يصل إليها، على 11 مقاساً للشاشة. والخطأ الذي يجده أثناء الاستكشاف يجب أن يتكرر قبل أن يُبلَّغ عنه، ومرات أكثر كلما كان أخطر.">Every page it can reach, at 11 screen sizes. A bug it finds by exploring must happen again before it is reported, more times the more serious it is.</p></div>
+    <div class="cell"><div class="n">03</div><h3 data-en="Get a clear verdict" data-ar="احصل على قرار واضح">Get a clear verdict</h3><p class="muted" data-en="Ready, Ready with risks, or Not ready, in Arabic and English. If Proov cannot get in, it says so instead of giving a score." data-ar="جاهز، أو جاهز مع مخاطر، أو غير جاهز، بالعربية والإنجليزية. وإن لم يستطع Proov الدخول قال ذلك بدل أن يعطي درجة.">Ready, Ready with risks, or Not ready, in Arabic and English. If Proov cannot get in, it says so instead of giving a score.</p></div>
+  </div>
+</div></section>
+
+<section id="check"><div class="wrap">
+  <div class="center reveal"><span class="eyebrow" data-en="Coverage" data-ar="التغطية">Coverage</span>
+  <h2 class="h2" data-en="What it checks" data-ar="ماذا يفحص">What it checks</h2></div>
+  <div class="features reveal">
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><h3 data-en="Journeys behind a login" data-ar="الرحلات خلف تسجيل الدخول">Journeys behind a login</h3><span class="paid" data-en="Paid plans" data-ar="الخطط المدفوعة">Paid plans</span><p data-en="With your test account, AI walks the main tasks of your app, up to checkout, and never pays or orders." data-ar="بحساب الاختبار الخاص بك يمشي الذكاء الاصطناعي في المهام الرئيسية لتطبيقك حتى صفحة الدفع، ولا يدفع ولا يطلب أبداً.">With your test account, AI walks the main tasks of your app, up to checkout, and never pays or orders.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><h3 data-en="APIs" data-ar="الواجهات البرمجية">APIs</h3><p data-en="Slow endpoints, error answers that expose internals, and secrets inside responses." data-ar="الطلبات البطيئة، وردود الخطأ التي تكشف التفاصيل الداخلية، والأسرار داخل الردود.">Slow endpoints, error answers that expose internals, and secrets inside responses.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg><h3 data-en="Broken states" data-ar="حالات معطّلة">Broken states</h3><p data-en="Spinners that never stop, clicks that end in an error, form errors that never show, prices that differ between pages." data-ar="مؤشرات تحميل لا تتوقف، ونقرات تنتهي بخطأ، وأخطاء نماذج لا تظهر، وأسعار تختلف بين الصفحات.">Spinners that never stop, clicks that end in an error, form errors that never show, prices that differ between pages.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg><h3 data-en="Phones and browsers" data-ar="الجوال والمتصفحات">Phones and browsers</h3><p data-en="11 screen sizes from 320 to 1920 pixels, touch checks on a phone, and Firefox on key pages." data-ar="11 مقاساً للشاشة من 320 إلى 1920 بكسل، وفحوصات اللمس على الجوال، وFirefox على الصفحات المهمة.">11 screen sizes from 320 to 1920 pixels, touch checks on a phone, and Firefox on key pages.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg><h3 data-en="Arabic and right-to-left" data-ar="العربية والاتجاه من اليمين">Arabic and right-to-left</h3><p data-en="Page direction, mixed Arabic and English text, dates for a Saudi visitor, numbers that break on Arabic digits, and Arabic text contrast." data-ar="اتجاه الصفحة، والنص المختلط بين العربية والإنجليزية، والتواريخ لزائر من السعودية، والأرقام التي تتعطل مع الأرقام العربية، وتباين النص العربي.">Page direction, mixed Arabic and English text, dates for a Saudi visitor, numbers that break on Arabic digits, and Arabic text contrast.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13V8"/><path d="M4.5 16a8 8 0 1 1 15 0"/><circle cx="12" cy="13" r="1.3"/></svg><h3 data-en="Speed" data-ar="السرعة">Speed</h3><p data-en="When the main content appears (LCP), layout shift (CLS), server time and page weight, also on a slow 4G phone." data-ar="متى يظهر المحتوى الرئيسي (LCP)، وتزحزح التخطيط (CLS)، وزمن الخادم، وحجم الصفحة، وعلى جوال بشبكة 4G بطيئة أيضاً.">When the main content appears (LCP), layout shift (CLS), server time and page weight, also on a slow 4G phone.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.2"/><path d="M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7"/></svg><h3 data-en="Accessibility" data-ar="إمكانية الوصول">Accessibility</h3><p data-en="Automated WCAG 2.2 AA checks, plus contrast for Arabic text and dark mode, and reduced motion." data-ar="فحوصات WCAG 2.2 AA الآلية، مع تباين النص العربي والوضع الداكن، وتقليل الحركة.">Automated WCAG 2.2 AA checks, plus contrast for Arabic text and dark mode, and reduced motion.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5z"/></svg><h3 data-en="Security signals" data-ar="إشارات الأمان">Security signals</h3><p data-en="Security headers, cookie settings, libraries with known flaws, hidden spam links and cryptominers. Details go to the verified owner only." data-ar="ترويسات الأمان، وإعدادات ملفات الارتباط، والمكتبات ذات الثغرات المعروفة، والروابط المزعجة المخفية، وبرامج التعدين. والتفاصيل لصاحب الموقع الموثَّق فقط.">Security headers, cookie settings, libraries with known flaws, hidden spam links and cryptominers. Details go to the verified owner only.</p></div>
+    <div class="fcard"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M6 8.2v7.6M8 6.8c5 .5 8 2.4 8.2 3.4"/></svg><h3 data-en="Test a change" data-ar="اختبر تغييراً">Test a change</h3><span class="paid" data-en="Paid plans" data-ar="الخطط المدفوعة">Paid plans</span><p data-en="Say what you shipped or link the ticket. Proov plans the checks and tries each one in a real browser." data-ar="اكتب ما أطلقته أو اربط التذكرة. يخطط Proov الفحوصات ويجرب كل واحد منها في متصفح حقيقي.">Say what you shipped or link the ticket. Proov plans the checks and tries each one in a real browser.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap split">
+  <div class="reveal">
+    <span class="eyebrow" data-en="Why Proov" data-ar="لماذا Proov">Why Proov</span>
+    <h2 class="h2" data-en="Findings you can act on." data-ar="نتائج يمكنك العمل عليها.">Findings you can act on.</h2>
+    <p class="lead" data-en="A rule check reports only what its rule proves. A bug found by exploring must happen again before you see it. Anything doubtful waits in a separate Needs review list and never counts against your verdict." data-ar="فحص القاعدة لا يبلّغ إلا عمّا تثبته قاعدته. والخطأ الذي يُكتشف أثناء الاستكشاف يجب أن يتكرر قبل أن تراه. وكل ما فيه شك ينتظر في قائمة «بحاجة إلى مراجعة» منفصلة، ولا يُحسب أبداً في قرار الجاهزية.">A rule check reports only what its rule proves. A bug found by exploring must happen again before you see it. Anything doubtful waits in a separate Needs review list and never counts against your verdict.</p>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="Every finding gives the steps, what should happen, what happened, and a hint to fix it" data-ar="كل نتيجة تذكر الخطوات، وما يجب أن يحدث، وما حدث فعلاً، وتلميحاً للإصلاح">Every finding gives the steps, what should happen, what happened, and a hint to fix it</span></div>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="A check that could not run is marked not tested, never passed" data-ar="الفحص الذي لم يعمل يُعلَّم «لم يُختبر»، ولا يُحسب ناجحاً أبداً">A check that could not run is marked not tested, never passed</span></div>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="On paid plans, a second AI review of the bugs found by exploring" data-ar="في الخطط المدفوعة، مراجعة ثانية بالذكاء الاصطناعي للأخطاء التي وُجدت أثناء الاستكشاف">On paid plans, a second AI review of the bugs found by exploring</span></div>
+  </div>
+  <div class="card reveal">
+    <span class="eyebrow" data-en="For teams" data-ar="للفرق">For teams</span>
+    <h3 style="font-size:22px;margin:12px 0;font-weight:600" data-en="Test every release, not just the launch" data-ar="اختبر كل إصدار، لا الإطلاق وحده">Test every release, not just the launch</h3>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="From GitHub Actions or GitLab CI" data-ar="من GitHub Actions أو GitLab CI">From GitHub Actions or GitLab CI</span></div>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="On a schedule, with monitors that tell you when something breaks" data-ar="على جدول، مع مراقبات تخبرك عندما يتعطل شيء">On a schedule, with monitors that tell you when something breaks</span></div>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="When a ticket moves in your tracker" data-ar="عندما تتحرك تذكرة في نظام التذاكر لديك">When a ticket moves in your tracker</span></div>
+    <div class="row"><span class="ic" aria-hidden="true">✓</span><span data-en="It learns from the bugs it finds by exploring and suggests those checks for sites like yours" data-ar="يتعلم من الأخطاء التي يجدها أثناء الاستكشاف ويقترح تلك الفحوصات للمواقع المشابهة لموقعك">It learns from the bugs it finds by exploring and suggests those checks for sites like yours</span></div>
+  </div>
+</div></section>
+
+<section id="pricing"><div class="wrap">
+  <div class="center reveal"><span class="eyebrow" data-en="Pricing" data-ar="الأسعار">Pricing</span>
+  <h2 class="h2" data-en="Start free." data-ar="ابدأ مجاناً.">Start free.</h2></div>
+  <div class="prices reveal">
+    <div class="price feat"><span class="name" data-en="Free" data-ar="مجاني">Free</span><div class="amt">$0</div><span class="per" data-en="every month" data-ar="كل شهر">every month</span><ul>
+      <li data-en="{{FREE_SCANS}} scans a month" data-ar="{{FREE_SCANS}} فحوصات في الشهر">{{FREE_SCANS}} scans a month</li>
+      <li data-en="Up to {{FREE_PAGES}} pages in each scan" data-ar="حتى {{FREE_PAGES}} صفحة في كل فحص">Up to {{FREE_PAGES}} pages in each scan</li>
+      <li data-en="{{FREE_MONITORS}} monitor" data-ar="{{FREE_MONITORS}} مراقبة">{{FREE_MONITORS}} monitor</li>
+      <li data-en="Every check that needs no AI" data-ar="كل الفحوصات التي لا تحتاج إلى الذكاء الاصطناعي">Every check that needs no AI</li>
+      <li data-en="Reports in Arabic and English" data-ar="تقارير بالعربية والإنجليزية">Reports in Arabic and English</li></ul>
+      <a data-app class="btn primary" href="{{APP}}/#/signup" data-en="Start free" data-ar="ابدأ مجاناً">Start free</a></div>
+    <div class="price"><span class="name" data-en="Paid plans" data-ar="الخطط المدفوعة">Paid plans</span><div class="amt" data-en="Soon" data-ar="قريباً">Soon</div><span class="per" data-en="prices are being set with our first customers" data-ar="نحدد الأسعار مع أول عملائنا">prices are being set with our first customers</span><ul>
+      <li data-en="AI journeys behind a login" data-ar="رحلات بالذكاء الاصطناعي خلف تسجيل الدخول">AI journeys behind a login</li>
+      <li data-en="Test a change from a ticket or from CI" data-ar="اختبار تغيير من تذكرة أو من CI">Test a change from a ticket or from CI</li>
+      <li data-en="A second AI review of exploratory bugs" data-ar="مراجعة ثانية بالذكاء الاصطناعي لأخطاء الاستكشاف">A second AI review of exploratory bugs</li>
+      <li data-en="More scans, pages and monitors" data-ar="فحوصات وصفحات ومراقبات أكثر">More scans, pages and monitors</li></ul>
+      <p class="note" data-en="Payments are not open yet." data-ar="الدفع غير متاح بعد.">Payments are not open yet.</p></div>
+  </div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <div class="center reveal"><span class="eyebrow" data-en="Questions" data-ar="أسئلة">Questions</span>
+  <h2 class="h2" data-en="Before you scan" data-ar="قبل أن تفحص">Before you scan</h2></div>
+  <div class="faq reveal">
+    <div class="q"><h3><b data-en="Will it break my live site?" data-ar="هل سيعطّل موقعي الحي؟">Will it break my live site?</b></h3><p data-en="No. Until you verify a site is yours, Proov treats it as live: it stops every POST, PUT, PATCH or DELETE request its clicks and forms would send, and it never pays, orders, signs up or deletes. If you verify the site and allow forms, it sends each form once on a live site, with a message that says it is a test." data-ar="لا. إلى أن توثّق أن الموقع لك، يعامله Proov على أنه حي: يوقف كل طلب POST أو PUT أو PATCH أو DELETE ترسله نقراته ونماذجه، ولا يدفع ولا يطلب ولا يسجّل ولا يحذف أبداً. وإن وثّقت الموقع وسمحت بالنماذج، يرسل كل نموذج مرة واحدة على الموقع الحي، برسالة تقول إنه اختبار.">No. Until you verify a site is yours, Proov treats it as live: it stops every POST, PUT, PATCH or DELETE request its clicks and forms would send, and it never pays, orders, signs up or deletes. If you verify the site and allow forms, it sends each form once on a live site, with a message that says it is a test.</p></div>
+    <div class="q"><h3><b data-en="Why verify my site?" data-ar="لماذا أوثّق موقعي؟">Why verify my site?</b></h3><p data-en="Security details, clicking through controls, test logins and test data are only for the site's owner. You verify with a meta tag, a small file, or a DNS record." data-ar="تفاصيل الأمان، والنقر على عناصر الصفحة، وحسابات الاختبار، وبيانات الاختبار، كلها لصاحب الموقع فقط. وتوثّق موقعك بوسم meta، أو ملف صغير، أو سجل DNS.">Security details, clicking through controls, test logins and test data are only for the site's owner. You verify with a meta tag, a small file, or a DNS record.</p></div>
+    <div class="q"><h3><b data-en="How do you avoid false alarms?" data-ar="كيف تتجنبون الإنذارات الخاطئة؟">How do you avoid false alarms?</b></h3><p data-en="A rule check reports only what its rule proves. A bug found by exploring must happen again, up to three times for the most serious. If it does not, it moves to Needs review. So does a rule that people mark as not a bug often enough on sites like yours." data-ar="فحص القاعدة لا يبلّغ إلا عمّا تثبته قاعدته. والخطأ الذي يُكتشف أثناء الاستكشاف يجب أن يتكرر، حتى ثلاث مرات للأخطر. وإن لم يتكرر ينتقل إلى «بحاجة إلى مراجعة»، وكذلك القاعدة التي يَسِمها الناس بأنها ليست خطأ مرات كافية في مواقع مشابهة لموقعك.">A rule check reports only what its rule proves. A bug found by exploring must happen again, up to three times for the most serious. If it does not, it moves to Needs review. So does a rule that people mark as not a bug often enough on sites like yours.</p></div>
+    <div class="q"><h3><b data-en="What does Proov not test?" data-ar="ما الذي لا يختبره Proov؟">What does Proov not test?</b></h3><p data-en="Real phones (it uses phone-sized browsers), Safari for now, payments, screen readers and native apps. Pages it cannot reach, or that your robots.txt asks it to skip, are listed as not covered." data-ar="الهواتف الحقيقية (يستخدم متصفحات بمقاس الجوال)، وSafari حالياً، والمدفوعات، وقارئات الشاشة، والتطبيقات الأصلية. والصفحات التي لا يصل إليها، أو التي يطلب ملف robots.txt تجاوزها، تُذكر على أنها غير مغطاة.">Real phones (it uses phone-sized browsers), Safari for now, payments, screen readers and native apps. Pages it cannot reach, or that your robots.txt asks it to skip, are listed as not covered.</p></div>
+    <div class="q"><h3><b data-en="Is the verdict a guarantee?" data-ar="هل القرار ضمان؟">Is the verdict a guarantee?</b></h3><p data-en="No. It is a readiness review: it reports what Proov tested and found, and lists what it did not test." data-ar="لا. إنه مراجعة جاهزية: يبلّغ عمّا اختبره Proov ووجده، ويذكر ما لم يختبره.">No. It is a readiness review: it reports what Proov tested and found, and lists what it did not test.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap cta reveal">
+  <h2 data-en="See what Proov finds on your site" data-ar="شاهد ما يجده Proov في موقعك">See what Proov finds on your site</h2>
+  <form class="scanbox" style="margin-top:26px" action="{{APP}}/#/signup" method="get">
+    <label class="sr" for="scan-end" data-en="Your website's address" data-ar="عنوان موقعك">Your website's address</label>
+    <input id="scan-end" name="scan" type="text" inputmode="url" autocomplete="url" required pattern=".*\S.*" maxlength="2000" dir="ltr" placeholder="https://yourstore.com">
+    <input type="hidden" name="lang" value="en">
+    <button class="btn primary" type="submit" data-en="Scan my site free" data-ar="افحص موقعي مجاناً">Scan my site free</button>
+  </form>
+  <p class="note" data-en="A readiness review, not a guarantee." data-ar="مراجعة جاهزية، وليست ضماناً.">A readiness review, not a guarantee.</p>
+</div></section>
+</main>
+
+<footer><div class="wrap foot">
+  <span class="brand" style="font-size:15px"><span class="logo" aria-hidden="true" style="width:21px;height:21px;font-size:11px">P</span> <span data-en="© 2026 Proov" data-ar="© ٢٠٢٦ Proov">© 2026 Proov</span></span>
+  <span class="foot-links">
+    <a href="/bot" data-en="ProovBot, for site owners" data-ar="ProovBot لأصحاب المواقع">ProovBot, for site owners</a>
+    <a data-app href="{{APP}}/#/signin" data-en="Sign in" data-ar="تسجيل الدخول">Sign in</a>
+  </span>
+</div></footer>
+
+<script>
+  const root = document.documentElement;
+
+  // Arabic or English: the address says which (?lang=ar), else the visitor's browser language. Nothing is stored.
+  const texts = [...document.querySelectorAll('[data-en]')];
+  const appLinks = [...document.querySelectorAll('a[data-app]')];
+  const langInputs = [...document.querySelectorAll('input[name="lang"]')];
+  const langLink = document.getElementById('lang');
+  const titles = { en: document.title, ar: 'Proov · اعرف إن كان موقعك جاهزاً للإطلاق' };
+  const withLang = (lang) => {
+    const q = new URLSearchParams(location.search);
+    q.set('lang', lang);
+    return `?${q}`;
+  };
+  let shown = 'en';
+  const setLang = (lang) => {
+    const ar = lang === 'ar';
+    root.lang = lang;
+    root.dir = ar ? 'rtl' : 'ltr';
+    document.title = titles[lang];
+    langLink.textContent = ar ? 'English' : 'العربية';
+    langLink.lang = langLink.hreflang = ar ? 'en' : 'ar';
+    langLink.search = withLang(ar ? 'en' : 'ar');
+    if (lang !== shown) {
+      for (const el of texts) {
+        const text = el.getAttribute(ar ? 'data-ar' : 'data-en');
+        if (el.hasAttribute('data-html')) el.innerHTML = text;
+        else el.textContent = text;
+      }
+      shown = lang;
+    }
+    // The dashboard opens in the language the visitor read the site in.
+    for (const a of appLinks) a.search = `?lang=${lang}`;
+    for (const input of langInputs) input.value = lang;
+  };
+  const asked = new URLSearchParams(location.search).get('lang');
+  setLang(asked === 'ar' || (asked !== 'en' && (navigator.language || '').toLowerCase().startsWith('ar')) ? 'ar' : 'en');
+  langLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    const next = root.lang === 'ar' ? 'en' : 'ar';
+    setLang(next);
+    history.replaceState(null, '', withLang(next) + location.hash);
+  });
+
+  // The phone menu closes once a section is chosen.
+  const menu = document.querySelector('details.menu');
+  for (const a of menu.querySelectorAll('a')) a.addEventListener('click', () => menu.removeAttribute('open'));
+
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 });
+  document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+
+  if (!matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    // The hero's address box types out example addresses while the hero is on screen, until the visitor uses it.
+    const input = document.getElementById('scan-top');
+    const samples = ['https://yourstore.com', 'https://yourshop.sa', 'https://yourbrand.ae', 'https://yourapp.io'];
+    let si = 0, ci = 0, del = false, timer = 0, onScreen = true, used = false;
+    const type = () => {
+      timer = 0;
+      if (used || !onScreen) return;
+      const w = samples[si];
+      input.setAttribute('placeholder', w.slice(0, ci) + (ci < w.length || del ? '▍' : ''));
+      let wait = 70;
+      if (!del && ci < w.length) ci++;
+      else if (!del) { del = true; wait = 1400; }
+      else if (ci > 0) { ci--; wait = 35; }
+      else { del = false; si = (si + 1) % samples.length; wait = 250; }
+      timer = setTimeout(type, wait);
+    };
+    input.addEventListener('focus', () => { used = true; clearTimeout(timer); input.setAttribute('placeholder', samples[0]); }, { once: true });
+    new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; if (onScreen && !timer) type(); }).observe(document.querySelector('.hero'));
+
+    // A faint spotlight follows the pointer in the hero, once a frame.
+    const spot = document.querySelector('.spot');
+    let pointerX = 0, spotQueued = false;
+    document.querySelector('.hero').addEventListener('pointermove', (e) => {
+      pointerX = e.clientX;
+      if (spotQueued) return;
+      spotQueued = true;
+      requestAnimationFrame(() => {
+        spotQueued = false;
+        spot.style.transform = `translateX(calc(-50% + ${(pointerX / window.innerWidth - .5) * 40}px))`;
+      });
+    });
+
+    // The example report flattens as the page scrolls; once flat it is left alone.
+    const panel = document.querySelector('.shot .panel');
+    let lastTransform = '', panelQueued = false;
+    const flatten = () => {
+      panelQueued = false;
+      const t = `rotateX(${Math.max(0, 15 - scrollY / 26)}deg) scale(${Math.min(1, 0.97 + scrollY / 8000)})`;
+      if (t !== lastTransform) panel.style.transform = lastTransform = t;
+    };
+    addEventListener('scroll', () => { if (!panelQueued) { panelQueued = true; requestAnimationFrame(flatten); } }, { passive: true });
+    flatten();
+  }
+</script>
+</body>
+</html>

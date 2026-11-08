@@ -65,7 +65,7 @@ Research date 2026-10-29. Detailed notes, with sources, are in the five files ne
 | Share links | Testers.ai (public reports) | Expire (1–90 days), revocable, view-counted, only the token hash stored, **never include security details** | `packages/pipeline/src/share.ts`, `apps/api/src/routes/share.ts` |
 | Plan preview + estimate | TestSprite (asked for by reviewers), Testers.ai | Shows every page, its template and whether it gets the full or light pass, plus minutes — before any scan | `packages/pipeline/src/plan.ts` |
 | Effort presets | Testers.ai toggles, Momentic | Quick / Standard / Deep, the same numbers in the dashboard, CLI and MCP | `packages/client/src/index.ts` (`PRESETS`) |
-| Bot identity page | QA.tech | States exactly what ProovBot does; `User-agent: ProovBot` + `Disallow: /` makes Proov refuse the scan | `apps/api/public/bot.html`, `packages/crawler/src/robots.ts` |
+| Bot identity page | QA.tech | States exactly what ProovBot does; `User-agent: ProovBot` + `Disallow: /` makes Proov refuse the scan | `apps/marketing/site/bot.html`, `packages/crawler/src/robots.ts` |
 | Customer to-dos for blocked coverage | QA.tech (setup problems as a verdict class) | "What we need from you": test account, staging with test payments, domain verification, Deep scan | `packages/pipeline/src/todos.ts` |
 
 ## Re-check 2026-10-29

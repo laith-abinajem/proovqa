@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command for local development:
-#   docker stack -> wait for Postgres -> migrations -> browsers -> API + dashboard, and the worker
+#   docker stack -> wait for Postgres -> migrations -> browsers -> API + dashboard, the worker, and the website
 # The API and the scan worker run as two processes, each restarted after a crash, so a scan that
 # breaks the browser can never leave the dashboard or the scanner down.
 set -euo pipefail
@@ -59,7 +59,8 @@ supervise() {
 }
 trap 'trap - INT TERM; kill 0' INT TERM
 
-echo "• starting API + dashboard on http://localhost:${API_PORT:-3001}, and the scan worker"
+echo "• starting API + dashboard on http://localhost:${API_PORT:-3001}, the scan worker, and the website on http://localhost:${SITE_PORT:-3003}"
 EMBEDDED_WORKER=false supervise "API" pnpm --filter @proov/api start &
 supervise "worker" pnpm --filter @proov/worker start &
+supervise "website" pnpm --filter @proov/marketing start &
 wait

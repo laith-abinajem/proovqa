@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type InviteInfo } from '../api.js';
 import { tr } from '../i18n.js';
 import { href, type Route } from '../router.js';
+import { pendingScanTarget } from '../website-handoff.js';
 
 /** Sign in, create an account, forgot password, set a new password — shown until someone is signed in. */
 export function AccountPage({ route, onSignedIn }: { route: Route; onSignedIn: () => void }) {
@@ -29,7 +30,7 @@ function Card({ title, children, foot }: { title: string; children: ReactNode; f
         <div className="panel-pad stack" style={{ gap: 14 }}>
           <div className="row" style={{ gap: 10 }}>
             <span className="logo">P</span>
-            <b style={{ fontSize: 17 }}>{title}</b>
+            <h1 style={{ fontSize: 17, margin: 0, fontWeight: 700 }}>{title}</h1>
           </div>
           {children}
         </div>
@@ -102,6 +103,7 @@ function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 }
 
 function SignUp() {
+  const [toScan] = useState(pendingScanTarget);
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState('');
   const [sent, setSent] = useState(false);
@@ -119,6 +121,12 @@ function SignUp() {
   return (
     <Card title={tr('Create your Proov account', 'أنشئ حسابك في Proov')} foot={<a href={href({ name: 'signin' })}>{tr('Already have an account? Sign in', 'لديك حساب؟ سجّل الدخول')}</a>}>
       <form className="stack" style={{ gap: 12 }} onSubmit={(e) => void submit(e)}>
+        {toScan ? (
+          <div className="muted" style={{ fontSize: 13 }}>
+            {tr('Once your email is confirmed, Proov opens with this address ready to scan:', 'بعد تأكيد بريدك يفتح Proov وهذا العنوان جاهز للفحص:')}{' '}
+            <b dir="ltr">{toScan}</b>
+          </div>
+        ) : null}
         <Field label={tr('Company or team', 'الشركة أو الفريق')}>
           <input className="input" autoComplete="organization" value={company} onChange={(e) => setCompany(e.target.value)} />
         </Field>

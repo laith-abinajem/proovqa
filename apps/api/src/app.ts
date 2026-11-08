@@ -16,7 +16,7 @@
 //   GET  /api/page-results/:id/evidence      console + network of one tested page
 //   GET  /api/patterns                       recurring issues across scans
 //   GET  /artifacts/*                        screenshots from object storage
-//   GET  /bot                                ProovBot identity page (user agent, robots.txt, allowlisting)
+//   GET  /bot                                forwards to ProovBot's page on Proov's website (SITE_URL)
 // More routes: routes/exports.ts (JSON, JUnit, fix prompts, evidence zip), routes/share.ts
 // (expiring share links), routes/monitors.ts (scheduled monitoring), routes/preview.ts (plan preview),
 // routes/logins.ts (test logins of a site), routes/access.ts (bypass header, staging password),
@@ -35,7 +35,7 @@ import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { chromium, type Browser } from 'playwright';
 import { artifactPath as art, BROWSER_BUSY, cleanTarget, embeddedAssetSrc, hideSecurityFor, isUuid, keyMember, memberOf, orgFinding, orgProject, orgScan, sessionMember, takeBrowserSlot, type ApiContext } from './context.js';
-import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
+import { appIndexHtml, WEB_DIST } from './dashboard.js';
 import { registerAccessRoutes } from './routes/access.js';
 import { registerAppBriefRoutes } from './routes/app-brief.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -53,7 +53,7 @@ import { registerTeamRoutes } from './routes/team.js';
 import { registerTicketTriggerRoutes, TICKET_HOOK_ROUTE } from './routes/ticket-triggers.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
 import { sharedBrowser } from './shared-browser.js';
-import { guardedFetch, isOnSite, readCappedText } from '@proov/safety';
+import { guardedFetch, isOnSite, readCappedText, sendServedHeaders } from '@proov/safety';
 import { metaContents } from '@proov/profiler';
 
 /** Routes open without signing in: health, sign-in itself, the README badge (a verdict and a grade,
@@ -96,22 +96,14 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     for (const method of [r.method].flat()) routes.push({ method, url: r.url });
   });
 
-  // Security headers on everything we serve (we must pass our own scanner).
-  app.addHook('onSend', async (_req, reply, payload) => {
-    reply.header('x-content-type-options', 'nosniff');
-    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
-    reply.header('x-frame-options', 'DENY');
-    reply.header(
-      'content-security-policy',
-      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
-    );
-    return payload;
-  });
+  app.addHook('onSend', sendServedHeaders);
 
   // Sign-in check: every /api and /artifacts route needs a member of an organization, except
   // these. Everything a route reads or writes is then inside that organization (orgProject,
   // orgScan, orgFinding); app.test.ts sends every registered route a request with no sign-in.
   const origin = new URL(cfg.PUBLIC_BASE_URL).origin;
+  const botPage = new URL('/bot', cfg.SITE_URL).href;
+  const asProovBot = { 'user-agent': cfg.SCANNER_USER_AGENT };
   // Decided on the route the router matched, not on the raw address: the router decodes "%61pi" to
   // "api", so a check on the raw path could be stepped round.
   app.addHook('onRequest', async (req, reply) => {
@@ -144,7 +136,8 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   // The dashboard (apps/web): index.html at "/", hashed bundles under /assets/ (cached for a year).
   app.get('/', async (_req, reply) => reply.type('text/html').header('cache-control', 'no-cache').send(appIndexHtml()));
   void app.register(fastifyStatic, { root: `${WEB_DIST}/assets`, prefix: '/assets/', maxAge: '365d', immutable: true });
-  app.get('/bot', async (_req, reply) => reply.type('text/html').send(BOT_HTML));
+  // ProovBot's page lives on Proov's website, where its user agent points.
+  app.get('/bot', async (_req, reply) => reply.redirect(botPage));
   app.get('/api/health', async () => {
     // Public: says whether storage answers, never why not (the reason goes to the server log).
     const storageOk = await storage.check().then(
@@ -467,12 +460,12 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     if (!r) return reply.code(400).send({ error: 'only websites can be verified' });
     const origin = r.project.origin!;
     const get = guardedFetch({ allowPrivate: cfg.LOCAL_DEV_TRUST_TARGETS });
+    const open = (u: string) => get(u, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: asProovBot });
     let ok = false;
     let detail = '';
     try {
       if (method === 'meta') {
         // The home page may move to www or https on the same site; a tag on another site proves nothing about this one.
-        const open = (u: string) => get(u, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': cfg.SCANNER_USER_AGENT } });
         let at = `${origin}/`;
         let res = await open(at);
         for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {
@@ -487,7 +480,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
         ok = metaContents((await readCappedText(res, 300_000)).text, 'proov-verification').includes(r.v.token);
         detail = ok ? 'meta tag found in <head>' : 'meta tag not found in the root page <head>';
       } else if (method === 'file') {
-        const res = await get(origin + '/.well-known/proov-verification.txt', { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+        const res = await open(origin + '/.well-known/proov-verification.txt');
         ok = res.status === 200 && (await readCappedText(res, 10_000)).text.includes(r.v.token);
         detail = ok ? 'file found' : `file not found at the exact path (HTTP ${res.status}, redirects not allowed)`;
       } else {

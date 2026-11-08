@@ -1,0 +1,23 @@
+{
+  "name": "@proov/marketing",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@proov/config": "workspace:*",
+    "@proov/core": "workspace:*",
+    "@proov/report": "workspace:*",
+    "@proov/safety": "workspace:*",
+    "fastify": "4.28.1"
+  },
+  "devDependencies": {
+    "@proov/browser": "workspace:*",
+    "@proov/detectors": "workspace:*"
+  }
+}

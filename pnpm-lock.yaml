@@ -94,6 +94,31 @@ importers:
         specifier: workspace:*
         version: link:../../packages/client
 
+  apps/marketing:
+    dependencies:
+      '@proov/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@proov/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@proov/report':
+        specifier: workspace:*
+        version: link:../../packages/report
+      '@proov/safety':
+        specifier: workspace:*
+        version: link:../../packages/safety
+      fastify:
+        specifier: 4.28.1
+        version: 4.28.1
+    devDependencies:
+      '@proov/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
+      '@proov/detectors':
+        specifier: workspace:*
+        version: link:../../packages/detectors
+
   apps/mcp:
     dependencies:
       '@proov/client':

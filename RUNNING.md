@@ -15,14 +15,15 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, checks the browsers (Playwright downloads what its version is missing: Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1` and `gstreamer1.0-libav`), builds the dashboard (`apps/web`) and starts two processes: the API with the dashboard, and the scan worker with the monitor scheduler. Each is started again 2 s after it stops on its own, so a scan that breaks the browser never leaves the dashboard or the scanner down; the interrupted scan is picked up again, and a scan that stops the worker twice ends failed with the reason (never charged) instead of stopping it a third time. A scan that runs longer than `SCAN_MAX_MINUTES` (default 120) — a page that never finishes loading, a script that never ends — is stopped: its browsers are closed and it ends failed with the reason, so it cannot hold a worker.
+`pnpm dev` creates `.env` from `.env.example` if missing, starts Postgres + SeaweedFS (S3 storage) + Mailpit, applies migrations, checks the browsers (Playwright downloads what its version is missing: Chromium; WebKit — Safari's engine — and Firefox for the extra-browser checks; WebKit also needs `sudo npx playwright install-deps webkit` once, which on Ubuntu 20.04 installs `libflite1` and `gstreamer1.0-libav`), builds the dashboard (`apps/web`) and starts three processes: the API with the dashboard, the scan worker with the monitor scheduler, and Proov's website (`apps/marketing`). Each is started again 2 s after it stops on its own, so a scan that breaks the browser never leaves the dashboard or the scanner down; the interrupted scan is picked up again, and a scan that stops the worker twice ends failed with the reason (never charged) instead of stopping it a third time. A scan that runs longer than `SCAN_MAX_MINUTES` (default 120) — a page that never finishes loading, a script that never ends — is stopped: its browsers are closed and it ends failed with the reason, so it cannot hold a worker.
 
 Working on the dashboard itself: `pnpm --filter @proov/web dev` serves it with hot reload on http://localhost:5173 (API calls go to the running API on 3001).
 
 | What | Where |
 |---|---|
 | Dashboard | http://localhost:3001 |
-| ProovBot page | http://localhost:3001/bot |
+| Proov's website (`apps/marketing`) | http://localhost:3003 |
+| ProovBot page | http://localhost:3003/bot (the dashboard's `/bot` forwards there) |
 | Test emails (sign-up and reset links, monitor alerts) | http://localhost:8025 (Mailpit) |
 | Postgres | `localhost:5433`, user / password / db `proov` |
 | S3 storage | `http://localhost:9102` (keys in `.env.example`) |

@@ -83,10 +83,10 @@ Reviewed against the plan after each milestone; the plan stays the source of tru
 | Reports: developer + owner, AR/EN, HTML + PDF, scores, checklist, coverage, not-covered, fix hint, **why-it-might-not-be-a-bug**, **what we need from you** | ✅ | `packages/report`, `packages/pipeline` |
 | History (new / existing / fixed / came back) + recurring-issue library (counts) | ✅ | `packages/pipeline/src/history.ts`, `issue_patterns` |
 | Local dashboard: presets, **plan preview with estimate**, live progress, findings with screenshots + review actions, page gallery, projects + verification, monitors, share, exports | ✅ | `apps/api/public/dashboard.html` |
-| Bot identity page | ✅ | `/bot` |
+| Bot identity page | ✅ on Proov's website | `apps/marketing/site/bot.html` |
 | Lighthouse | ⬜ replaced for now by own lab Core Web Vitals (PerformanceObserver); revisit | `packages/browser/src/perf.ts` |
 | Prompt-injection stripping, site brief v0, passive API contract snapshot | ⬜ need the AI layer / Phase 1 rest | — |
-| Marketing site, signup, email verification + CAPTCHA, status page | ⬜ with hosting | — |
+| Marketing site, signup, email verification + CAPTCHA, status page | 🟡 site, sign-up and email verification run locally; CAPTCHA, status page and hosting wait | `apps/marketing`, `apps/web/src/website-handoff.ts` |
 
 **Built early from later phases** (competitor features that need no AI key — see [competitor synthesis](research/competitors/README.md)):
 

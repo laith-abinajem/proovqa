@@ -6,12 +6,15 @@ import { LoginsDialog } from './Logins.js';
 import { VerifyDialog } from './VerifyDialog.js';
 import { navigate } from '../router.js';
 import { tr } from '../i18n.js';
+import { pendingScanTarget, scanStarted } from '../website-handoff.js';
 import { Modal, useAsync, useToast } from '../ui.js';
 
 /** The command box: paste a URL, pick a size, preview the plan or scan. */
 export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boolean; initial?: string }) {
   const toast = useToast();
-  const [target, setTarget] = useState(initial);
+  const [target, setTarget] = useState(() => initial || pendingScanTarget());
+  // An address that came filled in (from Proov's website) is not looked at until the person types: a link makes no request.
+  const [typed, setTyped] = useState(false);
   const [preset, setPreset] = useState<PresetName>('standard');
   const [env, setEnv] = useState<'production' | 'test'>('production');
   const [busy, setBusy] = useState<'scan' | 'preview' | null>(null);
@@ -49,7 +52,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const [verifyFor, setVerifyFor] = useState<{ projectId: string; origin: string } | null>(null);
   useEffect(() => {
     const t = target.trim();
-    if (roles.length || !/^https?:\/\/[^\s/]+/i.test(t)) return;
+    if (!typed || roles.length || !/^https?:\/\/[^\s/]+/i.test(t)) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       // A check that fails only means no hint here; the scan itself reports a login wall.
@@ -62,7 +65,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [target, roles.length]);
+  }, [target, typed, roles.length]);
   const showWall = !!wall && wall.target === target.trim() && !roles.length;
   const addLogin = async () => {
     if (!wall) return;
@@ -100,6 +103,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     setBusy('scan');
     try {
       const { scanId, note } = await api.startScan(body());
+      scanStarted();
       if (note) toast(note);
       navigate({ name: 'scan', id: scanId, tab: 'overview' });
     } catch (e) {
@@ -136,7 +140,10 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
           <input
             autoFocus={autoFocus}
             value={target}
-            onChange={(e) => setTarget(e.target.value)}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setTyped(true);
+            }}
             placeholder="https://yourstore.com"
             aria-label={tr('Website address', 'عنوان الموقع')}
             autoComplete="off"

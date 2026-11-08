@@ -107,7 +107,7 @@ export type Engine = 'chromium' | 'webkit' | 'firefox';
 export const ENGINE_NAME: Record<Engine, string> = { chromium: 'Chrome (Chromium)', webkit: 'Safari (WebKit)', firefox: 'Firefox' };
 const LAUNCHER = { chromium, webkit, firefox };
 // Each engine identifies as its real browser (sites serve engine-specific code), plus ProovBot.
-const USER_AGENT: Record<Engine, string> = {
+export const ENGINE_USER_AGENT: Readonly<Record<Engine, string>> = {
   chromium: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ProovBot/0.1',
   webkit: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 ProovBot/0.1',
   firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0 ProovBot/0.1',
@@ -325,7 +325,7 @@ export class BrowserSession {
       ...egress,
       locale: opts.locale ?? 'en',
       viewport: { width: v.width, height: v.height },
-      userAgent: opts.userAgent ?? USER_AGENT[this.engine],
+      userAgent: opts.userAgent ?? ENGINE_USER_AGENT[this.engine],
       acceptDownloads: false,
       ...(opts.mobile && this.engine !== 'firefox' ? { isMobile: true, hasTouch: true } : {}),
       serviceWorkers: 'block',

@@ -3,7 +3,7 @@
 // one organization never reading or changing another's site, scan, finding or file.
 
 import { mkdtempSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -797,26 +797,58 @@ describe('what may be scanned', () => {
 });
 
 describe('proving a site is yours', () => {
+  /** A site on this machine that `owner` added to Proov; `page` answers with the verification token Proov gave it. */
+  async function ownSite(owner: string, page: (req: IncomingMessage, res: ServerResponse, token: string) => void) {
+    let token = '';
+    const server = createServer((req, res) => page(req, res, token));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const target = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const { id } = (await call('POST', '/api/sites', { cookie: owner, body: { target } })).json() as { id: string };
+    token = ((await call('GET', `/api/projects/${id}/verification`, { cookie: owner })).json() as { token: string }).token;
+    return { id, close: () => new Promise<void>((r) => server.close(() => r())) };
+  }
+  const tagPage = (res: ServerResponse, token: string) =>
+    res.writeHead(200, { 'content-type': 'text/html' }).end(`<html><head><meta name="proov-verification" content="${token}"></head><body>Home</body></html>`);
+
   it('the home page may move within the site; a tag found on another site proves nothing', async () => {
     const owner = await account('owner@verify.test');
-    let token = '';
     let away = false;
-    const site = createServer((req, res) => {
+    const site = await ownSite(owner, (req, res, token) => {
       if (req.url === '/') return res.writeHead(302, { location: away ? 'http://elsewhere.test/' : '/home' }).end();
-      res.writeHead(200, { 'content-type': 'text/html' }).end(`<html><head><meta name="proov-verification" content="${token}"></head><body>Home</body></html>`);
+      tagPage(res, token);
     });
-    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
     try {
-      const target = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
-      const { id } = (await call('POST', '/api/sites', { cookie: owner, body: { target } })).json() as { id: string };
-      token = ((await call('GET', `/api/projects/${id}/verification`, { cookie: owner })).json() as { token: string }).token;
       // Found through the move to /home, and then held back only because the site is not on HTTPS.
-      expect((await call('POST', `/api/projects/${id}/verify`, { cookie: owner, body: { method: 'meta' } })).json()).toEqual({ ok: false, detail: 'verification found, but active testing requires HTTPS' });
+      expect((await call('POST', `/api/projects/${site.id}/verify`, { cookie: owner, body: { method: 'meta' } })).json()).toEqual({ ok: false, detail: 'verification found, but active testing requires HTTPS' });
       away = true;
-      expect((await call('POST', `/api/projects/${id}/verify`, { cookie: owner, body: { method: 'meta' } })).json()).toMatchObject({ ok: false, detail: expect.stringMatching(/sends visitors to elsewhere\.test, another site/) });
+      expect((await call('POST', `/api/projects/${site.id}/verify`, { cookie: owner, body: { method: 'meta' } })).json()).toMatchObject({ ok: false, detail: expect.stringMatching(/sends visitors to elsewhere\.test, another site/) });
     } finally {
-      await new Promise<void>((r) => site.close(() => r()));
+      await site.close();
     }
+  });
+
+  it("looks for the tag and the file as ProovBot, the name ProovBot's page tells owners to allow", async () => {
+    const owner = await account('owner@verify-ua.test');
+    const agents: Record<string, string | undefined> = {};
+    const site = await ownSite(owner, (req, res, token) => {
+      agents[req.url ?? ''] = req.headers['user-agent'];
+      if (req.url === '/.well-known/proov-verification.txt') return res.writeHead(200, { 'content-type': 'text/plain' }).end(token);
+      tagPage(res, token);
+    });
+    try {
+      for (const method of ['meta', 'file']) await call('POST', `/api/projects/${site.id}/verify`, { cookie: owner, body: { method } });
+      expect(agents).toEqual({ '/': cfg.SCANNER_USER_AGENT, '/.well-known/proov-verification.txt': cfg.SCANNER_USER_AGENT });
+    } finally {
+      await site.close();
+    }
+  });
+});
+
+describe("ProovBot's page", () => {
+  it("sends the dashboard's ProovBot link to ProovBot's page on Proov's website", async () => {
+    const r = await call('GET', '/bot');
+    expect(r.statusCode).toBe(302);
+    expect(r.headers.location).toBe(new URL('/bot', cfg.SITE_URL).href);
   });
 });
 

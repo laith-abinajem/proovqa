@@ -6,11 +6,14 @@ import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { LangProvider } from './i18n.js';
 import './styles.css';
 import { ToastProvider } from './ui.js';
+import { keepHandoff } from './website-handoff.js';
 
 // Design tokens → CSS variables (the one source of colours, radii, spacing, fonts).
 const tokens = document.createElement('style');
 tokens.textContent = toStylesheet();
 document.head.prepend(tokens);
+
+keepHandoff();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -22,6 +22,14 @@ const outcome = (o: Partial<CaseOutcome>): CaseOutcome => ({ attempted: false, s
 const caseNamed = (name: string) => casesFor(contact, EMAIL).find((c) => c.name === name || c.name.startsWith(name))!;
 
 describe('casesFor', () => {
+  it("checks a field's pattern with a value the pattern really refuses, and not at all when it refuses none", () => {
+    const pattern = (p: string) => casesFor(form([field('code', 'text', 'Code', { required: true, pattern: p })]), EMAIL).find((c) => c.name.startsWith('Code: does not match'));
+    expect(pattern('[0-9]{5}')?.values['code']).toBe('!!');
+    expect(pattern('[A-Za-z !]+')?.values['code']).toBe('0');
+    expect(pattern('.*\\S.*')).toBeUndefined();
+    expect(pattern('(unclosed')).toBeUndefined();
+  });
+
   it('tries a form the way a QA engineer would: empty, required only, spaces, wrong values, Arabic, correct', () => {
     const cases = casesFor(contact, EMAIL);
     const names = cases.map((c) => c.name);

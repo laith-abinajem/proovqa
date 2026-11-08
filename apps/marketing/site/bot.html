@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProovBot · how Proov visits your site</title>
+<meta name="description" content="What ProovBot is, what it does on your site and when, how much it sends, how robots.txt applies, how to opt out and how to let it through your firewall.">
+<link rel="canonical" href="{{SITE}}/bot">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#000;--surface:#0a0a0a;--border:#1f1f1f;--text:#ededed;--muted:#a1a1a1;--faint:#8a8a8a}
+@media (prefers-color-scheme: light){:root{--bg:#fff;--surface:#fafafa;--border:#e5e5e5;--text:#111;--muted:#555;--faint:#6b6b6b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:48px 20px 80px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:600;color:var(--text);text-decoration:none}
+.logo{width:26px;height:26px;border-radius:7px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-weight:700;font-size:14px}
+h1{font-size:34px;letter-spacing:-.03em;margin:36px 0 8px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:var(--faint);margin:40px 0 12px;font-weight:600}
+p{color:var(--muted);margin:0 0 12px}
+a{color:var(--text);text-underline-offset:3px}
+code,pre{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+pre{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;overflow-x:auto;color:var(--text);margin:0 0 12px;white-space:pre-wrap;word-break:break-all}
+ul{margin:0 0 12px;padding-inline-start:20px;color:var(--muted)}li{margin-bottom:6px}
+li b{color:var(--text);font-weight:600}
+.card{border:1px solid var(--border);border-radius:12px;padding:16px 18px;background:var(--surface);margin-bottom:12px}
+.card p{margin-bottom:6px}
+.foot{color:var(--faint);font-size:13px;margin-top:48px;border-top:1px solid var(--border);padding-top:16px;display:flex;gap:20px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <a class="brand" href="/"><span class="logo" aria-hidden="true">P</span> Proov</a>
+  <h1>ProovBot</h1>
+  <p>ProovBot is how Proov visits a website when one of its users asks it to test that site. It loads pages in a real browser the way a visitor does. It clicks through controls, signs in, sends test data or puts extra load on a site only when the site's owner has verified it in Proov and turned that on.</p>
+
+  <h2>How to recognise it</h2>
+  <p>Every request carries <code>ProovBot</code> in its user agent.</p>
+  <div class="card">
+    <p>Reading robots.txt and sitemaps, finding pages, site-wide checks, API checks and ownership checks:</p>
+    <pre>ProovBot/0.1 (+https://proovqa.com/bot)</pre>
+    <p>Testing pages in Chrome (Chromium):</p>
+    <pre>Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ProovBot/0.1</pre>
+    <p>Testing key pages in Firefox:</p>
+    <pre>Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0 ProovBot/0.1</pre>
+    <p>Testing key pages in Safari's engine, as an iPhone:</p>
+    <pre style="margin:0">Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 ProovBot/0.1</pre>
+  </div>
+  <p>A list of the IP addresses Proov scans from will be published here when the hosted service launches.</p>
+
+  <h2>What it does on any site</h2>
+  <ul>
+    <li><b>Loads pages like a visitor.</b> Each page opens in a fresh browser with downloads off and service workers blocked; pop-ups are closed and anything they send is stopped. It scrolls, presses Back, and reads the first bytes of audio and video files to check they play.</li>
+    <li><b>Tries forms without sending them.</b> It types into forms and presses submit to check required fields and error messages, but on a site not verified as yours every POST, PUT, PATCH or DELETE request it would send is stopped inside Proov's browser before it leaves. Search forms, which only read, are sent.</li>
+    <li><b>Never pays.</b> It never fills in a payment form, and never sends a sign-up or CAPTCHA form.</li>
+    <li><b>Reaches only the public internet.</b> It never connects to private or internal network addresses, even when a page or a redirect points there.</li>
+    <li><b>Checks embedded videos</b> by asking YouTube or Vimeo whether they exist.</li>
+  </ul>
+
+  <h2>Only on a site its owner verified</h2>
+  <p>An owner proves a site is theirs with a meta tag, a file or a DNS record. Then, as the owner chooses:</p>
+  <ul>
+    <li><b>Clicks through controls</b> to check that each one does something. On a live site every POST, PUT, PATCH or DELETE those clicks would send is stopped before it leaves. Buttons that delete, remove, cancel, close an account, deactivate, destroy, wipe or archive are not pressed, nor the Arabic ones for delete, cancel, remove and stop (حذف، إلغاء، إزالة، إيقاف).</li>
+    <li><b>Signs in</b> with the test accounts the owner saved, and signs in again when a session ends.</li>
+    <li><b>Sends forms with test data</b>, when the owner allows it: on a live site, each form once per scan. The message starts <code>[QA TEST — please ignore] Sent by Proov</code>.</li>
+    <li><b>Walks the main journeys with AI</b>, up to checkout, never pressing pay, order or sign up. To plan them, an AI model reads the text and layout of the pages Proov tests; Proov removes what looks like a secret before sending, but cannot promise to catch everything.</li>
+    <li><b>Sends the owner's access settings</b>: a firewall bypass header (<code>x-proov-bypass</code>) and a staging password, when the owner set them.</li>
+    <li><b>Puts load on the site only when asked</b>: a short many-users test (on a live site at most 10 sessions, 20 requests a second and 600 requests in all) and a sign-in rate-limit check (15 wrong sign-ins or 6 password-reset requests).</li>
+  </ul>
+  <p>On a test or staging copy the owner marked as one, Proov may also change data there: that is what a test copy is for.</p>
+
+  <h2>How much it sends</h2>
+  <ul>
+    <li>At most 4 requests at a time while finding pages, and 3 pages tested at a time.</li>
+    <li>Each scan stops at its page limit, which the person scanning chooses (1 to 150 pages in the presets) and their plan caps.</li>
+    <li>Monitors scan a site again on the schedule its owner sets.</li>
+  </ul>
+
+  <h2>robots.txt</h2>
+  <ul>
+    <li>Rules in a group whose <code>User-agent</code> contains <code>ProovBot</code> apply to Proov; otherwise the <code>User-agent: *</code> rules do.</li>
+    <li><code>Allow</code> and <code>Disallow</code> are read with <code>*</code> wildcards and <code>$</code> line ends; the longest matching rule wins, and <code>Allow</code> wins a tie. Every page they disallow is not tested and is listed as "not covered" in the report.</li>
+    <li>robots.txt decides which pages Proov finds and tests. Signing in and journeys on a verified site follow the app's own screens.</li>
+    <li>Before it reads robots.txt, Proov loads your home page once to check that the site answers.</li>
+    <li>A blanket <code>Disallow: /</code> for <em>all</em> bots is usually left over from staging, so Proov reports it as a go-live problem and keeps scanning. Only that exact rule counts: <code>Disallow: /*</code> is obeyed.</li>
+  </ul>
+
+  <h2>Opt out completely</h2>
+  <pre>User-agent: ProovBot
+Disallow: /</pre>
+  <p>With this group, and no <code>Allow</code> line in it, Proov refuses to scan the site and tells the person who asked why. It will still have loaded your home page and robots.txt once to find that out.</p>
+
+  <h2>Let it through your firewall</h2>
+  <ul>
+    <li><b>Cloudflare:</b> Security → WAF → Custom rules → <em>User Agent contains "ProovBot"</em> → action <em>Skip</em> (bot fight mode and managed challenge).</li>
+    <li><b>Other firewalls and CDNs:</b> an allow rule on a user agent that contains <code>ProovBot</code>, or on the bypass header the owner set in Proov.</li>
+    <li>When Proov's first request meets a bot check (an answer of 403, 429 or 503 with a challenge page), the scan stops with "could not scan: bot protection" and nothing behind it is guessed. A bot check that appears later in the scan, or a CAPTCHA on a normal page, is not always recognised.</li>
+  </ul>
+
+  <div class="foot"><a href="/">Proov</a><a href="{{APP}}/#/signin">Sign in</a></div>
+</main>
+</body>
+</html>

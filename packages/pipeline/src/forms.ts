@@ -204,6 +204,10 @@ const matchesPattern = (v: string, f: FormField) => {
   }
 };
 
+/** A value the field's own pattern refuses, to see whether the page enforces it; null when none of these does, or
+ *  the pattern cannot be read here (a permissive pattern is not a missing check). */
+const offPattern = (f: FormField): string | null => (f.pattern ? (['!!', 'x', '0', 'a b'].find((v) => !matchesPattern(v, f)) ?? null) : null);
+
 /** Fit a value to the field's own length limits and pattern; null when no value fits. */
 function fit(value: string, f: FormField, fallbacks: string[] = []): string | null {
   for (const v0 of [value, ...fallbacks]) {
@@ -347,7 +351,8 @@ export function casesFor(form: FoundForm, email: string, phone?: string): CaseSp
     };
     const inputs = buildInputs(spec).filter((i) => i.expect === 'reject' && !['empty', 'whitespace'].includes(i.class));
     if (f.type === 'tel') inputs.push({ value: 'call me maybe', class: 'wrong-format', expect: 'reject', note: 'letters in a phone number' });
-    if (f.pattern) inputs.push({ value: '!!', class: 'wrong-format', expect: 'reject', note: `does not match the pattern ${f.pattern}` });
+    const refused = offPattern(f);
+    if (refused !== null) inputs.push({ value: refused, class: 'wrong-format', expect: 'reject', note: `does not match the pattern ${f.pattern}` });
     for (const i of inputs.slice(0, 3)) {
       wrong.push({
         name: `${fieldName(f)}: ${i.note}`,
