@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AREAS, anonymityHits, assertAnonymous, loadLessons, winnableFor, type Lesson } from './lessons.js';
+import { AREAS, anonymityHits, assertAnonymous, loadLessons, teachesProov, type Lesson } from './lessons.js';
 
 const sample: Lesson = {
   id: 'x',
@@ -56,13 +56,11 @@ describe('anonymity guard', () => {
   });
 });
 
-describe('matching lessons to a site', () => {
-  it('returns winnable lessons (not already caught, detectable) for a kind, biggest first', async () => {
-    const lessons = await loadLessons();
-    const won = winnableFor(lessons, 'crm');
-    expect(won.length).toBeGreaterThan(0);
-    expect(won.every((l) => l.proov !== 'yes' && l.detectable)).toBe(true);
-    expect(won.every((l) => l.kind.includes('crm') || l.kind.includes('any'))).toBe(true);
-    for (let i = 1; i < won.length; i++) expect(won[i - 1]!.seen).toBeGreaterThanOrEqual(won[i]!.seen);
+describe('a lesson worth learning', () => {
+  it('is a bug Proov misses or partly catches, with the check that would catch it named', () => {
+    expect(teachesProov({ proov: 'no', proovIdea: 'press save twice' })).toBe(true);
+    expect(teachesProov({ proov: 'partly', proovIdea: 'check the total' })).toBe(true);
+    expect(teachesProov({ proov: 'yes', proovIdea: 'anything' })).toBe(false);
+    expect(teachesProov({ proov: 'no', proovIdea: '  ' })).toBe(false);
   });
 });

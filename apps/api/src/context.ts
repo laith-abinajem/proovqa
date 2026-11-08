@@ -9,7 +9,7 @@ import { buildReportData, isVerified } from '@proov/pipeline';
 import type { ReportData } from '@proov/report';
 import type { Storage } from '@proov/storage';
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyRequest, FastifyReply } from 'fastify';
 import { readCookie, SESSION_COOKIE, sha256 } from './auth.js';
 
 export interface ApiContext {
@@ -98,6 +98,26 @@ export function memberOf(req: FastifyRequest): Member {
 }
 
 type ProjectRow = typeof schema.projects.$inferSelect;
+
+/** A website of the caller's organization, or null once the reply is sent: 400 for a bad id, 404 for one unknown,
+ *  another organization's or not a website. */
+export async function orgSite(ctx: ApiContext, req: FastifyRequest, id: string, reply: FastifyReply): Promise<ProjectRow | null> {
+  if (!isUuid(id)) {
+    void reply.code(400).send({ error: 'bad id' });
+    return null;
+  }
+  const p = await orgProject(ctx, req, id);
+  if (!p?.origin || !/^https?:/.test(p.origin)) {
+    void reply.code(404).send({ error: 'site not found' });
+    return null;
+  }
+  return p;
+}
+
+/** What a person (or an API key) of the organization did, for its audit log. */
+export function auditUser(ctx: ApiContext, req: FastifyRequest, action: string, target: string, meta?: Record<string, unknown>) {
+  return ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action, target, ...(meta ? { meta } : {}) });
+}
 
 /** A site of the caller's organization, or null — unknown or another organization's, which a
  *  route answers alike (404), so ids of other customers cannot even be confirmed. */

@@ -2,7 +2,7 @@
 // (SimHash); a novel one is graded by the model — accept, reject, or pending (the only founder case).
 
 import { schema, type Db } from '@proov/db';
-import { bitsApart, exactKey, NEAR_BITS, simHash, type Lesson } from '@proov/experience';
+import { bitsApart, exactKey, NEAR_BITS, simHash, teachesProov, type Lesson } from '@proov/experience';
 import { eq, sql } from 'drizzle-orm';
 import { asData, jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
@@ -11,6 +11,8 @@ export type Verdict = 'accept' | 'reject' | 'unsure';
 type Status = 'accepted' | 'rejected' | 'pending';
 
 export interface CurateResult {
+  /** Lessons that teach Proov nothing new (its checks already catch the bug, or no check is named): never stored. */
+  nothingNew: number;
   merged: number;
   accepted: number;
   rejected: number;
@@ -74,11 +76,16 @@ export function makeGrader(gateway: ModelGateway): (l: Lesson) => Promise<Verdic
   };
 }
 
-/** Dedups candidates against the library, grades the novel ones, and persists the outcome. */
+/** Dedups candidates against the library, grades the novel ones, and persists the outcome; one that teaches Proov
+ *  nothing is neither stored nor graded. */
 export async function curate(store: LessonStore, candidates: Lesson[], grade: (l: Lesson) => Promise<Verdict>): Promise<CurateResult> {
   const seen = await store.all();
-  const res: CurateResult = { merged: 0, accepted: 0, rejected: 0, pending: 0 };
+  const res: CurateResult = { nothingNew: 0, merged: 0, accepted: 0, rejected: 0, pending: 0 };
   for (const l of candidates) {
+    if (!teachesProov(l)) {
+      res.nothingNew++;
+      continue;
+    }
     const sh = simHash(lessonText(l));
     const ex = exactKey(lessonText(l));
     const match = seen.find((e) => e.exact === ex || bitsApart(e.simhash, sh) <= NEAR_BITS);

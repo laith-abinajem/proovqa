@@ -1,9 +1,9 @@
 // Abstraction (02 § Experience library, step 2): the small model turns a confirmed bug into one
 // anonymous, reusable lesson. anonymityHits is the hard gate — a lesson naming any specific is dropped.
 
-import { anonymityHits, AREAS, CHECKS, COVERAGE, KINDS, SAFETY, SEVERITIES, type Area, type Kind, type Lesson } from '@proov/experience';
+import { anonymityHits, AREAS, CHECKS, COVERAGE, KINDS, SAFETY, SEVERITIES, teachesProov, type Area, type Kind, type Lesson } from '@proov/experience';
 import type { GroupedFinding } from './findings.js';
-import { findingAsData, jsonFromModel } from './model-json.js';
+import { findingAsData, inSet, jsonFromModel } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 const SYSTEM = [
@@ -31,7 +31,6 @@ function slug(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'lesson';
 }
 
-const inSet = <T extends string>(set: readonly T[], v: unknown): v is T => typeof v === 'string' && (set as readonly string[]).includes(v);
 
 /** Builds a validated, anonymous Lesson from the model's JSON, or null when it is malformed or names a specific. */
 /** Words of the tested site's own address that would name it ("acme" in shop.acme.com), never generic ones. */
@@ -58,7 +57,6 @@ export function lessonFrom(json: string, id: string, site: string[] = []): Lesso
   const oracle = text('oracle');
   if (!kind.length || !title || !symptom || !trigger || !cause || !katch || !oracle) return null;
   if (!inSet(AREAS, o['area']) || !inSet(CHECKS, o['check']) || !inSet(SAFETY, o['safety']) || !inSet(SEVERITIES, o['severity']) || !inSet(COVERAGE, o['proov'])) return null;
-  const proov = o['proov'] as Lesson['proov'];
   const lesson: Lesson = {
     id,
     title,
@@ -73,12 +71,12 @@ export function lessonFrom(json: string, id: string, site: string[] = []): Lesso
     safety: o['safety'] as Lesson['safety'],
     severity: o['severity'] as Lesson['severity'],
     detectable: o['detectable'] === true,
-    proov,
-    proovIdea: proov === 'yes' ? '' : (text('proovIdea') ?? ''),
+    proov: o['proov'] as Lesson['proov'],
+    proovIdea: text('proovIdea') ?? '',
     negative: false,
     seen: 1,
   };
-  if (proov !== 'yes' && !lesson.proovIdea) return null;
+  if (!teachesProov(lesson)) return null;
   const words = new Set([lesson.title, lesson.symptom, lesson.trigger, lesson.cause, lesson.catch, lesson.oracle, lesson.proovIdea].join(' ').toLowerCase().split(/[^a-z0-9-]+/));
   if (site.some((w) => words.has(w))) return null;
   return anonymityHits(lesson).length ? null : lesson;
@@ -89,9 +87,13 @@ export interface AbstractResult {
   reviewed: number;
 }
 
-/** Turns the scan's confirmed bugs into anonymous candidate lessons for founder review. */
+/** What the AI found while exploring the app: a journey it walked, a check of a change it planned. Every other rule is
+ *  a fixed check, and what it finds Proov already knows to look for. */
+const EXPLORED = new Set(['journey-failed', 'change-check-failed']);
+
+/** Turns the scan's surprises (confirmed bugs the AI found while exploring) into anonymous lessons. */
 export async function abstractFindings(gateway: ModelGateway, groups: GroupedFinding[], kindHint: string, opts: { max?: number } = {}): Promise<AbstractResult> {
-  const bugs = groups.filter((g) => g.finding.type === 'bug').slice(0, opts.max ?? 15);
+  const bugs = groups.filter((g) => g.finding.type === 'bug' && EXPLORED.has(g.ruleId)).slice(0, opts.max ?? 15);
   const lessons: Lesson[] = [];
   const ids = new Set<string>();
   let reviewed = 0;

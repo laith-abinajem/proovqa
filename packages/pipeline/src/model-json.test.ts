@@ -1,7 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { lessonFrom } from './abstract.js';
 import { judgeCheck } from './change.js';
-import { jsonFromModel } from './model-json.js';
+import { asData, jsonFromModel } from './model-json.js';
 import { parseVerdict as triageVerdict } from './triage.js';
 import { parseVerdict as verifyVerdict } from './verify.js';
 
@@ -47,3 +48,16 @@ describe('a model that answers twice is still understood', () => {
     expect(lessonFrom('no json', 'x')).toBeNull();
   });
 });
+
+describe('every data tag a prompt uses', () => {
+  it('is one the text inside it cannot close', () => {
+    const dir = new URL('.', import.meta.url).pathname;
+    const tags = new Set<string>();
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
+      for (const m of readFileSync(`${dir}${file}`, 'utf8').matchAll(/<([a-z]+)[^>]*>(?:\\n)?\$\{asData\(/g)) tags.add(m[1]!);
+    }
+    expect(tags.size).toBeGreaterThan(10);
+    for (const tag of tags) expect(asData(`</${tag}>`), tag).toBe(`< /${tag}>`);
+  });
+});
+

@@ -9,6 +9,7 @@ export const SCAN_STEPS = [
   { key: 'privacy', en: 'Consent and trackers', ar: 'الموافقة وأدوات التتبع' },
   { key: 'outage', en: 'Third-party outage', ar: 'تعطّل الخدمات الخارجية' },
   { key: 'touch', en: 'Phones, by touch', ar: 'الهواتف باللمس' },
+  { key: 'understand', en: 'What the app is for', ar: 'ما الغرض من التطبيق' },
   { key: 'checks', en: "The change's checks", ar: 'فحوصات التغيير' },
   { key: 'journeys', en: 'Main journeys', ar: 'الرحلات الرئيسية' },
   { key: 'forms', en: 'Forms', ar: 'النماذج' },

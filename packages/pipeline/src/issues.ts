@@ -145,7 +145,7 @@ export async function sendFindingIssue(
     return state === 'reopened' || state === 'commented' ? { ...sent, followUp: state } : sent;
   }
 
-  const data = await buildReportData(db, row.scanId, { assetSrc: (k) => k, hideSecurity: opts.hideSecurity });
+  const data = await buildReportData(db, row.scanId, { assetSrc: (k) => k, hideSecurity: opts.hideSecurity, recommended: false });
   const f = data?.findings.find((x) => x.id === findingId);
   if (!data || !f) throw new Error('this finding is not visible — verify the site to see and send security details');
 

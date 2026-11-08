@@ -7,7 +7,7 @@ import { connectedTracker, PlanLimitError, queueScan, removeTicketTrigger, saveT
 import { fromTracker, ticketEvent, triggers, type TrackerConfig, type TrackerKind } from '@proov/trackers';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { sha256 } from '../auth.js';
-import { cleanTarget, isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
+import { type ApiContext, auditUser, cleanTarget, isUuid, memberOf, orgProject } from '../context.js';
 
 export const TICKET_HOOK_ROUTE = '/api/hooks/tickets/:id/:token';
 
@@ -36,8 +36,6 @@ function settingFrom(b: Record<string, unknown>, kind: string, before: TicketTri
 export function registerTicketTriggerRoutes(app: FastifyInstance, ctx: ApiContext): void {
   const project = (req: FastifyRequest) => orgProject(ctx, req, (req.params as { id: string }).id);
   const hookUrl = (projectId: string, token: string) => `${ctx.cfg.PUBLIC_BASE_URL}/api/hooks/tickets/${projectId}/${token}`;
-  const audit = (req: FastifyRequest, action: string, target: string, meta?: Record<string, unknown>) =>
-    ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action, target, ...(meta ? { meta } : {}) });
 
   app.get('/api/projects/:id/ticket-trigger', async (req, reply) => {
     const p = await project(req);
@@ -55,7 +53,7 @@ export function registerTicketTriggerRoutes(app: FastifyInstance, ctx: ApiContex
     if ('error' in s) return reply.code(400).send(s);
     const token = before ? null : randomBytes(32).toString('base64url');
     await saveTicketTrigger(ctx.db, p.id, s, token ? sha256(token) : undefined);
-    await audit(req, 'ticket-trigger.save', p.id, { status: s.status, label: s.label, enabled: s.enabled });
+    await auditUser(ctx, req, 'ticket-trigger.save', p.id, { status: s.status, label: s.label, enabled: s.enabled });
     return { trigger: s, ...(token ? { hookUrl: hookUrl(p.id, token) } : {}) };
   });
 
@@ -66,7 +64,7 @@ export function registerTicketTriggerRoutes(app: FastifyInstance, ctx: ApiContex
     if (!s) return reply.code(404).send({ error: 'set up automatic ticket tests first' });
     const token = randomBytes(32).toString('base64url');
     await saveTicketTrigger(ctx.db, p.id, s, sha256(token));
-    await audit(req, 'ticket-trigger.new-secret', p.id);
+    await auditUser(ctx, req, 'ticket-trigger.new-secret', p.id);
     return { hookUrl: hookUrl(p.id, token) };
   });
 
@@ -74,7 +72,7 @@ export function registerTicketTriggerRoutes(app: FastifyInstance, ctx: ApiContex
     const p = await project(req);
     if (!p) return reply.code(404).send({ error: 'site not found' });
     await removeTicketTrigger(ctx.db, p.id);
-    await audit(req, 'ticket-trigger.remove', p.id);
+    await auditUser(ctx, req, 'ticket-trigger.remove', p.id);
     return { ok: true };
   });
 

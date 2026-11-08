@@ -4,6 +4,7 @@ export * from './worker.js';
 export * from './report-data.js';
 export * from './findings.js';
 export * from './checklist.js';
+export { clearBrief, ownerBrief, setOwnerBrief, storedBrief } from './understand.js';
 export * from './history.js';
 export { fixHintArFor, fixHintFor } from './fix-hints.js';
 export type { SiteFacts } from './site-checks.js';

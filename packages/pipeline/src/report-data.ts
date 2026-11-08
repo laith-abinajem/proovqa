@@ -8,14 +8,18 @@ import type { ChangeCheckResult } from './change.js';
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { doubtFor } from './doubts.js';
 import { fixHintArFor } from './fix-hints.js';
-import { loadLibrary, recommendedChecks } from './experience-round.js';
+import { inferKinds, loadLibrary, recommendedChecks } from './experience-round.js';
 import { customerTodos } from './todos.js';
+import type { AppBrief } from './understand.js';
 
 export interface BuildOptions {
   /** Turn an object-store key into an image src (API URL or data URI). */
   assetSrc: (key: string) => string | Promise<string>;
   /** Hide security/compromise details (unverified domain in production). */
   hideSecurity?: boolean;
+  /** Lessons from other scans worth checking (default true): only a rendered report shows them, so a caller that only
+   *  reads the findings leaves them out and does not load the library. */
+  recommended?: boolean;
 }
 
 const SEV: Record<string, number> = { S1: 0, S2: 1, S3: 2, S4: 3 };
@@ -166,7 +170,10 @@ export async function buildReportData(db: Db, scanId: string, opts: BuildOptions
 
   const cov = (scan.coverage ?? {}) as Record<string, unknown>;
   const profile = (scan.profile ?? null) as ReportData['profile'];
-  const recommended = recommendedChecks(await loadLibrary(db), (scan.profile as { platform?: string | null } | null) ?? null);
+  // The kinds the app was understood to be (its owner's words win); the platform's guess only without a brief.
+  const brief = cov['appBrief'] as AppBrief | undefined;
+  const kinds = brief?.kinds.length ? brief.kinds : inferKinds((scan.profile as { platform?: string | null } | null) ?? null);
+  const recommended = opts.recommended === false ? [] : recommendedChecks(await loadLibrary(db), kinds);
   const change = await changeOf(cov['change'], opts.assetSrc);
   const journeys = await journeysOf(cov['journeys'], opts.assetSrc);
 

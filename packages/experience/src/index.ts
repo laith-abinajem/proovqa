@@ -14,7 +14,7 @@ export {
   loadLessons,
   SAFETY,
   SEVERITIES,
-  winnableFor,
+  teachesProov,
   type Area,
   type Kind,
   type Lesson,

@@ -50,7 +50,7 @@ describe('curate', () => {
     const dup = lesson('x', 'save loses data');
     const store = fakeStore([lessonText(dup)]);
     const r = await curate(store, [dup], grader({}));
-    expect(r).toEqual({ merged: 1, accepted: 0, rejected: 0, pending: 0 });
+    expect(r).toEqual({ nothingNew: 0, merged: 1, accepted: 0, rejected: 0, pending: 0 });
     expect(store.bumped).toEqual(['seed-0']);
     expect(store.rows).toHaveLength(0);
   });
@@ -59,7 +59,7 @@ describe('curate', () => {
     const store = fakeStore();
     const cands = [lesson('a', 'alpha'), lesson('b', 'beta'), lesson('c', 'gamma')];
     const r = await curate(store, cands, grader({ a: 'accept', b: 'reject', c: 'unsure' }));
-    expect(r).toEqual({ merged: 0, accepted: 1, rejected: 1, pending: 1 });
+    expect(r).toEqual({ nothingNew: 0, merged: 0, accepted: 1, rejected: 1, pending: 1 });
     expect(store.rows).toEqual([
       { id: 'a', status: 'accepted' },
       { id: 'b', status: 'rejected' },
@@ -74,5 +74,20 @@ describe('curate', () => {
     expect(r.accepted).toBe(1);
     expect(r.merged).toBe(1);
     expect(store.rows).toEqual([{ id: 'a', status: 'accepted' }]);
+  });
+
+  it('never stores, grades or counts as seen a lesson Proov already catches or has no check for', async () => {
+    const caught = { ...lesson('y', 'already caught'), proov: 'yes' as const, proovIdea: '' };
+    const noIdea = { ...lesson('n', 'no check named'), proovIdea: '  ' };
+    const store = fakeStore([lessonText(caught)]);
+    const graded: string[] = [];
+    const r = await curate(store, [caught, noIdea], (l) => {
+      graded.push(l.id);
+      return Promise.resolve('accept');
+    });
+    expect(r).toEqual({ nothingNew: 2, merged: 0, accepted: 0, rejected: 0, pending: 0 });
+    expect(graded).toEqual([]);
+    expect(store.rows).toEqual([]);
+    expect(store.bumped).toEqual([]);
   });
 });

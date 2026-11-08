@@ -5,14 +5,14 @@ import { abstractFindings, lessonFrom, siteWords } from './abstract.js';
 import type { GroupedFinding } from './findings.js';
 import type { ModelGateway } from './triage.js';
 
-function group(type: Finding['type'], title: string): GroupedFinding {
+function group(type: Finding['type'], title: string, ruleId = 'journey-failed'): GroupedFinding {
   const finding = {
     id: title, fingerprint: title, type, title, url: 'https://x.test/p', category: 'content', severity: 'S2',
     confidence: 'medium', oracle: 'heuristic', owner: 'site', onCriticalFlow: false, env: {},
     steps: ['open the page'], expected: 'saved', actual: 'not saved', reproductions: 2, evidence: [],
     fixHint: 'x', historyStatus: 'new', customerStatus: 'open', deterministic: false,
   } as unknown as Finding;
-  return { finding, ruleId: 'r', pageKeys: ['k'], pageUrls: ['https://x.test/p'] };
+  return { finding, ruleId, pageKeys: ['k'], pageUrls: ['https://x.test/p'] };
 }
 
 const GOOD = JSON.stringify({
@@ -48,9 +48,8 @@ describe('lessonFrom', () => {
     expect(l!.kind).toEqual(['crm']);
   });
 
-  it('forces proovIdea empty when proov is yes', () => {
-    const l = lessonFrom(JSON.stringify({ ...JSON.parse(GOOD), proov: 'yes', proovIdea: 'x' }), 'id');
-    expect(l!.proovIdea).toBe('');
+  it('learns nothing from a bug Proov already catches', () => {
+    expect(lessonFrom(JSON.stringify({ ...JSON.parse(GOOD), proov: 'yes', proovIdea: 'x' }), 'id')).toBeNull();
   });
 
   it('rejects junk, a bad enum, a missing field, and a non-anonymous lesson', () => {
@@ -88,6 +87,16 @@ describe('abstractFindings', () => {
     expect(r.reviewed).toBe(2);
     expect(r.lessons).toHaveLength(2);
     expect(new Set(r.lessons.map((l) => l.id)).size).toBe(2);
+  });
+
+  it('learns from surprises only: what a fixed check finds, Proov already knows to look for', async () => {
+    const asked: string[] = [];
+    const gateway = { run: async (req: { prompt: string }) => (asked.push(req.prompt), { text: GOOD }) } as never;
+    const r = await abstractFindings(gateway, [group('bug', 'missing security header', 'sec-hsts-missing'), group('bug', 'Back does not leave the page', 'ui-back-button-trapped'), group('bug', 'a main journey fails')], 'crm');
+    expect(r.reviewed).toBe(1);
+    expect(asked.join('\n')).toContain('a main journey fails');
+    expect(asked.join('\n')).not.toContain('missing security header');
+    expect(asked.join('\n')).not.toContain('Back does not leave');
   });
 
   it('drops a malformed reply but keeps reviewing', async () => {

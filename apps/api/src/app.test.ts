@@ -820,3 +820,21 @@ describe('proving a site is yours', () => {
   });
 });
 
+describe("what a site's app is for", () => {
+  it("is the owner's to correct, never another organization's, and goes back to Proov's when cleared", async () => {
+    const owner = await account('owner@brief.test');
+    const other = await account('someone@elsewhere.test');
+    const { id } = (await call('POST', '/api/sites', { cookie: owner, body: { target: 'https://clinic.brief.test/' } })).json() as { id: string };
+    expect((await call('GET', `/api/projects/${id}/app-brief`, { cookie: owner })).json()).toEqual({ brief: null });
+    expect((await call('PUT', `/api/projects/${id}/app-brief`, { cookie: owner, body: { purpose: 'short', kinds: ['crm'] } })).statusCode).toBe(400);
+    const body = { purpose: 'A clinic team books patients and keeps visit notes', kinds: ['booking', 'crm', 'rocket'], things: ['patients', 'visits'], flows: ['book a visit'] };
+    const saved = (await call('PUT', `/api/projects/${id}/app-brief`, { cookie: owner, body })).json() as { brief: { kinds: string[]; by: string } };
+    expect(saved.brief).toMatchObject({ kinds: ['booking', 'crm'], by: 'owner' });
+    expect((await call('GET', `/api/projects/${id}/app-brief`, { cookie: other })).statusCode).toBe(404);
+    expect((await call('PUT', `/api/projects/${id}/app-brief`, { cookie: other, body })).statusCode).toBe(404);
+    expect(((await call('GET', `/api/projects/${id}/app-brief`, { cookie: owner })).json() as { brief: { purpose: string } }).brief.purpose).toBe(body.purpose);
+    expect((await call('DELETE', `/api/projects/${id}/app-brief`, { cookie: owner })).json()).toEqual({ ok: true });
+    expect((await call('GET', `/api/projects/${id}/app-brief`, { cookie: owner })).json()).toEqual({ brief: null });
+  });
+});
+

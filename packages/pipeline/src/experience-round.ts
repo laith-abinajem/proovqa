@@ -30,27 +30,36 @@ export function inferKinds(profile: { platform?: string | null } | null | undefi
   return [...kinds];
 }
 
+/** The library that ships with Proov, read once per process (a failed read is tried again next time). */
+let seed: Promise<Lesson[]> | null = null;
+const seedLessons = () =>
+  (seed ??= loadLessons().catch((e: unknown) => {
+    seed = null;
+    throw e;
+  }));
+
 /** All lessons Proov can draw on: the seed library plus the accepted learned ones, by id (learned wins). */
 export async function loadLibrary(db: Db): Promise<Lesson[]> {
-  const rows = await db.select({ lesson: schema.learnedLessons.lesson }).from(schema.learnedLessons).where(eq(schema.learnedLessons.status, 'accepted'));
+  const rows = await db.select({ lesson: schema.learnedLessons.lesson, seen: schema.learnedLessons.seen }).from(schema.learnedLessons).where(eq(schema.learnedLessons.status, 'accepted'));
   const byId = new Map<string, Lesson>();
-  for (const l of await loadLessons()) byId.set(l.id, l);
+  for (const l of await seedLessons()) byId.set(l.id, l);
   for (const r of rows) {
     const l = r.lesson as unknown as Lesson;
     // Learned under an older check, a lesson that names anything specific is not shown to anyone.
-    if (l?.id && !anonymityHits(l).length) byId.set(l.id, l);
+    // How often it was seen again is counted on the row, not in the lesson as first written.
+    if (l?.id && !anonymityHits(l).length) byId.set(l.id, { ...l, seen: r.seen });
   }
   return [...byId.values()];
 }
 
-// Prefer lessons Proov does not already fully catch, so the recommendations add something.
-const rank = (l: Lesson): number => (l.proov === 'no' ? 2 : l.proov === 'partly' ? 1 : 0);
+// What Proov misses before what it partly catches; what it already catches is never recommended.
+const rank = (l: Lesson): number => (l.proov === 'no' ? 2 : 1);
 
-/** The learned lessons worth checking on this kind of site, most impactful first. */
-export function recommendedChecks(lessons: Lesson[], profile: { platform?: string | null } | null | undefined, max = 8): RecommendedCheck[] {
-  const kinds = new Set(inferKinds(profile));
+/** The learned lessons worth checking on a site of these kinds, most impactful first. */
+export function recommendedChecks(lessons: Lesson[], siteKinds: readonly Kind[], max = 8): RecommendedCheck[] {
+  const kinds = new Set(siteKinds);
   return lessons
-    .filter((l) => !l.negative && l.detectable && l.kind.some((k) => k === 'any' || kinds.has(k)))
+    .filter((l) => l.proov !== 'yes' && !l.negative && l.detectable && l.kind.some((k) => k === 'any' || kinds.has(k)))
     .sort((a, b) => rank(b) - rank(a) || b.seen - a.seen)
     .slice(0, max)
     .map((l) => ({ title: l.title, how: l.catch, why: l.proovIdea || l.symptom, severity: l.severity }));

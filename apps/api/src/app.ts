@@ -37,6 +37,7 @@ import { chromium, type Browser } from 'playwright';
 import { artifactPath as art, BROWSER_BUSY, cleanTarget, embeddedAssetSrc, hideSecurityFor, isUuid, keyMember, memberOf, orgFinding, orgProject, orgScan, sessionMember, takeBrowserSlot, type ApiContext } from './context.js';
 import { appIndexHtml, BOT_HTML, WEB_DIST } from './dashboard.js';
 import { registerAccessRoutes } from './routes/access.js';
+import { registerAppBriefRoutes } from './routes/app-brief.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerExportRoutes } from './routes/exports.js';
 import { registerKeyRoutes } from './routes/keys.js';
@@ -254,7 +255,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     const scan = await orgScan(ctx, req, id);
     if (!scan) return reply.code(404).send({ error: 'not found' });
     if (scan.status !== 'done') return { scan, findings: [], pages: [] };
-    const data = await buildReportData(db, id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan) });
+    const data = await buildReportData(db, id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan), recommended: false });
     // The site's last 5 finished scans (newest last), for the history squares.
     const history = (
       await db
@@ -532,7 +533,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     for (const r of rows) {
       const [scan] = await db.select().from(schema.scans).where(eq(schema.scans.id, r.id));
       if (!scan) continue;
-      const data = await buildReportData(db, r.id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan) });
+      const data = await buildReportData(db, r.id, { assetSrc: art, hideSecurity: await hideSecurityFor(ctx, scan), recommended: false });
       for (const f of data?.findings ?? []) out.push({ ...f, scanId: r.id, site: r.target, scannedAt: r.finished_at });
     }
     return out;
@@ -600,6 +601,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   registerPreviewRoutes(app, ctx);
   registerLoginRoutes(app, ctx);
   registerAccessRoutes(app, ctx);
+  registerAppBriefRoutes(app, ctx);
   registerTrackerRoutes(app, ctx);
   registerTicketTriggerRoutes(app, ctx);
   registerFlowRoutes(app, ctx);

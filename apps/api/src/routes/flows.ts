@@ -18,7 +18,7 @@ import { Recorder, replayFlow, type RecorderAnswer } from '@proov/replay';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
+import { type ApiContext, isUuid, memberOf, orgProject, orgSite } from '../context.js';
 import { sharedBrowser } from '../shared-browser.js';
 
 const IDLE_MS = 10 * 60_000;
@@ -63,10 +63,8 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: ApiContext): void 
   });
 
   const site = async (req: FastifyRequest, id: string, reply: FastifyReply) => {
-    if (!isUuid(id)) return void reply.code(400).send({ error: 'bad id' });
-    const p = await orgProject(ctx, req, id);
-    if (!p?.origin || !/^https?:/.test(p.origin)) return void reply.code(404).send({ error: 'site not found' });
-    return { id: p.id, origin: p.origin };
+    const p = await orgSite(ctx, req, id, reply);
+    return p ? { id: p.id, origin: p.origin! } : null;
   };
   const recording = (req: FastifyRequest, sid: string, reply: FastifyReply) => {
     const l = live.get(sid);

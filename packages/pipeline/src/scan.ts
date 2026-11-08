@@ -30,6 +30,7 @@ import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from
 import { heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult } from './scout.js';
 import { lockedOut } from './locked-out.js';
 import { writeEnvironment } from './writes.js';
+import { briefBasis, keepBrief, storedBrief, understandApp } from './understand.js';
 import { crawlDrawn } from './drawn-pages.js';
 import { askSkeptic } from './skeptic.js';
 import { groupCandidates, type ScopedCandidate } from './findings.js';
@@ -388,7 +389,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     ...(engines.includes('webkit') ? [] : (['safari'] as const)),
     ...(engines.includes('firefox') ? [] : (['firefox'] as const)),
     ...(so.change ? [] : (['checks', 'change-api', 'change-login'] as const)),
-    ...(gateway && useBrowser ? [] : (['checks', 'journeys'] as const)),
+    ...(gateway && useBrowser ? [] : (['checks', 'journeys', 'understand'] as const)),
     ...(useBrowser ? [] : (['settings', 'times', 'privacy', 'outage', 'touch', 'forms', 'flows', 'amounts', 'many', 'phone-logins'] as const)),
   ]);
   onBrowserActivity(browsers, () => steps.touch());
@@ -1197,6 +1198,23 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     const sendForms = so.submitForms === true && verified && !wroteBefore && !heldWrites;
 
+    // ---- 4c0. what the app is for (understand.ts): its owner's words, or what Proov made of what it showed -----------
+    // Read from a scan that saw the app: not one page, a change alone or no browser, and not another site it moved to.
+    const readsApp = !isFile && !apiOnly && !movedAway;
+    let appBrief = readsApp ? await storedBrief(db, scan.projectId) : null;
+    const seenOfApp = {
+      home: home.result?.shows ?? home.title ?? '',
+      pages: pages.filter((p) => p.tested).map((p) => ({ path: `${new URL(p.url).pathname}${new URL(p.url).hash}`, title: p.title ?? null })),
+      inside: logins.flatMap((l) => (l.app ? [l.app] : [])),
+    };
+    const sameAsRead = appBrief?.by === 'proov' && appBrief.basis === briefBasis(seenOfApp);
+    if (gateway && readsApp && useBrowser && !so.onlyPage && !so.change && appBrief?.by !== 'owner' && !sameAsRead && steps.begin('understand')) {
+      await progress({ stage: 'browser', percent: 89, message: 'Working out what the app is for…' }, true);
+      const fresh = await understandApp(gateway, seenOfApp);
+      // An owner who saved their own words while this ran keeps them, and the scan follows them.
+      if (fresh) appBrief = (await keepBrief(db, scan.projectId, fresh)) ? fresh : await storedBrief(db, scan.projectId);
+    }
+
     // ---- 4c3. the change's checks, then 4c4. the main journeys (checks-run.ts). Before the forms:
     // sending test data through an edit form changes what these checks read ------------------
     // Both are worked out step by step on live pages and replayed fresh for the verdict; writes as
@@ -1282,7 +1300,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           const accounts = logins.filter((l) => l.ok && l.landingUrl && sameSite(l.landingUrl, origin)).map((l) => ({ name: l.role, startUrl: l.landingUrl! }));
           const seen = pages.filter((p) => p.tested && !p.role && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}) }));
           await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
-          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts });
+          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts, ...(appBrief ? { brief: appBrief } : {}) });
           if (plan.note) journeys.notes.push(plan.note);
           const n = plan.journeys.length;
           const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: (p) => journeyRefusal(p) ?? stay(p), message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
@@ -1854,7 +1872,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         console.warn(`[scan] AI triage skipped: ${(e as Error).message.split('\n')[0]}`);
       }
       try {
-        const kindHint = [profile?.platform, profile?.primary].filter(Boolean).join(' ') || 'any';
+        const kindHint = appBrief?.kinds.join(', ') || [profile?.platform, profile?.primary].filter(Boolean).join(' ') || 'any';
         const { lessons } = steps.stopping ? { lessons: [] } : await abstractFindings(gateway, groups, kindHint);
         if (lessons.length) await curate(dbLessonStore(db), lessons, makeGrader(gateway));
       } catch (e) {
@@ -2224,6 +2242,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       previousScanId: hist.previousScanId,
       facts,
       ...(appNotReached ? { appNotReached } : {}),
+      ...(appBrief ? { appBrief } : {}),
       checksRun,
       ...(tooLittleTested ? { tooLittleTested } : {}),
       ...(heldWrites ? { heldWrites } : {}),

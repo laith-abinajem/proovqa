@@ -4,7 +4,7 @@
 import { routePattern } from '@proov/crawler';
 import { apiCheckFrom, MAX_API_CHECKS, type ApiCheck } from '@proov/api-testing';
 import { describeStep, type FlowStep, type Target } from '@proov/replay';
-import { asData, jsonFromModel } from './model-json.js';
+import { asData, jsonFromModel, pagesAsData, str, strs } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
 export interface ChangeFile {
@@ -146,7 +146,6 @@ export function sameSite(url: unknown, origin: string): string | null {
   }
 }
 
-const str = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 /** A sentence for a person: when too long it ends at a sentence or a word, and says it goes on. */
 const prose = (v: unknown, max = 300): string => {
@@ -227,7 +226,7 @@ export async function planChange(
     changeText(ctx),
     `Site: ${site.origin}`,
     `Saved test accounts: ${site.roles.length ? site.roles.join(', ') : 'none (test as a visitor)'}`,
-    `Site pages:\n<pages>\n${asData(site.pages.slice(0, 80).map((p) => `${p.url}${p.title ? ` — ${p.title.slice(0, 80)}` : ''}${p.role ? ` (signed in as ${p.role})` : ''}`).join('\n'))}\n</pages>`,
+    `Site pages:\n${pagesAsData(site.pages, 80)}`,
     ...(site.noPages ? ['This address has no pages: write API calls only, no checks.'] : []),
     ...(site.endpoints?.length ? [`API endpoints seen on the site:\n<endpoints>\n${asData(site.endpoints.slice(0, 80).join('\n'))}\n</endpoints>`] : []),
     ...(site.graphql?.length ? [`The GraphQL API lists:\n<graphql>\n${asData(site.graphql.join('\n'))}\n</graphql>`] : []),
@@ -290,7 +289,7 @@ export function stepFrom(v: unknown, origin: string): FlowStep | { reason: strin
     return c ? { kind, contains: c } : { reason: 'a proof had no address to look for' };
   }
   if (kind === 'expect-order') {
-    const texts = (Array.isArray(s['texts']) ? s['texts'] : []).map((t) => str(t, 300)).filter(Boolean).slice(0, MAX_ORDERED);
+    const texts = strs(s['texts'], MAX_ORDERED);
     const label = texts.find(isBareLabel);
     if (label) return { reason: labelRefused(label) };
     return texts.length >= 2 ? { kind, texts } : { reason: 'an order proof needs two texts or more' };
@@ -533,7 +532,7 @@ function impactFrom(input: unknown): ChangeImpact[] {
     if (!v || typeof v !== 'object') continue;
     const r = v as Record<string, unknown>;
     const symbol = str(r['symbol'], 120);
-    const usedIn = (Array.isArray(r['usedIn']) ? r['usedIn'] : []).map((p) => str(p, 300)).filter(Boolean).slice(0, MAX_USED_IN);
+    const usedIn = strs(r['usedIn'], MAX_USED_IN);
     if (!symbol || !usedIn.length) continue;
     const total = Number.isInteger(r['total']) ? (r['total'] as number) : undefined;
     out.push({ symbol, changedIn: str(r['changedIn'], 300), usedIn, ...(total && total > usedIn.length ? { total } : {}) });

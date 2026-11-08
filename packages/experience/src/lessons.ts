@@ -1,9 +1,11 @@
 // The lessons library (02 § Experience library, the Abstract step): anonymous, reusable know-how
 // about kinds of bugs; assertAnonymous keeps a company, repo, ticket or person out at build time.
 
+import { APP_KINDS } from '@proov/core';
 import { jsonLines } from './corpus.js';
 
-export const KINDS = ['crm', 'booking', 'shop', 'payments', 'messaging', 'marketing', 'admin', 'mobile-app', 'api', 'any'] as const;
+/** The kinds of app a lesson fits, or any app. */
+export const KINDS = [...APP_KINDS.map((k) => k.key), 'any'] as const;
 export const AREAS = [
   'forms', 'lists-search', 'records', 'login-accounts', 'permissions', 'payments', 'messages-notifications',
   'calendar-time', 'files-media', 'reports-dashboards', 'imports-exports', 'integrations', 'navigation',
@@ -126,9 +128,5 @@ export async function loadLessons(path: URL | string = LIBRARY_PATH): Promise<Le
   return lessons;
 }
 
-/** Lessons whose kind matches the site and that a new check could win (Proov misses or partly catches), most impactful first. */
-export function winnableFor(lessons: Lesson[], kind: Kind): Lesson[] {
-  return lessons
-    .filter((l) => l.proov !== 'yes' && l.detectable && (l.kind.includes(kind) || l.kind.includes('any')))
-    .sort((a, b) => b.seen - a.seen);
-}
+/** A lesson worth learning: a bug Proov's checks miss or partly catch, with the check that would catch it. */
+export const teachesProov = (l: Pick<Lesson, 'proov' | 'proovIdea'>): boolean => l.proov !== 'yes' && l.proovIdea.trim() !== '';

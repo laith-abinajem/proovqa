@@ -37,10 +37,26 @@ export function jsonFromModel(text: string): Record<string, unknown> | null {
 }
 
 /** Text from outside, made safe inside a data tag: it cannot close the tag and speak as Proov. */
-export const asData = (text: string) => text.replace(/<(\/?)(ticket|summary|diff|impact|routes|endpoints|graphql|change|test|outline|answer|check|done|pages|screen|clickable|known|tested|finding|lesson|address)\b/gi, '< $1$2');
+export const asData = (text: string) => text.replace(/<(\/?)(ticket|summary|diff|impact|routes|endpoints|graphql|change|test|outline|answer|check|done|pages|screen|clickable|known|tested|finding|lesson|address|app|home|inside)\b/gi, '< $1$2');
 
 /** A finding as a model reads it: its fields inside a <finding> tag that its text cannot close. */
 export function findingAsData(f: { title: string; category: string; severity: string; steps: string[]; expected: string; actual: string }, severityLabel = 'Severity'): string {
   const fields = [`Title: ${f.title}`, `Area: ${f.category}`, `${severityLabel}: ${f.severity}`, `Steps: ${f.steps.join(' | ')}`, `Expected: ${f.expected}`, `Actual: ${f.actual}`];
   return `<finding>\n${asData(fields.join('\n'))}\n</finding>`;
 }
+
+/** A string from a model's answer, trimmed and cut to `max`, or '' when it is none. */
+export const str = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+/** The strings of a list from a model's answer: each trimmed and cut to `chars`, the empty ones left out, at most `max`. */
+export const strs = (v: unknown, max: number, chars = 300): string[] => (Array.isArray(v) ? v.map((x) => str(x, chars)).filter(Boolean).slice(0, max) : []);
+
+/** True when `v` is one of `set`. */
+export const inSet = <T extends string>(set: readonly T[], v: unknown): v is T => typeof v === 'string' && (set as readonly string[]).includes(v);
+
+/** A site's pages for a prompt, one per line with its title (and the account that sees it), as data. */
+export function pagesAsData(pages: { url: string; title?: string | null; role?: string }[], max: number): string {
+  const lines = pages.slice(0, max).map((p) => `${p.url.slice(0, 200)}${p.title ? ` — ${p.title.slice(0, 80)}` : ''}${p.role ? ` (signed in as ${p.role})` : ''}`);
+  return `<pages>\n${asData(lines.join('\n'))}\n</pages>`;
+}
+

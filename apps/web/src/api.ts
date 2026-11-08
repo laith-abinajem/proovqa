@@ -319,6 +319,16 @@ export interface SiteLogin {
   passwordReadable?: boolean;
 }
 
+/** What a site's app is for: Proov's reading of it, or its owner's own words, which Proov never writes over. */
+export interface AppBrief {
+  purpose: string;
+  kinds: string[];
+  things: string[];
+  flows: string[];
+  by: 'proov' | 'owner';
+  at: string;
+}
+
 export interface LoginCoverage {
   role: string;
   ok: boolean;
@@ -729,6 +739,9 @@ export const api = {
   removeApiToken: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/api-token`, json('DELETE')),
   setTestPhone: (projectId: string, phone: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/test-phone`, json('PUT', { phone })),
   removeTestPhone: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/test-phone`, json('DELETE')),
+  appBrief: (projectId: string) => request<{ brief: AppBrief | null }>(`/api/projects/${projectId}/app-brief`),
+  setAppBrief: (projectId: string, b: { purpose: string; kinds: string[]; things: string[]; flows: string[] }) => request<{ brief: AppBrief }>(`/api/projects/${projectId}/app-brief`, json('PUT', b)),
+  clearAppBrief: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/app-brief`, json('DELETE')),
   removeStagingPassword: (projectId: string) => request<{ ok: boolean }>(`/api/projects/${projectId}/access/basic-auth`, json('DELETE')),
   testLogin: (projectId: string, loginId: string) => request<LoginTest>(`/api/projects/${projectId}/logins/${loginId}/test`, json('POST')),
   monitors: () => request<Monitor[]>('/api/monitors'),

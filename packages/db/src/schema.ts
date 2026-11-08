@@ -197,6 +197,9 @@ export const projects = pgTable(
     baseUrls: jsonb('base_urls').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     allowedHosts: jsonb('allowed_hosts').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     localeConfig: jsonb('locale_config').$type<Record<string, unknown>>(), // locales, weekend, currency…
+    /** What the app is for, as Proov understood it from what it showed, or as its owner corrected it (`by: 'owner'`,
+     *  which Proov never writes over). */
+    appBrief: jsonb('app_brief').$type<{ purpose: string; kinds: string[]; things: string[]; flows: string[]; by: 'proov' | 'owner'; at: string; basis?: string }>(),
     region: text('region').notNull().default('fra1'),
     createdAt: createdAt(),
   },

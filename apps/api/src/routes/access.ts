@@ -17,17 +17,10 @@ import { schema } from '@proov/db';
 import { clearApiToken, clearBasicAuth, clearBypass, clearTestPhone, getSiteAccess, rotateBypass, setApiToken, setBasicAuth, setTestPhone } from '@proov/pipeline';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { isUuid, memberOf, orgProject, type ApiContext } from '../context.js';
+import { type ApiContext, auditUser, isUuid, memberOf, orgProject, orgSite } from '../context.js';
 
 export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const site = async (req: FastifyRequest, id: string, reply: FastifyReply) => {
-    if (!isUuid(id)) return void reply.code(400).send({ error: 'bad id' });
-    const p = await orgProject(ctx, req, id);
-    if (!p?.origin || !/^https?:/.test(p.origin)) return void reply.code(404).send({ error: 'site not found' });
-    return p;
-  };
-  const audit = (req: FastifyRequest, target: string, action: string) =>
-    ctx.db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action, target });
+  const site = (req: FastifyRequest, id: string, reply: FastifyReply) => orgSite(ctx, req, id, reply);
 
   app.get('/api/projects/:id/access', async (req, reply) => {
     const p = await site(req, (req.params as { id: string }).id, reply);
@@ -39,7 +32,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     const out = await rotateBypass(ctx.db, ctx.vaultKey, p.id);
-    await audit(req, p.id, 'access.bypass.rotate');
+    await auditUser(ctx, req, 'access.bypass.rotate', p.id);
     return out;
   });
 
@@ -47,7 +40,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     await clearBypass(ctx.db, p.id);
-    await audit(req, p.id, 'access.bypass.remove');
+    await auditUser(ctx, req, 'access.bypass.remove', p.id);
     return { ok: true };
   });
 
@@ -60,7 +53,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     if (!username || username.length > 200 || username.includes(':')) return reply.code(400).send({ error: 'enter the staging username (without ":")' });
     if (!password || password.length > 500) return reply.code(400).send({ error: 'enter the staging password' });
     await setBasicAuth(ctx.db, ctx.vaultKey, p.id, username, password);
-    await audit(req, p.id, 'access.basic-auth.set');
+    await auditUser(ctx, req, 'access.basic-auth.set', p.id);
     return { ok: true };
   });
 
@@ -68,7 +61,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     await clearBasicAuth(ctx.db, p.id);
-    await audit(req, p.id, 'access.basic-auth.remove');
+    await auditUser(ctx, req, 'access.basic-auth.remove', p.id);
     return { ok: true };
   });
 
@@ -78,7 +71,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const token = String((req.body as { token?: unknown } | null)?.token ?? '').trim().replace(/^bearer\s+/i, '');
     if (token.length < 8 || token.length > 4000 || /\s/.test(token)) return reply.code(400).send({ error: 'enter the API token, on one line' });
     await setApiToken(ctx.db, ctx.vaultKey, p.id, token);
-    await audit(req, p.id, 'access.api-token.set');
+    await auditUser(ctx, req, 'access.api-token.set', p.id);
     return { ok: true };
   });
 
@@ -86,7 +79,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     await clearApiToken(ctx.db, p.id);
-    await audit(req, p.id, 'access.api-token.remove');
+    await auditUser(ctx, req, 'access.api-token.remove', p.id);
     return { ok: true };
   });
 
@@ -97,7 +90,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const digits = phone.replace(/\D/g, '').replace(/^0+/, '');
     if (!/^\+?[0-9][0-9\s-]*$/.test(phone) || !phoneTail(phone) || digits.length > 15) return reply.code(400).send({ error: 'enter a phone number: 7 to 15 digits' });
     await setTestPhone(ctx.db, ctx.vaultKey, p.id, phone);
-    await audit(req, p.id, 'access.test-phone.set');
+    await auditUser(ctx, req, 'access.test-phone.set', p.id);
     return { ok: true };
   });
 
@@ -105,7 +98,7 @@ export function registerAccessRoutes(app: FastifyInstance, ctx: ApiContext): voi
     const p = await site(req, (req.params as { id: string }).id, reply);
     if (!p) return reply;
     await clearTestPhone(ctx.db, p.id);
-    await audit(req, p.id, 'access.test-phone.remove');
+    await auditUser(ctx, req, 'access.test-phone.remove', p.id);
     return { ok: true };
   });
 }

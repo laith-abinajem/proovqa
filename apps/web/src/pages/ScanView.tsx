@@ -3,10 +3,11 @@ import { ApiTab } from '../components/ApiTab.js';
 import { LoadTab } from '../components/LoadTab.js';
 import { SiteMap } from '../components/SiteMap.js';
 import { formCounts, FormsTab } from '../components/FormsTab.js';
+import { APP_KINDS } from '@proov/core';
 import { overallScore } from '@proov/core/score';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TopBar } from '../App.js';
-import { api, pageChange, PRESETS, type ApiCoverage, type ChangeCheck, type ChangeTest, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type Journeys, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict } from '../api.js';
+import { api, pageChange, PRESETS, type ApiCoverage, type ChangeCheck, type ChangeTest, type ConcurrencyReport, type PhoneCoverage, type Finding, type FormsCoverage, type Journeys, type LoginCoverage, type PageResult, type ScanDetail, type ScanRequest, type Severity, type Tracker, type Verdict, type AppBrief } from '../api.js';
 import { MissedDialog, MonitorDialog, ShareDialog } from '../components/Dialogs.js';
 import { FindingDetail, HistorySquares, type VerdictUpdate } from '../components/FindingDetail.js';
 import { IssueDrawer } from '../components/IssueDrawer.js';
@@ -788,6 +789,7 @@ function SummaryTab({ detail, findings, verdict }: { detail: ScanDetail; finding
       <div className="stack" style={{ gap: 16 }}>
         {detail.todos.length ? <TodoCards todos={detail.todos} scan={s} /> : null}
         {logins.length ? <LoginsPanel logins={logins} /> : null}
+        {/^https?:/.test(s.target) ? <AppBriefPanel projectId={s.projectId} initial={(cov['appBrief'] as AppBrief | undefined) ?? null} /> : null}
         <ChangedPanel pages={detail.pages} scanId={s.id} />
         <FormsPanel forms={cov['forms'] as FormsCoverage | undefined} scanId={s.id} />
         <div className="panel">
@@ -920,6 +922,122 @@ function ChangedPanel({ pages, scanId }: { pages: PageResult[]; scanId: string }
           <div className="item faint">{tr(`All ${plural(compared.length, 'page')} look the same as last time.`, `كل الصفحات (${compared.length}) تبدو كما كانت في الفحص السابق.`)}</div>
         )}
       </div>
+    </div>
+  );
+}
+
+const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+
+/** What Proov understood the app to be for, and the owner's chance to say it in their own words. */
+function AppBriefPanel({ projectId, initial }: { projectId: string; initial: AppBrief | null }) {
+  const toast = useToast();
+  const [brief, setBrief] = useState<AppBrief | null>(initial);
+  const [cleared, setCleared] = useState(false);
+  // What this scan read is shown at once; the site's brief as it stands now (perhaps corrected since) replaces it.
+  useEffect(() => {
+    let live = true;
+    api.appBrief(projectId).then(
+      (r) => live && setBrief(r.brief),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  const [draft, setDraft] = useState<{ purpose: string; kinds: string[]; things: string; flows: string } | null>(null);
+  const edit = () => setDraft({ purpose: brief?.purpose ?? '', kinds: brief?.kinds ?? [], things: (brief?.things ?? []).join('\n'), flows: (brief?.flows ?? []).join('\n') });
+  const save = async () => {
+    if (!draft) return;
+    try {
+      setBrief((await api.setAppBrief(projectId, { purpose: draft.purpose, kinds: draft.kinds, things: lines(draft.things), flows: lines(draft.flows) })).brief);
+      setCleared(false);
+      setDraft(null);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const backToProov = async () => {
+    try {
+      await api.clearAppBrief(projectId);
+      setBrief(null);
+      setCleared(true);
+      setDraft(null);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const kindName = (k: string) => {
+    const found = APP_KINDS.find((kind) => kind.key === k);
+    return found ? tr(found.en, found.ar) : k;
+  };
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <span className="title">{tr('What the app is for', 'الغرض من التطبيق')}</span>
+        <span className="sp" />
+        {draft ? null : (
+          <button className="btn ghost sm" onClick={edit}>
+            {tr('Correct', 'تصحيح')}
+          </button>
+        )}
+      </div>
+      {draft ? (
+        <div className="stack" style={{ gap: 10, padding: 14 }}>
+          <label className="field">
+            {tr('Who uses it, and for what', 'من يستخدمه، ولأي غرض')}
+            <textarea className="input" rows={2} value={draft.purpose} onChange={(e) => setDraft({ ...draft, purpose: e.target.value })} />
+          </label>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {APP_KINDS.map(({ key }) => (
+              <label key={key} className="row" style={{ gap: 4, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={draft.kinds.includes(key)}
+                  onChange={(e) => setDraft({ ...draft, kinds: e.target.checked ? [...draft.kinds, key] : draft.kinds.filter((k) => k !== key) })}
+                />
+                {kindName(key)}
+              </label>
+            ))}
+          </div>
+          <label className="field">
+            {tr('The main things it keeps, one per line', 'أهم ما يحفظه، واحد في كل سطر')}
+            <textarea className="input" rows={3} value={draft.things} onChange={(e) => setDraft({ ...draft, things: e.target.value })} />
+          </label>
+          <label className="field">
+            {tr('The main tasks people do in it, one per line', 'أهم المهام التي ينجزها الناس فيه، واحدة في كل سطر')}
+            <textarea className="input" rows={3} value={draft.flows} onChange={(e) => setDraft({ ...draft, flows: e.target.value })} />
+          </label>
+          <div className="row" style={{ gap: 8 }}>
+            <button className="btn sm" onClick={() => void save()}>
+              {tr('Save', 'حفظ')}
+            </button>
+            <button className="btn ghost sm" onClick={() => setDraft(null)}>
+              {tr('Cancel', 'إلغاء')}
+            </button>
+            {brief?.by === 'owner' ? (
+              <button className="btn ghost sm" onClick={() => void backToProov()}>
+                {tr('Let Proov read it at the next scan', 'دع Proov يقرؤه في الفحص القادم')}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : brief ? (
+        <div className="stack" style={{ gap: 6, padding: 14, fontSize: 13.5 }}>
+          <div>{brief.purpose}</div>
+          <div className="faint">{brief.kinds.map(kindName).join(' · ')}</div>
+          {brief.things.length ? <div className="faint">{tr('Keeps: ', 'يحفظ: ')}{brief.things.join(', ')}</div> : null}
+          {brief.flows.length ? <div className="faint">{tr('People: ', 'يقوم الناس بـ: ')}{brief.flows.join('; ')}</div> : null}
+          <div className="faint" style={{ fontSize: 12 }}>
+            {brief.by === 'owner' ? tr('In your words. Proov tests the app with this in mind.', 'بكلماتك. يختبر Proov التطبيق على هذا الأساس.') : tr('As Proov read it from what the app showed. Correct it if it is wrong.', 'كما قرأه Proov مما عرضه التطبيق. صحّحه إن كان خطأ.')}
+          </div>
+        </div>
+      ) : (
+        <div className="faint" style={{ padding: 14, fontSize: 13 }}>
+          {cleared
+            ? tr('Proov will read what the app is for at its next scan. You can also say it yourself.', 'سيقرأ Proov الغرض من التطبيق في الفحص القادم. ويمكنك أيضًا أن تكتبه بنفسك.')
+            : tr('Proov has not worked out what this app is for yet (it needs the AI). You can say it yourself.', 'لم يعرف Proov بعد الغرض من هذا التطبيق (يحتاج إلى الذكاء الاصطناعي). يمكنك أن تكتبه بنفسك.')}
+        </div>
+      )}
     </div>
   );
 }
