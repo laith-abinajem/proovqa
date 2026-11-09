@@ -8,6 +8,10 @@ export function lockedOut(start: { status: number }, testable: { html: string | 
     if (!testable.every((p) => isPasswordWall(p.html ?? ''))) return null;
     return 'the site shows only a page asking for a password, so nothing behind it could be tested. Turn the password page off while Proov scans, or let Proov past it with a bypass header under Sites → Access, then scan again.';
   }
+  // The site answered Proov's first check, then gave the first page no answer at all: Proov saw nothing of it.
+  if (start.status === 0) {
+    return "the first page did not answer in time, though the site had answered Proov's first check, so nothing could be tested. Scan again; if it keeps happening, the site may be slowing down automated visitors, and a bypass header under Sites → Access lets Proov past.";
+  }
   if (start.status === 401) {
     return saved.stagingPassword
       ? 'the site asks for a username and password (HTTP 401) and did not accept the staging password saved under Sites → Access. Check it there, then scan again.'

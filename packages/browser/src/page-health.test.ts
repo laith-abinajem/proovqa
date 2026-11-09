@@ -11,6 +11,8 @@ import { SCREENS, BrowserSession } from './session.js';
 import { checkStuckLoading } from './stuck-loading.js';
 
 const doc = (body: string, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>t</title><style>body{margin:0;font:16px/1.4 sans-serif;background:#fff}${head}</style></head><body>${body}</body></html>`;
+const VIEWPORT_TAG = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+const withTag = (tag: string, body: string) => doc(body).replace(VIEWPORT_TAG, tag);
 const tall = '<main>' + Array.from({ length: 80 }, (_, i) => `<p>Paragraph number ${i} of a long page.</p>`).join('') + '</main>';
 
 const PAGES: Record<string, string> = {
@@ -26,6 +28,22 @@ const PAGES: Record<string, string> = {
   // Sized to the window the page opened in, once; and a box that is too wide on any phone.
   '/sized-at-load': doc('<canvas id="c" style="display:block;height:10px"></canvas><p>Tutorial overlay</p><script>c.style.width = innerWidth + "px"</script>'),
   '/too-wide': doc('<div style="width:600px">A box too wide for a phone</div>'),
+  // Laid out by a phone at a desktop width and shrunk to fit: no viewport tag, or one with its own width.
+  '/no-viewport-tag': withTag('', '<div style="width:876px">A box wider than a phone</div>'),
+  '/fixed-width-tag': withTag('<meta name="viewport" content="width=1024">', '<div style="width:876px">A box wider than a phone</div>'),
+  '/no-viewport-tag-wide': withTag('', '<div style="width:1500px">A box wider than a laptop</div>'),
+  // Laid out at the device width: zoomed out to fit when the zoom is free, scrolled sideways when it is held at 1.
+  ...Object.fromEntries(
+    [
+      ['zoom-free', 'width=device-width'],
+      ['zoom-max', 'width=device-width, maximum-scale=1'],
+      ['scale-half', 'width=device-width, initial-scale=0.5'],
+      ['zoom-held', 'width=device-width, user-scalable=no'],
+      ['zoom-min', 'width=device-width, minimum-scale=1'],
+      ['scale-only', 'initial-scale=1.0'],
+    ].map(([name, tag]) => [`/${name}`, withTag(`<meta name="viewport" content="${tag}">`, '<div style="width:876px">A box wider than a phone</div>')]),
+  ),
+  '/overlap-zoom-free': withTag('<meta name="viewport" content="width=device-width">', '<div style="width:876px">A box wider than a phone</div><div style="position:relative;height:60px"><h2 style="position:absolute;top:0;margin:0">Summer collection</h2><span style="position:absolute;top:4px;left:20px">Free shipping today</span></div>'),
   // A slider that sets its labels again after a resize, and a banner that is wide for a moment.
   '/moves-after-resize': doc('<div style="position:relative;height:60px"><span style="position:absolute;top:0;left:0">Price from 1 to 100</span><span id="m" style="position:absolute;top:0;left:300px">Highest price 100</span></div><script>addEventListener("resize", () => { m.style.left = "10px"; setTimeout(() => { m.style.left = "300px"; }, 300); })</script>'),
   '/wide-after-resize': doc('<div id="w" style="width:100px">Banner text here</div><script>addEventListener("resize", () => { w.style.width = "3000px"; setTimeout(() => { w.style.width = "100px"; }, 300); })</script>'),
@@ -94,6 +112,20 @@ describe('text drawn over text', () => {
     const wide = async (path: string) => (await on(path, async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates)).filter((c) => c.ruleId === 'responsive-overflow');
     expect(await wide('/sized-at-load')).toEqual([]);
     expect(await wide('/too-wide')).toEqual([expect.objectContaining({ viewport: 'mobile', detail: 'iPhone 15 390×844: page is 600px wide (widest element: div)' })]);
+  }, 60_000);
+
+  it('a page a phone shrinks to fit (no viewport tag, or a fixed width) is measured on desktop screens only', async () => {
+    const wide = async (path: string) => (await on(path, async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates)).filter((c) => c.ruleId === 'responsive-overflow').map((c) => c.viewport);
+    expect(await wide('/no-viewport-tag')).toEqual([]);
+    expect(await wide('/fixed-width-tag')).toEqual([]);
+    expect(await wide('/no-viewport-tag-wide')).toEqual(['desktop']);
+  }, 60_000);
+
+  it('a page wider than a phone scrolls sideways only when its tag holds the zoom at 1; its text is still measured there', async () => {
+    const wide = async (path: string) => (await on(path, async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates)).filter((c) => c.ruleId === 'responsive-overflow').map((c) => c.viewport);
+    for (const path of ['/zoom-free', '/zoom-max', '/scale-half']) expect(await wide(path), path).toEqual([]);
+    for (const path of ['/zoom-held', '/zoom-min', '/scale-only']) expect(await wide(path), path).toEqual(['mobile']);
+    expect((await overlaps('/overlap-zoom-free')).map((c) => c.viewport).sort()).toEqual(['desktop', 'mobile']);
   }, 60_000);
 
   it('text a script moves apart just after a resize, and a box wide only for a moment, are not reported', async () => {

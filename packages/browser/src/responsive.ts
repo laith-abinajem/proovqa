@@ -31,6 +31,29 @@ const findOverflow = inPage((w: number) => {
   return { scrollW, culprit };
 });
 
+// How a phone or tablet lays out and zooms the page, by its viewport tag (the last one counts), as Chromium's phone
+// emulation does it: 'shrunk' (no device width, or an initial scale below 1): laid out wider than the screen and shrunk
+// to fit, so it is measured at desktop sizes only; 'fits': at the device width with the zoom free, so content wider than
+// the screen is zoomed out to fit rather than scrolled, and only its text is measured there; 'scrolls': at the device
+// width at a scale of 1 or more (initial-scale, minimum-scale or user-scalable=no), so wider content scrolls sideways.
+const phoneLayout = inPage((): 'shrunk' | 'fits' | 'scrolls' => {
+  const tags = document.querySelectorAll('meta[name="viewport"]');
+  const tag = new Map(
+    (tags[tags.length - 1]?.getAttribute('content') ?? '')
+      .toLowerCase()
+      .split(/[,;]/)
+      .map((part): [string, string] => {
+        const [k = '', v = ''] = part.split('=');
+        return [k.trim(), v.trim()];
+      }),
+  );
+  const scale = (k: string) => Number.parseFloat(tag.get(k) ?? '');
+  const initial = scale('initial-scale');
+  const deviceWidth = (tag.get('width') === 'device-width' || (!tag.has('width') && initial > 0)) && !(initial < 1);
+  if (!deviceWidth) return 'shrunk';
+  return initial >= 1 || scale('minimum-scale') >= 1 || ['no', '0'].includes(tag.get('user-scalable') ?? '') ? 'scrolls' : 'fits';
+});
+
 export interface ScreenResult {
   name: string;
   width: number;
@@ -104,12 +127,14 @@ async function openedAt(page: Page, wide: ScreenResult[]): Promise<void> {
 export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS, opts: { reopen?: boolean } = {}): Promise<{ candidates: DetectorCandidate[]; screens: ScreenResult[] }> {
   const screens: ScreenResult[] = [];
   const overlaps = new Map<Screen['group'], { screen: Screen; found: Overlap[] }>();
+  const layout = await page.evaluate(phoneLayout);
   for (const v of sizes) {
     await page.setViewportSize({ width: v.width, height: v.height });
-    const overflow = await page.evaluate(findOverflow, v.width);
+    const onPhone = v.group !== 'desktop';
+    const overflow = onPhone && layout !== 'scrolls' ? null : await page.evaluate(findOverflow, v.width);
     const compared = VIEWPORTS.some((x) => x.name !== 'tablet' && x.width === v.width && x.height === v.height);
     const controls = compared ? await page.evaluate(visibleControls) : undefined;
-    if (!overlaps.has(v.group)) {
+    if (!(onPhone && layout === 'shrunk') && !overlaps.has(v.group)) {
       const first = await page.evaluate(findTextOverlaps, 3);
       const found = first.length ? (await lookAgain(page, () => page.evaluate(findTextOverlaps, 3))).filter((o) => first.some((f) => f.a === o.a && f.b === o.b)) : first;
       overlaps.set(v.group, { screen: v, found });

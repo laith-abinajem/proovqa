@@ -51,8 +51,21 @@ describe('api capture helpers', () => {
     expect([...secrets]).toEqual(['password']); // an empty salt carries nothing
   });
 
+  it('a translation file\'s password label is no secret; a hash or a card number is', () => {
+    const secrets = new Set<string>();
+    shapeOf({ pages: { profile: { password: 'Password' } }, fields: { password: { label: 'Password', placeholder: 'Your password' } }, de: { password: 'Passwort' }, zh: { password: '密码' }, ja: { password: 'パスワード' }, hi: { password: 'पासवर्ड' }, flags: { password: true } }, secrets);
+    expect([...secrets]).toEqual([]);
+    shapeOf({ User: { id: 1, password: '0192023a7bbd73250516f069df18b500' }, card: { card_number: 4242424242424242 } }, secrets);
+    expect([...secrets]).toEqual(['password', 'card_number']);
+  });
+
   it('credential values in the address are redacted; short or ordinary values are not', () => {
     expect(redactUrl('https://s.test/api?access_token=abcdefghij12&page=2&key=ab')).toEqual({ url: 'https://s.test/api?access_token=redacted&page=2&key=ab', params: ['access_token'] });
+  });
+
+  it('Socket.IO\'s session id is redacted but not reported: its protocol puts it in the address', () => {
+    expect(redactUrl('https://s.test/socket.io/?EIO=4&transport=polling&sid=Xq3kLm9PzA0bC1dE')).toEqual({ url: 'https://s.test/socket.io/?EIO=4&transport=polling&sid=redacted', params: [] });
+    expect(redactUrl('https://s.test/api/poll?sid=Xq3kLm9PzA0bC1dE').params).toEqual(['sid']);
   });
 
   it('names what an error answer gives away', () => {

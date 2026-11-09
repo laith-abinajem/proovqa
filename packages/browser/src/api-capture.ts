@@ -65,6 +65,9 @@ export function answerForReview(text: string): string | null {
   }
 }
 
+// A secret is a string or a number; text a person reads (a translation file's "Password", "Your password", "密码") is a label.
+const holdsSecret = (v: unknown): boolean => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v !== '' && !/\s/.test(v) && !/^(\p{Lu}\p{Ll}+|\p{Lo}[\p{Lo}\p{Lm}\p{M}]*)$/u.test(v));
+
 /** The structure of a JSON value: every field path with its type, at most 4 levels deep.
  *  Arrays are read from their first item. Values are never kept. */
 export function shapeOf(value: unknown, secrets: Set<string> = new Set()): Record<string, string> {
@@ -78,8 +81,8 @@ export function shapeOf(value: unknown, secrets: Set<string> = new Set()): Recor
       if (v.length) walk(v[0], `${path}[]`, depth + 1);
     } else if (v && typeof v === 'object') {
       for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-        if (SECRET_FIELD.test(k)) {
-          if (x !== null && x !== '' && x !== undefined) secrets.add(k);
+        if (SECRET_FIELD.test(k) && (x === null || typeof x !== 'object')) {
+          if (holdsSecret(x)) secrets.add(k);
           continue;
         }
         walk(x, path ? `${path}.${k}` : k, depth + 1);
@@ -90,16 +93,15 @@ export function shapeOf(value: unknown, secrets: Set<string> = new Set()): Recor
   return out;
 }
 
-/** Credential values in the query replaced by "redacted"; the names of those parameters. */
+/** Credential values in the query replaced by "redacted"; the names of those the site could send another way. */
 export function redactUrl(url: string): { url: string; params: string[] } {
   try {
     const u = new URL(url);
-    const params: string[] = [];
-    for (const [k, v] of u.searchParams) {
-      if (CREDENTIAL_PARAM.test(k) && v.length >= 8) params.push(k);
-    }
-    for (const k of params) u.searchParams.set(k, 'redacted');
-    return { url: u.toString(), params: [...new Set(params)] };
+    const found = [...new Set([...u.searchParams].filter(([k, v]) => CREDENTIAL_PARAM.test(k) && v.length >= 8).map(([k]) => k))];
+    for (const k of found) u.searchParams.set(k, 'redacted');
+    // Socket.IO's transport must send its session id in the address (socket.io/docs/v4/engine-io-protocol, Handshake).
+    const engineIo = u.searchParams.has('EIO') && u.searchParams.has('transport');
+    return { url: u.toString(), params: found.filter((k) => !(engineIo && k === 'sid')) };
   } catch {
     return { url, params: [] };
   }

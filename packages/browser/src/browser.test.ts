@@ -61,12 +61,12 @@ describe('responsive overflow uses real sideways scrolling', () => {
     try {
       const ctx = await s.newContext({ allowPrivate: true });
       const page = await ctx.newPage();
-      await page.setContent('<html><body style="margin:0;overflow-x:hidden"><div style="position:absolute;left:100%;width:400px">drawer</div><p>ok</p></body></html>');
+      await page.setContent('<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;overflow-x:hidden"><div style="position:absolute;left:100%;width:400px">drawer</div><p>ok</p></body></html>');
       const clipped = await checkResponsive(page);
       expect(clipped.candidates).toEqual([]);
       expect(clipped.screens.every((x) => x.ok)).toBe(true);
-      // 900px content: every phone and portrait tablet scrolls; landscape and desktop are fine
-      await page.setContent('<html><body style="margin:0"><div style="width:900px">too wide</div></body></html>');
+      // 900px content on a page laid out at the device width: every phone and portrait tablet scrolls; landscape and desktop are fine
+      await page.setContent('<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div style="width:900px">too wide</div></body></html>');
       const wide = await checkResponsive(page);
       expect(wide.screens).toHaveLength(11);
       expect(wide.candidates.map((c) => c.title)).toEqual(['Page scrolls sideways on phones', 'Page scrolls sideways on tablets']);
@@ -108,7 +108,7 @@ describe('other engines: Safari (WebKit) and Firefox', () => {
       await s.open();
       try {
         expect(s.version()).toMatch(engine === 'webkit' ? /^WebKit \d/ : /^Firefox \d/);
-        const page = 'data:text/html,<meta name=viewport content="width=device-width"><p>hello</p><div style="width:900px">wide</div><script>document.title = navigator.userAgent</script>';
+        const page = 'data:text/html,<meta name=viewport content="width=device-width, initial-scale=1"><p>hello</p><div style="width:900px">wide</div><script>document.title = navigator.userAgent</script>';
         const view = engine === 'webkit' ? { name: 'mobile', width: 390, height: 844 } : { name: 'desktop', width: 1280, height: 800 };
         const screen = { ...view, group: engine === 'webkit' ? 'phone' : 'desktop', label: 'x' } as const;
         const r = await scanPageInBrowser(s, page, { allowPrivate: true, light: true, screens: [screen], shotSizes: [view], viewport: view, mobile: engine === 'webkit' });
