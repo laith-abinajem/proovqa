@@ -21,6 +21,7 @@ import type { DetectorCandidate } from './browser-types.js';
 import type { FoundForm } from './forms.js';
 import { inPage } from './in-page.js';
 import { guardNetwork } from './net-guard.js';
+import { COOKIE_NOTICE, type CookieNotice } from './privacy.js';
 import type { BrowserSession, ContextOptions, Viewport } from './session.js';
 
 /** The phone every touch check uses (the iPhone 15 size of the responsive check). */
@@ -561,7 +562,7 @@ export interface KeyboardProblem {
 }
 
 /** Where the element is in the window, and the fixed or sticky element on top of it, if any. */
-const placeOf = inPage((selector: string): { top: number; bottom: number; height: number; window: number; by: string | null } | null => {
+const placeOf = inPage(([selector, cookie]: [string, CookieNotice]): { top: number; bottom: number; height: number; window: number; by: string | null } | null => {
   const el = document.querySelector(selector);
   if (!el) return null;
   const r = el.getBoundingClientRect();
@@ -573,6 +574,10 @@ const placeOf = inPage((selector: string): { top: number; bottom: number; height
   for (let e: Element | null = top; e && e !== document.body; e = e.parentElement) {
     const pos = getComputedStyle(e).position;
     if (pos === 'fixed' || pos === 'sticky') {
+      // A cookie notice waiting for its answer is answered before anyone types: it is not a bar over the form.
+      const accept = new RegExp(cookie.accept, 'i');
+      const answers = Array.from(e.querySelectorAll('button, a, [role="button"], input[type="button"]')).some((b) => accept.test((b.textContent || (b as HTMLInputElement).value || '').trim()));
+      if (answers && new RegExp(cookie.text, 'i').test(e.textContent || '')) break;
       out.by = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : typeof e.className === 'string' && e.className.trim() ? `.${e.className.trim().split(/\s+/)[0]}` : ''}`;
       break;
     }
@@ -599,12 +604,12 @@ export async function keyboardHides(page: Page, form: FoundForm): Promise<{ chec
     await page.waitForTimeout(300);
     /** Scroll toward the element as a finger would (the wheel never moves a locked page). */
     const reach = async (selector: string) => {
-      let p = await page.evaluate(placeOf, selector);
+      let p = await page.evaluate(placeOf, [selector, COOKIE_NOTICE] as [string, CookieNotice]);
       for (let n = 0; p && !inView(p) && n < 4; n++) {
         await page.mouse.move(size.width / 2, (size.height - KEYBOARD_PX) / 2);
         await page.mouse.wheel(0, p.top + p.height / 2 - p.window / 2);
         await page.waitForTimeout(250);
-        p = await page.evaluate(placeOf, selector);
+        p = await page.evaluate(placeOf, [selector, COOKIE_NOTICE] as [string, CookieNotice]);
       }
       return p;
     };

@@ -12,6 +12,8 @@ export function normalizeUrl(href: string, base?: string): string | null {
   try {
     const u = base ? new URL(h, base) : new URL(h);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    // Cloudflare's hidden email address: its script makes the link a mailto: in the visitor's browser.
+    if (u.pathname === '/cdn-cgi/l/email-protection') return null;
     if (!HASH_ROUTE.test(u.hash)) u.hash = '';
     for (const k of [...u.searchParams.keys()]) if (TRACKING.test(k)) u.searchParams.delete(k);
     u.searchParams.sort();

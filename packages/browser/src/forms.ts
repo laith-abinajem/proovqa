@@ -8,10 +8,13 @@
 // leaves the browser unless the case is allowed to send (`send`). A stopped request still counts
 // as "the page let it go", which is what a validation check needs to know.
 
-import type { Frame, Page, Request, Response, Route } from 'playwright';
+import type { Dialog, Frame, Page, Request, Response, Route } from 'playwright';
 import { inPage } from './in-page.js';
 import { interceptedBy } from './phone.js';
-import { safeRoute } from './safe-route.js';
+import { addRoute } from './safe-route.js';
+
+/** A person sending a form presses OK on its "Are you sure?" (a confirm); any other dialog is closed. */
+export const answerDialog = (d: Dialog): void => void (d.type() === 'confirm' ? d.accept() : d.dismiss()).catch(() => {});
 
 export interface FormField {
   /** Stable id within the page load: data-proov-field="<form>-<n>". */
@@ -30,6 +33,8 @@ export interface FormField {
   step?: number;
   pattern?: string;
   autocomplete?: string;
+  /** Its placeholder, which often names the format it takes ("YYYY-MM-DD"). */
+  placeholder?: string;
   /** File types a file input asks for (its accept attribute). */
   accept?: string;
   /** Option values (select, radio group). */
@@ -69,8 +74,17 @@ interface RawForm {
 // Buttons that save a group of fields when there is no <form> element.
 const SAVE_WORDS = '^\\s*(save|submit|send|create|add|update|confirm|continue|apply|حفظ|إرسال|ارسال|إنشاء|إضافة|اضافة|تحديث|تأكيد)\\b';
 
-const findInPage = inPage((saveWords: string): RawForm[] => {
-  const SAVE = new RegExp(saveWords, 'i');
+/** How a person sends a <form>: its submit button, a button named for saving, or Enter in its only text box (the
+ *  HTML rule). One with none (a sort list, filters) acts as it is used: the filter check takes its controls. */
+export const SENDS_FORM = {
+  buttons: 'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])',
+  enter: ['text', 'search', 'email', 'tel', 'url', 'password', 'number', 'date', 'month', 'week', 'time', 'datetime-local'].map((t) => `input[type="${t}"]`).concat('input:not([type])').join(', '),
+  saveWords: SAVE_WORDS,
+};
+export type SendsForm = typeof SENDS_FORM;
+
+const findInPage = inPage((sends: SendsForm): RawForm[] => {
+  const SAVE = new RegExp(sends.saveWords, 'i');
   const SKIP_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
   const visible = (el: Element) => {
     const r = (el as HTMLElement).getBoundingClientRect();
@@ -98,8 +112,11 @@ const findInPage = inPage((saveWords: string): RawForm[] => {
   };
   const out: RawForm[] = [];
   const containers: { el: HTMLElement; formless: boolean; submit: HTMLElement | null }[] = [];
+  const named = (b: HTMLElement) => textOf(b) || (b as HTMLInputElement).value || b.getAttribute('aria-label') || '';
   for (const f of Array.from(document.querySelectorAll('form'))) {
-    containers.push({ el: f, formless: false, submit: f.querySelector('button[type="submit"], input[type="submit"], button:not([type])') });
+    const submit = f.querySelector<HTMLElement>(sends.buttons) ?? Array.from(f.querySelectorAll<HTMLElement>('[role="button"], input[type="button"], button[type="button"]')).find((b) => visible(b) && SAVE.test(named(b))) ?? null;
+    if (!submit && f.querySelectorAll(sends.enter).length !== 1) continue;
+    containers.push({ el: f, formless: false, submit });
   }
   // Fields and a save button with no <form> around them: the smallest box around each save
   // button that has a field in it. Smallest first, so a dialog's "Save" wins over a page-wide
@@ -107,7 +124,7 @@ const findInPage = inPage((saveWords: string): RawForm[] => {
   const loose: { el: HTMLElement; submit: HTMLElement; size: number }[] = [];
   for (const b of Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], input[type="button"]'))) {
     if (b.closest('form') || !visible(b)) continue;
-    const label = textOf(b) || (b as HTMLInputElement).value || b.getAttribute('aria-label') || '';
+    const label = named(b);
     if (!SAVE.test(label)) continue;
     let box: HTMLElement | null = b.parentElement;
     for (let up = 0; box && up < 6; up++, box = box.parentElement) {
@@ -159,6 +176,7 @@ const findInPage = inPage((saveWords: string): RawForm[] => {
       if (num(el.getAttribute('step')) !== undefined) f.step = num(el.getAttribute('step'))!;
       if (el.getAttribute('pattern')) f.pattern = el.getAttribute('pattern')!;
       if (el.getAttribute('autocomplete')) f.autocomplete = el.getAttribute('autocomplete')!;
+      if (el.getAttribute('placeholder')) f.placeholder = el.getAttribute('placeholder')!.slice(0, 80);
       if (type === 'file' && el.getAttribute('accept')) f.accept = el.getAttribute('accept')!;
       if (type === 'select') f.options = Array.from((el as unknown as HTMLSelectElement).options).map((o) => o.value).filter(Boolean).slice(0, 20);
       if (type === 'radio') {
@@ -203,7 +221,7 @@ function kindOf(f: RawForm): FormKind {
 
 /** Every form on the page, with its fields. Marks them with data-proov-form / data-proov-field. */
 export async function findForms(page: Page): Promise<FoundForm[]> {
-  const raw = await page.evaluate(findInPage, SAVE_WORDS);
+  const raw = await page.evaluate(findInPage, SENDS_FORM);
   return raw.map((f) => {
     let action = '';
     try {
@@ -440,9 +458,13 @@ export async function runFormCase(
     .filter((f) => !['checkbox', 'radio', 'select', 'file', 'number', 'range', 'date', 'datetime-local', 'time', 'month', 'week', 'color'].includes(f.type))
     .map((f) => values[f.key])
     .filter((v): v is string => typeof v === 'string' && v.trim().length >= 4);
+  // A field's own name with what was typed into it, in the address (?quantity=1), however short.
+  const pairs = form.fields.filter((f) => f.name && typeof values[f.key] === 'string' && values[f.key]).map((f) => [f.name, values[f.key] as string] as const);
   const carriesEntry = (r: Request) => {
-    if (!typed.length) return false;
     const raw = r.url();
+    const query = URL.canParse(raw) ? new URL(raw).searchParams : null;
+    if (query && pairs.some(([name, value]) => query.get(name) === value)) return true;
+    if (!typed.length) return false;
     let url = raw;
     try {
       url = decodeURIComponent(raw.replace(/\+/g, '%20'));
@@ -487,6 +509,12 @@ export async function runFormCase(
     return route.fallback();
   };
   const onError = (e: Error) => out.scriptErrors.push(e.message.slice(0, 300));
+  // What a dialog said ("Message sent!", "Press OK to proceed!") is the page speaking too.
+  const said: string[] = [];
+  const onDialog = (d: Dialog) => {
+    said.push(d.message().replace(/\s+/g, ' ').trim().slice(0, 200));
+    answerDialog(d);
+  };
   // Each request the form sent, once it is answered (or fails): a double click waits for both.
   const settled = new Set<Request>();
   const onResponse = (res: Response) => {
@@ -498,8 +526,9 @@ export async function runFormCase(
     if (sentRequests.has(r)) settled.add(r);
   };
   // Installed before the first key: a page that saves while you type is stopped too.
-  await page.route('**/*', safeRoute(handler));
+  const unroute = await addRoute(page, handler);
   page.on('pageerror', onError);
+  page.on('dialog', onDialog);
   page.on('response', onResponse);
   page.on('requestfailed', onFailed);
   try {
@@ -607,7 +636,7 @@ export async function runFormCase(
     }
     out.navigated = seen.navigated;
     out.invalid = seen.navigated ? [] : seen.invalid;
-    out.messages = seen.messages.filter((m) => !before.has(m));
+    out.messages = [...said, ...seen.messages.filter((m) => !before.has(m))];
     // The page after submit shows the entry and the site's answer together — unless Proov
     // stopped the request itself: then any "network error" on the page is Proov's doing, and
     // the form as filled in is the honest picture.
@@ -621,9 +650,10 @@ export async function runFormCase(
     if (opts.evidence && !out.evidence && filled) out.evidence = filled;
   } finally {
     page.off('pageerror', onError);
+    page.off('dialog', onDialog);
     page.off('response', onResponse);
     page.off('requestfailed', onFailed);
-    await page.unroute('**/*', handler).catch(() => {});
+    await unroute().catch(() => {});
   }
   // When Proov stopped the request, the page's own code sees a failed network call ("Failed to
   // fetch") — that error is caused by Proov, not by the site.

@@ -71,10 +71,20 @@ beforeAll(async () => {
         // Asks for an image and checks it in a script before sending.
         return html(`<form method="post" action="/contact" enctype="multipart/form-data" id="u"><label>Photo <input type="file" name="photo" accept="image/*" required></label><span class="error" id="perr"></span><button>Upload</button></form>
           <script>document.getElementById('u').onsubmit = (e) => { const f = e.target.photo.files[0]; if (f && !f.type.startsWith('image/')) { e.preventDefault(); document.getElementById('perr').textContent = 'Please choose an image'; } };</script>`);
+      case '/confirm-form':
+        return html('<form id="c" method="post" action="/contact"><label>Name <input name="name"></label><button>Send</button></form><script>document.getElementById("c").onsubmit = () => confirm("Press OK to proceed!");</script>');
+      case '/cart-get':
+        return html('<form id="k" onsubmit="return false"><label>Quantity <input type="number" name="quantity" value="1" min="1"></label><button type="button" onclick="fetch(\'/add_to_cart/1?quantity=\' + document.querySelector(\'[name=quantity]\').value)">Add to cart</button></form>');
+      case '/dead-form':
+        return html('<form id="d"><label>Name <input name="name"></label><button>Send</button></form><script>document.getElementById("d").onsubmit = (e) => e.preventDefault();</script>');
       case '/other':
         return html(`<form role="search" action="/search"><input type="search" name="q"><button>Search</button></form>
           <form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button>Log in</button></form>
-          <form method="post" action="/account/password"><label>New password <input type="password" name="pw"></label><button>Save</button></form>`);
+          <form method="post" action="/account/password"><label>New password <input type="password" name="pw"></label><button>Save</button></form>
+          <form><label>Sort by <select name="sort"><option value="name">Name</option><option value="price">Price</option></select></label></form>
+          <form action="/account"><input type="email" name="side_email"><input type="password" name="side_password"></form>
+          <form action="/find"><input name="q"></form>
+          <form><label>Name <input name="customer"></label><label>City <input name="city"></label><button type="button">Save</button></form>`);
       default:
         return html('<h1>Search results</h1>');
     }
@@ -130,13 +140,14 @@ describe('findForms', () => {
     await ctx.close();
   }, 60_000);
 
-  it('finds app screens without a <form>, and tells search, login and change-password forms apart', async () => {
+  it('finds app screens without a <form>, tells search, login and change-password forms apart, and leaves forms no one can send', async () => {
     const app = await open('/app');
     expect(app.forms).toHaveLength(1);
     expect(app.forms[0]).toMatchObject({ formless: true, submitLabel: 'Save', kind: 'data' });
     await app.ctx.close();
     const other = await open('/other');
-    expect(other.forms.map((f) => f.kind)).toEqual(['search', 'login', 'account']);
+    // Enter sends a form with no button only when it has one text box (the HTML rule); a "Save" button sends any.
+    expect(other.forms.map((f) => [f.kind, f.submitLabel])).toEqual([['search', 'Search'], ['login', 'Log in'], ['account', 'Save'], ['search', ''], ['data', 'Save']]);
     await other.ctx.close();
   }, 60_000);
 });
@@ -174,6 +185,35 @@ describe('runFormCase', () => {
     expect(sent.shot?.length).toBeGreaterThan(1000);
     expect(posts.length).toBe(before + 1);
     await b.ctx.close();
+  }, 60_000);
+
+  it('a form that asks "Press OK to proceed!" goes on as a person pressing OK, and what the dialog said is kept', async () => {
+    const a = await open('/confirm-form');
+    const f = a.forms[0]!;
+    const o = await runFormCase(a.p, f, { [byName(f, 'name')]: 'Proov Test' }, { send: false });
+    expect(o).toMatchObject({ attempted: true, stopped: true });
+    expect(o.messages).toContain('Press OK to proceed!');
+    await a.ctx.close();
+  }, 60_000);
+
+  it('a request that carries a field by its own name is the form\'s, however short the value (?quantity=1)', async () => {
+    const a = await open('/cart-get');
+    const f = a.forms[0]!;
+    expect(f.submitLabel).toBe('Add to cart');
+    const o = await runFormCase(a.p, f, { [byName(f, 'quantity')]: '1' }, { send: false });
+    expect(o).toMatchObject({ attempted: true, stopped: true });
+    await a.ctx.close();
+  }, 60_000);
+
+  it('when a case is over, the page is its own again: its next load goes through and the case\'s result stays', async () => {
+    const a = await open('/dead-form');
+    const f = a.forms[0]!;
+    const o = await runFormCase(a.p, f, { [byName(f, 'name')]: 'Proov Test' }, { send: false });
+    expect(o).toMatchObject({ attempted: false, stopped: false });
+    await a.p.goto(`${base}/contact`);
+    expect(await a.p.title()).toBe('t');
+    expect(o).toMatchObject({ attempted: false, stopped: false });
+    await a.ctx.close();
   }, 60_000);
 
   it('keeps a screen with the entry: after submit while the form still holds it, else as filled in', async () => {

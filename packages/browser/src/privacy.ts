@@ -54,7 +54,14 @@ export interface PrivacyResult {
   privacyLink: boolean;
 }
 
-const pageFacts = inPage(() => {
+/** A cookie notice: text about cookies with a button that answers it (the phone checks read it too). */
+export const COOKIE_NOTICE = {
+  text: 'cookie|ملفات تعريف الارتباط|الكوكيز|ملفات الارتباط',
+  accept: '^(accept|agree|allow|ok|got it|i agree|accept all|allow all|قبول|موافق|أوافق|قبول الكل|السماح)\\b',
+};
+export type CookieNotice = typeof COOKIE_NOTICE;
+
+const pageFacts = inPage((words: CookieNotice) => {
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
@@ -64,9 +71,9 @@ const pageFacts = inPage(() => {
   let notice = false;
   for (const b of Array.from(document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]'))) {
     const label = (b.textContent || (b as HTMLInputElement).value || '').trim();
-    if (!/^(accept|agree|allow|ok|got it|i agree|accept all|allow all|قبول|موافق|أوافق|قبول الكل|السماح)\b/i.test(label) || !visible(b)) continue;
+    if (!new RegExp(words.accept, 'i').test(label) || !visible(b)) continue;
     const box = b.closest('div, section, aside, footer, dialog, form') ?? b.parentElement;
-    if (box && /cookie|ملفات تعريف الارتباط|الكوكيز|ملفات الارتباط/i.test(box.textContent || '')) {
+    if (box && new RegExp(words.text, 'i').test(box.textContent || '')) {
       notice = true;
       break;
     }
@@ -95,7 +102,7 @@ export async function checkPrivacy(session: BrowserSession, url: string, opts: C
     await page.waitForLoadState('load', { timeout: 30_000 }).catch(() => {});
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1500);
-    const facts = await page.evaluate(pageFacts);
+    const facts = await page.evaluate(pageFacts, COOKIE_NOTICE);
     const cookies = [...new Set((await ctx.cookies()).map((c) => c.name).filter((n) => TRACKING_COOKIES.test(n)))];
     const cmp = CMP.find(([, re]) => urls.some((u) => re.test(u)) || re.test(facts.html))?.[0] ?? null;
     const banner = cmp ?? (facts.notice ? 'cookie notice' : null);

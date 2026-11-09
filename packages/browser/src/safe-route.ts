@@ -6,7 +6,7 @@
 // any other error is logged and the request is let through, so no page waits on a request nobody
 // answered.
 
-import type { Request, Route } from 'playwright';
+import type { Page, Request, Route } from 'playwright';
 
 const CLOSED = /has been closed|Target closed|Route is already handled|Request context disposed/i;
 
@@ -25,5 +25,15 @@ export function safeRoute(handler: (route: Route, request: Request) => unknown):
         if (!CLOSED.test(message(again))) console.error(`[browser] could not let ${request.url().slice(0, 150)} through: ${message(again)}`);
       }
     }
+  };
+}
+
+/** Routes the page's requests through `handler` (by way of safeRoute) and returns what removes that route again:
+ *  Playwright removes a route only when given the very function it was added with. */
+export async function addRoute(page: Page, handler: (route: Route, request: Request) => unknown): Promise<() => Promise<void>> {
+  const routed = safeRoute(handler);
+  await page.route('**/*', routed);
+  return async () => {
+    if (!page.isClosed()) await page.unroute('**/*', routed);
   };
 }

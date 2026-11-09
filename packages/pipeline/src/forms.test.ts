@@ -67,6 +67,48 @@ describe('casesFor', () => {
     expect(names).not.toContain('Only the required fields');
     expect(names).toContain('Complete, correct entry');
   });
+
+  // Found on a real sign-up form whose email, phone and birth-date boxes are plain text boxes.
+  const signUp = form([
+    field('first_name', 'text', 'First name', { required: true, placeholder: 'Your first name *' }),
+    field('dob', 'text', 'Date of birth', { required: true, placeholder: 'YYYY-MM-DD' }),
+    field('phone', 'text', 'Phone', { required: true, placeholder: 'Your phone *' }),
+    field('email', 'text', 'Email address', { required: true, placeholder: 'Your e-mail *' }),
+    field('start', 'text', 'Start', { placeholder: 'DD/MM/YYYY' }),
+    field('born', 'date', 'Birthday'),
+  ]);
+
+  it('fills a text box that asks for a date in its own format, a birth date in the past', () => {
+    const correct = casesFor(signUp, EMAIL).find((c) => c.name === 'Complete, correct entry')!.values;
+    expect(correct).toMatchObject({ dob: '1990-04-15', born: '1990-04-15', email: EMAIL, phone: '+12025550123', first_name: 'Proov' });
+    expect(String(correct['start'])).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  });
+
+  it('keeps Arabic text out of codes: a postcode, a card number, its expiry, a promo code', () => {
+    const checkout = form([
+      field('name', 'text', 'Name on card', { required: true }),
+      field('zip', 'text', 'Postcode', { required: true }),
+      field('cc', 'text', 'Credit card number', { required: true }),
+      field('exp', 'text', 'Expiration', { required: true }),
+      field('promo', 'text', 'Promo code'),
+    ]);
+    const cases = casesFor(checkout, EMAIL, undefined);
+    expect(cases.find((c) => c.name === 'Arabic, emoji and quotes')!.entered).toMatch(/^Name on card: /);
+    // A test card's number, a future expiry; no promo code, which only the site can hand out.
+    const correct = cases.find((c) => c.name === 'Complete, correct entry')!.values;
+    expect(correct).toMatchObject({ zip: '11118', cc: '4242424242424242', promo: null });
+    expect(String(correct['exp'])).toMatch(/^\d{2}\/\d{2}$/);
+    expect(casesFor(form([field('promo', 'text', 'Promo code')]), EMAIL).map((c) => c.name)).not.toContain('Complete, correct entry');
+  });
+
+  it('keeps Arabic text and spaces out of text boxes that ask for an email, a phone or a date', () => {
+    const cases = casesFor(signUp, EMAIL);
+    const correct = cases.find((c) => c.name === 'Complete, correct entry')!.values;
+    const mixed = cases.find((c) => c.name === 'Arabic, emoji and quotes')!;
+    expect(mixed.entered).toMatch(/^First name: /);
+    expect(mixed.values).toMatchObject({ dob: correct['dob'], phone: correct['phone'], email: EMAIL, start: correct['start'] });
+    expect(cases.find((c) => c.name === 'Spaces only in required fields')!.entered).toBe('First name: "   "');
+  });
 });
 
 describe('uploads', () => {
@@ -158,6 +200,16 @@ describe('judge', () => {
     const optional = judge(caseNamed('Only the required fields'), outcome({ invalid: ['phone'] }), contact, name);
     expect(optional.candidate).toMatchObject({ ruleId: 'form-optional-required', title: expect.stringContaining('"Phone"') });
     expect(judge(caseNamed('Complete, correct entry'), outcome({}), contact, name).candidate).toMatchObject({ ruleId: 'form-submit-does-nothing', severity: 'S2' });
+  });
+
+  // Found on a shop whose checkout says "Thank you! Your order … has been placed" without a server.
+  it('a page that says it is done took the entry: right for a correct one, not stopping a wrong one', () => {
+    const done = { messages: ['Thank you! Your order SS21226 has been placed.'] };
+    expect(judge(caseNamed('Complete, correct entry'), outcome(done), contact, name)).toMatchObject({ result: 'ok', detail: expect.stringContaining('said it was done') });
+    expect(judge(caseNamed('Phone: letters'), outcome(done), contact, name).candidate).toMatchObject({ ruleId: 'form-validation-missing', needsReview: true });
+    // A message that also says something is wrong is not "done".
+    expect(judge(caseNamed('Complete, correct entry'), outcome({ messages: ['Thanks! The email is invalid'] }), contact, name).candidate).toMatchObject({ ruleId: 'form-valid-refused' });
+    expect(judge(caseNamed('Phone: letters'), outcome({ messages: ['Phone must be digits'] }), contact, name).result).toBe('ok');
   });
 
   it('a script error while sending is a bug, even when the server answered', () => {

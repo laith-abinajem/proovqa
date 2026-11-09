@@ -15,7 +15,7 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, safeRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { answerDialog, findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, addRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import { routePattern } from '@proov/crawler';
 import type { DetectorCandidate } from '@proov/detectors';
 import { arabicCaseName } from '@proov/report';
@@ -224,9 +224,54 @@ const testPhone = (f: FormField, own?: string) =>
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
+const hintOf = (f: FormField) => `${f.name} ${f.label} ${f.autocomplete ?? ''} ${f.placeholder ?? ''}`.toLowerCase();
+const DATE_FORMAT = /^\s*(yyyy|mm|dd)([-/.])(yyyy|mm|dd)\2(yyyy|mm|dd)\s*$/i;
+
+/** What a field takes: its type says, and for a plain text box its name, label and placeholder do. */
+function takes(f: FormField): 'email' | 'phone' | 'url' | 'password' | 'date' | 'code' | 'text' | 'other' {
+  if (f.type === 'email' || f.type === 'url' || f.type === 'password') return f.type;
+  if (f.type === 'tel') return 'phone';
+  if (!isText(f)) return 'other';
+  if (f.type === 'textarea') return 'text';
+  const hint = hintOf(f);
+  if (/e-?mail|بريد/.test(hint)) return 'email';
+  if (/phone|mobile|tel|whatsapp|جوال|هاتف/.test(hint)) return 'phone';
+  if (DATE_FORMAT.test(f.placeholder ?? '') || /\b(dob|birth\w*|date)\b|تاريخ|ميلاد/.test(hint)) return 'date';
+  if (/zip|postal|postcode|cc-number|cc-exp|cc-csc|card ?(number|no)|credit card|expir|cvv|cvc|security code|promo|coupon|voucher|discount|\botp\b|verification code|one-time code|الرمز البريدي|رمز التحقق|كود الخصم/.test(hint)) return 'code';
+  if (/url|website/.test(hint)) return 'url';
+  return 'text';
+}
+
+/** A birth date well in the past; any other date a week ahead. */
+const dateFor = (f: FormField, now: Date) => (/\b(dob|birth\w*)\b|ميلاد/.test(hintOf(f)) ? new Date(Date.UTC(1990, 3, 15)) : new Date(now.getTime() + 7 * 86_400_000));
+
+/** The date written the way the field's placeholder asks ("DD/MM/YYYY"), else YYYY-MM-DD. */
+function inFormat(d: Date, placeholder = ''): string {
+  const m = DATE_FORMAT.exec(placeholder);
+  const parts: Record<string, string> = { yyyy: String(d.getUTCFullYear()), mm: String(d.getUTCMonth() + 1).padStart(2, '0'), dd: String(d.getUTCDate()).padStart(2, '0') };
+  const order = m ? [m[1]!, m[3]!, m[4]!].map((t) => t.toLowerCase()) : [];
+  return m && new Set(order).size === 3 ? order.map((t) => parts[t]).join(m[2]) : iso(d);
+}
+
+/** A code Proov can rightly fill (a postcode; a card's number, expiry and CVC in the published test card's form, on
+ *  forms it never sends); null for one only the site hands out (a promo or one-time code). */
+function codeValue(f: FormField, now: Date): string | null {
+  const hint = hintOf(f);
+  if (/zip|postal|postcode|الرمز البريدي/.test(hint)) return fit(TEST.zip, f, ['12345']);
+  if (/cvv|cvc|security code|cc-csc/.test(hint)) return fit('123', f);
+  if (/expir|cc-exp/.test(hint)) {
+    const d = new Date(now.getTime() + 2 * 365 * 86_400_000);
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = String(d.getUTCFullYear());
+    return fit(`${mm}/${yyyy.slice(2)}`, f, [`${mm}/${yyyy}`, `${mm}${yyyy.slice(2)}`]);
+  }
+  if (/cc-number|card ?(number|no)|credit card/.test(hint)) return fit('4242424242424242', f, ['4242 4242 4242 4242']);
+  return null;
+}
+
 /** A realistic, clearly-test value for a field, or null when it should stay empty. */
 export function validValue(f: FormField, email: string, now = new Date(), phone?: string): string | boolean | null {
-  const hint = `${f.name} ${f.label} ${f.autocomplete ?? ''}`.toLowerCase();
+  const hint = hintOf(f);
   switch (f.type) {
     case 'checkbox':
       return f.required ? true : null;
@@ -246,7 +291,7 @@ export function validValue(f: FormField, email: string, now = new Date(), phone?
       return String(Math.round((lo + Math.min(hi, lo + 10)) / 2));
     }
     case 'date':
-      return iso(new Date(now.getTime() + 7 * 86_400_000));
+      return iso(dateFor(f, now));
     case 'datetime-local':
       return `${iso(new Date(now.getTime() + 7 * 86_400_000))}T10:30`;
     case 'time':
@@ -262,15 +307,23 @@ export function validValue(f: FormField, email: string, now = new Date(), phone?
     case 'textarea':
       return fit(TEST.message, f, ['Proov test message']);
     default:
-      if (/e-?mail|بريد/.test(hint)) return email;
-      if (/phone|mobile|tel|whatsapp|جوال|هاتف/.test(hint)) return testPhone(f, phone);
+      switch (takes(f)) {
+        case 'email':
+          return email;
+        case 'phone':
+          return testPhone(f, phone);
+        case 'date':
+          return fit(inFormat(dateFor(f, now), f.placeholder), f);
+        case 'url':
+          return TEST.url;
+        case 'code':
+          return codeValue(f, now);
+      }
       if (/first|given/.test(hint)) return fit(TEST.first, f);
       if (/last|family|surname/.test(hint)) return fit(TEST.last, f);
       if (/company|business|organi[sz]ation|شركة/.test(hint)) return fit(TEST.company, f);
       if (/city|town|مدينة/.test(hint)) return fit(TEST.city, f);
-      if (/zip|postal|postcode/.test(hint)) return fit(TEST.zip, f, ['12345']);
       if (/address|street|عنوان/.test(hint)) return fit(TEST.address, f);
-      if (/url|website/.test(hint)) return TEST.url;
       if (/price|amount|qty|quantity|count|age|year/.test(hint)) return fit('1', f, ['10', '2026']);
       return fit(TEST.full, f, ['ProovTest', 'Proov123', '12345']);
   }
@@ -322,9 +375,9 @@ export function casesFor(form: FoundForm, email: string, phone?: string): CaseSp
       values: Object.fromEntries(form.fields.map((f) => [f.key, f.required ? valid[f.key]! : null])),
     });
   }
-  // Free-text fields only: spaces in an email or phone field would be stopped by the format check
+  // Free-text fields only: spaces in an email, phone or date field would be stopped by the format check
   // and hide whether the page accepts a name made of spaces.
-  const requiredText = required.filter((f) => isText(f) && !['email', 'tel', 'url', 'password'].includes(f.type));
+  const requiredText = required.filter((f) => takes(f) === 'text');
   if (requiredText.length) {
     out.push({
       name: 'Spaces only in required fields',
@@ -378,7 +431,7 @@ export function casesFor(form: FoundForm, email: string, phone?: string): CaseSp
     });
   }
   out.push(...wrong.slice(0, 8));
-  const texts = form.fields.filter((f) => isText(f) && f.type !== 'email' && f.type !== 'tel' && f.type !== 'url' && f.type !== 'password' && valid[f.key] !== null && !f.pattern);
+  const texts = form.fields.filter((f) => takes(f) === 'text' && valid[f.key] !== null && !f.pattern);
   if (texts.length) {
     out.push({
       name: 'Arabic, emoji and quotes',
@@ -387,7 +440,8 @@ export function casesFor(form: FoundForm, email: string, phone?: string): CaseSp
       values: { ...valid, ...Object.fromEntries(texts.map((f) => [f.key, fit(TEST.mixed, f) ?? valid[f.key]!])) },
     });
   }
-  out.push({ name: 'Complete, correct entry', entered: 'every field filled with test data', expected: 'accepted', values: valid });
+  // A form where Proov can rightly fill nothing (only a promo code) has no correct entry to try.
+  if (form.fields.some((f) => valid[f.key] !== null)) out.push({ name: 'Complete, correct entry', entered: 'every field filled with test data', expected: 'accepted', values: valid });
   return out;
 }
 
@@ -447,6 +501,11 @@ interface Judged {
 const names = (keys: string[], form: FoundForm) => keys.map((k) => fieldName(form.fields.find((f) => f.key === k)!)).join(', ');
 
 /** What a case's outcome means: fine, a bug, or something a person should look at. */
+// What a page says after a send: that it went wrong, or that it was done ("Thank you! Your order … has been placed").
+const SAYS_WRONG = /invalid|required|error|wrong|must|fail|غير صالح|مطلوب|خطأ|فشل/i;
+const SAYS_DONE = /\b(thank you|thanks|success(ful(ly)?)?|has been (placed|sent|received|submitted|saved|created|added)|we(?:'ve| have)? (got|received))\b|شكرا|شكراً|بنجاح/i;
+const saysDone = (o: CaseOutcome) => !o.invalid.length && o.messages.some((m) => SAYS_DONE.test(m)) && !o.messages.some((m) => SAYS_WRONG.test(m));
+
 export function judge(c: CaseSpec, o: CaseOutcome, form: FoundForm, formName: string, whyNotSent = 'sending was off'): Judged {
   const said = o.messages.length ? ` The page said: "${o.messages.slice(0, 2).join(' / ')}".` : '';
   if (o.scriptErrors.length) {
@@ -473,6 +532,23 @@ export function judge(c: CaseSpec, o: CaseOutcome, form: FoundForm, formName: st
     };
   }
   if (c.expected === 'stopped') {
+    if (!o.attempted && saysDone(o)) {
+      return {
+        result: 'review',
+        detail: `The page took it and said it was done, without sending anything.${said}`,
+        candidate: {
+          ruleId: 'form-validation-missing',
+          category: 'functional',
+          severity: 'S3',
+          oracle: 'purpose',
+          deterministic: false,
+          reproductions: 1,
+          needsReview: true,
+          title: `${formName}: the page does not stop "${c.name}"`,
+          detail: `Entered: ${c.entered}. The page took it without a warning and said it was done.${said}`,
+        },
+      };
+    }
     if (!o.attempted) {
       if (o.invalid.length || o.messages.length) return { result: 'ok', detail: `Stopped${o.invalid.length ? ` — ${names(o.invalid, form)} marked as wrong` : ''}.${said}` };
       return {
@@ -525,7 +601,7 @@ export function judge(c: CaseSpec, o: CaseOutcome, form: FoundForm, formName: st
         },
       };
     }
-    if (o.invalid.length || o.messages.some((m) => /invalid|required|error|wrong|must|غير صالح|مطلوب|خطأ/i.test(m))) {
+    if (o.invalid.length || o.messages.some((m) => SAYS_WRONG.test(m))) {
       return { result: 'ok', detail: `The server answered, and the page shows the error.${said}` };
     }
     return {
@@ -563,6 +639,7 @@ export function judge(c: CaseSpec, o: CaseOutcome, form: FoundForm, formName: st
         },
       };
     }
+    if (saysDone(o)) return { result: 'ok', detail: `Taken by the page, which said it was done; it sent nothing a server would see.${said}` };
     if (o.invalid.length || o.messages.length) {
       return {
         result: 'review',
@@ -650,7 +727,8 @@ async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]
     const ctx = await opts.contextFor(t);
     ctxs.push(ctx);
     const page = await ctx.newPage();
-    page.on('dialog', (d) => void d.dismiss().catch(() => {}));
+    // "Press OK to proceed!" before a form goes: OK, as the person sending it would; what is sent stays under the case's rule.
+    page.on('dialog', answerDialog);
     await page.goto(t.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     // A page that moved to another host (a hosted sign-in, a form service) is not this site:
@@ -669,10 +747,10 @@ async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]
 async function openDialog(page: Page, label: string, block: boolean): Promise<void> {
   const guard = async (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
     block && !['GET', 'HEAD', 'OPTIONS'].includes(route.request().method()) ? route.abort('blockedbyclient') : route.fallback();
-  await page.route('**/*', safeRoute(guard));
+  const unroute = await addRoute(page, guard);
   await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(800);
-  await page.unroute('**/*', guard).catch(() => {});
+  await unroute().catch(() => {});
 }
 
 type PhoneLook = { missing: string } | { kb: Awaited<ReturnType<typeof keyboardHides>>; o: CaseOutcome; form: FoundForm };

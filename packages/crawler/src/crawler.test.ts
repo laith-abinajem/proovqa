@@ -46,6 +46,11 @@ describe('an address with #/ is a page of its own', () => {
     expect(normalizeUrl('#top', 'https://a.test/')).toBeNull();
   });
 
+  it('leaves out an email address Cloudflare hides, which the visitor\'s browser sees as mailto:', () => {
+    expect(normalizeUrl('/cdn-cgi/l/email-protection#1c7a', 'https://a.test/contact')).toBeNull();
+    expect(normalizeUrl('/cdn-cgi/trace', 'https://a.test/')).toBe('https://a.test/cdn-cgi/trace');
+  });
+
   it('is its own kind of page, with ids as ids', () => {
     expect(routePattern('https://a.test/#/patients')).toBe('/#/patients');
     expect(routePattern('https://a.test/#/patients/12')).toBe('/#/patients/:id');
@@ -233,6 +238,22 @@ describe('crawlSite under a page cap', () => {
     expect(r.startIsApi).toBeUndefined();
     expect(r.pages.map((p) => new URL(p.url).pathname).sort()).toEqual(['/', '/about']);
     expect(r.brokenInternal.map((b) => b.status)).toEqual([404]);
+  });
+});
+
+describe('a server error', () => {
+  it('counts as a broken link only when the page fails again a moment later', async () => {
+    let flaky = 0;
+    const site = (async (url: string) => {
+      const path = new URL(url).pathname;
+      const html = (body: string, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/html' } });
+      if (path === '/') return html('<a href="/busy">Busy</a> <a href="/down">Down</a>');
+      if (path === '/busy') return flaky++ === 0 ? html('<h1>Server Error</h1>', 500) : html('<h1>About</h1>');
+      if (path === '/down') return html('<h1>Server Error</h1>', 500);
+      return html('<h1>Not found</h1>', 404);
+    }) as unknown as typeof fetch;
+    const r = await crawlSite('https://site.test/', { fetchImpl: site, maxPages: 5, maxExternalChecks: 0, recheckAfterMs: 1 });
+    expect(r.brokenInternal.map((b) => [new URL(b.url).pathname, b.status])).toEqual([['/down', 500]]);
   });
 });
 

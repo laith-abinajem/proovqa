@@ -158,7 +158,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
   const work = (async (): Promise<PageScanResult> => {
     const { page, capture } = await session.loadWithCapture(ctx, url);
     if (opts.light) {
-      const resp = await check('responsive', () => checkResponsive(page, opts.screens), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
+      const resp = await check('responsive', () => checkResponsive(page, opts.screens, { reopen: !opts.storageState }), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
       const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
       const candidates = [...captureToCandidates(capture, url, !!opts.storageState), ...resp.candidates, ...vulnerableLibraryCandidates(libraries)];
       const shots =
@@ -192,7 +192,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const axe = await check('accessibility', () => runAxe(page), [] as DetectorCandidate[]);
     const contrast = await check('contrast', () => checkNonLatinContrast(page), [] as DetectorCandidate[]);
     const consoleNet = captureToCandidates(capture, url, !!opts.storageState);
-    const resp = await check('responsive', () => checkResponsive(page), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
+    const resp = await check('responsive', () => checkResponsive(page, undefined, { reopen: !opts.storageState }), { candidates: [] as DetectorCandidate[], screens: [] as ScreenResult[] });
     const libraries = await check('libraries', () => detectLibraries(page), [] as LibrarySeen[]);
     // Last of the looking checks: by now the page has had time to finish loading.
     const stuck = await check('stuck loading', () => checkStuckLoading(page, url), [] as DetectorCandidate[]);
@@ -281,7 +281,7 @@ export { checkResilience, type ResilienceResult } from './resilience.js';
 export { inPage } from './in-page.js';
 export { bounded, TookTooLong } from './bounded.js';
 export { checkTimeZone, STAMP, TZ_VISITORS, type TimeZoneResult } from './time-zone.js';
-export { safeRoute } from './safe-route.js';
+export { addRoute, safeRoute } from './safe-route.js';
 export { browsersInScope, closeBrowsers, inBrowserScope, onBrowserActivity, refuseBrowsers } from './session.js';
 export { checkPhone, keyboardFindings, keyboardHides, KEYBOARD_PX, PHONE, type KeyboardProblem, type PhoneResult } from './phone.js';
-export { findForms, phoneTail, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';
+export { answerDialog, findForms, phoneTail, runFormCase, OPENS_FORM, type FoundForm, type FormField, type FormKind, type FormValues, type CaseOutcome, type HoldUntil } from './forms.js';

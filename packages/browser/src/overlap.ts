@@ -109,15 +109,19 @@ export const findTextOverlaps = inPage((max: number): Overlap[] => {
           // Boxes were measured at the first scroll position; page coordinates stay put.
           const px = (Math.max(a.x1, hit.x1) + Math.min(a.x2, hit.x2)) / 2 + startX;
           const py = (Math.max(a.y1, hit.y1) + Math.min(a.y2, hit.y2)) / 2 + startY;
-          // What is on top there must not hide the text below with a background of its own (a
-          // chip, a dropdown): then one text is covered, not drawn over the other. The point is
-          // brought into the window first (elementFromPoint sees only the window).
+          // A background between the two (a chip, a dropdown, the popup the upper text sits in) covers the lower text:
+          // that is not text drawn over text. elementFromPoint sees only the window, so the point is brought into it.
           if (py - scrollY < 0 || py - scrollY >= innerHeight || px - scrollX < 0 || px - scrollX >= innerWidth) scrollTo(Math.max(0, px - innerWidth / 2), Math.max(0, py - innerHeight / 2));
           const top = document.elementFromPoint(px - scrollX, py - scrollY);
+          const inA = !!top && A.el.contains(top);
+          const inB = !!top && B.el.contains(top);
+          // When one text's element holds the other's (a badge inside its line), the inner one is on top.
+          const lower = inA && inB ? (A.el.contains(B.el) ? A : B) : inA ? B : inB ? A : null;
           let covered = !top;
           for (let e: Element | null = top; e && !covered; e = e.parentElement) {
+            if (lower && e.contains(lower.el)) break;
             if (painted(e)) covered = true;
-            if (e.contains(A.el) || e.contains(B.el)) break;
+            if (!lower && (e.contains(A.el) || e.contains(B.el))) break;
           }
           if (!covered) out.push({ a: A.text, b: B.text, x: Math.round(px), y: Math.round(py) });
           break;

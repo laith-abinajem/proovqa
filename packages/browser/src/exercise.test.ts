@@ -20,7 +20,18 @@ const APP = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>a
 <p id="out"></p>
 </body></html>`;
 
+// Named anchors (a headline's link target), a pointer-styled <a> that does nothing, and an icon whose SVG has a style sheet.
+const ANCHORS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>news</title></head><body>
+<h2><a name="bill">New! Online Bill Pay</a></h2><p>We now offer bill pay.</p>
+<a style="cursor:pointer">Pointer link</a>
+<button style="width:30px;height:30px"><svg width="20" height="20"><style>.cls{fill:#fff}</style><rect width="20" height="20" class="cls"/></svg></button>
+</body></html>`;
+
 let toggleWrites = 0;
+// Sort lists in a <form> with no button and no box to press Enter in: they act as they are used.
+const FORM_TOGGLES_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>sort</title></head><body><div id="list">By name</div>
+<form><label>Order by <select onchange="document.getElementById('list').textContent='By price'"><option>Name</option><option>Price</option></select></label></form>
+<form><label>Broken order <select><option>Name</option><option>Price</option></select></label></form></body></html>`;
 const TOGGLES_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>toggles</title></head><body>
 <div id="list"></div>
 <label><input id="works" type="checkbox"> Working filter</label>
@@ -32,7 +43,7 @@ const TOGGLES_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 <label>Broken sort <select id="bad"><option>A</option><option>B</option></select></label>
 <div id="redraw"></div>
 <label>Actions <select id="danger"><option>Choose</option><option>Delete account</option></select></label>
-<form><label><input type="checkbox"> Inside a form</label></form>
+<form><label><input type="checkbox"> Inside a form</label><button>Save</button></form>
 <script>
   document.getElementById('works').onchange = (e) => { document.getElementById('list').textContent = e.target.checked ? 'Old intranet' : ''; };
   // Draws itself again the same whatever the box says, the way a list with a broken filter does.
@@ -45,7 +56,9 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     if (req.url === '/api/report') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}');
     if (req.url === '/api/save') return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    if (req.url === '/anchors') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(ANCHORS);
     if (req.url === '/toggles') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(TOGGLES_PAGE);
+    if (req.url === '/form-toggles') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(FORM_TOGGLES_PAGE);
     if (req.url === '/api/saved') {
       toggleWrites++;
       return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
@@ -79,6 +92,22 @@ describe('failure wording', () => {
   });
 });
 
+describe('what counts as a control', () => {
+  it('a named anchor is a link target, not a control; a control is named by the text it shows', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${base}/anchors`, { waitUntil: 'load' });
+      const r = await exerciseElements(page, `${base}/anchors`, { envType: 'test', allowPrivate: true, permittedForms: [] });
+      const titles = r.candidates.map((c) => c.title);
+      expect(titles).toContain('Control does nothing when clicked: "Pointer link"');
+      expect(titles.join(' ')).not.toMatch(/Online Bill Pay|\{/);
+    } finally {
+      await ctx.close();
+    }
+  }, 90_000);
+});
+
 describe('filters and toggles', () => {
   it('a control whose use changes nothing is put to a person; one that does something is not, however little it shows', async () => {
     const ctx = await session.newContext({ allowPrivate: true });
@@ -92,6 +121,18 @@ describe('filters and toggles', () => {
       expect(r.skipped).toEqual([{ label: 'Actions', reason: 'destructive-only-on-own-records' }]);
       // On a test site too: trying to write counts as doing something, and nothing is sent.
       expect(toggleWrites).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  }, 90_000);
+
+  it('a sort list in a form no one can send is used like any other list', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${base}/form-toggles`, { waitUntil: 'load' });
+      const r = await exerciseElements(page, `${base}/form-toggles`, { envType: 'test', allowPrivate: true, permittedForms: [] });
+      expect(r.candidates.filter((c) => c.ruleId === 'ui-dead-click').map((c) => c.title)).toEqual(['Control does nothing when clicked: "Broken order"']);
     } finally {
       await ctx.close();
     }

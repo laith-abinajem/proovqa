@@ -52,6 +52,7 @@ const PAGES: Record<string, string> = {
   // ---- the on-screen keyboard ----
   '/kb-ok': doc(`${content}<form style="padding:16px"><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label><button type="submit">Send</button></form>${content}`),
   '/kb-bar': doc(`${content}<form style="padding:16px"><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label><button type="submit">Send</button></form>${content}<div class="chat-bar" style="position:fixed;left:0;right:0;bottom:0;height:300px;background:#123;color:#fff">Chat with us</div>`),
+  '/kb-cookies': doc(`${content}<form style="padding:16px"><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label><button type="submit">Send</button></form>${content}<div id="cc-window" style="position:fixed;left:0;right:0;bottom:0;height:300px;background:#123;color:#fff">We use cookies to improve the site. <a href="/cookies">Cookie Policy</a> <button>Accept cookies</button></div>`),
   '/kb-locked': doc(
     `<form class="sheet" style="position:fixed;inset:0;overflow:hidden;padding:12px;margin:0">${Array.from({ length: 9 }, (_, i) => `<p style="margin:0 0 12px"><label>Field ${i + 1} <input name="f${i}"></label></p>`).join('')}<p style="height:420px">Terms and conditions …</p><button type="submit">Save</button></form>`,
     'html,body{overflow:hidden;height:100%} .sheet input{display:block;width:90%;height:40px}',
@@ -157,6 +158,10 @@ describe('the on-screen keyboard', () => {
     expect(r.problems[0]).toEqual({ label: 'Name', what: 'field', how: 'covered', by: 'div.chat-bar' });
     const [c] = keyboardFindings('Form "Send" on /kb-bar', r.problems, 2);
     expect(c).toMatchObject({ ruleId: 'mobile-keyboard-hides-field', title: 'Form "Send" on /kb-bar: the phone keyboard hides "Name"', reproductions: 2 });
+  }, 60_000);
+
+  it('a cookie notice still waiting for its answer is not a bar over the form', async () => {
+    expect((await look('/kb-cookies')).problems.filter((p) => p.what === 'field')).toEqual([]);
   }, 60_000);
 
   it('a locked sheet whose save button only fits without the keyboard', async () => {

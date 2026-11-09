@@ -7,7 +7,7 @@
 
 import type { Page, Route } from 'playwright';
 import { guardRequest, SAFE_METHODS } from '@proov/safety';
-import { safeRoute } from './safe-route.js';
+import { addRoute } from './safe-route.js';
 
 export interface NetGuardOptions {
   envType: 'production' | 'test';
@@ -43,7 +43,7 @@ export async function guardNetwork(page: Page, url: string, opts: NetGuardOption
     net.blocked++;
     return route.abort('blockedbyclient');
   };
-  const handler = safeRoute((route: Route) => {
+  const handler = (route: Route) => {
     const req = route.request();
     net.count++;
     const u = req.url();
@@ -59,7 +59,7 @@ export async function guardNetwork(page: Page, url: string, opts: NetGuardOption
       { envType: opts.envType, allowedHosts: [host, new URL(u).hostname], permittedWritePatterns: permitted, safeWritePatterns: [] },
     );
     return d.allow ? route.fallback() : block(route);
-  });
+  };
   // The site's own server failing: another site's outage is not this page's bug.
   const onResponse = (res: { status(): number; url(): string }) => {
     if (res.status() < 500) return;
@@ -70,13 +70,12 @@ export async function guardNetwork(page: Page, url: string, opts: NetGuardOption
     }
   };
   page.on('response', onResponse);
-  await page.route('**/*', handler);
+  const unroute = await addRoute(page, handler);
   return {
     net,
     remove: async () => {
       page.off('response', onResponse);
-      // A closed page took its routes with it.
-      if (!page.isClosed()) await page.unroute('**/*', handler);
+      await unroute();
     },
   };
 }

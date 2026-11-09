@@ -83,6 +83,8 @@ export interface CrawlOptions {
    *  Used for logged-in discovery: a browser with the session renders each page, so links
    *  that scripts add are found and the session's cookies are sent. */
   fetchPage?: (url: string) => Promise<FetchedPage>;
+  /** How long to wait before asking a page that answered a server error again (default 1.5 s). */
+  recheckAfterMs?: number;
   /** Return a reason to never open a URL (it is listed in `skipped`), or null to allow it. */
   skipUrl?: (url: string) => string | null;
   /** Pages for which this returns true are taken first (e.g. pages a visitor cannot see). */
@@ -355,6 +357,14 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
       clusterCount.set(key, n + 1);
     }
   }
+
+  // A server error once can be a hiccup under the crawl's own load: such a page counts as broken only when the same
+  // loader gets an error from it again a moment later. A 404 or 410 is the site's answer and is not asked twice.
+  await pool(unique.filter((p) => p.status >= 500), 2, async (p) => {
+    await new Promise((r) => setTimeout(r, opts.recheckAfterMs ?? 1500));
+    const again = opts.fetchPage ? await opts.fetchPage(p.url) : await get(p.url, f, ua, false);
+    if (again.status > 0 && again.status < 500) p.status = again.status;
+  });
 
   // Broken internal links (pages we fetched that failed, with where they were linked from).
   const brokenInternal: LinkIssue[] = unique

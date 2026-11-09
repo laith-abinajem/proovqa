@@ -58,9 +58,50 @@ const OVERLAP_TITLE: Record<Screen['group'], string> = {
 };
 const GROUP_VIEWPORT: Record<Screen['group'], string> = { phone: 'mobile', tablet: 'tablet', desktop: 'desktop' };
 
+// A script that lays the page out again after a resize (a slider's labels) is caught mid-move by a look made at once:
+// what that look finds counts only if a look a moment later finds it too.
+const SETTLE_MS = 800;
+async function lookAgain<T>(page: Page, look: () => Promise<T>): Promise<T> {
+  await page.waitForTimeout(SETTLE_MS);
+  return look();
+}
+
+/** The page an address shows: its query may differ between two opens of the same page. */
+function pageOf(url: string): string {
+  if (!URL.canParse(url)) return url;
+  const u = new URL(url);
+  return `${u.origin}${u.pathname}${u.hash}`;
+}
+
+/** Measures `wide` again in a new tab opened at the first of them and widened from there, as a visitor's phone opens the
+ *  page: something a script sized to the window the page first opened in (a canvas) does not count. */
+async function openedAt(page: Page, wide: ScreenResult[]): Promise<void> {
+  const fresh = await page.context().newPage();
+  try {
+    await fresh.setViewportSize({ width: wide[0]!.width, height: wide[0]!.height });
+    await fresh.goto(page.url(), { waitUntil: 'load', timeout: 30_000 });
+    // A session that ended, or a sign-in wall, shows another page: that is no measure of this one.
+    const title = await fresh.title();
+    if (pageOf(fresh.url()) !== pageOf(page.url()) || title !== (await page.title())) throw new Error(`a new tab showed ${fresh.url()} ("${title.slice(0, 60)}")`);
+    for (const s of wide) {
+      await fresh.setViewportSize({ width: s.width, height: s.height });
+      await fresh.waitForTimeout(SETTLE_MS);
+      const overflow = await fresh.evaluate(findOverflow, s.width);
+      s.ok = !overflow;
+      if (overflow) Object.assign(s, { contentWidth: overflow.scrollW, culprit: overflow.culprit });
+      else {
+        delete s.contentWidth;
+        delete s.culprit;
+      }
+    }
+  } finally {
+    await fresh.close();
+  }
+}
+
 /** Measure every screen size; one finding per device group that fails (phones / tablets /
  *  desktops), with the exact sizes in the detail — not one finding per width. */
-export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Promise<{ candidates: DetectorCandidate[]; screens: ScreenResult[] }> {
+export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS, opts: { reopen?: boolean } = {}): Promise<{ candidates: DetectorCandidate[]; screens: ScreenResult[] }> {
   const screens: ScreenResult[] = [];
   const overlaps = new Map<Screen['group'], { screen: Screen; found: Overlap[] }>();
   for (const v of sizes) {
@@ -68,7 +109,11 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Pr
     const overflow = await page.evaluate(findOverflow, v.width);
     const compared = VIEWPORTS.some((x) => x.name !== 'tablet' && x.width === v.width && x.height === v.height);
     const controls = compared ? await page.evaluate(visibleControls) : undefined;
-    if (!overlaps.has(v.group)) overlaps.set(v.group, { screen: v, found: await page.evaluate(findTextOverlaps, 3) });
+    if (!overlaps.has(v.group)) {
+      const first = await page.evaluate(findTextOverlaps, 3);
+      const found = first.length ? (await lookAgain(page, () => page.evaluate(findTextOverlaps, 3))).filter((o) => first.some((f) => f.a === o.a && f.b === o.b)) : first;
+      overlaps.set(v.group, { screen: v, found });
+    }
     screens.push({
       name: v.name,
       width: v.width,
@@ -82,6 +127,13 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Pr
   }
   // back to the desktop size the other checks expect
   await page.setViewportSize({ width: VIEWPORTS[2]!.width, height: VIEWPORTS[2]!.height });
+  // A page with no web address (written in place) cannot be opened again, and a logged-in one is not, so the account's
+  // session is not spent on it: their resized look stands.
+  const unconfirmed = new Map<Screen['group'], string>();
+  for (const group of opts.reopen !== false && /^https?:/i.test(page.url()) ? (['phone', 'tablet', 'desktop'] as const) : []) {
+    const wide = screens.filter((x) => x.group === group && !x.ok);
+    if (wide.length) await openedAt(page, wide).catch((e: Error) => unconfirmed.set(group, (e.message.split('\n')[0] ?? '').slice(0, 120)));
+  }
 
   const candidates: DetectorCandidate[] = [];
   for (const group of ['phone', 'tablet', 'desktop'] as const) {
@@ -97,7 +149,7 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS): Pr
       title: GROUP_TITLE[group],
       locator: bad[0]!.culprit ?? 'body',
       viewport: GROUP_VIEWPORT[group],
-      detail: bad.map((x) => `${x.label} ${x.width}×${x.height}: page is ${x.contentWidth}px wide (widest element: ${x.culprit})`).join('\n'),
+      detail: bad.map((x) => `${x.label} ${x.width}×${x.height}: page is ${x.contentWidth}px wide (widest element: ${x.culprit})`).join('\n') + (unconfirmed.has(group) ? `\nSeen after resizing the open page; a new tab at that size did not open to confirm it (${unconfirmed.get(group)}).` : ''),
     });
   }
   for (const [group, { screen, found }] of overlaps) {

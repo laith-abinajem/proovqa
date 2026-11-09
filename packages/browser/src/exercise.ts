@@ -12,9 +12,10 @@
 import type { Page, Route } from 'playwright';
 import { guardAction, type ActionContext } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
+import { SENDS_FORM, type SendsForm } from './forms.js';
 import { inPage } from './in-page.js';
 import { guardNetwork, SAFE_METHODS, type NetWatch } from './net-guard.js';
-import { safeRoute } from './safe-route.js';
+import { addRoute } from './safe-route.js';
 
 export interface ExerciseOptions {
   envType: 'production' | 'test';
@@ -59,10 +60,13 @@ const tagInPage = inPage((): Tagged[] => {
     const style = getComputedStyle(el);
     if (r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') continue;
     if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    // An <a> with no address is a control only when it looks like one (a pointer, a role, a tab stop, onclick); a named anchor is a link's target.
+    if (el.tagName === 'A' && !el.matches('[role], [tabindex], [onclick], [aria-haspopup]') && style.cursor !== 'pointer') continue;
     const inForm = !!el.closest('form');
     const type = (el.getAttribute('type') ?? (el.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
     if (inForm && type === 'submit') continue; // submits are never exercised
-    const label = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    // Its visible text: an inline SVG's style sheet is text, but no one sees it.
+    const label = (el.getAttribute('aria-label') || ('innerText' in el ? el.innerText : '') || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     el.setAttribute('data-proov-idx', String(i));
     out.push({ idx: i, label: label || `(${el.tagName.toLowerCase()} without label)`, labelled: !!label, selector: `[data-proov-idx="${i}"]` });
     i++;
@@ -70,7 +74,7 @@ const tagInPage = inPage((): Tagged[] => {
   return out;
 });
 
-/** A filter or a toggle: a named checkbox, radio button or list outside any form, that acts as it is used. */
+/** A filter or a toggle: a named checkbox, radio button or list outside any form a person sends, that acts as it is used. */
 interface Toggle {
   position: number;
   label: string;
@@ -82,13 +86,16 @@ interface Toggle {
 const TOGGLES = 'input[type="checkbox"], input[type="radio"], select';
 const MAX_TOGGLES = 8;
 
-const tagToggles = inPage((all: string): Toggle[] => {
+const tagToggles = inPage(([all, sends]: [string, SendsForm]): Toggle[] => {
   const out: Toggle[] = [];
+  const SAVE = new RegExp(sends.saveWords, 'i');
+  const sendable = (f: HTMLFormElement | null) =>
+    !!f && (!!f.querySelector(sends.buttons) || f.querySelectorAll(sends.enter).length === 1 || Array.from(f.querySelectorAll<HTMLElement>('[role="button"], input[type="button"], button[type="button"]')).some((b) => b.getBoundingClientRect().width > 0 && SAVE.test((b.textContent || (b as HTMLInputElement).value || b.getAttribute('aria-label') || '').trim())));
   Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(all)).forEach((el, position) => {
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     // A box in a table's row picks that row for something else: it is no filter.
-    if (el.closest('form, tr, [role="row"]') || el.disabled || r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') return;
+    if (sendable(el.closest('form')) || el.closest('tr, [role="row"]') || el.disabled || r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') return;
     const list = el.tagName === 'SELECT';
     if (list ? (el as HTMLSelectElement).options.length < 2 : (el as HTMLInputElement).type === 'radio' && (el as HTMLInputElement).checked) return;
     // A list inside its label would add its options to the name.
@@ -196,17 +203,16 @@ async function clickOnce(page: Page, selector: string, startUrl: string, net: Ne
 /** A toggle whose use changes nothing on the page and sends nothing. Mutations do not count here: a
  *  page often draws itself again the same. Put to a person, as a toggle may act only through its look. */
 async function useToggles(page: Page, url: string, net: NetWatch, actionCtx: ActionContext, stopAt: number, result: ExerciseResult): Promise<void> {
-  const toggles = (await page.evaluate(tagToggles, TOGGLES)).slice(0, MAX_TOGGLES);
+  const toggles = (await page.evaluate(tagToggles, [TOGGLES, SENDS_FORM] as [string, SendsForm])).slice(0, MAX_TOGGLES);
   result.total += toggles.length;
   // Using a toggle only asks whether anything happens, and trying to write answers that: on any site,
   // a status list set to "Cancelled" must not reach the server.
   let writes = 0;
-  const noWrites = safeRoute((route: Route) => {
+  const unroute = await addRoute(page, (route: Route) => {
     if (SAFE_METHODS.has(route.request().method().toUpperCase())) return route.fallback();
     writes++;
     return route.abort('blockedbyclient');
   });
-  await page.route('**/*', noWrites);
   try {
     for (const [k, { position, label }] of toggles.entries()) {
       if (Date.now() > stopAt) {
@@ -216,7 +222,7 @@ async function useToggles(page: Page, url: string, net: NetWatch, actionCtx: Act
       await useToggle(page, url, net, actionCtx, position, label, () => writes, result);
     }
   } finally {
-    await page.unroute('**/*', noWrites);
+    await unroute();
   }
 }
 
@@ -225,7 +231,7 @@ async function useToggle(page: Page, url: string, net: NetWatch, actionCtx: Acti
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForTimeout(500);
-    const again = (await page.evaluate(tagToggles, TOGGLES)).find((t) => t.position === position && t.label === label);
+    const again = (await page.evaluate(tagToggles, [TOGGLES, SENDS_FORM] as [string, SendsForm])).find((t) => t.position === position && t.label === label);
     if (!again) {
       result.skipped.push({ label, reason: 'gone-after-an-earlier-control' });
       return;

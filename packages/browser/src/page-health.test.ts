@@ -21,6 +21,14 @@ const PAGES: Record<string, string> = {
   '/sticky': doc(`<header style="position:sticky;top:0;background:#fff;height:40px">Site header title</header>${tall}`),
   '/clipped': doc('<div style="width:80px;overflow:hidden;white-space:nowrap">A very long label that is cut off</div><div style="margin-top:-18px;margin-left:100px">Other text here</div>'),
   '/plain': doc(tall),
+  '/chip-inside': doc('<p style="position:relative">Invoices this week <span style="position:absolute;left:40px;top:0;background:#fff4d6">Unpaid 3</span></p>'),
+  '/popup': doc('<div style="position:relative;height:120px"><p style="margin:0;padding:8px">Examples of Bugs</p><div style="position:absolute;top:0;left:10px;background:#fff;border:1px solid #0aa;padding:4px"><p style="margin:0">Click start to begin the tutorial</p></div></div>'),
+  // Sized to the window the page opened in, once; and a box that is too wide on any phone.
+  '/sized-at-load': doc('<canvas id="c" style="display:block;height:10px"></canvas><p>Tutorial overlay</p><script>c.style.width = innerWidth + "px"</script>'),
+  '/too-wide': doc('<div style="width:600px">A box too wide for a phone</div>'),
+  // A slider that sets its labels again after a resize, and a banner that is wide for a moment.
+  '/moves-after-resize': doc('<div style="position:relative;height:60px"><span style="position:absolute;top:0;left:0">Price from 1 to 100</span><span id="m" style="position:absolute;top:0;left:300px">Highest price 100</span></div><script>addEventListener("resize", () => { m.style.left = "10px"; setTimeout(() => { m.style.left = "300px"; }, 300); })</script>'),
+  '/wide-after-resize': doc('<div id="w" style="width:100px">Banner text here</div><script>addEventListener("resize", () => { w.style.width = "3000px"; setTimeout(() => { w.style.width = "100px"; }, 300); })</script>'),
   // Loading
   '/spinner-forever': doc('<main><div class="spinner" style="width:40px;height:40px;border:4px solid #ccc"></div><p>Customers</p></main>'),
   '/spinner-goes': doc('<main><div id="s" class="loading" style="width:40px;height:40px">Loading...</div><p>Customers</p></main><script>setTimeout(() => document.getElementById("s").remove(), 500)</script>'),
@@ -79,7 +87,19 @@ describe('text drawn over text', () => {
   }, 60_000);
 
   it('a chip with its own background, a sticky header, clipped text and a plain page are not overlap', async () => {
-    for (const path of ['/chip', '/sticky', '/clipped', '/plain']) expect(await overlaps(path), path).toEqual([]);
+    for (const path of ['/chip', '/chip-inside', '/sticky', '/clipped', '/plain', '/popup']) expect(await overlaps(path), path).toEqual([]);
+  }, 60_000);
+
+  it('a page too wide on a phone is reported as a phone opens it; one only the resize made wide is not', async () => {
+    const wide = async (path: string) => (await on(path, async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates)).filter((c) => c.ruleId === 'responsive-overflow');
+    expect(await wide('/sized-at-load')).toEqual([]);
+    expect(await wide('/too-wide')).toEqual([expect.objectContaining({ viewport: 'mobile', detail: 'iPhone 15 390×844: page is 600px wide (widest element: div)' })]);
+  }, 60_000);
+
+  it('text a script moves apart just after a resize, and a box wide only for a moment, are not reported', async () => {
+    expect(await overlaps('/moves-after-resize')).toEqual([]);
+    const wide = await on('/wide-after-resize', async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates);
+    expect(wide.filter((c) => c.ruleId === 'responsive-overflow')).toEqual([]);
   }, 60_000);
 });
 
