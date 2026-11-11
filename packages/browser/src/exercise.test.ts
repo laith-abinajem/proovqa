@@ -52,6 +52,29 @@ const TOGGLES_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 </script>
 </body></html>`;
 
+// A compare list that holds two products, kept in the tab: a third Compare does nothing while two are in it. Print list
+// does nothing at all; Rename asks for a name, which Proov's dialog answer leaves unchanged.
+const COMPARE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>compare</title></head><body><p id="bar"></p>
+${[1, 2, 3].map((id) => `<button class="btn cmp compare-btn position-absolute top-0 start-0 m-2" title="Compare" aria-label="Compare" aria-pressed="false" data-id="${id}">&#9878;</button>`).join('')}
+<button class="btn btn-outline-secondary print-list-button float-end ms-2 mt-3 d-md-inline-block" type="button">Print list</button>
+<button onclick="const n = prompt('New name', 'list'); if (n) document.getElementById('bar').textContent = n">Rename</button>
+<script>
+  const ids = () => JSON.parse(sessionStorage.getItem('compare_ids') || '[]');
+  const draw = () => {
+    for (const b of document.querySelectorAll('.cmp')) b.setAttribute('aria-pressed', String(ids().includes(b.dataset.id)));
+    document.getElementById('bar').textContent = ids().length ? 'Comparing ' + ids().length : '';
+  };
+  for (const b of document.querySelectorAll('.cmp')) b.onclick = () => {
+    const list = ids();
+    if (list.includes(b.dataset.id)) list.splice(list.indexOf(b.dataset.id), 1);
+    else if (list.length < 2) list.push(b.dataset.id);
+    else return;
+    sessionStorage.setItem('compare_ids', JSON.stringify(list));
+    draw();
+  };
+  draw();
+</script></body></html>`;
+
 beforeAll(async () => {
   server = createServer((req, res) => {
     if (req.url === '/api/report') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}');
@@ -59,6 +82,7 @@ beforeAll(async () => {
     if (req.url === '/anchors') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(ANCHORS);
     if (req.url === '/toggles') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(TOGGLES_PAGE);
     if (req.url === '/form-toggles') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(FORM_TOGGLES_PAGE);
+    if (req.url === '/compare') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(COMPARE_PAGE);
     if (req.url === '/api/saved') {
       toggleWrites++;
       return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
@@ -133,6 +157,21 @@ describe('filters and toggles', () => {
       await page.goto(`${base}/form-toggles`, { waitUntil: 'load' });
       const r = await exerciseElements(page, `${base}/form-toggles`, { envType: 'test', allowPrivate: true, permittedForms: [] });
       expect(r.candidates.filter((c) => c.ruleId === 'ui-dead-click').map((c) => c.title)).toEqual(['Control does nothing when clicked: "Broken order"']);
+    } finally {
+      await ctx.close();
+    }
+  }, 90_000);
+});
+
+describe('what Proov leaves behind with its own clicks', () => {
+  it('a control is judged on the page as it opened; a dialog it opens is something it did, focus landing on it is not', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${base}/compare`, { waitUntil: 'load' });
+      const r = await exerciseElements(page, `${base}/compare`, { envType: 'test', allowPrivate: true, permittedForms: [] });
+      expect(r.tested).toBe(5);
+      expect(r.candidates.filter((c) => c.ruleId === 'ui-dead-click').map((c) => c.title)).toEqual(['Control does nothing when clicked: "Print list"']);
     } finally {
       await ctx.close();
     }

@@ -36,6 +36,8 @@ export interface DetectorContext {
   locale: string;
   /** Response headers, when available (for the passive-security detector). */
   headers?: Record<string, string>;
+  /** The text a person can see on the page, when a browser read it: words the page's styles hide are not in it. */
+  shownText?: string;
 }
 
 export type Detector = (html: string, ctx: DetectorContext) => DetectorCandidate[];

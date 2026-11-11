@@ -87,6 +87,12 @@ describe('groupCandidates', () => {
     expect(g[0]!.finding.type).toBe('bug');
   });
 
+  it('a finding shown under "Needs review" has low confidence, even from a check that always gives the same answer', () => {
+    const g = groupCandidates([base({ ruleId: 'content-placeholder', category: 'content', oracle: 'image', severity: 'S4', title: 'null', locator: 'body', needsReview: true })]);
+    expect(g[0]!.finding).toMatchObject({ type: 'needs-review', confidence: 'low' });
+    expect(groupCandidates([base({})])[0]!.finding.confidence).toBe('high');
+  });
+
   it('marks axe "incomplete" (needsReview) as needs-review', () => {
     const g = groupCandidates([base({ ruleId: 'a11y-review-color-contrast', category: 'accessibility', needsReview: true, deterministic: false })]);
     expect(g[0]!.finding.type).toBe('needs-review');

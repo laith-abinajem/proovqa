@@ -57,6 +57,8 @@ export interface PageScanResult {
   browserProblem?: true;
   /** The start of what a person sees on the page, read in the browser. */
   shows?: string;
+  /** All the text a person can see on the page (none the page's styles hide), read in the browser. */
+  text?: string;
   url: string;
   finalUrl: string;
   httpStatus: number | null;
@@ -106,12 +108,14 @@ function sendPicture(shots: PageShot[], onShot?: (body: Uint8Array) => void): vo
 }
 
 const SHOWS_CHARS = 600;
-const shownOn = (page: Page): Promise<string> =>
+const TEXT_CHARS = 300_000;
+// innerText leaves out what the page's styles hide, so this is the text a person can see.
+const textOn = (page: Page): Promise<string> =>
   page
     .locator('body')
     .innerText({ timeout: 3000 })
     .then(
-      (text) => text.replace(/\s+/g, ' ').trim().slice(0, SHOWS_CHARS),
+      (text) => text.replace(/\s+/g, ' ').trim().slice(0, TEXT_CHARS),
       () => '',
     );
 
@@ -165,7 +169,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page, { fullPage: false, ...(opts.shotSizes ? { sizes: opts.shotSizes } : {}) }), [] as PageShot[]);
       sendPicture(shots, opts.onShot);
       const html = await check('read html', () => page.content(), '');
-      const shows = await shownOn(page);
+      const text = await textOn(page);
+      const shows = text.slice(0, SHOWS_CHARS);
       const none = { tested: 0, total: 0, skipped: [] };
       return {
         url,
@@ -174,6 +179,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
         headers: capture.mainHeaders,
         html,
         shows,
+        text,
         candidates,
         shots,
         metrics: null,
@@ -201,7 +207,8 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
     const shots = opts.screenshots === false ? [] : await check('screenshots', () => capturePageScreenshots(page), [] as PageShot[]);
     sendPicture(shots, opts.onShot);
     const html = await check('read html', () => page.content(), '');
-    const shows = await shownOn(page);
+    const text = await textOn(page);
+    const shows = text.slice(0, SHOWS_CHARS);
     const finalUrl = page.url();
     // Videos and sound files: after the screenshots, as loading them changes the page.
     const media = await check('media', () => checkMedia(page, { allowPrivate: !!opts.allowPrivate }), { candidates: [] as DetectorCandidate[], checked: 0 });
@@ -233,6 +240,7 @@ export async function scanPageInBrowser(session: BrowserSession, url: string, op
       headers: capture.mainHeaders,
       html,
       shows,
+      text,
       candidates,
       shots,
       metrics,

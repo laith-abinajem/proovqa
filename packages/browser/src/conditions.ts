@@ -67,7 +67,7 @@ const readText = inPage((patterns: [string, string][]) => {
     const el = t.parentElement;
     const text = t.textContent ?? '';
     if (!el || !text.trim() || el.closest('script,style,noscript,template,code,pre')) continue;
-    if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
+    if (!el.getClientRects().length || !el.checkVisibility() || getComputedStyle(el).visibility === 'hidden') continue;
     for (const [label, source] of patterns) {
       const n = text.match(new RegExp(source, 'g'))?.length ?? 0;
       if (!n) continue;

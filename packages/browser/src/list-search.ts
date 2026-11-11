@@ -109,9 +109,11 @@ const readList = inPage((how: Read): { list: Found | null; rows: string[]; anywh
   if (!box) return { list: null, rows: best.rows, anywhere: false };
   box.setAttribute('data-proov-search', '1');
   const scope = box.closest('form') ?? box.parentElement?.parentElement ?? document.body;
-  const button = Array.from(scope.querySelectorAll<HTMLElement>('button, input[type="submit"], [role="button"]')).find(
-    (b) => shown(b) && (SEARCHY.test(`${text(b)} ${b.getAttribute('aria-label') ?? ''} ${(b as HTMLInputElement).value ?? ''}`) || (b.getAttribute('type') ?? '') === 'submit'),
-  );
+  const said = (b: Element) => `${text(b)} ${b.getAttribute('aria-label') ?? ''} ${(b as HTMLInputElement).value ?? ''}`.trim();
+  // A button with no words of its own (a magnifier icon) says what it does in its id, title or class, or its icon's class.
+  const marked = (b: Element) => [b.id, b.getAttribute('name'), b.getAttribute('title'), b.getAttribute('class'), ...Array.from(b.querySelectorAll('[class]'), (x) => x.getAttribute('class'))].join(' ');
+  const buttons = Array.from(scope.querySelectorAll<HTMLElement>('button, input[type="submit"], [role="button"]')).filter(shown);
+  const button = buttons.find((b) => SEARCHY.test(said(b)) || (b.getAttribute('type') ?? '') === 'submit') ?? buttons.find((b) => !said(b) && SEARCHY.test(marked(b)));
   button?.setAttribute('data-proov-search-go', '1');
   return {
     list: {

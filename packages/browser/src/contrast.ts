@@ -86,7 +86,7 @@ const findLowContrast = inPage((maxHits: number): Hit[] => {
     seen.add(el);
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.height === 0 || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+    if (r.width === 0 || r.height === 0 || !el.checkVisibility() || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
     const fgRaw = parse(cs.color);
     const bg = bgOf(el);
     if (!fgRaw || !bg) continue;

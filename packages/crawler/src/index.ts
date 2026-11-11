@@ -124,6 +124,18 @@ async function get(url: string, f: typeof fetch, ua: string, wantBody = true): P
 
 type Fetched = FetchedPage;
 
+// Some APIs label their JSON answers text/html; what parses as a JSON object or list is data, not a page.
+function isJsonText(body: string): boolean {
+  const t = body.trim();
+  if (!/^[[{]/.test(t)) return false;
+  try {
+    JSON.parse(t);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Promise<void> {
   let i = 0;
   const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
@@ -266,12 +278,13 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
           return;
         }
         const r = opts.fetchPage ? await opts.fetchPage(item.url) : await get(item.url, f, ua);
-        const html = r.body && /html/i.test(r.contentType || 'text/html') ? r.body : null;
-        if (item.foundBy === 'start' && r.status > 0 && /\bjson\b/i.test(r.contentType ?? '')) startIsApi = true;
-        // A working link to a file, feed or text document is not a page to test.
+        const json = !!r.body && isJsonText(r.body);
+        const html = r.body && !json && /html/i.test(r.contentType || 'text/html') ? r.body : null;
+        if (item.foundBy === 'start' && r.status > 0 && (json || /\bjson\b/i.test(r.contentType ?? ''))) startIsApi = true;
+        // A working link to a file, feed, text document or API answer is not a page to test.
         if (!html && r.status >= 200 && r.status < 400) {
           nonHtml++;
-          if (item.foundBy === 'start') startProblem = `the start address is not a web page (${r.contentType || 'unknown content type'})`;
+          if (item.foundBy === 'start') startProblem = `the start address is not a web page (${json ? 'a JSON answer' : r.contentType || 'unknown content type'})`;
           return;
         }
         if (item.foundBy === 'start' && (r.status === 0 || r.status >= 400)) {

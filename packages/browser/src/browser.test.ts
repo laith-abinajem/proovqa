@@ -43,6 +43,13 @@ describe('page scan: screenshots, perf, dead clicks', () => {
     expect(next.error).toBeUndefined();
   }, 90_000);
 
+  it('reads the text a person sees, without what the page hides', async () => {
+    const page = 'data:text/html,<h1>Todos</h1><section style="display:none"><label>{{todo.title}}</label></section><p>Nothing to do</p>';
+    const r = await scanPageInBrowser(session, page, { allowPrivate: true, light: true, screenshots: false });
+    expect(r.text).toBe('Todos Nothing to do');
+    expect(r.shows).toBe('Todos Nothing to do');
+  }, 60_000);
+
   it('does not flag Arabic text with good contrast', async () => {
     const ctx = await session.newContext({ allowPrivate: true });
     const page = await ctx.newPage();

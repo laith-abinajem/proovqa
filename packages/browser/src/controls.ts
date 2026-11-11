@@ -14,7 +14,7 @@ export const visibleControls = inPage((): string[] => {
     if (out.size >= 300) break;
     const r = el.getBoundingClientRect();
     const st = getComputedStyle(el);
-    if (r.width < 2 || r.height < 2 || st.visibility !== 'visible' || Number(st.opacity) < 0.1) continue;
+    if (r.width < 2 || r.height < 2 || !el.checkVisibility() || st.visibility !== 'visible' || Number(st.opacity) < 0.1) continue;
     const input = el as HTMLInputElement;
     const label = (el.getAttribute('aria-label') || el.innerText || (input.type === 'submit' || input.type === 'button' ? input.value : '') || input.placeholder || el.title || '').trim().replace(/\s+/g, ' ');
     if (label.length >= 2 && label.length <= 40 && !/^\d+$/.test(label)) out.add(label);

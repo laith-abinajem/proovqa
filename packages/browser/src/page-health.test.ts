@@ -23,6 +23,7 @@ const PAGES: Record<string, string> = {
   '/sticky': doc(`<header style="position:sticky;top:0;background:#fff;height:40px">Site header title</header>${tall}`),
   '/clipped': doc('<div style="width:80px;overflow:hidden;white-space:nowrap">A very long label that is cut off</div><div style="margin-top:-18px;margin-left:100px">Other text here</div>'),
   '/plain': doc(tall),
+  '/closed-details': doc('<details><summary>Instructions</summary><ul style="margin:-22px 0 0 15px"><li>Expand the section below to start</li></ul></details><details><summary>Enter your data here</summary><p>Fields</p></details>'),
   '/chip-inside': doc('<p style="position:relative">Invoices this week <span style="position:absolute;left:40px;top:0;background:#fff4d6">Unpaid 3</span></p>'),
   '/popup': doc('<div style="position:relative;height:120px"><p style="margin:0;padding:8px">Examples of Bugs</p><div style="position:absolute;top:0;left:10px;background:#fff;border:1px solid #0aa;padding:4px"><p style="margin:0">Click start to begin the tutorial</p></div></div>'),
   // Sized to the window the page opened in, once; and a box that is too wide on any phone.
@@ -105,7 +106,7 @@ describe('text drawn over text', () => {
   }, 60_000);
 
   it('a chip with its own background, a sticky header, clipped text and a plain page are not overlap', async () => {
-    for (const path of ['/chip', '/chip-inside', '/sticky', '/clipped', '/plain', '/popup']) expect(await overlaps(path), path).toEqual([]);
+    for (const path of ['/chip', '/chip-inside', '/sticky', '/clipped', '/plain', '/popup', '/closed-details']) expect(await overlaps(path), path).toEqual([]);
   }, 60_000);
 
   it('a page too wide on a phone is reported as a phone opens it; one only the resize made wide is not', async () => {

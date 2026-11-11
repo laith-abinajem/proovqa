@@ -846,7 +846,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           p.full = false;
           for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
         } else {
-          for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers })) found.push(scope(c, p, 'chromium'));
+          for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers, ...(r.text ? { shownText: r.text } : {}) })) found.push(scope(c, p, 'chromium'));
           for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
         }
       } else if (lightBrowser && session) {
@@ -856,7 +856,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           p.notTestedReason = `browser: ${r.error}`;
           for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
         } else {
-          for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers })) found.push(scope(c, p, 'chromium'));
+          for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers, ...(r.text ? { shownText: r.text } : {}) })) found.push(scope(c, p, 'chromium'));
           for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
         }
       } else {

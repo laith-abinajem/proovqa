@@ -119,7 +119,7 @@ const linkStates = inPage((hrefs: string[]): ('shown' | 'covered' | 'hidden')[] 
     let state: 'shown' | 'covered' | 'hidden' = 'hidden';
     for (const a of all.filter((x) => x.href === href)) {
       const r = a.getBoundingClientRect();
-      if (r.width < 2 || r.height < 2 || getComputedStyle(a).visibility !== 'visible' || faded(a)) continue;
+      if (r.width < 2 || r.height < 2 || !a.checkVisibility() || getComputedStyle(a).visibility !== 'visible' || faded(a)) continue;
       // Off to the side (a drawer slid out of view) is not shown.
       if (r.right <= 1 || r.left >= innerWidth - 1 || clipped(a, r)) continue;
       const cx = r.left + r.width / 2;
@@ -151,7 +151,7 @@ const findToggles = inPage((): Toggle[] => {
   for (const el of Array.from(document.querySelectorAll('button, [role="button"], a, summary, label, [aria-expanded], [aria-controls], [onclick]'))) {
     if (el.closest('[data-proov-toggle]')) continue;
     const r = el.getBoundingClientRect();
-    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > 260 || getComputedStyle(el).visibility !== 'visible') continue;
+    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > 260 || !el.checkVisibility() || getComputedStyle(el).visibility !== 'visible') continue;
     const href = el.getAttribute('href');
     if (el instanceof HTMLAnchorElement && href && !href.startsWith('#') && !/^javascript:/i.test(href)) continue;
     const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -178,7 +178,7 @@ const shownLinkCount = inPage(
     (Array.from(document.querySelectorAll('a[href]')) as HTMLAnchorElement[]).filter((a) => {
       const r = a.getBoundingClientRect();
       if (r.width < 2 || r.height < 2 || r.right <= 1 || r.left >= innerWidth - 1 || r.bottom <= 0 || r.top >= innerHeight) return false;
-      if (getComputedStyle(a).visibility !== 'visible') return false;
+      if (!a.checkVisibility() || getComputedStyle(a).visibility !== 'visible') return false;
       const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return !!top && (top === a || a.contains(top));
     }).length,
@@ -190,7 +190,7 @@ const markCloseButton = inPage((): boolean => {
     const name = `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('title') ?? ''} ${(el.textContent ?? '').trim().slice(0, 12)}`;
     if (!/close|dismiss|إغلاق|أغلق|^\s*[×✕✖xX]\s*$/i.test(name) && !/^[×✕✖]$/.test((el.textContent ?? '').trim())) continue;
     const r = el.getBoundingClientRect();
-    if (r.width < 6 || r.height < 6 || r.bottom < 0 || r.top > innerHeight || getComputedStyle(el).visibility !== 'visible') continue;
+    if (r.width < 6 || r.height < 6 || r.bottom < 0 || r.top > innerHeight || !el.checkVisibility() || getComputedStyle(el).visibility !== 'visible') continue;
     el.setAttribute('data-proov-close', '');
     return true;
   }
@@ -349,12 +349,12 @@ const findSliders = inPage(([rootSel, slideSel]: [string, string]): Slider[] => 
   const out: Slider[] = [];
   for (const root of roots) {
     const r = root.getBoundingClientRect();
-    if (r.width < 150 || r.height < 60 || getComputedStyle(root).visibility !== 'visible') continue;
+    if (r.width < 150 || r.height < 60 || !root.checkVisibility() || getComputedStyle(root).visibility !== 'visible') continue;
     const slides = root.matches(rootSel) ? Array.from(root.querySelectorAll(slideSel)) : Array.from(root.children);
     if (slides.length < 2) continue;
     const shown = slides.filter((s) => {
       const b = s.getBoundingClientRect();
-      if (b.width < 2 || getComputedStyle(s).visibility !== 'visible') return false;
+      if (b.width < 2 || !s.checkVisibility() || getComputedStyle(s).visibility !== 'visible') return false;
       const overlap = Math.min(b.right, r.right) - Math.max(b.left, r.left);
       return overlap >= b.width * 0.5;
     }).length;
@@ -377,7 +377,7 @@ const sliderState = inPage(([i, slideSel]: [number, string]): string | null => {
     .map((s, k) => {
       const b = s.getBoundingClientRect();
       const overlap = Math.min(b.right, r.right) - Math.max(b.left, r.left);
-      return b.width < 2 || getComputedStyle(s).visibility !== 'visible' ? -1 : overlap >= b.width * 0.5 ? k : -1;
+      return b.width < 2 || !s.checkVisibility() || getComputedStyle(s).visibility !== 'visible' ? -1 : overlap >= b.width * 0.5 ? k : -1;
     })
     .filter((k) => k >= 0);
   const scrolled = Array.from(root.querySelectorAll('*'))

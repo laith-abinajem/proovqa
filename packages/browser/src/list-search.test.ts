@@ -39,6 +39,10 @@ const PAGES: Record<string, string> = {
       ['لينا ناصر', 'العقبة'],
     ])}${filterScript('tr.innerText.includes(q)')}`,
   ),
+  // A box in no form, searched only by an icon button that says what it does in its id and its icon.
+  '/icon-button': html(
+    `<input type="text" id="search_product" placeholder="Search Product"><button type="button" id="submit_search"><i class="fa fa-search"></i></button>${table(PEOPLE)}<script>document.getElementById('submit_search').onclick = () => { location = '/server?q=' + document.getElementById('search_product').value; };</script>`,
+  ),
   // No search box: nothing to test.
   '/no-box': html(table(PEOPLE)),
 };
@@ -96,8 +100,8 @@ describe('the word to search', () => {
 });
 
 describe('list search on a page', () => {
-  it('a search that works, in the page or on the server, in English or Arabic, gives nothing', async () => {
-    for (const path of ['/works', '/server', '/arabic']) {
+  it('a search that works, in the page or on the server, in English or Arabic, by Enter or an icon button, gives nothing', async () => {
+    for (const path of ['/works', '/server', '/arabic', '/icon-button']) {
       const r = await run(path);
       expect(r.candidates, path).toEqual([]);
       expect(r.note, path).toMatch(/^List search: ".+" searched for ".+" over 4 rows\.$/);

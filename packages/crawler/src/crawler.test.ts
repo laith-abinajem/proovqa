@@ -179,6 +179,16 @@ describe('crawlSite under a page cap', () => {
     expect(r.capped).toBe(true);
   });
 
+  it('a JSON answer its server labels as HTML is data, not a page to test', async () => {
+    const labelled = (async (url: string) =>
+      url.endsWith('/api/productsList')
+        ? new Response('{"responseCode": 200, "products": [{"id": 1, "name": "Blue Top"}]}', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+        : new Response(html('<a href="/api/productsList">API</a><a href="/about">About</a>'), { status: 200, headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch;
+    const r = await crawlSite('https://store.test/', { fetchImpl: labelled, maxPages: 5, maxExternalChecks: 0, sitemaps: false });
+    expect(r.pages.map((p) => p.url).sort()).toEqual(['https://store.test/', 'https://store.test/about']);
+    expect(r.nonHtml).toBe(1);
+  });
+
   it('explains why the start page gave nothing to test', async () => {
     const blocked = (async () => new Response('denied', { status: 403, headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch;
     const r = await crawlSite('https://store.test/', { fetchImpl: blocked, maxPages: 3, maxExternalChecks: 0 });

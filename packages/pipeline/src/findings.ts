@@ -102,7 +102,7 @@ export function groupCandidates(cands: ScopedCandidate[], now = new Date()): Gro
       url: rep.pageUrl,
       category: rep.category,
       severity,
-      confidence: rep.deterministic ? 'high' : rep.needsReview ? 'low' : 'medium',
+      confidence: t === 'needs-review' ? 'low' : rep.deterministic ? 'high' : 'medium',
       oracle: rep.oracle,
       owner: 'site',
       onCriticalFlow: list.some((c) => c.critical),

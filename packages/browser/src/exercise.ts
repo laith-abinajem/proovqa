@@ -9,7 +9,7 @@
 // exercising can never place an order, send a form or delete anything; an error that follows
 // a write Proov blocked is the block's doing, so it is never reported.
 
-import type { Page, Route } from 'playwright';
+import type { Dialog, Page, Route } from 'playwright';
 import { guardAction, type ActionContext } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
 import { SENDS_FORM, type SendsForm } from './forms.js';
@@ -58,7 +58,7 @@ const tagInPage = inPage((): Tagged[] => {
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
-    if (r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') continue;
+    if (r.width < 4 || r.height < 4 || !el.checkVisibility() || style.visibility === 'hidden' || style.display === 'none') continue;
     if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
     // An <a> with no address is a control only when it looks like one (a pointer, a role, a tab stop, onclick); a named anchor is a link's target.
     if (el.tagName === 'A' && !el.matches('[role], [tabindex], [onclick], [aria-haspopup]') && style.cursor !== 'pointer') continue;
@@ -95,7 +95,7 @@ const tagToggles = inPage(([all, sends]: [string, SendsForm]): Toggle[] => {
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     // A box in a table's row picks that row for something else: it is no filter.
-    if (sendable(el.closest('form')) || el.closest('tr, [role="row"]') || el.disabled || r.width < 4 || r.height < 4 || style.visibility === 'hidden' || style.display === 'none') return;
+    if (sendable(el.closest('form')) || el.closest('tr, [role="row"]') || el.disabled || r.width < 4 || r.height < 4 || !el.checkVisibility() || style.visibility === 'hidden' || style.display === 'none') return;
     const list = el.tagName === 'SELECT';
     if (list ? (el as HTMLSelectElement).options.length < 2 : (el as HTMLInputElement).type === 'radio' && (el as HTMLInputElement).checked) return;
     // A list inside its label would add its options to the name.
@@ -159,7 +159,42 @@ const visibleErrors = inPage(({ source, flags }: { source: string; flags: string
   }
   return [...out];
 });
-const activeElement = inPage(() => document.activeElement?.outerHTML.slice(0, 80) ?? '');
+// Which element has focus, by identity: buttons often share their first hundred characters of markup.
+const activeElement = inPage((): string => {
+  const el = document.activeElement;
+  if (!el || el === document.body) return '';
+  const idx = el.getAttribute('data-proov-idx');
+  return idx === null ? `${el.tagName} ${Array.prototype.indexOf.call(document.getElementsByTagName('*'), el)}` : `control ${idx}`;
+});
+
+/** What the page keeps in the browser for itself (a compare list, a closed tip), as it was when it opened. */
+type KeptState = { local: [string, string][]; session: [string, string][] } | null;
+// A page with no storage of its own (a data: or sandboxed page) refuses the access: it has nothing to put back.
+const readKept = inPage((): KeptState => {
+  try {
+    return { local: Object.entries(localStorage), session: Object.entries(sessionStorage) };
+  } catch {
+    return null;
+  }
+});
+/** Puts the kept state back; true when the page's storage had changed, so the page must load again to read it. */
+const writeKept = inPage((kept: NonNullable<KeptState>): boolean => {
+  const same = (store: Storage, entries: [string, string][]) => store.length === entries.length && entries.every(([k, v]) => store.getItem(k) === v);
+  if (same(localStorage, kept.local) && same(sessionStorage, kept.session)) return false;
+  localStorage.clear();
+  sessionStorage.clear();
+  for (const [k, v] of kept.local) localStorage.setItem(k, v);
+  for (const [k, v] of kept.session) sessionStorage.setItem(k, v);
+  return true;
+});
+
+/** The page as it opened, with what it keeps in the browser put back: what Proov's own clicks left there (four
+ *  products in a compare list of four) does not decide what the next control does. */
+async function reopen(page: Page, url: string, kept: KeptState): Promise<void> {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  if (kept && (await page.evaluate(writeKept, kept))) await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await page.waitForTimeout(500);
+}
 
 async function tagClickables(page: Page): Promise<Tagged[]> {
   return page.evaluate(tagInPage);
@@ -177,9 +212,15 @@ interface ClickOutcome {
 
 const errorsOn = (page: Page) => page.evaluate(visibleErrors, { source: ERROR_WORDING.source, flags: ERROR_WORDING.flags }).catch(() => [] as string[]);
 
-async function clickOnce(page: Page, selector: string, startUrl: string, net: NetWatch): Promise<ClickOutcome> {
+/** Dialogs the page opened (a prompt for a new name, an alert): every page answers them, so they leave no other trace. */
+interface Asked {
+  dialogs: number;
+}
+
+async function clickOnce(page: Page, selector: string, startUrl: string, net: NetWatch, asked: Asked): Promise<ClickOutcome> {
   await page.evaluate(watchMutations);
   const before = net.count;
+  const dialogsBefore = asked.dialogs;
   const blockedBefore = net.blocked;
   const failedBefore = net.failed.length;
   const errorsBefore = new Set(await errorsOn(page));
@@ -195,14 +236,14 @@ async function clickOnce(page: Page, selector: string, startUrl: string, net: Ne
   const mut = await page.evaluate(mutationCount).catch(() => 1);
   const focusAfter = await page.evaluate(activeElement).catch(() => '');
   // A click that only moves focus onto the element itself does not count as doing something.
-  const focusMovedElsewhere = focusAfter !== focusBefore && !focusAfter.includes('data-proov-idx');
+  const focusMovedElsewhere = focusAfter !== focusBefore && !focusAfter.startsWith('control ');
   const newErrors = mut > 0 ? (await errorsOn(page)).filter((e) => !errorsBefore.has(e)) : [];
-  return { active: mut > 0 || net.count > before || focusMovedElsewhere, newErrors, failed, blocked };
+  return { active: mut > 0 || net.count > before || focusMovedElsewhere || asked.dialogs > dialogsBefore, newErrors, failed, blocked };
 }
 
 /** A toggle whose use changes nothing on the page and sends nothing. Mutations do not count here: a
  *  page often draws itself again the same. Put to a person, as a toggle may act only through its look. */
-async function useToggles(page: Page, url: string, net: NetWatch, actionCtx: ActionContext, stopAt: number, result: ExerciseResult): Promise<void> {
+async function useToggles(page: Page, url: string, kept: KeptState, net: NetWatch, actionCtx: ActionContext, stopAt: number, result: ExerciseResult): Promise<void> {
   const toggles = (await page.evaluate(tagToggles, [TOGGLES, SENDS_FORM] as [string, SendsForm])).slice(0, MAX_TOGGLES);
   result.total += toggles.length;
   // Using a toggle only asks whether anything happens, and trying to write answers that: on any site,
@@ -219,7 +260,7 @@ async function useToggles(page: Page, url: string, net: NetWatch, actionCtx: Act
         for (const rest of toggles.slice(k)) result.skipped.push({ label: rest.label, reason: 'time-budget' });
         return;
       }
-      await useToggle(page, url, net, actionCtx, position, label, () => writes, result);
+      await useToggle(page, url, kept, net, actionCtx, position, label, () => writes, result);
     }
   } finally {
     await unroute();
@@ -227,10 +268,9 @@ async function useToggles(page: Page, url: string, net: NetWatch, actionCtx: Act
 }
 
 /** One toggle, used from the page as it opened: another toggle's effect does not count for it. */
-async function useToggle(page: Page, url: string, net: NetWatch, actionCtx: ActionContext, position: number, label: string, writes: () => number, result: ExerciseResult): Promise<void> {
+async function useToggle(page: Page, url: string, kept: KeptState, net: NetWatch, actionCtx: ActionContext, position: number, label: string, writes: () => number, result: ExerciseResult): Promise<void> {
   try {
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await page.waitForTimeout(500);
+    await reopen(page, url, kept);
     const again = (await page.evaluate(tagToggles, [TOGGLES, SENDS_FORM] as [string, SendsForm])).find((t) => t.position === position && t.label === label);
     if (!again) {
       result.skipped.push({ label, reason: 'gone-after-an-earlier-control' });
@@ -301,6 +341,15 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
   const net = guard.net;
 
   const result: ExerciseResult = { total: 0, tested: 0, clicked: 0, skipped: [], candidates: [] };
+  const kept = await page.evaluate(readKept);
+  const asked: Asked = { dialogs: 0 };
+  const onDialog = (d: Dialog) => {
+    asked.dialogs++;
+    // Answered as the session's pages answer them; a page with no other listener would otherwise wait forever, and a
+    // dialog another listener answered first refuses a second answer.
+    void d.dismiss().catch(() => {});
+  };
+  page.on('dialog', onDialog);
   try {
     let tagged = await tagClickables(page);
     result.total = tagged.length;
@@ -323,7 +372,7 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
           continue;
         }
         let shot: Uint8Array | undefined;
-        const first = await clickOnce(page, t.selector, page.url(), net);
+        const first = await clickOnce(page, t.selector, page.url(), net, asked);
         result.tested++;
         result.clicked++;
         const failure = errorAfterClick(t.label, t.selector, first);
@@ -333,21 +382,21 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
           result.candidates.push(found);
           // Once more on a freshly loaded page before it counts as a bug; seen once it stays "needs review".
           try {
-            await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-            await page.waitForTimeout(500);
+            await reopen(page, url, kept);
             tagged = await tagClickables(page);
             const same = tagged.find((x) => x.label === t.label);
-            if (same && errorAfterClick(t.label, t.selector, await clickOnce(page, same.selector, page.url(), net))) found.reproductions = 2;
+            if (same && errorAfterClick(t.label, t.selector, await clickOnce(page, same.selector, page.url(), net, asked))) found.reproductions = 2;
           } catch (e) {
             found.detail = `${found.detail} (A second try could not run: ${(e as Error).message.split('\n')[0]}.)`;
           }
         }
         if (!first.active) {
-          // Reproduce once more before calling it dead.
+          // Once more on the page as it opened before calling it dead: the earlier clicks may have filled a list it adds to.
           shot = await page.locator(t.selector).first().screenshot({ type: 'jpeg', quality: 70, timeout: 3000 }).catch(() => undefined);
-          const again = await clickOnce(page, t.selector, page.url(), net)
-            .then((o) => o.active)
-            .catch(() => true);
+          await reopen(page, url, kept);
+          tagged = await tagClickables(page);
+          const same = tagged.find((x) => x.selector === t.selector && x.label === t.label);
+          const again = !same || (await clickOnce(page, same.selector, page.url(), net, asked).then((o) => o.active).catch(() => true));
           if (!again) {
             result.candidates.push({
               detector: 'exercise',
@@ -377,8 +426,9 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
         result.skipped.push({ label: t.label, reason: `not-clickable: ${(e as Error).message.split('\n')[0]}` });
       }
     }
-    await useToggles(page, url, net, actionCtx, stopAt, result);
+    await useToggles(page, url, kept, net, actionCtx, stopAt, result);
   } finally {
+    page.off('dialog', onDialog);
     await guard.remove();
   }
   return result;

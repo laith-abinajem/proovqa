@@ -25,19 +25,32 @@ describe('a value a page lost', () => {
     expect(titleOf('<table><tr><td>Total</td><td>NaN SAR</td></tr></table>')[0]).toMatchObject({ ruleId: 'content-broken-value', title: 'A page shows "NaN" where a value belongs' });
     expect(titleOf('<p>[object Object]</p>')[0]!.ruleId).toBe('content-broken-value');
     expect(titleOf('<span>{{ customer.name }}</span>')[0]!.ruleId).toBe('content-broken-value');
+    expect(titleOf('<p>Most viewed</p><span>null</span>')[0]!.ruleId).toBe('content-broken-value');
+    expect(titleOf('<h3>Welcome back, null!</h3>')[0]!.ruleId).toBe('content-broken-value');
   });
 
   it('is not a sentence about code, a code sample, or a word that holds it', () => {
     const sentence = '<p>In JavaScript a variable that was declared and never given a value is undefined until it is assigned.</p>';
-    expect(titleOf(sentence).map((c) => c.ruleId)).toEqual(['content-placeholder']);
+    expect(titleOf(sentence).map((c) => [c.ruleId, c.needsReview])).toEqual([['content-placeholder', true]]);
+    // A short line of a page about code, as on a release note or an interview-questions page.
+    expect(titleOf('<ul><li>Returns null when the list is empty</li></ul>').map((c) => [c.ruleId, c.needsReview])).toEqual([['content-placeholder', true]]);
     expect(titleOf('<code>undefined</code><pre>NaN</pre>')).toEqual([]);
     expect(titleOf('<p>undefined-behavior</p>').map((c) => c.ruleId)).not.toContain('content-broken-value');
     expect(titleOf('<p>BananaNaNa</p>')).toEqual([]);
   });
 
+  it('is not text the page hides, nor the text of a text box', () => {
+    const app = '<section class="main"><ul><li><label>{{todo.title}}</label></li></ul></section><p>Lorem ipsum dolor</p>';
+    const on = (body: string, shownText: string) => contentDetector(`<!doctype html><html><body><h1>Todos</h1><main>${body}</main></body></html>`, { url: `${O}/todos`, locale: 'en', shownText });
+    expect(on(app, 'Todos Double-click to edit a todo')).toEqual([]);
+    expect(on(app, 'Todos {{todo.title}} Lorem ipsum dolor')[0]!.ruleId).toBe('content-broken-value');
+    expect(on(app, 'Todos LOREM IPSUM DOLOR').map((c) => c.ruleId)).toEqual(['content-placeholder']);
+    expect(titleOf('<textarea>{% for person in persons %}<td>{{ person.name }}</td>{% endfor %}</textarea>')).toEqual([]);
+  });
+
   it('a placeholder is found next to other elements, where glued text used to hide it', () => {
-    expect(titleOf('<p>lorem ipsum</p><p>Next</p>').map((c) => c.ruleId)).toEqual(['content-placeholder']);
-    expect(titleOf('<h2>Terms</h2><p>This sentence has a stray null value left in it by a broken template somewhere.</p>').map((c) => c.ruleId)).toEqual(['content-placeholder']);
+    expect(titleOf('<p>lorem ipsum</p><p>Next</p>').map((c) => [c.ruleId, c.needsReview])).toEqual([['content-placeholder', undefined]]);
+    expect(titleOf('<h2>Terms</h2><p>This sentence has a stray null value left in it by a broken template somewhere.</p>').map((c) => [c.ruleId, c.needsReview])).toEqual([['content-placeholder', true]]);
   });
 });
 

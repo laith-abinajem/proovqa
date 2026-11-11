@@ -59,7 +59,8 @@ export const findTextOverlaps = inPage((max: number): Overlap[] => {
     const el = n.parentElement;
     if (!el || text.length < 3 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION)$/.test(el.tagName) || el.closest('[aria-hidden="true"], svg')) continue;
     const st = style(el);
-    if (st.visibility !== 'visible' || Number(st.opacity) < 0.1 || st.color === 'transparent' || floating(el)) continue;
+    // checkVisibility also sees text the browser lays out but does not draw, such as a closed <details>' content.
+    if (!el.checkVisibility() || st.visibility !== 'visible' || Number(st.opacity) < 0.1 || st.color === 'transparent' || floating(el)) continue;
     const range = document.createRange();
     range.selectNodeContents(n);
     const boxes: Box[] = [];
