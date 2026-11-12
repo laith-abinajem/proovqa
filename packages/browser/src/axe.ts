@@ -25,6 +25,19 @@ const runAxeInPage = inPage(async () => {
   });
 });
 
+/** Which axe targets are a box with no label markup at all (none the HTML rule input-no-label reads, nor a placeholder).
+ *  That rule names each such box itself; a target in a shadow root or a frame (more than a plain selector) is never one. */
+const bareBoxes = inPage((targets: (string | null)[]): boolean[] =>
+  targets.map((t) => {
+    const el = t ? document.querySelector(t) : null;
+    if (!(el instanceof HTMLInputElement)) return false;
+    const id = el.getAttribute('id');
+    const has = (name: string) => !!el.getAttribute(name)?.trim();
+    const labelFor = !!id && !!document.querySelector(`label[for="${CSS.escape(id)}"]`);
+    return !el.closest('label') && !labelFor && !has('aria-label') && !has('aria-labelledby') && !has('title') && !has('placeholder');
+  }),
+);
+
 const contrastInPage = inPage(async () => {
   const w = window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: { nodes: { target: string[] }[] }[] }> } };
   const r = await w.axe.run(document, { runOnly: { type: 'rule', values: ['color-contrast'] } });
@@ -47,6 +60,8 @@ export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
   const DUPLICATES = new Set(['document-title']);
   for (const v of results.violations) {
     if (DUPLICATES.has(v.id)) continue;
+    const nodes = v.id === 'label' ? await withoutBareBoxes(page, v.nodes) : v.nodes;
+    if (!nodes.length) continue;
     out.push({
       detector: 'axe',
       ruleId: `a11y-${v.id}`,
@@ -55,7 +70,7 @@ export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
       oracle: 'standards',
       deterministic: true,
       title: v.help,
-      locator: v.nodes[0]?.target?.join(' ') ?? 'document',
+      locator: nodes[0]?.target?.join(' ') ?? 'document',
       detail: v.helpUrl,
     });
   }
@@ -76,10 +91,21 @@ export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
   return out;
 }
 
+/** axe's unlabelled fields less the bare boxes, which the HTML rule reports one by one with their names. */
+async function withoutBareBoxes(page: Page, nodes: AxeNode[]): Promise<AxeNode[]> {
+  const plain = nodes.map((n) => (n.target.length === 1 && typeof n.target[0] === 'string' ? n.target[0] : null));
+  const bare = await page.evaluate(bareBoxes, plain);
+  return nodes.filter((_, i) => !bare[i]);
+}
+
+interface AxeNode {
+  target: (string | string[])[];
+}
+
 interface AxeResult {
   id: string;
   impact: string | null;
   help: string;
   helpUrl: string;
-  nodes: { target: string[] }[];
+  nodes: AxeNode[];
 }
