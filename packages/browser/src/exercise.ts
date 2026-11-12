@@ -126,16 +126,43 @@ const pageState = inPage(([all, position]: [string, number]): number => {
 /** The next option of a list, round to the first after the last. */
 const nextOption = inPage((el: Element): number => ((el as HTMLSelectElement).selectedIndex + 1) % (el as HTMLSelectElement).options.length);
 
-const watchMutations = inPage(() => {
-  const w = window as unknown as { __proovMut: number; __proovObs?: MutationObserver };
+type Watched = { __proovMut: number; __proovObs?: MutationObserver; __proovValues?: [Element, string][]; __proovValue?: (el: Element) => string };
+// What a person sees change: the markup, or a value a script sets without touching it (a quantity box's number, a ticked box).
+const watchChanges = inPage(() => {
+  const w = window as unknown as Watched;
   w.__proovMut = 0;
   w.__proovObs?.disconnect();
   w.__proovObs = new MutationObserver((m) => {
     w.__proovMut += m.length;
   });
   w.__proovObs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  w.__proovValue = (el) => {
+    const c = el as HTMLInputElement & HTMLSelectElement;
+    return `${c.value}|${c.checked}|${c.selectedIndex}`;
+  };
+  w.__proovValues = Array.from(document.querySelectorAll('input, textarea, select'), (el) => [el, w.__proovValue!(el)]);
 });
-const mutationCount = inPage(() => (window as unknown as { __proovMut: number }).__proovMut);
+/** Moves the number box grouped with the control (its parent's only field) one step inside its limits, when it sits at its min or max; the value set, or null. */
+const stepInside = inPage((selector: string): string | null => {
+  const fields = document.querySelector(selector)?.parentElement?.querySelectorAll('input, select, textarea') ?? [];
+  const box = fields.length === 1 && fields[0] instanceof HTMLInputElement && fields[0].type === 'number' ? fields[0] : null;
+  if (!box || box.value === '') return null;
+  const atMin = box.min !== '' && Number(box.value) <= Number(box.min);
+  const atMax = box.max !== '' && Number(box.value) >= Number(box.max);
+  // A box with step="any" has no step to take (stepUp would throw).
+  if ((!atMin && !atMax) || box.step.toLowerCase() === 'any') return null;
+  const was = box.value;
+  if (atMin) box.stepUp();
+  else box.stepDown();
+  if (box.value === was) return null;
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+  return box.value;
+});
+const changeCount = inPage(() => {
+  const w = window as unknown as Watched;
+  return w.__proovMut + (w.__proovValues ?? []).filter(([el, was]) => el.isConnected && w.__proovValue!(el) !== was).length;
+});
 
 /** Visible messages on the page that say something failed (the wording is passed in). */
 const visibleErrors = inPage(({ source, flags }: { source: string; flags: string }): string[] => {
@@ -218,7 +245,7 @@ interface Asked {
 }
 
 async function clickOnce(page: Page, selector: string, startUrl: string, net: NetWatch, asked: Asked): Promise<ClickOutcome> {
-  await page.evaluate(watchMutations);
+  await page.evaluate(watchChanges);
   const before = net.count;
   const dialogsBefore = asked.dialogs;
   const blockedBefore = net.blocked;
@@ -233,12 +260,12 @@ async function clickOnce(page: Page, selector: string, startUrl: string, net: Ne
     const after = await errorsOn(page);
     return { active: true, newErrors: after.filter((e) => !errorsBefore.has(e)), failed, blocked };
   }
-  const mut = await page.evaluate(mutationCount).catch(() => 1);
+  const changed = await page.evaluate(changeCount).catch(() => 1);
   const focusAfter = await page.evaluate(activeElement).catch(() => '');
   // A click that only moves focus onto the element itself does not count as doing something.
   const focusMovedElsewhere = focusAfter !== focusBefore && !focusAfter.startsWith('control ');
-  const newErrors = mut > 0 ? (await errorsOn(page)).filter((e) => !errorsBefore.has(e)) : [];
-  return { active: mut > 0 || net.count > before || focusMovedElsewhere || asked.dialogs > dialogsBefore, newErrors, failed, blocked };
+  const newErrors = changed > 0 ? (await errorsOn(page)).filter((e) => !errorsBefore.has(e)) : [];
+  return { active: changed > 0 || net.count > before || focusMovedElsewhere || asked.dialogs > dialogsBefore, newErrors, failed, blocked };
 }
 
 /** A toggle whose use changes nothing on the page and sends nothing. Mutations do not count here: a
@@ -396,7 +423,9 @@ export async function exerciseElements(page: Page, url: string, opts: ExerciseOp
           await reopen(page, url, kept);
           tagged = await tagClickables(page);
           const same = tagged.find((x) => x.selector === t.selector && x.label === t.label);
-          const again = !same || (await clickOnce(page, same.selector, page.url(), net, asked).then((o) => o.active).catch(() => true));
+          const tryAgain = async (selector: string) => clickOnce(page, selector, page.url(), net, asked).then((o) => o.active).catch(() => true);
+          // A stepper's button beside a number box at its min or max rightly does nothing there: tried again with the box a step inside.
+          const again = !same || (await tryAgain(same.selector)) || ((await page.evaluate(stepInside, same.selector)) !== null && (await tryAgain(same.selector)));
           if (!again) {
             result.candidates.push({
               detector: 'exercise',

@@ -75,8 +75,21 @@ ${[1, 2, 3].map((id) => `<button class="btn cmp compare-btn position-absolute to
   draw();
 </script></body></html>`;
 
+// A quantity box as Angular keeps it: Increase sets the box's value, which changes no markup; Decrease does nothing at 1, its minimum.
+// Print list does nothing, nor do the guests stepper's buttons, whatever the number.
+const QUANTITY_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>quantity</title></head><body>
+<div class="input-group quantity"><button id="btn-decrease-quantity" aria-label="Decrease quantity">-</button><input id="quantity-input" type="number" value="1" min="1"><button id="btn-increase-quantity" aria-label="Increase quantity">+</button></div>
+<button type="button">Print list</button>
+<div><button>Fewer guests</button><input type="number" min="0" max="9" value="0" aria-label="Guests"><button>More guests</button></div>
+<script>
+  const box = document.getElementById('quantity-input');
+  document.getElementById('btn-increase-quantity').onclick = () => { box.value = String(Number(box.value) + 1); };
+  document.getElementById('btn-decrease-quantity').onclick = () => { box.value = String(Math.max(1, Number(box.value) - 1)); };
+</script></body></html>`;
+
 beforeAll(async () => {
   server = createServer((req, res) => {
+    if (req.url === '/quantity') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(QUANTITY_PAGE);
     if (req.url === '/api/report') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}');
     if (req.url === '/api/save') return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
     if (req.url === '/anchors') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(ANCHORS);
@@ -172,6 +185,21 @@ describe('what Proov leaves behind with its own clicks', () => {
       const r = await exerciseElements(page, `${base}/compare`, { envType: 'test', allowPrivate: true, permittedForms: [] });
       expect(r.tested).toBe(5);
       expect(r.candidates.filter((c) => c.ruleId === 'ui-dead-click').map((c) => c.title)).toEqual(['Control does nothing when clicked: "Print list"']);
+    } finally {
+      await ctx.close();
+    }
+  }, 90_000);
+});
+
+describe('what a click changes', () => {
+  it('a value a script sets in a box is a change a person sees; a stepper at its limit is tried a step inside before it is called dead', async () => {
+    const ctx = await session.newContext({ allowPrivate: true });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${base}/quantity`, { waitUntil: 'load' });
+      const r = await exerciseElements(page, `${base}/quantity`, { envType: 'test', allowPrivate: true, permittedForms: [] });
+      const dead = r.candidates.filter((c) => c.ruleId === 'ui-dead-click').map((c) => c.title.replace('Control does nothing when clicked: ', ''));
+      expect(dead).toEqual(['"Print list"', '"Fewer guests"', '"More guests"']);
     } finally {
       await ctx.close();
     }

@@ -103,6 +103,7 @@ const HINTS: Record<string, string> = {
   'link-broken-external': 'Update or remove the dead external link.',
   'page-error-status': 'This page returns an error status — fix the page or remove links to it.',
   'js-uncaught-error': 'Fix the script error shown in the browser console.',
+  'js-third-party-error': "Another service's script failed on your page, not your own code: check the feature it provides still works, and tell the service if not.",
   'browser-page-fails': 'Open the page in that browser (Safari: an iPhone, or Safari Technology Preview on a Mac; Firefox) and fix what stops it loading — often a script or CSS feature that browser does not support, or a server that answers that browser differently.',
   'net-4xx': 'A resource the page loads is missing — fix the URL or remove the reference.',
   'net-5xx': 'A request the page makes fails on the server — check server logs.',
@@ -256,6 +257,7 @@ const HINTS_AR: Record<string, string> = {
   'link-broken-external': 'حدّث الرابط الخارجي المعطّل أو احذفه.',
   'page-error-status': 'هذه الصفحة تُرجع حالة خطأ — أصلحها أو احذف الروابط المؤدية إليها.',
   'js-uncaught-error': 'أصلح خطأ السكربت الظاهر في وحدة تحكم المتصفح (console).',
+  'js-third-party-error': 'فشل سكربت خدمة أخرى في صفحتك، لا كودك أنت: تحقّق أن الميزة التي تقدّمها ما زالت تعمل، وأبلغ تلك الخدمة إن لم تكن كذلك.',
   'browser-page-fails':
     'افتح الصفحة في ذلك المتصفح (Safari: على iPhone، أو Safari Technology Preview على Mac؛ Firefox) وأصلح ما يمنع تحميلها — غالباً ميزة سكربت أو CSS لا يدعمها ذلك المتصفح، أو خادم يستجيب له بشكل مختلف.',
   'net-4xx': 'مورد تحمّله الصفحة غير موجود — أصلح العنوان أو احذف الإشارة إليه.',

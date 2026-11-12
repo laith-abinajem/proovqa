@@ -28,6 +28,7 @@ const SAMPLES: Array<[ruleId: string, detail: string, keep: string[], same?: tru
   ['value-differs-across-pages', 'Invoice 8: 120.00 SAR on /invoices, 135.00 SAR on /invoices/8.', ['Invoice 8', '120.00 SAR', '/invoices', '135.00 SAR', '/invoices/8']],
   // data only
   ['js-uncaught-error', "Cannot read properties of undefined (reading 'map')", [], true],
+  ['js-third-party-error', 'Uncaught (in promise) undefined', [], true],
   ['net-4xx', 'https://shop.example.sa/assets/app.js', [], true],
   ['net-5xx', 'https://shop.example.sa/api/cart?x=1', [], true],
   ['sec-mixed-content', 'http://shop.example.sa/a.png\nhttp://cdn.example.com/b.js', [], true],

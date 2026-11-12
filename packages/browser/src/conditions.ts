@@ -11,6 +11,7 @@ import { inPage } from './in-page.js';
 import { measurePerformance } from './perf.js';
 import { bounded, TookTooLong } from './bounded.js';
 import { attachElementShots } from './screenshots.js';
+import { sourceOf, watchErrors } from './script-errors.js';
 import type { BrowserSession, ContextOptions } from './session.js';
 
 export interface ConditionsResult {
@@ -92,8 +93,9 @@ async function visit(session: BrowserSession, url: string, opts: ContextOptions,
   const ctx = await session.newContext(opts);
   try {
     const p = await ctx.newPage();
-    const errors: string[] = [];
-    p.on('pageerror', (e) => errors.push((e.message || String(e)).split('\n')[0]!.slice(0, 200)));
+    const thrown = await watchErrors(p);
+    // The site's own errors only: an ad's or a widget's differ from load to load, whatever the settings.
+    const siteErrors = () => thrown.all.filter((e) => sourceOf(e, url, thrown).by === 'site').map((e) => e.message.split('\n')[0]!.slice(0, 200));
     let failed: string | null = null;
     try {
       const res = await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -101,12 +103,12 @@ async function visit(session: BrowserSession, url: string, opts: ContextOptions,
     } catch (e) {
       failed = ((e as Error).message ?? String(e)).split('\n')[0]!;
     }
-    if (failed) return { failed, errors, text: { broken: {}, hijri: 0, lang: '' } };
+    if (failed) return { failed, errors: siteErrors(), text: { broken: {}, hijri: 0, lang: '' } };
     await p.waitForLoadState('load', { timeout: 30_000 }).catch(() => {});
     await p.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     const text = await p.evaluate(readText, BROKEN_TEXT);
     if (keep) await keep(p);
-    return { failed: null, errors, text };
+    return { failed: null, errors: siteErrors(), text };
   } finally {
     await ctx.close();
   }

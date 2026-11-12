@@ -13,6 +13,7 @@ type Build = (...groups: string[]) => string;
 /** Rules whose detail is only data: an address, a list of addresses, an error message, the text found. */
 const AS_IS = new Set([
   'js-uncaught-error',
+  'js-third-party-error',
   'net-4xx',
   'net-5xx',
   'sec-mixed-content',

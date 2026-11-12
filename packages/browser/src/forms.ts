@@ -12,6 +12,7 @@ import type { Dialog, Frame, Page, Request, Response, Route } from 'playwright';
 import { inPage } from './in-page.js';
 import { interceptedBy } from './phone.js';
 import { addRoute } from './safe-route.js';
+import { sourceOf, watchErrors } from './script-errors.js';
 
 /** A person sending a form presses OK on its "Are you sure?" (a confirm); any other dialog is closed. */
 export const answerDialog = (d: Dialog): void => void (d.type() === 'confirm' ? d.accept() : d.dismiss()).catch(() => {});
@@ -508,7 +509,11 @@ export async function runFormCase(
     }
     return route.fallback();
   };
-  const onError = (e: Error) => out.scriptErrors.push(e.message.slice(0, 300));
+  // What the page throws on opening (a broken theme script on every page) is not the form's doing; nor is another party's script.
+  const errors = await watchErrors(page);
+  const formPage = page.url();
+  const onOpening = new Set(errors.all.map((e) => e.message));
+  const firstOfCase = errors.all.length;
   // What a dialog said ("Message sent!", "Press OK to proceed!") is the page speaking too.
   const said: string[] = [];
   const onDialog = (d: Dialog) => {
@@ -527,7 +532,6 @@ export async function runFormCase(
   };
   // Installed before the first key: a page that saves while you type is stopped too.
   const unroute = await addRoute(page, handler);
-  page.on('pageerror', onError);
   page.on('dialog', onDialog);
   page.on('response', onResponse);
   page.on('requestfailed', onFailed);
@@ -649,12 +653,15 @@ export async function runFormCase(
     }
     if (opts.evidence && !out.evidence && filled) out.evidence = filled;
   } finally {
-    page.off('pageerror', onError);
     page.off('dialog', onDialog);
     page.off('response', onResponse);
     page.off('requestfailed', onFailed);
     await unroute().catch(() => {});
   }
+  out.scriptErrors = errors.all
+    .slice(firstOfCase)
+    .filter((e) => !onOpening.has(e.message) && sourceOf(e, formPage, errors).by === 'site')
+    .map((e) => e.message.slice(0, 300));
   // When Proov stopped the request, the page's own code sees a failed network call ("Failed to
   // fetch") — that error is caused by Proov, not by the site.
   if (out.stopped || blockedOther) out.scriptErrors = out.scriptErrors.filter((m) => !/failed to fetch|networkerror|load failed|network request failed|aborted|ERR_BLOCKED/i.test(m));

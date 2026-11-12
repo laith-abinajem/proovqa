@@ -15,7 +15,7 @@
 // let out are sent to see whether the server rejects them. Login, payment and account forms,
 // forms with a CAPTCHA and delete / cancel actions are never submitted.
 
-import { answerDialog, findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, addRoute, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
+import { answerDialog, findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, addRoute, watchErrors, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import { routePattern } from '@proov/crawler';
 import type { DetectorCandidate } from '@proov/detectors';
 import { arabicCaseName } from '@proov/report';
@@ -729,6 +729,8 @@ async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]
     const page = await ctx.newPage();
     // "Press OK to proceed!" before a form goes: OK, as the person sending it would; what is sent stays under the case's rule.
     page.on('dialog', answerDialog);
+    // From before the page opens: what it throws on opening is then known, and not taken for the form's doing.
+    await watchErrors(page);
     await page.goto(t.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     // A page that moved to another host (a hosted sign-in, a form service) is not this site:

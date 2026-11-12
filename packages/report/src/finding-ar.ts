@@ -166,6 +166,11 @@ const ENTRIES: Entry[] = [
 
   // ---- browser: console, network ----
   { rule: 'js-uncaught-error', re: /^Uncaught JavaScript error: (.*)$/s, ar: (e) => `خطأ JavaScript غير معالَج: ${e}` },
+  {
+    rule: 'js-third-party-error',
+    re: /^Third-party script error \((.*?)\): (.*)$/s,
+    ar: (from, e) => `خطأ في سكربت طرف ثالث (${from === 'an embedded frame' ? 'إطار مضمَّن في الصفحة' : from}): ${e}`,
+  },
   { rule: 'net-4xx', re: /^(First-party|Third-party) resource failed \((\d+)\): (.*)$/s, ar: netAr },
   { rule: 'net-5xx', re: /^(First-party|Third-party) resource failed \((\d+)\): (.*)$/s, ar: netAr },
   {

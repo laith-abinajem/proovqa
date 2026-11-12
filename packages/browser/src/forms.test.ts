@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { findForms, phoneTail, runFormCase, type FoundForm } from './forms.js';
+import { watchErrors } from './script-errors.js';
 import { BrowserSession } from './session.js';
 
 const posts: { path: string; body: string }[] = [];
@@ -35,7 +36,13 @@ beforeAll(async () => {
       gets.push(req.url);
       return res.writeHead(200, { 'content-type': 'text/javascript' }).end('subscribed({ "result": "success" })');
     }
+    // A theme script broken on every page, the search results too.
+    if (req.url?.startsWith('/theme-search')) return html(`<script>throw new Error('theme broke')</script><form action="/theme-search"><label>Search <input name="s"></label><button>Search</button></form>`);
     switch (req.url) {
+      case '/handler-error':
+        return html(`<form onsubmit="event.preventDefault(); notDefinedOnThisPage.go()"><label>Search <input name="q"></label><button>Go</button></form>`);
+      case '/widget-on-send':
+        return html(`<form onsubmit="event.preventDefault(); const s = document.createElement('script'); s.src = '${serviceBase}/widget.js'; document.body.append(s)"><label>Search <input name="q"></label><button>Go</button></form>`);
       case '/jsonp':
         return html(`<form id="nl"><label>Email <input type="email" name="email" required></label><button>Subscribe</button></form><p id="out" role="status"></p>
           <script>window.subscribed = () => (document.getElementById('out').textContent = 'You are on the list');
@@ -110,6 +117,8 @@ afterAll(async () => {
 const open = async (path: string) => {
   const ctx = await session.newContext({ allowPrivate: true });
   const p = await ctx.newPage();
+  // As the scan opens a form's page: what it throws on opening is known.
+  await watchErrors(p);
   await p.goto(base + path);
   return { ctx, p, forms: await findForms(p) };
 };
@@ -335,4 +344,22 @@ describe('runFormCase', () => {
     expect(await runFormCase(b.p, b.forms[0]!, { [byName(b.forms[0]!, 'photo')]: true }, { send: false, file: png, files })).toMatchObject({ attempted: true, stopped: true });
     await b.ctx.close();
   }, 60_000);
+});
+
+describe('a script error when a form is sent', () => {
+  const sent = async (path: string, name: string) => {
+    const a = await open(path);
+    try {
+      const f = a.forms[0]!;
+      return (await runFormCase(a.p, f, { [byName(f, name)]: 'word' }, { send: true })).scriptErrors;
+    } finally {
+      await a.ctx.close();
+    }
+  };
+
+  it("is the form's when its own code throws it; not what the page throws on opening anyway, nor another host's script", async () => {
+    expect(await sent('/handler-error', 'q')).toEqual(['notDefinedOnThisPage is not defined']);
+    expect(await sent('/theme-search', 's')).toEqual([]);
+    expect(await sent('/widget-on-send', 'q')).toEqual([]);
+  }, 90_000);
 });

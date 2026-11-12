@@ -30,7 +30,7 @@ describe('a stopped scan', () => {
 
   it('another scan is not touched', async () => {
     refuseBrowsers(new Set());
-    const ctx = { on: () => undefined, route: async () => undefined, newPage: async () => ({}) };
+    const ctx = { on: () => undefined, route: async () => undefined, addInitScript: async () => undefined, newPage: async () => ({}) };
     expect(await hanging(async () => ctx).newContext({ allowPrivate: true })).toBe(ctx);
   });
 });
@@ -65,7 +65,7 @@ describe('a browser that does not answer', () => {
 
   it('a browser that can open a page has nothing to say', async () => {
     const page = { close: async () => undefined };
-    const ctx = { on: () => undefined, route: async () => undefined, newPage: async () => page, close: async () => undefined };
+    const ctx = { on: () => undefined, route: async () => undefined, addInitScript: async () => undefined, newPage: async () => page, close: async () => undefined };
     expect(await hanging(async () => ctx).pageProblem(1000)).toBeNull();
   });
 

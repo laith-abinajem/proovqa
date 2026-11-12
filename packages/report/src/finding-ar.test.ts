@@ -63,6 +63,8 @@ const SAMPLES: Array<[ruleId: string, title: string, keep: string[]]> = [
   ['compromise-hidden-spam-links', 'Site may be hacked: hidden spam links injected into the page', []],
   // browser/src/console-net.ts
   ['js-uncaught-error', "Uncaught JavaScript error: TypeError: Cannot read properties of undefined (reading 'map')", ['JavaScript', "TypeError: Cannot read properties of undefined (reading 'map')"]],
+  ['js-third-party-error', 'Third-party script error (pagead2.googlesyndication.com): Uncaught (in promise) undefined', ['pagead2.googlesyndication.com', 'Uncaught (in promise) undefined']],
+  ['js-third-party-error', 'Third-party script error (an embedded frame): ad frame broke', ['إطار مضمَّن', 'ad frame broke']],
   ['net-4xx', 'First-party resource failed (404): https://shop.example.sa/assets/app.js', ['(404)', 'https://shop.example.sa/assets/app.js']],
   ['net-4xx', 'Third-party resource failed (410): https://cdn.example.com/widget.js', ['(410)', 'https://cdn.example.com/widget.js']],
   ['net-5xx', 'First-party resource failed (502): https://shop.example.sa/api/cart', ['(502)', 'https://shop.example.sa/api/cart']],
@@ -321,7 +323,7 @@ const RULE_IDS = [
   'sec-hsts-missing', 'sec-csp-missing', 'sec-nosniff-missing', 'sec-clickjacking', 'sec-cookie-httponly', 'sec-cookie-secure',
   'golive-noindex', 'seo-noindex-page', 'responsive-no-viewport-meta', 'seo-og-missing', 'golive-staging-text', 'compromise-cryptominer', 'compromise-hidden-spam-links',
   // browser
-  'js-uncaught-error', 'net-4xx', 'net-5xx', 'sec-mixed-content',
+  'js-uncaught-error', 'js-third-party-error', 'net-4xx', 'net-5xx', 'sec-mixed-content',
   'perf-lcp-poor', 'perf-lcp-needs-improvement', 'perf-cls-poor', 'perf-cls-needs-improvement', 'perf-ttfb-slow', 'perf-page-heavy', 'perf-many-requests',
   'a11y-color-contrast-dark', 'a11y-motion-ignores-reduce', 'perf-lcp-slow-4g',
   'i18n-page-fails-locale', 'i18n-broken-text-locale', 'i18n-script-error-locale', 'i18n-hijri-dates-locale',

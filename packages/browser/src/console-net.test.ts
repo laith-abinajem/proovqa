@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { captureToCandidates, isExpectedFailure, resourceKey } from './console-net.js';
+import { sourceOf, type ScriptError } from './script-errors.js';
 import type { PageCapture } from './session.js';
 
 const capture = (failed: { url: string; status: number }[]): PageCapture => ({
   consoleErrors: [],
-  pageErrors: [],
+  scriptErrors: { all: [] },
   failedRequests: failed,
   requests: [],
   mainStatus: 200,
@@ -44,5 +45,48 @@ describe('network findings', () => {
   it('still reports a real broken first-party script', () => {
     const c = captureToCandidates(capture([{ url: 'https://shop.example.com/js/app.js', status: 404 }]), 'https://shop.example.com/');
     expect(c[0]).toMatchObject({ ruleId: 'net-4xx', category: 'functional', severity: 'S3' });
+  });
+});
+
+describe('whose a script error is', () => {
+  const page = 'https://www.shop.example.com/products/4';
+  const thrown = (message: string, ...at: string[]): ScriptError => ({ message, stack: [`TypeError: ${message}`, ...at.map((a) => `    at ${a}`)].join('\n') });
+  const theme = thrown("Cannot read properties of undefined (reading 'msie')", 'https://www.shop.example.com/wp-content/themes/Savia/js/jquery.jqzoom-core.js?ver=6.7.11:23:28');
+  const ad = thrown('Uncaught (in promise) undefined', 'f.onerror (https://pagead2.googlesyndication.com/pagead/managed/js/adsense/show_ads_impl_fy2021.js:100:412)');
+  const sandboxed = thrown("Failed to read the 'serviceWorker' property from 'Navigator': Service worker is disabled because the context is sandboxed", '<anonymous>:3:15', '<anonymous>:5:7');
+  const ownApi = { message: `Unexpected token 'I', "Internal S"... is not valid JSON`, stack: '' };
+
+  it("the site's when its own script is anywhere on the stack, even under another host's library", () => {
+    expect(sourceOf(theme, page, {})).toEqual({ by: 'site' });
+    const viaCdn = thrown('Syntax error, unrecognized expression: a[href="https://www.shop.example.com/?s=O\'Brien "Co""]', 'Function.error (https://code.jquery.com/jquery-3.7.1.min.js:2:1)', 'search (https://cdn.shop.example.com/app.js:9:9)');
+    expect(sourceOf(viaCdn, page, {})).toEqual({ by: 'site' });
+  });
+
+  it("another party's when every script on the stack is another host's; an address in the message itself does not count", () => {
+    expect(sourceOf(ad, page, {})).toEqual({ by: 'third-party', from: 'pagead2.googlesyndication.com' });
+    expect(sourceOf(thrown('a[href="https://www.shop.example.com/x"]', 'https://jetpack.wordpress.com/__challenge/challenge.js:1:4856'), page, {})).toEqual({ by: 'third-party', from: 'jetpack.wordpress.com' });
+  });
+
+  it('naming no script, the frame that threw decides; an engine that cannot say leaves it to the site', () => {
+    expect(sourceOf(ownApi, page, { ownDocument: new Set([ownApi.message]) })).toEqual({ by: 'site' });
+    expect(sourceOf(sandboxed, page, { ownDocument: new Set([ownApi.message]) })).toEqual({ by: 'third-party', from: 'an embedded frame' });
+    expect(sourceOf(sandboxed, page, {})).toEqual({ by: 'site' });
+  });
+
+  it("reports another party's error as theirs, an observation, and the site's own as a bug", () => {
+    const c = captureToCandidates({ ...capture([]), scriptErrors: { all: [theme, ad, sandboxed], ownDocument: new Set() } }, page);
+    expect(c.map((x) => [x.ruleId, x.title, x.observation ?? false, x.owner ?? 'site'])).toEqual([
+      ['js-uncaught-error', `Uncaught JavaScript error: ${theme.message}`, false, 'site'],
+      ['js-third-party-error', 'Third-party script error (pagead2.googlesyndication.com): Uncaught (in promise) undefined', true, 'third-party'],
+      ['js-third-party-error', `Third-party script error (an embedded frame): ${sandboxed.message.slice(0, 120)}`, true, 'third-party'],
+    ]);
+  });
+
+  it("a failed request to another host is theirs too; a look-alike host is not the site", () => {
+    const c = captureToCandidates(capture([{ url: 'https://widgets.example.net/chat.js', status: 404 }, { url: 'https://evilshop.example.com/x.js', status: 404 }]), 'https://shop.example.com/');
+    expect(c.map((x) => [x.title.split(':')[0], x.observation ?? false, x.owner ?? 'site'])).toEqual([
+      ['Third-party resource failed (404)', true, 'third-party'],
+      ['Third-party resource failed (404)', true, 'third-party'],
+    ]);
   });
 });

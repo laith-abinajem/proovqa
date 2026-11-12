@@ -4,6 +4,7 @@ export { runAxe } from './axe.js';
 export { checkNonLatinContrast } from './contrast.js';
 export { checkResponsive, type ScreenResult } from './responsive.js';
 export { captureToCandidates } from './console-net.js';
+export { sourceOf, watchErrors, type ErrorSource, type ScriptError, type ScriptErrors } from './script-errors.js';
 export { measurePerformance, perfCandidates, type PerfMetrics } from './perf.js';
 export { capturePageScreenshots, attachElementShots, type PageShot } from './screenshots.js';
 export { exerciseElements, type ExerciseOptions, type ExerciseResult } from './exercise.js';

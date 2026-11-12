@@ -17,6 +17,8 @@ export interface DetectorCandidate {
   needsReview?: boolean;
   /** True but minor/best-practice: published as an observation, never as a bug. */
   observation?: boolean;
+  /** Whose problem it is when not the site's (a widget's, the store platform's): listed, never counted against the site's verdict. */
+  owner?: 'platform' | 'third-party';
   /** Screen the issue shows on (mobile / tablet / desktop), when it is size-specific. */
   viewport?: string;
   /** What the visitor's browser must be set to for the problem to show (Arabic settings, dark

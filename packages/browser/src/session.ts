@@ -7,7 +7,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request, type Route } from 'playwright';
 import { carriesSiteSecrets, type EgressProxy, isPrivateOrReservedHost, loggedInUrlRisk, SAFE_METHODS, startEgressProxy } from '@proov/safety';
 import { apiCallOf, type ApiCall } from './api-capture.js';
+import { inPage } from './in-page.js';
 import { safeRoute } from './safe-route.js';
+import { type ScriptErrors, watchErrors } from './script-errors.js';
 
 /** Never sent while logged in: what ends the session, a page load that changes data, and a page load or a write
  *  that switches the account, but on the way in, where a chooser does. */
@@ -56,7 +58,7 @@ export const EVIDENCE_LIMITS = { network: 250, console: 80, api: 100 };
 
 export interface PageCapture {
   consoleErrors: string[];
-  pageErrors: string[];
+  scriptErrors: ScriptErrors;
   failedRequests: { url: string; status: number }[];
   requests: { url: string; method: string; resourceType: string }[];
   mainStatus: number | null;
@@ -100,6 +102,13 @@ export const SCREENS: Screen[] = [
   { name: 'desktop-1440', width: 1440, height: 900, group: 'desktop', label: 'Desktop' },
   { name: 'desktop-1920', width: 1920, height: 1080, group: 'desktop', label: 'Full HD' },
 ];
+
+// A service worker answers requests the context's route never sees: registration is blocked as Playwright's serviceWorkers 'block' does,
+// but not read in an opaque-origin frame (a sandboxed ad), where reading navigator.serviceWorker throws and none can register anyway.
+const blockServiceWorkers = inPage(() => {
+  if (self.origin === 'null' || !navigator.serviceWorker) return;
+  (navigator.serviceWorker as { register: unknown }).register = async () => console.warn('Service Worker registration blocked by Proov');
+});
 
 /** Browser engines Proov can test with. Chromium does every check; Safari's engine (WebKit) and
  *  Firefox re-check the key pages for engine-only failures. */
@@ -328,7 +337,6 @@ export class BrowserSession {
       userAgent: opts.userAgent ?? ENGINE_USER_AGENT[this.engine],
       acceptDownloads: false,
       ...(opts.mobile && this.engine !== 'firefox' ? { isMobile: true, hasTouch: true } : {}),
-      serviceWorkers: 'block',
       ...(opts.storageState ? { storageState: opts.storageState } : {}),
       ...(opts.colorScheme ? { colorScheme: opts.colorScheme } : {}),
       ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}),
@@ -336,6 +344,7 @@ export class BrowserSession {
       ...(opts.recordVideoDir ? { recordVideo: { dir: opts.recordVideoDir, size: { width: 960, height: Math.round((960 * v.height) / v.width) } } } : {}),
     });
     const ctx = await limited(opening, this.engine);
+    await ctx.addInitScript(blockServiceWorkers);
     const scope = this.scope;
     if (scope) ctx.on('request', () => activityOf.get(scope)?.());
     // Popups/new tabs opened by the page are closed immediately.
@@ -401,7 +410,7 @@ export class BrowserSession {
     const page = await ctx.newPage();
     const capture: PageCapture = {
       consoleErrors: [],
-      pageErrors: [],
+      scriptErrors: await watchErrors(page),
       failedRequests: [],
       requests: [],
       mainStatus: null,
@@ -435,10 +444,7 @@ export class BrowserSession {
         log('error', m.text());
       } else if (m.type() === 'warning') log('warning', m.text());
     });
-    page.on('pageerror', (e) => {
-      capture.pageErrors.push(e.message);
-      log('pageerror', e.stack ?? e.message);
-    });
+    page.on('pageerror', (e) => log('pageerror', e.stack ?? e.message));
     page.on('requestfinished', (r) => {
       void r.response().then(
         (res) => net(r, res?.status() ?? 0),

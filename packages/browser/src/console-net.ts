@@ -1,6 +1,8 @@
 // Turn captured console errors, failed first-party requests and mixed content into candidates.
 
+import { isOnSite } from '@proov/safety';
 import type { DetectorCandidate } from './browser-types.js';
+import { sourceOf } from './script-errors.js';
 import type { PageCapture } from './session.js';
 
 // Requests that fail by design: bot-check / CAPTCHA flows answer some probes with 401/400
@@ -27,25 +29,22 @@ export function resourceKey(url: string): string {
 
 export function captureToCandidates(capture: PageCapture, pageUrl: string, signedIn = false): DetectorCandidate[] {
   const out: DetectorCandidate[] = [];
-  const host = (() => {
-    try {
-      return new URL(pageUrl).hostname.replace(/^www\./, '');
-    } catch {
-      return '';
-    }
-  })();
-
-  for (const e of [...new Set(capture.pageErrors)].slice(0, 10)) {
+  const errors = capture.scriptErrors;
+  for (const e of errors.all.slice(0, 10)) {
+    const source = sourceOf(e, pageUrl, errors);
+    const site = source.by === 'site';
     out.push({
       detector: 'console',
-      ruleId: 'js-uncaught-error',
-      category: 'functional',
-      severity: 'S3',
+      ruleId: site ? 'js-uncaught-error' : 'js-third-party-error',
+      category: site ? 'functional' : 'content',
+      severity: site ? 'S3' : 'S4',
       oracle: 'purpose',
       deterministic: true,
-      title: `Uncaught JavaScript error: ${e.slice(0, 120)}`,
+      // Rulebook §7: another party's failure is listed as theirs, an observation that does not count against the site.
+      ...(site ? {} : { observation: true, owner: 'third-party' as const }),
+      title: site ? `Uncaught JavaScript error: ${e.message.slice(0, 120)}` : `Third-party script error (${source.from}): ${e.message.slice(0, 120)}`,
       locator: 'page',
-      detail: e.slice(0, 500),
+      detail: e.message.slice(0, 500),
     });
   }
 
@@ -58,12 +57,7 @@ export function captureToCandidates(capture: PageCapture, pageUrl: string, signe
     if (r.status === 403 || r.status === 429) continue;
     if (isExpectedFailure(r.url)) continue;
     if (r.url === pageUrl) continue; // the page's own status is reported separately
-    let sameHost = false;
-    try {
-      sameHost = !!host && new URL(r.url).hostname.replace(/^www\./, '').endsWith(host);
-    } catch {
-      /* ignore */
-    }
+    const sameHost = isOnSite(r.url, pageUrl);
     // A visitor's page asking its own API "am I signed in?" gets a 401 by design; a signed-in page does not.
     const asked = capture.requests.some((q) => q.url === r.url && (q.resourceType === 'fetch' || q.resourceType === 'xhr'));
     if (r.status === 401 && sameHost && asked && !signedIn) continue;
@@ -74,6 +68,7 @@ export function captureToCandidates(capture: PageCapture, pageUrl: string, signe
       severity: sameHost && r.status >= 500 ? 'S2' : sameHost ? 'S3' : 'S4',
       oracle: 'purpose',
       deterministic: true,
+      ...(sameHost ? {} : { observation: true, owner: 'third-party' as const }),
       title: `${sameHost ? 'First-party' : 'Third-party'} resource failed (${r.status}): ${key.slice(0, 100)}`,
       locator: key,
       detail: r.url.slice(0, 500),
