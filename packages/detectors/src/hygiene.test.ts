@@ -1,3 +1,4 @@
+import { parse } from 'node-html-parser';
 import { describe, expect, it } from 'vitest';
 import { compromiseDetector, formsDetector, hygieneDetector } from './index.js';
 
@@ -67,6 +68,30 @@ describe('formsDetector extras', () => {
     const c = formsDetector('<input name="q" type="text" placeholder="Search"><input name="zip2" type="text">', ctx);
     expect(c.find((x) => x.ruleId === 'input-placeholder-only-label')).toMatchObject({ observation: true, severity: 'S4' });
     expect(c.find((x) => x.ruleId === 'input-no-label')?.title).toContain('zip2');
+  });
+  it('a field its own markup hides is shown to no one, so no rule applies to it; one hidden until a tab opens still needs its label', () => {
+    const html =
+      '<input id="history_state0" style="display:none"><input name="phone" type="text" hidden><input id="setLevel" style="color: red; visibility : hidden">' +
+      '<div class="tab-pane fade"><input type="radio" name="rating" value="1"></div>';
+    expect(formsDetector(html, ctx).map((x) => x.title)).toEqual(['Input "rating" has no label']);
+  });
+  it('points at the very field it means, so a person can find it: a name or id as written, else its place in the page', () => {
+    const html =
+      '<table><tr><td>First Name:</td><td><input id="customer.firstName" name="customer.firstName"></td></tr>' +
+      '<tr><td>Phone:</td><td><input name="customer.phoneNumber" type="text"></td></tr></table>' +
+      '<div id="todos"><ul><li><input type="checkbox"></li><li><input type="checkbox"></li></ul></div><p><input type="number"></p>';
+    const root = parse(html);
+    const found = formsDetector(html, ctx).filter((x) => x.ruleId === 'input-no-label' || x.ruleId === 'input-keyboard');
+    expect(found).toHaveLength(6);
+    for (const f of found) expect(root.querySelectorAll(f.locator), f.locator).toHaveLength(1);
+    expect(new Set(found.map((f) => root.querySelector(f.locator))).size).toBe(5);
+  });
+  it('a form is found by its id or action as written, even with a dot or a quote in it', () => {
+    const html = `<form id="login.form" action='http://shop.example.com/go?to="home"'><input name="a" aria-label="a"><input name="b" aria-label="b"></form>`;
+    const root = parse(html);
+    const form = root.querySelector('form');
+    for (const f of formsDetector(html, ctx)) expect(root.querySelector(f.locator), `${f.ruleId}: ${f.locator}`).toBe(form);
+    expect(formsDetector(html, ctx).map((f) => f.ruleId).sort()).toEqual(['form-no-submit', 'sec-insecure-form-action']);
   });
   it('flags an email field typed as text', () => {
     const c = formsDetector('<form><label>E <input name="email" type="text"></label><button>Send</button></form>', ctx);

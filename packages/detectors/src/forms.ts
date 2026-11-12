@@ -1,4 +1,4 @@
-import { parse } from 'node-html-parser';
+import { HTMLElement, parse } from 'node-html-parser';
 import type { Detector } from './types.js';
 
 // Form/input hygiene detectable from HTML. Purpose oracle.
@@ -21,7 +21,7 @@ export const formsDetector: Detector = (html, ctx) => {
         oracle: 'standards' as const,
         deterministic: true,
         title: 'Form on an https page submits to insecure http — data is sent unencrypted',
-        locator: `form[action="${action}"]`,
+        locator: `form[action=${quoted(action)}]`,
       });
     }
     // HTML implicit submission: without a submit button, Enter still submits a form that has
@@ -42,15 +42,18 @@ export const formsDetector: Detector = (html, ctx) => {
         deterministic: true,
         needsReview: true,
         title: `Form with ${textLike} text fields has no submit button — pressing Enter may not submit it`,
-        locator: form.getAttribute('id') ? `form#${form.getAttribute('id')}` : 'form',
+        locator: formLocator(form),
       });
     }
   }
 
   for (const input of root.querySelectorAll('input')) {
+    // A field its own markup hides (a script's store, a prototype) is shown to no one; one a class or a closed tab hides may be shown later.
+    if (input.hasAttribute('hidden') || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(input.getAttribute('style') ?? '')) continue;
     const name = (input.getAttribute('name') ?? '').toLowerCase();
     const type = (input.getAttribute('type') ?? 'text').toLowerCase();
     const inputmode = input.getAttribute('inputmode');
+    const locator = fieldLocator(input);
 
     // Phone/number field that opens the wrong mobile keyboard.
     const looksNumeric = /phone|mobile|tel|جوال|هاتف|qty|quantity|zip|postal/.test(name);
@@ -63,7 +66,7 @@ export const formsDetector: Detector = (html, ctx) => {
         oracle: 'purpose' as const,
         deterministic: true,
         title: `Field "${name}" opens the wrong mobile keyboard (type=text, no inputmode)`,
-        locator: `input[name="${name}"]`,
+        locator,
       });
     }
 
@@ -77,7 +80,7 @@ export const formsDetector: Detector = (html, ctx) => {
         oracle: 'purpose' as const,
         deterministic: true,
         title: `Email field "${name}" is type="text" — no format check and no email keyboard on phones`,
-        locator: `input[name="${name}"]`,
+        locator,
       });
     }
 
@@ -94,7 +97,6 @@ export const formsDetector: Detector = (html, ctx) => {
       !!input.getAttribute('title')?.trim();
     if (labelled) continue;
     const placeholder = input.getAttribute('placeholder')?.trim();
-    const locator = id && /^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `input[name="${name}"]`;
     out.push(
       placeholder
         ? {
@@ -123,3 +125,32 @@ export const formsDetector: Detector = (html, ctx) => {
 
   return out;
 };
+
+const SIMPLE_ID = /^[A-Za-z][\w-]*$/;
+const quoted = (v: string) => `"${v.replace(/[\\"]/g, '\\$&')}"`;
+
+const byId = (tag: string, id: string) => (SIMPLE_ID.test(id) ? `${tag}#${id}` : `${tag}[id=${quoted(id)}]`);
+const formLocator = (form: HTMLElement) => {
+  const id = form.getAttribute('id');
+  return id ? byId('form', id) : 'form';
+};
+
+/** A selector that finds the field in the page. CSS matches an id or name exactly as written, so neither is lowercased. */
+function fieldLocator(input: HTMLElement): string {
+  const id = input.getAttribute('id');
+  if (id) return byId('', id);
+  const name = input.getAttribute('name');
+  if (name) return `input[name=${quoted(name)}]`;
+  const parts: string[] = [];
+  for (let el: HTMLElement | null = input; el?.tagName && el.tagName !== 'HTML'; el = el.parentNode) {
+    const elId = el.getAttribute('id');
+    if (elId && SIMPLE_ID.test(elId)) {
+      parts.unshift(`#${elId}`);
+      break;
+    }
+    const tag = el.tagName;
+    const same = (el.parentNode?.childNodes ?? []).filter((c): c is HTMLElement => c instanceof HTMLElement && c.tagName === tag);
+    parts.unshift(same.length > 1 ? `${tag.toLowerCase()}:nth-of-type(${same.indexOf(el) + 1})` : tag.toLowerCase());
+  }
+  return parts.join(' > ');
+}
