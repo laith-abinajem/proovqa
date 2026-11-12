@@ -7,7 +7,7 @@ import type { DetectorCandidate } from './browser-types.js';
 import { inPage } from './in-page.js';
 import { visibleControls } from './controls.js';
 import { findTextOverlaps, type Overlap } from './overlap.js';
-import { SCREENS, VIEWPORTS, type Screen } from './session.js';
+import { openPage, SCREENS, VIEWPORTS, type Screen } from './session.js';
 
 const findOverflow = inPage((w: number) => {
   // The viewport's own scroll width (body.scrollWidth also counts content the site clips).
@@ -96,16 +96,21 @@ function pageOf(url: string): string {
   return `${u.origin}${u.pathname}${u.hash}`;
 }
 
+const titleIs = inPage((title: string) => document.title === title);
+// A page's script may name it a moment after it loads (a shop's product page), so the new tab is given that long.
+const TITLE_MS = 5_000;
+
 /** Measures `wide` again in a new tab opened at the first of them and widened from there, as a visitor's phone opens the
  *  page: something a script sized to the window the page first opened in (a canvas) does not count. */
 async function openedAt(page: Page, wide: ScreenResult[]): Promise<void> {
   const fresh = await page.context().newPage();
   try {
     await fresh.setViewportSize({ width: wide[0]!.width, height: wide[0]!.height });
-    await fresh.goto(page.url(), { waitUntil: 'load', timeout: 30_000 });
+    await openPage(fresh, page.url());
     // A session that ended, or a sign-in wall, shows another page: that is no measure of this one.
-    const title = await fresh.title();
-    if (pageOf(fresh.url()) !== pageOf(page.url()) || title !== (await page.title())) throw new Error(`a new tab showed ${fresh.url()} ("${title.slice(0, 60)}")`);
+    const title = await page.title();
+    const same = pageOf(fresh.url()) === pageOf(page.url()) && (await fresh.waitForFunction(titleIs, title, { timeout: TITLE_MS }).then(() => true, () => false));
+    if (!same) throw new Error(`a new tab showed ${fresh.url()} ("${(await fresh.title()).slice(0, 60)}")`);
     for (const s of wide) {
       await fresh.setViewportSize({ width: s.width, height: s.height });
       await fresh.waitForTimeout(SETTLE_MS);
@@ -171,6 +176,8 @@ export async function checkResponsive(page: Page, sizes: Screen[] = SCREENS, opt
       severity: 'S3',
       oracle: 'purpose',
       deterministic: true,
+      // What only the resized window showed may be the resize's doing (a canvas sized to the first window).
+      ...(unconfirmed.has(group) ? { needsReview: true } : {}),
       title: GROUP_TITLE[group],
       locator: bad[0]!.culprit ?? 'body',
       viewport: GROUP_VIEWPORT[group],

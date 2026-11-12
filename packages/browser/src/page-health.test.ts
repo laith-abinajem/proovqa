@@ -29,6 +29,10 @@ const PAGES: Record<string, string> = {
   // Sized to the window the page opened in, once; and a box that is too wide on any phone.
   '/sized-at-load': doc('<canvas id="c" style="display:block;height:10px"></canvas><p>Tutorial overlay</p><script>c.style.width = innerWidth + "px"</script>'),
   '/too-wide': doc('<div style="width:600px">A box too wide for a phone</div>'),
+  // The same, named by its script after it loads; still loading after the scan's waits (a picture never answered); one tab only.
+  '/sized-at-load-named-later': doc('<canvas id="c" style="display:block;height:10px"></canvas><script>c.style.width = innerWidth + "px"; addEventListener("load", () => setTimeout(() => { document.title = "Combination Pliers"; }, 1500))</script>'),
+  '/sized-at-load-never-loads': doc('<canvas id="c" style="display:block;height:10px"></canvas><img src="/never-answered.png" alt="Tool"><script>c.style.width = innerWidth + "px"</script>'),
+  '/too-wide-once': doc('<div style="width:600px">A box too wide for a phone</div>'),
   // Laid out by a phone at a desktop width and shrunk to fit: no viewport tag, or one with its own width.
   '/no-viewport-tag': withTag('', '<div style="width:876px">A box wider than a phone</div>'),
   '/fixed-width-tag': withTag('<meta name="viewport" content="width=1024">', '<div style="width:876px">A box wider than a phone</div>'),
@@ -69,8 +73,13 @@ let base = '';
 const session = new BrowserSession();
 
 beforeAll(async () => {
+  const opened = new Set<string>();
   server = createServer((req, res) => {
-    const page = PAGES[req.url ?? ''];
+    const path = req.url ?? '';
+    if (path === '/never-answered.png') return;
+    if (path === '/too-wide-once' && opened.has(path)) return void res.writeHead(302, { location: '/short' }).end();
+    opened.add(path);
+    const page = PAGES[path];
     res.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(page ?? '');
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -80,6 +89,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await session.close();
+  server.closeAllConnections();
   server.close();
 });
 
@@ -113,6 +123,25 @@ describe('text drawn over text', () => {
     const wide = async (path: string) => (await on(path, async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates)).filter((c) => c.ruleId === 'responsive-overflow');
     expect(await wide('/sized-at-load')).toEqual([]);
     expect(await wide('/too-wide')).toEqual([expect.objectContaining({ viewport: 'mobile', detail: 'iPhone 15 390×844: page is 600px wide (widest element: div)' })]);
+  }, 60_000);
+
+  it('the new tab waits for the name a script gives the page after it loads', async () => {
+    const named = await on('/sized-at-load-named-later', async (page) => {
+      await expect.poll(() => page.title(), { timeout: 5_000 }).toBe('Combination Pliers');
+      return (await checkResponsive(page, phoneAndDesktop)).candidates;
+    });
+    expect(named.filter((c) => c.ruleId === 'responsive-overflow')).toEqual([]);
+  }, 60_000);
+
+  it('the new tab measures a page still loading once the scan has waited, as the scan does', async () => {
+    const loading = await on('/sized-at-load-never-loads', async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates);
+    expect(loading.filter((c) => c.ruleId === 'responsive-overflow')).toEqual([]);
+  }, 90_000);
+
+  it('a width the new tab cannot confirm, as it shows another page, is for review, not a bug', async () => {
+    const found = (await on('/too-wide-once', async (page) => (await checkResponsive(page, phoneAndDesktop)).candidates)).filter((c) => c.ruleId === 'responsive-overflow');
+    expect(found).toEqual([expect.objectContaining({ viewport: 'mobile', needsReview: true })]);
+    expect(found[0]!.detail).toContain(`a new tab showed ${base}/short`);
   }, 60_000);
 
   it('a page a phone shrinks to fit (no viewport tag, or a fixed width) is measured on desktop screens only', async () => {

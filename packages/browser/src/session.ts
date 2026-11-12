@@ -4,7 +4,7 @@
 // addresses are blocked inside the browser (a scanned page can't reach our network).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request, type Route } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from 'playwright';
 import { carriesSiteSecrets, type EgressProxy, isPrivateOrReservedHost, loggedInUrlRisk, SAFE_METHODS, startEgressProxy } from '@proov/safety';
 import { apiCallOf, type ApiCall } from './api-capture.js';
 import { inPage } from './in-page.js';
@@ -257,6 +257,15 @@ async function sendWithSecrets(route: Route, req: Request, site: { site: string;
   return url === req.url() ? route.fulfill({ response }) : route.continue({ headers: headersFor(req.url()) });
 }
 
+/** Opens `url` as a scan opens a page: its markup, then up to 20 s for its files and 6 s for its requests to go quiet.
+ *  A page still loading after that is measured as a visitor finds it then, so neither wait running out is a failure. */
+export async function openPage(page: Page, url: string): Promise<Response | null> {
+  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+  await page.waitForLoadState('load', { timeout: 20_000 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 6_000 }).catch(() => {});
+  return res;
+}
+
 export class BrowserSession {
   private browser: Browser | null = null;
   /** Every context that may not reach private addresses sends all it requests through this. */
@@ -466,11 +475,9 @@ export class BrowserSession {
       const s = r.status();
       if (s >= 400) capture.failedRequests.push({ url: r.url(), status: s });
     });
-    const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    const res = await openPage(page, url);
     capture.mainStatus = res?.status() ?? null;
     capture.mainHeaders = (await res?.allHeaders().catch(() => ({}))) ?? {};
-    await page.waitForLoadState('load', { timeout: 20_000 }).catch(() => {});
-    await page.waitForLoadState('networkidle', { timeout: 6_000 }).catch(() => {});
     return { page, capture };
   }
 
