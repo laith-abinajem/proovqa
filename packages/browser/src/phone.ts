@@ -217,20 +217,21 @@ type MenuSeen =
   | { kind: 'missing'; hidden: string[]; total: number }
   | { kind: 'wont-open'; hidden: string[]; total: number; tried: string[] }
   | { kind: 'covered'; toggle: string; links: string[] }
-  | { kind: 'wont-close'; toggle: string };
+  | { kind: 'wont-close'; toggle: string }
+  | { kind: 'untried'; why: string };
 
 /** One look at the menu on a fresh phone page. */
 async function menuOnce(page: Page, links: NavLink[]): Promise<MenuSeen> {
   const hrefs = links.map((l) => l.href);
   const before = await page.evaluate(linkStates, hrefs);
-  const shownBefore = before.filter((s) => s === 'shown').length;
-  // Most of the menu is on the screen as it is: nothing to open.
-  if (shownBefore >= Math.ceil(links.length * 0.6)) return { kind: 'shown' };
-  const hidden = links.filter((_, k) => before[k] !== 'shown').map((l) => l.text);
+  // Most of the menu is on the screen as it is: nothing to open. A link under a layer (a tutorial, a dialog) is on it too.
+  if (before.filter((s) => s !== 'hidden').length >= Math.ceil(links.length * 0.6)) return { kind: 'shown' };
+  const hidden = links.filter((_, k) => before[k] === 'hidden').map((l) => l.text);
   const toggles = await page.evaluate(findToggles);
   if (!toggles.length) return { kind: 'missing', hidden, total: links.length };
   const url = page.url();
   const tried: string[] = [];
+  let missed = '';
   let covered: MenuSeen | null = null;
   for (const [n, t] of toggles.entries()) {
     if (n > 0) {
@@ -240,8 +241,12 @@ async function menuOnce(page: Page, links: NavLink[]): Promise<MenuSeen> {
       await page.evaluate(findToggles);
     }
     const countBefore = await page.evaluate(shownLinkCount);
+    const stopped = await tapSelector(page, `[data-proov-toggle="${t.i}"]`);
+    if (stopped) {
+      missed ||= `"${t.label}" could not be tapped: ${stopped}`;
+      continue;
+    }
     tried.push(t.label);
-    if (await tapSelector(page, `[data-proov-toggle="${t.i}"]`)) continue;
     await page.waitForTimeout(800);
     const after = await page.evaluate(linkStates, hrefs);
     const newlyShown = after.filter((s, k) => s === 'shown' && before[k] !== 'shown').length;
@@ -270,7 +275,8 @@ async function menuOnce(page: Page, links: NavLink[]): Promise<MenuSeen> {
     }
     return { kind: 'wont-close', toggle: t.label };
   }
-  return covered ?? { kind: 'wont-open', hidden, total: links.length, tried };
+  // A tap something else stopped never reached the button, so it tells nothing of what the button does.
+  return covered ?? (tried.length ? { kind: 'wont-open', hidden, total: links.length, tried } : { kind: 'untried', why: missed });
 }
 
 const list = (xs: string[], max = 5) => xs.slice(0, max).map((x) => `"${x}"`).join(', ') + (xs.length > max ? ` and ${xs.length - max} more` : '');
@@ -407,6 +413,18 @@ const markSliderControl = inPage((i: number): string | null => {
   return next ? 'arrow' : 'dot';
 });
 
+/** What lies over slider `i` at both points a swipe starts from (a tutorial's layer, a dialog), or null when a swipe reaches it. */
+const sliderCoveredBy = inPage((i: number): string | null => {
+  const root = document.querySelector(`[data-proov-slider="${i}"]`);
+  if (!root) return null;
+  const r = root.getBoundingClientRect();
+  const tops = [0.2, 0.8].map((f) => document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2));
+  const outside = (t: Element | null) => !!t && !root.contains(t) && !t.contains(root);
+  if (!tops.every(outside)) return null;
+  const over = tops[0]!;
+  return `<${over.tagName.toLowerCase()}${typeof over.className === 'string' && over.className.trim() ? ` class="${over.className.trim().slice(0, 60)}"` : ''}>`;
+});
+
 async function swipe(page: Page, i: number, rtl: boolean, reverse: boolean): Promise<void> {
   const box = await page.locator(`[data-proov-slider="${i}"]`).first().boundingBox();
   if (!box) return;
@@ -428,7 +446,11 @@ async function swipe(page: Page, i: number, rtl: boolean, reverse: boolean): Pro
   }
 }
 
-type SliderSeen = { kind: 'moves' | 'autoplay' | 'gone' } | { kind: 'no-swipe'; name: string; slides: number; shown: number; control: string } | { kind: 'stuck'; name: string; slides: number; shown: number };
+type SliderSeen =
+  | { kind: 'moves' | 'autoplay' | 'gone' }
+  | { kind: 'no-swipe'; name: string; slides: number; shown: number; control: string }
+  | { kind: 'stuck'; name: string; slides: number; shown: number }
+  | { kind: 'untried'; why: string };
 
 async function sliderOnce(page: Page, s: Slider): Promise<SliderSeen> {
   const at = () => page.evaluate(sliderState, [s.i, SLIDE] as [number, string]);
@@ -441,6 +463,9 @@ async function sliderOnce(page: Page, s: Slider): Promise<SliderSeen> {
     await page.waitForTimeout(450);
     if ((await at()) !== start) return { kind: 'autoplay' };
   }
+  // A swipe or tap something else stops never reaches the slider, so it tells nothing of the slider.
+  const over = await page.evaluate(sliderCoveredBy, s.i);
+  if (over) return { kind: 'untried', why: `${over} lies over ${s.name}` };
   const rtl = await page.evaluate(inPage(() => getComputedStyle(document.documentElement).direction === 'rtl' || document.dir === 'rtl'));
   for (const reverse of [false, true]) {
     await swipe(page, s.i, rtl, reverse);
@@ -449,7 +474,8 @@ async function sliderOnce(page: Page, s: Slider): Promise<SliderSeen> {
   }
   const control = await page.evaluate(markSliderControl, s.i);
   if (control) {
-    await tapSelector(page, '[data-proov-slider-control]');
+    const stopped = await tapSelector(page, '[data-proov-slider-control]');
+    if (stopped) return { kind: 'untried', why: `the ${control} of ${s.name} could not be tapped: ${stopped}` };
     await page.waitForTimeout(900);
     if ((await at()) !== start) return { kind: 'no-swipe', name: s.name, slides: s.slides, shown: s.shown, control };
   }
@@ -521,6 +547,10 @@ export async function checkPhone(session: BrowserSession, url: string, opts: Pho
       return;
     }
     const first = await onPhone((p) => menuOnce(p, links));
+    if (first.kind === 'untried') {
+      out.checkErrors.push(`phone menu: not tried, as ${first.why}`);
+      return;
+    }
     out.menu = first.kind === 'shown' ? 'shown' : first.kind === 'opens' ? 'opens' : first.kind === 'none' ? 'none' : 'problem';
     if (!menuFinding(first, 1)) return;
     const again = await onPhone((p) => menuOnce(p, links)).catch(() => null);
@@ -535,6 +565,10 @@ export async function checkPhone(session: BrowserSession, url: string, opts: Pho
       return seen;
     });
     for (const { s, seen } of found) {
+      if (seen.kind === 'untried') {
+        out.checkErrors.push(`phone slider: not tried, as ${seen.why}`);
+        continue;
+      }
       if (seen.kind === 'autoplay') out.sliders.autoplay++;
       if (seen.kind === 'gone' || seen.kind === 'autoplay') continue;
       out.sliders.tested++;

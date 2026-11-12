@@ -16,6 +16,8 @@ const LINKS = '<a href="/a">Products</a> <a href="/b">Pricing</a> <a href="/c">A
 const COLLAPSING = 'nav .links{display:flex;gap:12px} @media (max-width:600px){nav .links{display:none} nav.open .links{display:block}} nav .links a{display:block;padding:8px}';
 const content = '<main style="padding:16px">' + Array.from({ length: 20 }, (_, i) => `<p>Paragraph ${i} of the page.</p>`).join('') + '</main>';
 const toggleScript = (body: string) => `<script>document.getElementById('t').addEventListener('click', () => { ${body} })</script>`;
+const TUTORIAL =
+  '<div class="TourTipDisabledArea" style="position:absolute;left:0;top:0;width:100%;height:3000px;z-index:9"></div><div class="TourTip" style="position:fixed;bottom:20px;left:20px;z-index:10;background:#fff">Click start to begin the tutorial <button>Start</button></div>';
 
 const slides = (n: number) => Array.from({ length: n }, (_, i) => `<div class="slide" style="flex:0 0 100%;height:120px;background:hsl(${i * 70},60%,70%)">Slide ${i + 1}</div>`).join('');
 const track = (extra = '') => `<div class="carousel" style="width:300px;overflow:hidden;margin:20px"><div class="track" style="display:flex;transition:none" ${extra}>${slides(4).replace(/class="slide"/g, 'class="carousel-item"')}</div></div>`;
@@ -41,6 +43,9 @@ const PAGES: Record<string, string> = {
     '.sidebar a{display:block;padding:8px} @media (max-width:600px){.sidebar{display:none}} @media (min-width:601px){.top button{display:none}}',
   ),
   '/menu-fits': doc(`<nav><div class="links" style="display:flex;flex-wrap:wrap;gap:8px">${LINKS}</div></nav>${content}`),
+  // A site tutorial's clear layer over the whole page until it is started: over a menu shown as it is, and over a working menu button.
+  '/menu-under-tutorial': doc(`<nav><button id="t" aria-label="Menu">☰</button><div class="links">${LINKS}</div></nav>${content}${TUTORIAL}`, 'nav .links a{display:block;padding:8px}'),
+  '/menu-button-under-tutorial': doc(`<nav><button id="t" aria-label="Menu">☰</button><div class="links">${LINKS}</div></nav>${content}${TUTORIAL}${toggleScript("document.querySelector('nav').classList.toggle('open')")}`, COLLAPSING),
   // ---- sliders ----
   '/slider-snap': doc(`<div class="row" style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;width:300px;margin:20px">${slides(4).replace(/flex:0 0 100%/g, 'flex:0 0 100%;scroll-snap-align:start')}</div>`),
   '/slider-js': doc(
@@ -48,6 +53,7 @@ const PAGES: Record<string, string> = {
   ),
   '/slider-arrows': doc(`${track('id="tr"')}<button class="carousel-control-next" aria-label="Next slide" onclick="document.getElementById('tr').style.transform='translateX(-300px)'">›</button>`),
   '/slider-stuck': doc(track()),
+  '/slider-under-tutorial': doc(`${track('id="tr"')}<button class="carousel-control-next" aria-label="Next slide" onclick="document.getElementById('tr').style.transform='translateX(-300px)'">›</button>${TUTORIAL}`),
   '/slider-autoplay': doc(`${track('id="tr"')}<script>let i=0;setInterval(()=>{i=(i+1)%4;document.getElementById('tr').style.transform='translateX('+(-300*i)+'px)'},700)</script>`),
   // ---- the on-screen keyboard ----
   '/kb-ok': doc(`${content}<form style="padding:16px"><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label><button type="submit">Send</button></form>${content}`),
@@ -106,6 +112,17 @@ describe('the menu on a phone', () => {
     expect(r.candidates).toEqual([expect.objectContaining({ ruleId: 'mobile-nav-missing', needsReview: true })]);
   }, 120_000);
 
+  it('a menu on the screen under a layer (a tutorial) is shown, not hidden', async () => {
+    const r = await phone('/menu-under-tutorial');
+    expect([r.menu, r.candidates]).toEqual(['shown', []]);
+  }, 120_000);
+
+  it('a menu button a layer stops from being tapped is not tried, and says so; no claim on what it does', async () => {
+    const r = await phone('/menu-button-under-tutorial');
+    expect([r.menu, r.candidates]).toEqual([null, []]);
+    expect(r.checkErrors).toEqual([expect.stringMatching(/^phone menu: not tried, as "Menu" could not be tapped: <div class="TourTipDisabledArea"/)]);
+  }, 120_000);
+
   it('a menu that opens behind the page, and one that never closes', async () => {
     expect((await phone('/menu-behind')).candidates).toEqual([expect.objectContaining({ ruleId: 'mobile-menu-covered', reproductions: 2 })]);
     expect((await phone('/menu-stuck')).candidates).toEqual([expect.objectContaining({ ruleId: 'mobile-menu-wont-close', severity: 'S3', reproductions: 2 })]);
@@ -131,6 +148,12 @@ describe('sliders on a phone', () => {
   it('a slider that moves by itself is not judged', async () => {
     const auto = await phone('/slider-autoplay');
     expect([auto.sliders, auto.candidates]).toEqual([{ tested: 0, autoplay: 1 }, []]);
+  }, 120_000);
+
+  it('a slider under a layer (a tutorial) is not tried, and says so; no claim on what it does', async () => {
+    const r = await phone('/slider-under-tutorial');
+    expect([r.sliders, r.candidates]).toEqual([{ tested: 0, autoplay: 0 }, []]);
+    expect(r.checkErrors).toEqual(['phone slider: not tried, as <div class="TourTipDisabledArea"> lies over div.carousel']);
   }, 120_000);
 });
 
