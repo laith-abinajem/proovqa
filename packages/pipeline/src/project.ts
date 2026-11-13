@@ -110,15 +110,20 @@ export async function createScan(db: Db, target: string, options: ScanOptions = 
   return scan!.id;
 }
 
-/** Is the project's host owner-verified (recently)? */
-export async function isVerified(db: Db, projectId: string, maxAgeMs = 7 * 24 * 3600_000): Promise<boolean> {
-  const rows = await db
+/** The project's verification that was last checked, of those that ever succeeded; undefined when it was never verified. */
+export async function latestVerification(db: Db, projectId: string): Promise<typeof schema.domainVerifications.$inferSelect | undefined> {
+  const [v] = await db
     .select()
     .from(schema.domainVerifications)
     .where(and(eq(schema.domainVerifications.projectId, projectId), isNotNull(schema.domainVerifications.verifiedAt)))
     .orderBy(desc(schema.domainVerifications.lastCheckedAt))
     .limit(1);
-  const v = rows[0];
+  return v;
+}
+
+/** Is the project's host owner-verified (recently)? */
+export async function isVerified(db: Db, projectId: string, maxAgeMs = 7 * 24 * 3600_000): Promise<boolean> {
+  const v = await latestVerification(db, projectId);
   if (!v?.verifiedAt) return false;
   const checked = (v.lastCheckedAt ?? v.verifiedAt).getTime();
   return v.lastResult !== false && Date.now() - checked < maxAgeMs;

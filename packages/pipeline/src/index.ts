@@ -1,5 +1,6 @@
 export * from './scan.js';
 export * from './project.js';
+export * from './ownership.js';
 export * from './worker.js';
 export * from './report-data.js';
 export * from './findings.js';

@@ -50,9 +50,6 @@ importers:
       '@proov/pipeline':
         specifier: workspace:*
         version: link:../../packages/pipeline
-      '@proov/profiler':
-        specifier: workspace:*
-        version: link:../../packages/profiler
       '@proov/replay':
         specifier: workspace:*
         version: link:../../packages/replay

@@ -134,12 +134,12 @@ The first and only part of our system allowed to touch a site we have not seen b
 | DNS TXT record | Own domains | Token unique per project |
 | `<meta>` tag | Sites with editable `<head>` | Accepted **only** in the root page's `<head>` — never in body or user content |
 | File at `/.well-known/<token>.txt` | Self-hosted sites | Exact path, no redirect |
-| **Platform app** (Salla / Zid / Shopify app, WordPress plugin) | Platform stores and non-technical owners | Installing our app proves store ownership; the only accepted method for stores on a shared platform domain. *Hypothesis: platform app programmes allow this — verify each before Phase 2.* |
+| **Platform app** (Salla / Zid / Shopify app, WordPress plugin) | Platform stores and non-technical owners | Installing our app proves store ownership, for owners who cannot add a tag themselves. *Hypothesis: platform app programmes allow this — verify each before Phase 2.* |
 | "Send to my web person" | Non-technical owners | We email the owner's developer/agency the exact steps; status visible to the owner |
 
 **Verification rules:**
-- **Re-checked before every active scan** (incl. Monitor runs); if the token is gone or the domain changed hands, active testing stops and the owner is told.
-- **Scope:** verifying `example.com` covers its subdomains; verifying `shop.example.com` covers only that host. Public-suffix and shared hosts (`*.github.io`, `*.wordpress.com`, `*.salla.sa`-style shared domains) are never verifiable by DNS/meta/file — platform app only.
+- **Re-checked before every active scan** (incl. Monitor runs), by the method the site was verified with; if the token is gone or the domain changed hands, the scan is passive and its report tells the owner to verify again.
+- **Scope:** verifying a site covers its own host and that host's subdomains (`shop.example.com` covers `ar.shop.example.com`, not `blog.example.com`). A store on a shared platform domain (`mystore.salla.sa`, `user.github.io`) is verified like any site, by a tag or file on its own address, which only its owner can place; it covers that store, never the platform or its other stores.
 - Active testing requires **HTTPS with a valid certificate for the verified hostname** (stops pointing a verified domain's DNS at someone else's server).
 - Sibling locale hosts (`ar.example.com`) are added to the project's allowed domains and verified with the parent.
 

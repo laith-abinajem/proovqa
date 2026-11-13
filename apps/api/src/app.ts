@@ -23,12 +23,11 @@
 // routes/trackers.ts (GitHub Issues, Jira, Linear).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { resolveTxt } from 'node:dns/promises';
 import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { requestStop, buildReportData, changeContextFrom, cleanupScan, contextsOf, countJudgement, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
+import { requestStop, buildReportData, changeContextFrom, checkOwnership, cleanupScan, contextsOf, countJudgement, isOwnershipMethod, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -53,8 +52,7 @@ import { registerTeamRoutes } from './routes/team.js';
 import { registerTicketTriggerRoutes, TICKET_HOOK_ROUTE } from './routes/ticket-triggers.js';
 import { registerTrackerRoutes } from './routes/trackers.js';
 import { sharedBrowser } from './shared-browser.js';
-import { guardedFetch, isOnSite, readCappedText, sendServedHeaders } from '@proov/safety';
-import { metaContents } from '@proov/profiler';
+import { guardedFetch, sendServedHeaders } from '@proov/safety';
 
 /** Routes open without signing in: health, sign-in itself, the README badge (a verdict and a grade,
  *  nothing else) and the page a share link opens (outside /api). */
@@ -103,7 +101,6 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   // orgScan, orgFinding); app.test.ts sends every registered route a request with no sign-in.
   const origin = new URL(cfg.PUBLIC_BASE_URL).origin;
   const botPage = new URL('/bot', cfg.SITE_URL).href;
-  const asProovBot = { 'user-agent': cfg.SCANNER_USER_AGENT };
   // Decided on the route the router matched, not on the raw address: the router decodes "%61pi" to
   // "api", so a check on the raw path could be stepped round.
   app.addHook('onRequest', async (req, reply) => {
@@ -330,7 +327,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     const release = takeBrowserSlot();
     if (!release) return reply.code(429).send({ error: BROWSER_BUSY });
     try {
-      return await cleanupScan(id, { db, vaultKey, trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS, ...(inbox ? { inbox } : {}) });
+      return await cleanupScan(id, { db, vaultKey, trustTargets: cfg.LOCAL_DEV_TRUST_TARGETS, userAgent: cfg.SCANNER_USER_AGENT, ...(inbox ? { inbox } : {}) });
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     } finally {
@@ -454,48 +451,12 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     const method = ((req.body ?? {}) as { method?: string }).method;
-    if (method !== 'meta' && method !== 'file' && method !== 'dns') return reply.code(400).send({ error: 'method must be meta, file or dns' });
+    if (!isOwnershipMethod(method)) return reply.code(400).send({ error: 'method must be meta, file or dns' });
     if (!(await orgProject(ctx, req, id))) return reply.code(404).send({ error: 'site not found' });
     const r = await verificationRow(id);
     if (!r) return reply.code(400).send({ error: 'only websites can be verified' });
-    const origin = r.project.origin!;
-    const get = guardedFetch({ allowPrivate: cfg.LOCAL_DEV_TRUST_TARGETS });
-    const open = (u: string) => get(u, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: asProovBot });
-    let ok = false;
-    let detail = '';
-    try {
-      if (method === 'meta') {
-        // The home page may move to www or https on the same site; a tag on another site proves nothing about this one.
-        let at = `${origin}/`;
-        let res = await open(at);
-        for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {
-          const location = res.headers.get('location');
-          if (!location) break;
-          if (hop === 5) throw new Error('the home page redirects more than 5 times');
-          const next = new URL(location, at).toString();
-          if (!isOnSite(next, origin)) throw new Error(`the home page sends visitors to ${new URL(next).host}, another site: put the tag on ${origin}/ itself`);
-          at = next;
-          res = await open(at);
-        }
-        ok = metaContents((await readCappedText(res, 300_000)).text, 'proov-verification').includes(r.v.token);
-        detail = ok ? 'meta tag found in <head>' : 'meta tag not found in the root page <head>';
-      } else if (method === 'file') {
-        const res = await open(origin + '/.well-known/proov-verification.txt');
-        ok = res.status === 200 && (await readCappedText(res, 10_000)).text.includes(r.v.token);
-        detail = ok ? 'file found' : `file not found at the exact path (HTTP ${res.status}, redirects not allowed)`;
-      } else {
-        const txt = (await resolveTxt(r.host)).map((x) => x.join(''));
-        ok = txt.includes(`proov-verification=${r.v.token}`);
-        detail = ok ? 'TXT record found' : 'TXT record not found (DNS can take a few minutes)';
-      }
-    } catch (e) {
-      detail = (e as Error).message;
-    }
-    // Active testing also requires HTTPS with a valid certificate.
-    if (ok && !origin.startsWith('https://')) {
-      ok = false;
-      detail = 'verification found, but active testing requires HTTPS';
-    }
+    const reader = { fetch: guardedFetch({ allowPrivate: cfg.LOCAL_DEV_TRUST_TARGETS }), userAgent: cfg.SCANNER_USER_AGENT };
+    const { ok, detail } = await checkOwnership({ origin: r.project.origin!, method, token: r.v.token }, reader);
     await db
       .update(schema.domainVerifications)
       .set({ method, lastCheckedAt: new Date(), lastResult: ok, ...(ok ? { verifiedAt: new Date() } : {}) })

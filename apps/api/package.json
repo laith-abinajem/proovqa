@@ -19,7 +19,6 @@
     "@proov/mcp": "workspace:*",
     "@proov/notify": "workspace:*",
     "@proov/pipeline": "workspace:*",
-    "@proov/profiler": "workspace:*",
     "@proov/replay": "workspace:*",
     "@proov/report": "workspace:*",
     "@proov/safety": "workspace:*",

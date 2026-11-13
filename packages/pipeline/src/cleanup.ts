@@ -12,12 +12,13 @@ import { templatePath } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
 import { BrowserSession } from '@proov/browser';
 import { schema, type Db } from '@proov/db';
-import { isOnSite } from '@proov/safety';
+import { guardedFetch, isOnSite } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 import type { CreatedRecord, FormReport } from './forms.js';
 import { siteContext, signedInState } from './flows.js';
 import type { TestInbox } from './logins.js';
-import { isVerified } from './project.js';
+import { recheckOwnership } from './ownership.js';
+import { siteFetch } from './site-access.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
 
@@ -29,6 +30,8 @@ export interface CleanupOptions {
   inbox?: TestInbox;
   /** LOCAL_DEV_TRUST_TARGETS — treat targets as owner-verified (local dev only). */
   trustTargets?: boolean;
+  /** ProovBot's user agent, as the owner's proof is read with before anything is deleted. */
+  userAgent: string;
 }
 
 export interface CleanupSummary {
@@ -81,11 +84,13 @@ async function cleanWith(scanId: string, o: CleanupOptions, browser: BrowserSess
   const coverage = (scan.coverage ?? {}) as { forms?: { reports?: FormReport[]; cleanup?: CleanupSummary } };
   const reports = coverage.forms?.reports ?? [];
   const at = new Date().toISOString();
-  const verified = o.trustTargets || (await isVerified(o.db, scan.projectId));
-  if (!verified) throw new Error('test records are only deleted on sites whose owner is verified');
-
   const site = await siteContext(o.db, scan.projectId, target, o);
   const headers = site.headers;
+  if (!o.trustTargets) {
+    // Records are deleted only on a site whose owner's proof is on it now, as test data is sent only to one.
+    const owned = await recheckOwnership(o.db, scan.projectId, { fetch: siteFetch(headers, target, guardedFetch()), userAgent: o.userAgent });
+    if (!owned?.ok) throw new Error(`test records are only deleted on sites whose owner is verified${owned ? `: checked again, ${owned.detail}` : ''}`);
+  }
   const contexts: BrowserContext[] = [];
   const byRole = new Map<string, BrowserContext | null>();
   const contextFor = async (role: string | undefined): Promise<BrowserContext | null> => {

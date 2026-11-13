@@ -40,7 +40,8 @@ import { classify, fixedSince, loadHistory } from './history.js';
 import { loginsForScan, openCredentials, recordLoginResult, type TestInbox } from './logins.js';
 import { pickFullPages } from './plan.js';
 import { recheckFailedResources } from './recheck.js';
-import { isVerified, type ScanOptions } from './project.js';
+import { recheckOwnership } from './ownership.js';
+import type { ScanOptions } from './project.js';
 import { RoleSession, type RoleCredentials } from './role-session.js';
 import { API_TOKEN_ROLE, apiTokenOf, BYPASS_HEADER, siteFetch, siteHeaders, testPhoneOf } from './site-access.js';
 import { siteSecrets } from './site-secrets.js';
@@ -514,7 +515,10 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     for (const p of pages) p.locale = langOf(p.html, profile.primaryLocale);
     await db.update(schema.scans).set({ profile: profile as unknown as Record<string, unknown>, profiles: profile.profiles }).where(eq(schema.scans.id, scanId));
 
-    const verified = isFile || (!movedAway && (opts.trustTargets || (await isVerified(db, scan.projectId))));
+    // Test data goes only to a site whose owner's proof is still on it now, not only when they verified it.
+    const owned = isFile || movedAway || opts.trustTargets ? null : await recheckOwnership(db, scan.projectId, { fetch: sf, userAgent: opts.userAgent });
+    if (owned && !owned.ok) accessNotes.push(`Proov checked again that this site is its owner's before sending it test data and could not confirm it (${owned.detail}), so it was tested as a visitor sees it: no test logins, forms or test data. Verify the site again in Sites.`);
+    const verified = isFile || (!movedAway && (opts.trustTargets || !!owned?.ok));
     const cands: ScopedCandidate[] = [];
     rawResults = () => cands.length;
     // A browser closed under a step can look like the site failing: a person judges what it found.

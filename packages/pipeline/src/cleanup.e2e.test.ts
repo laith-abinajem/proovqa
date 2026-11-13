@@ -111,7 +111,7 @@ describe('deleting test records (end to end)', () => {
     const createdCustomers = customers.size;
 
     writes.length = 0;
-    const { summary, reports } = await cleanupScan(scanId, { db, trustTargets: true });
+    const { summary, reports } = await cleanupScan(scanId, { db, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)' });
     // Every customer Proov made is gone; tickets stay (read back, they do not show Proov's data).
     expect(customers.size).toBe(0);
     expect(tickets.size).toBeGreaterThanOrEqual(1);
@@ -131,7 +131,7 @@ describe('deleting test records (end to end)', () => {
     const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
     expect((row!.coverage as { forms: { cleanup: { deleted: number } } }).forms.cleanup.deleted).toBe(createdCustomers);
     writes.length = 0;
-    const again = await cleanupScan(scanId, { db, trustTargets: true });
+    const again = await cleanupScan(scanId, { db, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)' });
     expect(writes).toEqual([]);
     expect(again.summary.deleted).toBe(createdCustomers);
     expect((again.reports as FormReport[]).length).toBe(reports.length);
