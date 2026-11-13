@@ -27,11 +27,11 @@ The engine is **language- and region-neutral**. What is specific to a market liv
 
 | Pack | Covers | Status |
 |---|---|---|
-| **Arabic / RTL + MENA** | RTL and bidi, Arabic input and search, Hijri dates, Gulf payments (mada, STC Pay, Tabby, Tamara), Salla/Zid, Gulf hosting | Launch — our edge where competitors are absent |
+| **Arabic / RTL + MENA** | RTL and bidi, Arabic input and search, Hijri dates, Gulf payments (mada, STC Pay, Tabby, Tamara), Salla/Zid, Gulf hosting | Launch — our edge: no tool in our [competitor research](research/competitors/README.md) checks these |
 | **English / US** | US formats (ZIP, states, +1 phones, MM/DD/YYYY, $), US payments (Stripe, PayPal, Apple/Google Pay, Shop Pay, BNPL), state sales tax display, **ADA/WCAG accessibility focus**, CCPA/CPRA privacy links, Shopify/WooCommerce/WordPress/Wix/Squarespace/Webflow | Launch (checks); US hosting when the first US customers arrive |
 | Other locales (French, Turkish, …) | Structure checks from day one; full packs on demand | Later |
 
-**Market order** *(recommendation, founder decides)*: build global-ready from day one; **sell in MENA first** (no competitors, Arabic edge); **open US self-serve** whenever users arrive. In the US our edge is verified-only findings, the go-live verdict, the experience library and SMB/agency pricing — not Arabic.
+**Market order** *(recommendation, founder decides)*: build global-ready from day one; **sell in MENA first** (no automated competitor in our research, Arabic edge); **open US self-serve** whenever users arrive. In the US our edge is verified-only findings, a go-live verdict backed by them, the experience library and SMB/agency pricing — not Arabic.
 
 ## Why this can win
 
@@ -41,8 +41,8 @@ Source: [competitor teardown](../../shophawk/reports/AI%20QA%20agent%20competito
 |---|---|
 | Test *generation* is now free (Playwright 1.56 agents, coding agents). Octomind sold generation at $89–589/mo and shut down in 2026. | We do not sell tests. We sell **verified findings** and an honest health report. |
 | An unverified LLM web agent reported bugs that were **85% false** (WebProber, arXiv 2509.05197). Competitors fix this with paid humans or don't publish a rate. | Verification is the product: deterministic checks, fresh-context reproduction, an independent verifier, a published false-positive rate. |
-| No vendor offers Arabic/RTL checks, MENA payment flows (mada, STC Pay, Tabby, Tamara) or Gulf hosting. | Arabic/RTL and Gulf hosting from launch; **one** Gulf payment aggregator at launch, more in Phase 4. |
-| In the US the field is crowded, but nobody publishes a false-positive rate, gives a go-live verdict, or prices for small businesses and agencies. | Same engine, English/US pack, verified-only findings, verdict, experience library, SMB pricing. |
+| None of the tools in our [competitor research](research/competitors/README.md) offers Arabic/RTL checks, MENA payment flows (mada, STC Pay, Tabby, Tamara) or Gulf hosting. | Arabic/RTL and Gulf hosting from launch; **one** Gulf payment aggregator at launch, more in Phase 4. |
+| In the US the field is crowded, and nobody publishes a false-positive rate: Momentic's [QA Bench](https://momentic.ai/qa-bench) (updated 2026-11-12) gives only the share of real bugs its agent finds (19.3%). A go/no-go verdict is no longer ours alone: [Launch Auditor](https://www.producthunt.com/products/launch-auditor) gives one. | Same engine, English/US pack, verified-only findings, verdict, experience library, SMB pricing. |
 | An agent run costs ~$0.34–$4 per 30 steps; the market pays ~$1 per run. | AI is the **last** tool, not the first. Deterministic detectors, template dedup and compiled replay carry most of the work. |
 | Buyers fear lock-in (Octomind's cloud died; exported Playwright survived). | Recorded flows export as plain Playwright; reports use an open JSON schema. |
 
