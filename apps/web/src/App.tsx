@@ -19,14 +19,14 @@ import { JoinTeam, Team } from './pages/Team.js';
 import { tr, useLang } from './i18n.js';
 import { useAsync, usePoll } from './ui.js';
 
-const NAV: { route: Route; label: () => string; icon: ReactNode; group?: () => string }[] = [
+const NAV: { route: Route; label: () => string; icon: ReactNode; group?: () => string; founderOnly?: true }[] = [
   { route: { name: 'home' }, label: () => tr('Overview', 'نظرة عامة'), icon: <LayoutDashboard size={16} /> },
   { route: { name: 'new' }, label: () => tr('New scan', 'فحص جديد'), icon: <Plus size={16} /> },
   { route: { name: 'scans' }, label: () => tr('Scans', 'الفحوصات'), icon: <Activity size={16} />, group: () => tr('Results', 'النتائج') },
   { route: { name: 'issues' }, label: () => tr('Issues', 'المشكلات'), icon: <Bug size={16} /> },
   { route: { name: 'sites' }, label: () => tr('Sites', 'المواقع'), icon: <Globe size={16} /> },
   { route: { name: 'monitors' }, label: () => tr('Monitors', 'المراقبة'), icon: <Radar size={16} />, group: () => tr('Automation', 'الأتمتة') },
-  { route: { name: 'learning' }, label: () => tr('Learning', 'التعلّم'), icon: <Sparkles size={16} /> },
+  { route: { name: 'learning' }, label: () => tr('Learning', 'التعلّم'), icon: <Sparkles size={16} />, founderOnly: true },
   { route: { name: 'settings' }, label: () => tr('Integrations', 'التكاملات'), icon: <Settings size={16} />, group: () => tr('Workspace', 'مساحة العمل') },
   { route: { name: 'team' }, label: () => tr('Team', 'الفريق'), icon: <Users size={16} /> },
   { route: { name: 'plan' }, label: () => tr('Plan & usage', 'الخطة والاستخدام'), icon: <Gauge size={16} /> },
@@ -131,7 +131,7 @@ function Shell({ route, me, onChanged, onSignedOut }: { route: Route; me: Me; on
           <span className="logo">P</span>
           <span>Proov</span>
         </a>
-        {NAV.map((n) => (
+        {NAV.filter((n) => !n.founderOnly || me.founder).map((n) => (
           <div key={n.route.name} style={{ display: 'contents' }}>
             {n.group ? <div className="eyebrow group">{n.group()}</div> : null}
             <a className={`nav-item${section(route) === n.route.name ? ' on' : ''}`} href={href(n.route)}>
@@ -160,7 +160,7 @@ function Shell({ route, me, onChanged, onSignedOut }: { route: Route; me: Me; on
       <div className="main">
         <Page route={route} me={me} onChanged={onChanged} />
       </div>
-      <CommandPalette />
+      <CommandPalette founder={me.founder} />
     </div>
   );
 }
@@ -205,7 +205,7 @@ function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () =>
     case 'monitors':
       return <Monitors />;
     case 'learning':
-      return <Learning />;
+      return me.founder ? <Learning /> : <NotFound />;
     case 'settings':
       return <SettingsPage />;
     case 'team':
@@ -225,25 +225,29 @@ function Page({ route, me, onChanged }: { route: Route; me: Me; onChanged: () =>
     case 'forgot':
       return <Home />;
     default:
-      return (
-        <>
-          <TopBar crumbs={[{ label: tr('Not found', 'غير موجودة') }]} />
-          <div className="content">
-            <div className="panel">
-              <div className="empty">
-                <div className="icon-tile">
-                  <FolderKanban size={18} />
-                </div>
-                <div style={{ color: 'var(--text)', fontWeight: 600 }}>{tr('This page does not exist', 'هذه الصفحة غير موجودة')}</div>
-                <a className="btn sm" style={{ marginTop: 12 }} href="#/">
-                  {tr('Back to overview', 'العودة إلى النظرة العامة')}
-                </a>
-              </div>
-            </div>
-          </div>
-        </>
-      );
+      return <NotFound />;
   }
+}
+
+function NotFound() {
+  return (
+    <>
+      <TopBar crumbs={[{ label: tr('Not found', 'غير موجودة') }]} />
+      <div className="content">
+        <div className="panel">
+          <div className="empty">
+            <div className="icon-tile">
+              <FolderKanban size={18} />
+            </div>
+            <div style={{ color: 'var(--text)', fontWeight: 600 }}>{tr('This page does not exist', 'هذه الصفحة غير موجودة')}</div>
+            <a className="btn sm" style={{ marginTop: 12 }} href="#/">
+              {tr('Back to overview', 'العودة إلى النظرة العامة')}
+            </a>
+          </div>
+        </div>
+      </div>
+    </>
+  );
 }
 
 export function TopBar({ crumbs, actions }: { crumbs: { label: string; href?: string }[]; actions?: ReactNode }) {

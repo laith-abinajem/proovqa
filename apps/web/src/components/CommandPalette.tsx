@@ -14,8 +14,8 @@ interface Option {
 
 const nav = (hash: string) => () => (window.location.hash = hash);
 
-/** Ctrl/⌘+K: jump to any screen, site or scan. */
-export function CommandPalette() {
+/** Ctrl/⌘+K: jump to any screen, site or scan; Learning only for a founder. */
+export function CommandPalette({ founder }: { founder: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
@@ -46,7 +46,7 @@ export function CommandPalette() {
       { id: 'issues', label: tr('Issues', 'المشكلات'), icon: <Bug size={15} />, go: nav('#/issues') },
       { id: 'sites', label: tr('Sites', 'المواقع'), icon: <Globe size={15} />, go: nav('#/sites') },
       { id: 'monitors', label: tr('Monitors', 'المراقبة'), icon: <Radar size={15} />, go: nav('#/monitors') },
-      { id: 'learning', label: tr('Learning', 'التعلّم'), icon: <Sparkles size={15} />, go: nav('#/learning') },
+      ...(founder ? [{ id: 'learning', label: tr('Learning', 'التعلّم'), icon: <Sparkles size={15} />, go: nav('#/learning') }] : []),
       { id: 'settings', label: tr('Integrations', 'التكاملات'), icon: <Settings size={15} />, go: nav('#/settings') },
     ];
     const recent = scans.slice(0, 30).map<Option>((s) => ({
@@ -59,7 +59,7 @@ export function CommandPalette() {
     const all = [...base, ...recent];
     const t = q.trim().toLowerCase();
     return t ? all.filter((o) => `${o.label} ${o.hint ?? ''}`.toLowerCase().includes(t)).slice(0, 12) : all.slice(0, 12);
-  }, [scans, q]);
+  }, [scans, q, founder]);
 
   if (!open) return null;
   const run = (o: Option | undefined) => {

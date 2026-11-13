@@ -398,9 +398,8 @@ export interface LearnedLesson {
   how: string;
   proov: string;
 }
-/** Founders also get the lessons the AI was unsure about (status "pending"). */
+/** Every lesson, kept or still unsure (status "pending"); only founders may read them. */
 export interface LearnedLessons {
-  founder: boolean;
   lessons: LearnedLesson[];
 }
 
@@ -479,6 +478,8 @@ export interface Me {
   role: Role;
   /** Every organization the person belongs to (switch with api.switchOrg). */
   orgs: { id: string; name: string; role: Role }[];
+  /** One of Proov's founders (FOUNDER_EMAILS): the only people who see the Learning page. */
+  founder: boolean;
 }
 
 /** One of the person's open sessions (GET /api/auth/sessions). */

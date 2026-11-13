@@ -85,11 +85,11 @@ export function Learning() {
             <div className="sub">{tr('The issues found on your sites, and how often Proov finds each across every site it tests. Each “Not a bug” you mark makes the rule more careful; each accepted finding confirms it.', 'المشكلات التي وُجدت في مواقعك، وكم مرة يجد Proov كلًّا منها في كل المواقع التي يختبرها. كل نتيجة تضع عليها «ليس خطأ» تجعل القاعدة أكثر حذرًا، وكل نتيجة مقبولة تؤكدها.')}</div>
           </div>
         </div>
-        {learned.data?.founder && unsure.length ? (
+        {unsure.length ? (
           <div className="panel" style={{ marginBottom: 16 }}>
             <div className="panel-head">
               <b>{tr('Needs you', 'بانتظارك')}</b>
-              <span className="sub">{tr('Lessons the AI was unsure about. Keep a good one and every scan uses it; drop one and it is not suggested again. Only founders see this.', 'دروس لم يحسمها الذكاء الاصطناعي. احتفظ بالجيّد ليستخدمه كل فحص، واستبعد غيره فلا يُقترح مجددًا. يراه المؤسسون فقط.')}</span>
+              <span className="sub">{tr('Lessons the AI was unsure about. Keep a good one and every scan uses it; drop one and it is not suggested again.', 'دروس لم يحسمها الذكاء الاصطناعي. احتفظ بالجيّد ليستخدمه كل فحص، واستبعد غيره فلا يُقترح مجددًا.')}</span>
             </div>
             <LessonTable rows={unsure} onSettle={settle} busy={settling} />
           </div>

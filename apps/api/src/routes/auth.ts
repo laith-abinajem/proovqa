@@ -3,7 +3,7 @@
 //   POST /api/auth/verify {token, password}                   the link's page: choose the password, signed in
 //   POST /api/auth/signin {email, password}                   session cookie (5 wrong passwords lock the address for 15 minutes)
 //   POST /api/auth/signout
-//   GET  /api/auth/me                                         who is signed in, in which organization
+//   GET  /api/auth/me                                         who is signed in, in which organization, and whether a founder
 //   POST /api/auth/forgot {email}                             a link to set a new password (always answers the same)
 //   POST /api/auth/reset {token, password}                    new password; every other session ends
 //   GET  /api/auth/invite?token=                              an invitation: organization, address, role
@@ -17,6 +17,7 @@
 // accept, switch and leave are the person's own, so a viewer may use them (app.ts PERSONAL_ROUTES).
 
 import { seal, unseal, type SealedSecret } from '@proov/auth-kit';
+import { isFounder } from '@proov/config';
 import { schema } from '@proov/db';
 import type { Notifier } from '@proov/notify';
 import { and, count, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
@@ -287,7 +288,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext, alerts
       .innerJoin(schema.organizations, eq(schema.organizations.id, schema.memberships.orgId))
       .where(eq(schema.memberships.userId, m.userId!))
       .orderBy(schema.memberships.createdAt);
-    return { user, org, role: m.role, orgs };
+    return { user, org, role: m.role, orgs, founder: isFounder(cfg, found?.email) };
   });
 
   app.get('/api/auth/invite', async (req, reply) => {

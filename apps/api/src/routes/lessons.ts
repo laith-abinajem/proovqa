@@ -1,5 +1,5 @@
-// Lessons Proov learned from scans: every member reads the accepted ones; only a founder
-// (FOUNDER_EMAILS) sees the ones the AI was unsure about and settles them, for every customer.
+// Lessons Proov learned from scans, for every customer: only a founder (FOUNDER_EMAILS) reads
+// them and settles the ones the AI was unsure about. A report lists the ones that fit its site.
 
 import { isFounder } from '@proov/config';
 import { schema } from '@proov/db';
@@ -18,18 +18,17 @@ async function founderId(ctx: ApiContext, req: FastifyRequest): Promise<string |
 }
 
 export function registerLessonRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  app.get('/api/lessons', async (req) => {
-    const founder = (await founderId(ctx, req)) !== null;
+  app.get('/api/lessons', async (req, reply) => {
+    if (!(await founderId(ctx, req))) return reply.code(403).send({ error: 'only a Proov founder reads the learned lessons' });
     const L = schema.learnedLessons;
     const rows = await ctx.db
       .select({ id: L.id, lesson: L.lesson, status: L.status, seen: L.seen })
       .from(L)
-      .where(inArray(L.status, founder ? ['accepted', 'pending'] : ['accepted']))
+      .where(inArray(L.status, ['accepted', 'pending']))
       .orderBy(desc(L.seen), desc(L.lastSeenAt))
       .limit(500);
     const text = (l: Record<string, unknown>, k: string): string => (typeof l[k] === 'string' ? (l[k] as string) : '');
     return {
-      founder,
       lessons: rows.map((r) => ({
         id: r.id,
         status: r.status,
