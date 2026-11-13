@@ -83,10 +83,35 @@ const options = (gateway: ModelGateway, browser: ScoutBrowser, more: Partial<Sco
   origin: O,
   onSite: (u) => u.startsWith(O),
   allowWrites: true,
+  pause: async () => {},
   ...more,
 });
 
 describe('getting inside', () => {
+  it('a screen still loading right after a press is looked at again before it is judged', async () => {
+    const waited: number[] = [];
+    const g = model([clickText('first org'), '{"stuck":"The chooser is still showing and every organization button is disabled."}', inside]);
+    const r = await scoutApp(options(g, site({ 'first org': `${O}/dashboard` }), { pause: async (ms) => void waited.push(ms) }));
+    expect(r).toMatchObject({ entered: true, landing: `${O}/dashboard`, chose: 'first org' });
+    expect(waited).toEqual([2500]);
+    expect(g.prompts[2]).toContain('looked again 2.5 s later, as the screen was still changing');
+  });
+
+  it('a screen that keeps loading is looked at three more times, then said', async () => {
+    const waited: number[] = [];
+    const r = await scoutApp(options(model([clickText('Acme'), '{"wait":"A spinner is showing."}']), site({ Acme: `${O}/home` }), { pause: async (ms) => void waited.push(ms) }));
+    expect(r).toMatchObject({ entered: false, why: 'the screen was still changing after 7.5 s: A spinner is showing.', chose: 'Acme' });
+    expect(waited).toEqual([2500, 2500, 2500]);
+  });
+
+  it('stuck after a press that failed stops at once, though an earlier press worked', async () => {
+    const waited: number[] = [];
+    const g = model([clickText('Acme'), clickText('Beta'), '{"stuck":"Nothing leads further."}']);
+    const r = await scoutApp(options(g, site({ Acme: `${O}/home` }, { failsAfter: 'Beta' }), { pause: async (ms) => void waited.push(ms) }));
+    expect(r).toMatchObject({ entered: false, why: 'Nothing leads further.' });
+    expect(waited).toEqual([]);
+  });
+
   it('already inside takes one question and no step', async () => {
     const g = model([inside]);
     const r = await scoutApp(options(g, site()));

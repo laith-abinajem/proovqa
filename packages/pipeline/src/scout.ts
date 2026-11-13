@@ -11,6 +11,9 @@ import type { ModelGateway } from './triage.js';
 
 const MAX_ENTRY_STEPS = 6;
 const MAX_MISSES = 2;
+/** A screen still changing after a press is looked at again this long later, at most this many times. */
+const WAIT_MS = 2500;
+const MAX_WAITS = 3;
 const MAX_SCREENS = 12;
 const MAX_CLICKS = 60;
 const SCOUT_MS = 3 * 60_000;
@@ -26,7 +29,7 @@ const WAY_IN_SYSTEM = [
   'A box with a click handler shows in the outline as plain text. What is in <clickable> can be clicked anyway: {"next":{"kind":"click","target":{"text":"<its exact text>"}}}',
   'When choosing among several, take the one the owner named, if any; if it is not offered, you are stuck. If none was named, take one named like a test or a demo; otherwise the first. Close a popup with its own button. Never sign out, delete, pay, subscribe, or create anything.',
   'Every step must also say "choosing": the name of what it picks among several, or false when it picks nothing, such as closing a popup or accepting terms.',
-  'Reply with ONE JSON object and nothing else: that step; or {"inside":true,"app":"<one sentence: what this app is for>"} once the app itself is showing; or {"stuck":"<one sentence: what stands in the way>"} when you cannot go on.',
+  'Reply with ONE JSON object and nothing else: that step; or {"inside":true,"app":"<one sentence: what this app is for>"} once the app itself is showing; or {"wait":"<what is still loading>"} when the screen is still changing after the last step, such as controls greyed out or disabled, a spinner or a loading message; or {"stuck":"<one sentence: what stands in the way>"} when you cannot go on.',
 ].join('\n');
 
 const MAP_SYSTEM = [
@@ -106,6 +109,8 @@ export interface ScoutOptions {
   maxScreens?: number;
   log?: (m: string) => void;
   now?: () => number;
+  /** How a wait for a changing screen passes: a test's stand-in. */
+  pause?: (ms: number) => Promise<void>;
 }
 
 const allowedToEnter = (s: FlowStep) => s.kind === 'click' || s.kind === 'select' || s.kind === 'press';
@@ -234,6 +239,10 @@ async function getInside(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' |
   const choices: Choice[] = [];
   const elsewhere: string[] = [];
   const picks: number[] = [];
+  const pause = o.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let waits = 0;
+  // Right after a press the app may still be loading (its buttons greyed out): "stuck" then gets one more look.
+  let justPressed = false;
   // A choice made before the way in stopped still moved the account: it is said either way.
   const stop = (why: string) => ({ entered: false, steps, picks, why, ...chosen(choices, o.choose), elsewhere });
   try {
@@ -245,6 +254,15 @@ async function getInside(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' |
       if (answer?.['inside'] === true) {
         return { entered: true, steps, state: await opened.state(), landing: live.url(), ...chosen(choices, o.choose), picks, elsewhere, ...(typeof answer['app'] === 'string' ? { app: answer['app'].slice(0, 200) } : {}) };
       }
+      const loading = typeof answer?.['wait'] === 'string' ? answer['wait'] : typeof answer?.['stuck'] === 'string' && justPressed ? answer['stuck'] : null;
+      if (loading !== null) {
+        if (waits >= MAX_WAITS) return stop(`the screen was still changing after ${(MAX_WAITS * WAIT_MS) / 1000} s: ${loading.slice(0, 240)}`);
+        waits++;
+        justPressed = false;
+        history.push(`(looked again ${WAIT_MS / 1000} s later, as the screen was still changing: ${loading.slice(0, 160)})`);
+        await pause(WAIT_MS);
+        continue;
+      }
       if (typeof answer?.['stuck'] === 'string') return stop(answer['stuck'].slice(0, 300));
       const step = stepFrom(answer?.['next'], o.origin);
       if ('reason' in step || !allowedToEnter(step)) {
@@ -253,6 +271,7 @@ async function getInside(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' |
         continue;
       }
       const r = await live.run(step);
+      justPressed = r.ok;
       if (r.ok) steps.push(step);
       // What was picked is read from the page, not from the AI: its "picks nothing" stands only for a control that just
       // moves on and is the only one of its name on the screen. Not saying counts as picking, and so does a failed press.
