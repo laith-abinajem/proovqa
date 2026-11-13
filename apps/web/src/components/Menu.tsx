@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useDismiss } from './Popover.js';
 
 export interface MenuItem {
   label: string;
@@ -13,17 +14,7 @@ export interface MenuItem {
 export function Menu({ label, icon, items }: { label: string; icon?: ReactNode; items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
+  useDismiss(ref, open, useCallback(() => setOpen(false), []));
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button className="btn sm" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -32,21 +23,7 @@ export function Menu({ label, icon, items }: { label: string; icon?: ReactNode; 
         <ChevronDown size={13} />
       </button>
       {open ? (
-        <div
-          role="menu"
-          style={{
-            position: 'absolute',
-            insetInlineEnd: 0,
-            top: 'calc(100% + 6px)',
-            minWidth: 250,
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 10,
-            padding: 6,
-            zIndex: 40,
-            boxShadow: '0 16px 48px rgba(0,0,0,.55)',
-          }}
-        >
+        <div role="menu" className="popover end" style={{ minWidth: 250 }}>
           {items.map((it) => {
             const inner = (
               <>

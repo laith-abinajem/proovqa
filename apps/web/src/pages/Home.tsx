@@ -1,15 +1,17 @@
-import { Activity, ArrowRight, BadgeCheck, Ban, CheckCircle2, Eye, Gauge, Globe2, Plug, Radar, ScanSearch, ShieldCheck, Smartphone } from 'lucide-react';
+import { Activity, ArrowRight, ArrowUp, BadgeCheck, Ban, CheckCircle2, Eye, Gauge, Globe2, Plug, Radar, ScanSearch, ShieldCheck, Smartphone } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { TopBar } from '../App.js';
 import { api, type Monitor, type Project, type ScanListItem } from '../api.js';
-import { ScanBox } from '../components/ScanBox.js';
 import { PlanNotice } from './Plan.js';
 import { LiveRow, ScanTable } from '../components/ScanTable.js';
 import { ago, hostOf, plural } from '../format.js';
 import { tr } from '../i18n.js';
 import { Empty, Grade, Skeleton, Stat, useAsync, usePoll, VerdictBadge } from '../ui.js';
+import { pendingScanTarget } from '../website-handoff.js';
 
 export function Home() {
+  // The address a visitor brought from Proov's website shows in the bar; New scan opens with it filled in.
+  const pending = pendingScanTarget();
   const scans = useAsync<ScanListItem[]>(() => api.scans(), []);
   const list = scans.data ?? [];
   const live = list.filter((s) => s.status === 'running' || s.status === 'queued');
@@ -47,7 +49,19 @@ export function Home() {
         </div>
 
         <PlanNotice />
-        <ScanBox autoFocus />
+        <a className="launcher" href="#/new">
+          <Globe2 size={17} className="faint" />
+          {pending ? (
+            <span className="launcher-text pending" dir="ltr">
+              {pending}
+            </span>
+          ) : (
+            <span className="launcher-text">{tr('Paste a website to test…', 'الصق عنوان موقع لاختباره…')}</span>
+          )}
+          <span className="send-btn" aria-hidden="true">
+            <ArrowUp size={16} />
+          </span>
+        </a>
 
         {live.length ? (
           <>

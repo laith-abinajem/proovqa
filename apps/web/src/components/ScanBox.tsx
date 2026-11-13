@@ -1,15 +1,24 @@
-import { ArrowRight, ChevronDown, Eye, GitPullRequest, Loader2, Lock, SlidersHorizontal, Users } from 'lucide-react';
+import { ArrowRight, ArrowUp, Eye, Gauge, GitPullRequest, Globe, Loader2, Lock, MonitorSmartphone, SlidersHorizontal, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ENGINE_LABEL, PRESETS, type Engine, type PlanPreview, type PresetName, type Project, type Usage } from '../api.js';
-import { shortUrl, siteFor, plural } from '../format.js';
+import { hostOf, shortUrl, siteFor, plural } from '../format.js';
 import { LoginsDialog } from './Logins.js';
+import { PopItem, Popover } from './Popover.js';
 import { VerifyDialog } from './VerifyDialog.js';
 import { navigate } from '../router.js';
 import { tr } from '../i18n.js';
 import { pendingScanTarget, scanStarted } from '../website-handoff.js';
 import { Modal, useAsync, useToast } from '../ui.js';
 
-/** The command box: paste a URL, pick a size, preview the plan or scan. */
+/** What each scan size covers, shown under its name in the size menu. */
+const SIZE_TEXT: Record<PresetName, () => string> = {
+  page: () => tr('One screen of a big app, also behind its test login.', 'شاشة واحدة من تطبيق كبير، وأيضًا بعد تسجيل الدخول بحساب الاختبار.'),
+  quick: () => tr('Home and key pages; HTML checks on the rest. Good for a first look.', 'الصفحة الرئيسية والصفحات المهمة، وفحوصات HTML لبقية الصفحات. مناسب لنظرة أولى.'),
+  standard: () => tr('Every kind of page, screenshots of all of them, 10 full browser tests.', 'كل أنواع الصفحات مع لقطات شاشة لها جميعًا، و10 اختبارات كاملة في المتصفح.'),
+  deep: () => tr('Large stores and SaaS: 30 full browser tests and wider coverage.', 'للمتاجر الكبيرة ومنصات SaaS: 30 اختبارًا كاملًا في المتصفح وتغطية أوسع.'),
+};
+
+/** The scan box, like a chat box: paste an address, set the options from the pills under it, send. */
 export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boolean; initial?: string }) {
   const toast = useToast();
   const [target, setTarget] = useState(() => initial || pendingScanTarget());
@@ -33,7 +42,6 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     setEngines([...PRESETS[p].engines]);
   };
   const advancedOn = [submitForms, writeTogether && env === 'test' && submitForms, rateLimits, users > 0].filter(Boolean).length;
-  const [advanced, setAdvanced] = useState(false);
   // Test a change: what it should now do, and the ticket it comes from (read from the site's tracker).
   const [changeOpen, setChangeOpen] = useState(false);
   const [changeSummary, setChangeSummary] = useState('');
@@ -45,6 +53,15 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   const usage = useAsync<Usage>(() => api.usage(), []);
   const planPages = usage.data?.plan.pagesPerScan ?? null;
   const site = useMemo(() => siteFor(target, sites.data ?? []), [target, sites.data]);
+  // The sites scanned last, offered under the empty box to fill it with one click.
+  const recent = useMemo(
+    () =>
+      (sites.data ?? [])
+        .filter((p) => p.origin?.startsWith('http') && p.lastScan)
+        .sort((a, b) => b.lastScan!.createdAt.localeCompare(a.lastScan!.createdAt))
+        .slice(0, 4),
+    [sites.data],
+  );
   const roles = site?.logins.map((l) => l.role) ?? [];
   // A site that opens with a login page and has no test login yet: offer to add one first.
   const [wall, setWall] = useState<{ target: string; loginUrl: string } | null>(null);
@@ -127,17 +144,16 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   return (
     <>
       <form
-        className="command"
+        className="composer"
         onSubmit={(e) => {
           e.preventDefault();
           void start();
         }}
       >
-        <div className="cmd-row">
-          <span className="faint mono" style={{ fontSize: 13 }}>
-            URL
-          </span>
+        <div className="composer-main">
+          <Globe size={18} className="composer-lead" aria-hidden="true" />
           <input
+            className="composer-input"
             autoFocus={autoFocus}
             value={target}
             onChange={(e) => {
@@ -150,156 +166,199 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
             spellCheck={false}
             dir="ltr"
           />
-          <button type="button" className="btn" onClick={() => void preview()} disabled={!target.trim() || busy !== null}>
-            {busy === 'preview' ? <Loader2 size={14} className="spin" /> : <Eye size={14} />}
-            {tr('Preview plan', 'معاينة الخطة')}
-          </button>
-          <button className="btn primary" disabled={!target.trim() || busy !== null}>
-            {busy === 'scan' ? <Loader2 size={14} className="spin" /> : null}
-            {tr('Scan', 'فحص')}
-            <ArrowRight size={14} className="flip-rtl" />
-          </button>
-        </div>
-        <div className="opts">
-          <span className="seg" role="radiogroup" aria-label={tr('Scan size', 'حجم الفحص')}>
-            {(Object.keys(PRESETS) as PresetName[]).map((p) => (
-              <button key={p} type="button" className={preset === p ? 'on' : ''} onClick={() => pickPreset(p)} aria-pressed={preset === p}>
-                {PRESETS[p].label}
-              </button>
-            ))}
-          </span>
-          <span className="faint">{PRESETS[preset].note}</span>
-          {planPages !== null && PRESETS[preset].maxPages > planPages ? (
-            <a className="faint" href="#/plan" style={{ color: 'var(--verdict-risks)' }}>
-              {tr(`${usage.data!.plan.name} plan: up to ${planPages} pages`, `خطة ${usage.data!.plan.nameAr}: حتى ${planPages} صفحة`)}
-            </a>
-          ) : null}
-          <span className="row" style={{ gap: 4 }} title={tr("Also check the key pages in Safari's engine (as an iPhone) and Firefox", 'افحص الصفحات الأساسية أيضًا بمحرك Safari (كجهاز iPhone) وفي Firefox')}>
-            <span className="faint">{tr('Also in', 'أيضًا في')}</span>
-            {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
-              <button key={e} type="button" className={`chip${engines.includes(e) ? ' on' : ''}`} aria-pressed={engines.includes(e)} onClick={() => toggleEngine(e)}>
-                {ENGINE_LABEL[e]}
-              </button>
-            ))}
-          </span>
-          {roles.length ? (
-            <label className="row" style={{ gap: 6 }} title={tr('Uses the test logins saved for this site (Sites → Logins)', 'يستخدم حسابات الاختبار المحفوظة لهذا الموقع (المواقع ← حسابات الاختبار)')}>
-              <input type="checkbox" checked={loggedIn} onChange={(e) => setLoggedIn(e.target.checked)} />
-              <Lock size={12} /> {tr('Also logged in as', 'أيضًا بعد تسجيل الدخول بحساب')} {roles.join(tr(', ', '، '))}
-            </label>
-          ) : null}
-          <span className="sp" />
-          <button type="button" className={`chip${changeOpen ? ' on' : ''}`} aria-expanded={changeOpen} onClick={() => setChangeOpen(!changeOpen)}>
-            <GitPullRequest size={12} /> {tr('Test a change', 'اختبر تغييرًا')}
-            {change ? <span className="mini-tag hl">1</span> : null}
-            <ChevronDown size={12} style={{ transform: changeOpen ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
-          </button>
-          <button type="button" className={`chip${advanced ? ' on' : ''}`} aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
-            <SlidersHorizontal size={12} /> {tr('Advanced tests', 'اختبارات متقدمة')}
-            {advancedOn ? <span className="mini-tag hl">{advancedOn}</span> : null}
-            <ChevronDown size={12} style={{ transform: advanced ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
-          </button>
-          <label className="row" style={{ gap: 6 }}>
-            {tr('Environment', 'البيئة')}
-            <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={env} onChange={(e) => setEnv(e.target.value as 'production' | 'test')}>
-              <option value="production">{tr('Live site (read-only)', 'الموقع المباشر (قراءة فقط)')}</option>
-              <option value="test">{tr('Staging / test', 'بيئة تجريبية / اختبار')}</option>
-            </select>
-          </label>
         </div>
         {changeOpen ? (
-          <div className="opts-advanced stack" style={{ gap: 8 }}>
-            <label className="stack" style={{ gap: 4 }}>
-              <span>{tr('What changed — what should the site do now?', 'ما الذي تغيّر — ماذا يجب أن يفعل الموقع الآن؟')}</span>
-              <textarea
-                className="input"
-                rows={3}
-                dir="auto"
-                maxLength={4000}
-                value={changeSummary}
-                onChange={(e) => setChangeSummary(e.target.value)}
-                placeholder={tr('e.g. Invoices can now be exported as PDF from the invoice page; the discount code field applies 10% at checkout.', 'مثال: يمكن الآن تصدير الفواتير بصيغة PDF من صفحة الفاتورة؛ وحقل رمز الخصم يطبّق 10% عند الدفع.')}
-              />
-            </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span>{tr('Ticket (optional): a key or link', 'التذكرة (اختياري): رمز أو رابط')}</span>
-              <input className="input" dir="ltr" maxLength={300} value={changeTicket} onChange={(e) => setChangeTicket(e.target.value)} placeholder="WEB-123 · #45 · https://…/browse/WEB-123" />
-            </label>
+          <div className="composer-change">
+            <div className="row" style={{ gap: 8 }}>
+              <GitPullRequest size={14} className="faint" />
+              <span className="composer-label">{tr('Test a change', 'اختبر تغييرًا')}</span>
+              <span className="sp" />
+              <button type="button" className="icon-btn sm" onClick={() => setChangeOpen(false)} aria-label={tr('Close the change test', 'أغلق اختبار التغيير')}>
+                <X size={14} />
+              </button>
+            </div>
+            <textarea
+              className="input"
+              rows={3}
+              dir="auto"
+              maxLength={4000}
+              value={changeSummary}
+              onChange={(e) => setChangeSummary(e.target.value)}
+              aria-label={tr('What changed — what should the site do now?', 'ما الذي تغيّر — ماذا يجب أن يفعل الموقع الآن؟')}
+              placeholder={tr('What changed? e.g. Invoices can now be exported as PDF; the discount code applies 10% at checkout.', 'ما الذي تغيّر؟ مثال: يمكن الآن تصدير الفواتير بصيغة PDF؛ ورمز الخصم يطبّق 10% عند الدفع.')}
+            />
+            <input className="input" dir="ltr" maxLength={300} value={changeTicket} onChange={(e) => setChangeTicket(e.target.value)} aria-label={tr('Ticket (optional): a key or link', 'التذكرة (اختياري): رمز أو رابط')} placeholder={tr('Ticket (optional): WEB-123 · #45 · a link', 'التذكرة (اختياري): WEB-123 · #45 · رابط')} />
             <div className="faint" style={{ fontSize: 12 }}>
               {tr(
-                'Proov reads the ticket from the site’s connected tracker (GitHub, GitLab, Jira or Linear), plans checks for the change, and runs each in a real browser — the affected pages are tested first. Clicking through a site needs its owner verified. In CI, “proov ci --change” sends the git diff too.',
-                'يقرأ Proov التذكرة من أداة التتبّع المتصلة بالموقع (GitHub أو GitLab أو Jira أو Linear)، ويخطّط فحوصًا للتغيير، ويشغّل كلًّا منها في متصفح حقيقي — وتُختبر الصفحات المتأثرة أولًا. يتطلب التنقّل في الموقع توثيق مالكه. وفي CI يرسل الأمر «proov ci --change» تغييرات git أيضًا.',
+                'Proov reads the ticket from the site’s connected tracker, plans checks for the change and runs each in a real browser, the affected pages first. Clicking through a site needs its owner verified.',
+                'يقرأ Proov التذكرة من أداة التتبّع المتصلة بالموقع، ويخطّط فحوصًا للتغيير ويشغّل كلًّا منها في متصفح حقيقي، والصفحات المتأثرة أولًا. يتطلب التنقّل في الموقع توثيق مالكه.',
               )}
             </div>
           </div>
         ) : null}
-        {advanced ? (
-          <div className="opts-advanced">
-            <Option
-              checked={journeys}
-              disabled={'onlyPage' in PRESETS[preset] || !!change}
-              onChange={setJourneys}
-              title={tr('Walk the main journeys (AI)', 'السير في الرحلات الرئيسية (بالذكاء الاصطناعي)')}
-              text={
-                'onlyPage' in PRESETS[preset] || change
-                  ? tr('Not with “This page” or a change test: those stay on what you asked for.', 'لا يعمل مع «هذه الصفحة» أو اختبار تغيير: يبقيان على ما طلبته.')
-                  : tr(
-                      'Verified sites: from a product to the checkout, and the app behind each test login, step by step like a customer. Proov never pays, places an order or creates an account; past a cart it needs “Submit forms with test data” or a test site.',
-                      'للمواقع المُوثَّقة: من المنتج حتى صفحة الدفع، والتطبيق خلف كل حساب اختبار، خطوة بخطوة كالعميل. لا يدفع Proov ولا يُرسل طلبًا ولا ينشئ حسابًا أبدًا؛ وبعد السلة يحتاج «إرسال النماذج ببيانات اختبار» أو موقع اختبار.',
-                    )
-              }
-            />
-            <Option
-              checked={submitForms}
-              onChange={setSubmitForms}
-              title={tr('Submit forms with test data', 'إرسال النماذج ببيانات اختبار')}
-              text={tr(
-                'Correct entries (and up to two wrong ones the page lets out) reach the site as records marked “Proov test”. Off: forms are only filled and checked in the page. Login, payment and account forms are never sent.',
-                'تصل الإدخالات الصحيحة (وحتى إدخالين خاطئين إن سمحت الصفحة بمرورهما) إلى الموقع كسجلات موسومة بـ «Proov test». عند الإيقاف: تُعبّأ النماذج وتُفحص داخل الصفحة فقط. لا تُرسَل نماذج الدخول والدفع والحساب أبدًا.',
+        <div className="composer-bar">
+          <Popover
+            icon={<Gauge size={14} />}
+            label={
+              planPages !== null && PRESETS[preset].maxPages > planPages ? (
+                <>
+                  {PRESETS[preset].label}
+                  <span className="pill-warn">{tr(`up to ${planPages} pages`, `حتى ${planPages} صفحة`)}</span>
+                </>
+              ) : (
+                PRESETS[preset].label
+              )
+            }
+            title={tr('Scan size', 'حجم الفحص')}
+            width={340}
+          >
+            {(close) =>
+              (Object.keys(PRESETS) as PresetName[]).map((p) => (
+                <PopItem
+                  key={p}
+                  title={PRESETS[p].label}
+                  aside={PRESETS[p].note}
+                  text={
+                    planPages !== null && PRESETS[p].maxPages > planPages
+                      ? tr(`${SIZE_TEXT[p]()} Your ${usage.data!.plan.name} plan stops at ${planPages} pages.`, `${SIZE_TEXT[p]()} خطة ${usage.data!.plan.nameAr} تتوقف عند ${planPages} صفحة.`)
+                      : SIZE_TEXT[p]()
+                  }
+                  chosen={preset === p}
+                  onPick={() => {
+                    pickPreset(p);
+                    close();
+                  }}
+                />
+              ))
+            }
+          </Popover>
+          <Popover icon={<Globe size={14} />} label={env === 'production' ? tr('Live site', 'الموقع المباشر') : tr('Staging / test', 'بيئة تجريبية')} on={env === 'test'} title={tr('Environment', 'البيئة')} width={320}>
+            {(close) => (
+              <>
+                <PopItem title={tr('Live site', 'الموقع المباشر')} text={tr('Read-only: nothing is sent, ordered or changed.', 'قراءة فقط: لا يُرسل شيء ولا يُطلب ولا يُغيَّر.')} chosen={env === 'production'} onPick={() => {
+                    setEnv('production');
+                    close();
+                  }} />
+                <PopItem title={tr('Staging / test', 'بيئة تجريبية / اختبار')} text={tr('A copy you can write to: more tests can run.', 'نسخة يمكن الكتابة فيها: تعمل اختبارات أكثر.')} chosen={env === 'test'} onPick={() => {
+                    setEnv('test');
+                    close();
+                  }} />
+              </>
+            )}
+          </Popover>
+          <Popover
+            icon={<MonitorSmartphone size={14} />}
+            label={engines.length ? `Chrome + ${engines.map((e) => ENGINE_LABEL[e]).join(' + ')}` : 'Chrome'}
+            on={engines.length > 0}
+            title={tr("Also check the key pages in Safari's engine (as an iPhone) and Firefox", 'افحص الصفحات الأساسية أيضًا بمحرك Safari (كجهاز iPhone) وفي Firefox')}
+            width={300}
+          >
+            {() => (
+              <>
+                <div className="pop-head">{tr('Every scan runs in Chrome. Also check the key pages in:', 'كل فحص يعمل في Chrome. افحص الصفحات الأساسية أيضًا في:')}</div>
+                {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
+                  <PopItem key={e} title={ENGINE_LABEL[e]} text={e === 'webkit' ? tr("Safari's engine, as an iPhone", 'محرك Safari، كجهاز iPhone') : undefined} chosen={engines.includes(e)} onPick={() => toggleEngine(e)} />
+                ))}
+              </>
+            )}
+          </Popover>
+          {roles.length ? (
+            <Popover icon={<Lock size={14} />} label={loggedIn ? tr(`As ${roles.join(', ')}`, `بحساب ${roles.join('، ')}`) : tr('Visitor only', 'زائر فقط')} on={loggedIn} title={tr('Uses the test logins saved for this site (Sites → Logins)', 'يستخدم حسابات الاختبار المحفوظة لهذا الموقع (المواقع ← حسابات الاختبار)')} width={300}>
+              {(close) => (
+                <>
+                  <PopItem title={tr('Also logged in', 'أيضًا بعد تسجيل الدخول')} text={tr(`Tests the pages only ${roles.join(', ')} can see.`, `يختبر الصفحات التي لا يراها إلا ${roles.join('، ')}.`)} chosen={loggedIn} onPick={() => {
+                    setLoggedIn(true);
+                    close();
+                  }} />
+                  <PopItem title={tr('Visitor only', 'زائر فقط')} text={tr('What anyone sees without logging in.', 'ما يراه أي شخص دون تسجيل الدخول.')} chosen={!loggedIn} onPick={() => {
+                    setLoggedIn(false);
+                    close();
+                  }} />
+                </>
               )}
-            />
-            <Option
-              checked={writeTogether}
-              disabled={env !== 'test' || !submitForms}
-              onChange={setWriteTogether}
-              title={tr('Several users saving at once', 'عدة مستخدمين يحفظون في وقت واحد')}
-              text={
-                env !== 'test' || !submitForms
-                  ? tr('Needs “Staging / test” and “Submit forms with test data”.', 'يتطلب «بيئة تجريبية / اختبار» و«إرسال النماذج ببيانات اختبار».')
-                  : tr('Each saved form is sent again in a row, by 5 sessions at the same moment, and by a double click: finds saves that fail or duplicate only together.', 'كل نموذج محفوظ يُرسَل مجددًا بالتتابع، ومن 5 جلسات في اللحظة نفسها، وبنقرتين سريعتين: يكشف الحفظ الذي يفشل أو يتكرر عند التزامن فقط.')
-              }
-            />
-            <Option
-              checked={rateLimits}
-              onChange={setRateLimits}
-              title={tr('Check rate limits', 'فحص حدود المحاولات')}
-              text={tr(
-                'Verified sites only — ticking it is your authorization. About 15 wrong logins with a made-up account and a few password-reset requests, each from a fresh browser.',
-                'للمواقع المُوثَّقة فقط — وتحديده هو تفويضك. نحو 15 محاولة دخول خاطئة بحساب مختلَق وبضعة طلبات لاستعادة كلمة المرور، كلٌّ من متصفح جديد.',
-              )}
-            />
-            <label className="opt">
-              <Users size={14} style={{ marginTop: 2, flex: 'none' }} />
-              <span style={{ flex: 1 }}>
-                <span className="opt-title">{tr('Many users at once', 'عدة مستخدمين في وقت واحد')}</span>
-                <span className="opt-text">
-                  {tr(
-                    'Verified sites only. Sessions log in together, then load the key pages and repeat the site’s own API reads in short capped bursts — reads only.',
-                    'للمواقع المُوثَّقة فقط. تسجّل الجلسات الدخول معًا، ثم تُحمّل الصفحات الأساسية وتُكرّر قراءات API الخاصة بالموقع على دفعات قصيرة ومحدودة — قراءة فقط.',
+            </Popover>
+          ) : null}
+          <button type="button" className={`pill${changeOpen ? ' on' : ''}`} aria-pressed={changeOpen} onClick={() => setChangeOpen(!changeOpen)}>
+            <GitPullRequest size={14} />
+            {tr('Test a change', 'اختبر تغييرًا')}
+          </button>
+          <Popover icon={<SlidersHorizontal size={14} />} label={tr('Advanced', 'متقدم')} count={advancedOn} on={advancedOn > 0} width={420}>
+            {() => (
+              <div className="pop-options">
+                <Option
+                  checked={journeys}
+                  disabled={'onlyPage' in PRESETS[preset] || !!change}
+                  onChange={setJourneys}
+                  title={tr('Walk the main journeys (AI)', 'السير في الرحلات الرئيسية (بالذكاء الاصطناعي)')}
+                  text={
+                    'onlyPage' in PRESETS[preset] || change
+                      ? tr('Not with “This page” or a change test: those stay on what you asked for.', 'لا يعمل مع «هذه الصفحة» أو اختبار تغيير: يبقيان على ما طلبته.')
+                      : tr(
+                          'Verified sites: from a product to the checkout, and the app behind each test login, step by step like a customer. Proov never pays, places an order or creates an account; past a cart it needs “Submit forms with test data” or a test site.',
+                          'للمواقع المُوثَّقة: من المنتج حتى صفحة الدفع، والتطبيق خلف كل حساب اختبار، خطوة بخطوة كالعميل. لا يدفع Proov ولا يُرسل طلبًا ولا ينشئ حسابًا أبدًا؛ وبعد السلة يحتاج «إرسال النماذج ببيانات اختبار» أو موقع اختبار.',
+                        )
+                  }
+                />
+                <Option
+                  checked={submitForms}
+                  onChange={setSubmitForms}
+                  title={tr('Submit forms with test data', 'إرسال النماذج ببيانات اختبار')}
+                  text={tr(
+                    'Correct entries (and up to two wrong ones the page lets out) reach the site as records marked “Proov test”. Off: forms are only filled and checked in the page. Login, payment and account forms are never sent.',
+                    'تصل الإدخالات الصحيحة (وحتى إدخالين خاطئين إن سمحت الصفحة بمرورهما) إلى الموقع كسجلات موسومة بـ «Proov test». عند الإيقاف: تُعبّأ النماذج وتُفحص داخل الصفحة فقط. لا تُرسَل نماذج الدخول والدفع والحساب أبدًا.',
                   )}
-                </span>
-              </span>
-              <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={users} onChange={(e) => setUsers(Number(e.target.value))}>
-                <option value={0}>{tr('off', 'إيقاف')}</option>
-                <option value={5}>5</option>
-                <option value={10}>10</option>
-                {env === 'test' ? <option value={25}>25</option> : null}
-              </select>
-            </label>
-          </div>
-        ) : null}
+                />
+                <Option
+                  checked={writeTogether}
+                  disabled={env !== 'test' || !submitForms}
+                  onChange={setWriteTogether}
+                  title={tr('Several users saving at once', 'عدة مستخدمين يحفظون في وقت واحد')}
+                  text={
+                    env !== 'test' || !submitForms
+                      ? tr('Needs “Staging / test” and “Submit forms with test data”.', 'يتطلب «بيئة تجريبية / اختبار» و«إرسال النماذج ببيانات اختبار».')
+                      : tr('Each saved form is sent again in a row, by 5 sessions at the same moment, and by a double click: finds saves that fail or duplicate only together.', 'كل نموذج محفوظ يُرسَل مجددًا بالتتابع، ومن 5 جلسات في اللحظة نفسها، وبنقرتين سريعتين: يكشف الحفظ الذي يفشل أو يتكرر عند التزامن فقط.')
+                  }
+                />
+                <Option
+                  checked={rateLimits}
+                  onChange={setRateLimits}
+                  title={tr('Check rate limits', 'فحص حدود المحاولات')}
+                  text={tr(
+                    'Verified sites only — ticking it is your authorization. About 15 wrong logins with a made-up account and a few password-reset requests, each from a fresh browser.',
+                    'للمواقع المُوثَّقة فقط — وتحديده هو تفويضك. نحو 15 محاولة دخول خاطئة بحساب مختلَق وبضعة طلبات لاستعادة كلمة المرور، كلٌّ من متصفح جديد.',
+                  )}
+                />
+                <label className="opt">
+                  <Users size={14} style={{ marginTop: 2, flex: 'none' }} />
+                  <span style={{ flex: 1 }}>
+                    <span className="opt-title">{tr('Many users at once', 'عدة مستخدمين في وقت واحد')}</span>
+                    <span className="opt-text">
+                      {tr(
+                        'Verified sites only. Sessions log in together, then load the key pages and repeat the site’s own API reads in short capped bursts — reads only.',
+                        'للمواقع المُوثَّقة فقط. تسجّل الجلسات الدخول معًا، ثم تُحمّل الصفحات الأساسية وتُكرّر قراءات API الخاصة بالموقع على دفعات قصيرة ومحدودة — قراءة فقط.',
+                      )}
+                    </span>
+                  </span>
+                  <select className="select" style={{ padding: '3px 8px', fontSize: 12.5 }} value={users} onChange={(e) => setUsers(Number(e.target.value))}>
+                    <option value={0}>{tr('off', 'إيقاف')}</option>
+                    <option value={5}>5</option>
+                    <option value={10}>10</option>
+                    {env === 'test' ? <option value={25}>25</option> : null}
+                  </select>
+                </label>
+              </div>
+            )}
+          </Popover>
+          <span className="sp" />
+          <button type="button" className="icon-btn" onClick={() => void preview()} disabled={!target.trim() || busy !== null} title={tr('Preview plan: every page and the time it takes', 'معاينة الخطة: كل صفحة والوقت الذي تستغرقه')} aria-label={tr('Preview plan', 'معاينة الخطة')}>
+            {busy === 'preview' ? <Loader2 size={16} className="spin" /> : <Eye size={16} />}
+          </button>
+          <button className="send-btn" disabled={!target.trim() || busy !== null} title={tr('Scan', 'فحص')} aria-label={tr('Scan', 'فحص')}>
+            {busy === 'scan' ? <Loader2 size={16} className="spin" /> : <ArrowUp size={17} />}
+          </button>
+        </div>
         {showWall ? (
-          <div className="callout info row wrap" style={{ margin: '0 12px 12px', gap: 10 }}>
+          <div className="callout info row wrap composer-note">
             <Lock size={15} style={{ flex: 'none' }} />
             <span style={{ flex: '1 1 320px' }}>
               {tr('This site opens with a login page (', 'يفتح هذا الموقع على صفحة دخول (')}
@@ -317,6 +376,23 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
           </div>
         ) : null}
       </form>
+      {!target.trim() && recent.length ? (
+        <div className="suggest" aria-label={tr('Your sites', 'مواقعك')}>
+          {recent.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="pill"
+              onClick={() => {
+                setTarget(`${p.origin}/`);
+                setTyped(true);
+              }}
+            >
+              {hostOf(p.origin!)}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {plan ? <PlanModal plan={plan} onClose={() => setPlan(null)} onStart={() => void start()} /> : null}
       {loginsFor ? (
         <LoginsDialog

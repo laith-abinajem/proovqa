@@ -356,8 +356,8 @@ button.nav-item {
   margin-bottom: 22px;
 }
 .page-head h1 {
-  font-size: 22px;
-  letter-spacing: -0.02em;
+  font-size: 24px;
+  letter-spacing: -0.025em;
   margin: 4px 0 0;
   font-weight: 600;
   word-break: break-word;
@@ -473,21 +473,28 @@ h2.sec {
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  border: 1px solid var(--border);
-  background: var(--raised);
+  min-height: 34px;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--border));
+  background: var(--surface);
   color: var(--text);
-  border-radius: 9px;
-  padding: 7px 13px;
+  border-radius: 8px;
+  padding: 0 13px;
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   transition:
     border-color 0.15s,
-    background 0.15s;
+    background 0.15s,
+    transform 0.1s;
 }
 .btn:hover {
-  border-color: color-mix(in srgb, var(--text) 25%, var(--border));
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 .btn.primary {
   background: var(--text);
@@ -508,12 +515,18 @@ h2.sec {
   background: var(--raised);
 }
 .btn.sm {
-  padding: 4px 9px;
+  min-height: 28px;
+  padding: 0 10px;
   font-size: 12.5px;
   border-radius: 7px;
 }
 .btn.icon {
-  padding: 6px;
+  min-width: 34px;
+  padding: 0 8px;
+}
+.btn.sm.icon {
+  min-width: 28px;
+  padding: 0 6px;
 }
 .btn:disabled {
   opacity: 0.5;
@@ -554,44 +567,350 @@ h2.sec {
   color: var(--text-muted);
 }
 
-/* ---------- command box (big URL input) ---------- */
-.command {
+/* ---------- the scan box: a chat-style box with option pills under the address ---------- */
+.composer {
+  position: relative;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: 20px;
   background: var(--surface);
+  box-shadow: 0 24px 64px -28px rgba(0, 0, 0, 0.9);
   transition:
     border-color 0.2s,
     box-shadow 0.2s;
 }
-.command:focus-within {
-  border-color: color-mix(in srgb, var(--text) 30%, var(--border));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--highlight) 12%, transparent);
+.composer:focus-within {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+  box-shadow:
+    0 24px 64px -28px rgba(0, 0, 0, 0.9),
+    0 0 0 4px color-mix(in srgb, var(--highlight) 9%, transparent);
 }
-.command .cmd-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 10px 10px 16px;
-}
-.command input {
-  flex: 1;
-  background: transparent;
-  border: 0;
-  outline: 0;
-  font-size: 16px;
-  padding: 8px 0;
-  min-width: 0;
-}
-.command .opts {
+.composer-main {
   display: flex;
   align-items: center;
   gap: 12px;
+  padding: 18px 20px 10px;
+}
+.composer-lead {
+  color: var(--text-faint);
+  flex: none;
+}
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+  padding: 4px 0;
+}
+.composer-input::placeholder {
+  color: var(--text-faint);
+}
+.composer-change {
+  display: grid;
+  gap: 8px;
+  margin: 4px 14px 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+}
+.composer-label {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
+  gap: 6px;
+  padding: 6px 10px 10px 14px;
+}
+.composer-note {
+  margin: 0 12px 12px;
+  gap: 10px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
   color: var(--text-muted);
   font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
+.pill:hover,
+.pill[aria-expanded='true'] {
+  background: var(--raised);
+  color: var(--text);
+}
+.pill.on {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--highlight) 40%, var(--border));
+}
+/* The plan holds this size to fewer pages: said on the pill itself, not only in its panel. */
+.pill-warn {
+  color: var(--verdict-risks);
+  font-weight: 400;
+}
+.pill-caret {
+  opacity: 0.6;
+  margin-inline-start: -2px;
+}
+.pill-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 650;
+  background: var(--highlight);
+  color: var(--highlight-text);
+}
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+}
+.icon-btn.sm {
+  width: 26px;
+  height: 26px;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
+}
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.send-btn {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  transition:
+    background 0.15s,
+    transform 0.1s;
+}
+.send-btn:hover:not(:disabled) {
+  background: var(--highlight);
+  color: var(--highlight-text);
+}
+.send-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.send-btn:disabled {
+  background: var(--raised);
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+.pop-wrap {
+  position: relative;
+}
+.popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-start: 0;
+  z-index: 40;
+  max-width: calc(100vw - 32px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  animation: pop-in 0.12s ease-out;
+}
+.popover.end {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+.popover.up {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .popover {
+    animation: none;
+  }
+}
+.pop-head {
+  padding: 8px 10px 6px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.pop-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: start;
+}
+.pop-item:hover {
+  background: var(--raised);
+}
+.pop-body {
+  flex: 1;
+  min-width: 0;
+}
+.pop-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+.pop-aside {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+.pop-text {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+.pop-tick {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
+.pop-item.chosen .pop-tick {
+  border: 5px solid var(--highlight);
+}
+.pop-options {
+  display: grid;
+  gap: 2px;
+}
+.pop-options .opt {
+  border-radius: 9px;
+  background: transparent;
+  padding: 10px;
+}
+.pop-options .opt:hover {
+  background: var(--raised);
+}
+.suggest {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* ---------- the scan page: one question and one box, centred like a chat ---------- */
+.ask {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px 14vh;
+}
+.ask-inner {
+  width: 100%;
+  max-width: 760px;
+}
+.ask-title {
+  margin: 0 0 10px;
+  text-align: center;
+  font-size: 40px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.ask-sub {
+  margin: 0 auto 28px;
+  max-width: 560px;
+  text-align: center;
+  font-size: 15px;
+  color: var(--text-muted);
+}
+.ask-safety {
+  list-style: none;
+  margin: 40px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 20px;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+.ask-safety li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: help;
+}
+@media (max-width: 640px) {
+  .ask-title {
+    font-size: 30px;
+  }
+}
+
+/* ---------- the overview's way into the scan page ---------- */
+.launcher {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  transition: border-color 0.15s;
+}
+.launcher:hover {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+}
+.launcher-text {
+  flex: 1;
+  font-size: 15px;
+  color: var(--text-faint);
+}
+.launcher-text.pending {
+  color: var(--text);
+}
+
 .seg {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -1465,18 +1784,6 @@ th[aria-sort='descending'] .th-sort {
 }
 
 /* ---------- the scan box's opt-in tests ---------- */
-.opts-advanced {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--border);
-  border-top: 1px solid var(--border);
-}
-@media (max-width: 760px) {
-  .opts-advanced {
-    grid-template-columns: 1fr;
-  }
-}
 .opt {
   display: flex;
   align-items: flex-start;
@@ -1508,11 +1815,6 @@ th[aria-sort='descending'] .th-sort {
   line-height: 1.45;
   color: var(--text-faint);
 }
-.command .opts-advanced:last-child {
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  overflow: hidden;
-}
-
 /* ---------- copyable snippets (Integrations) ---------- */
 .snippet {
   position: relative;

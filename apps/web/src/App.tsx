@@ -250,7 +250,7 @@ function NotFound() {
   );
 }
 
-export function TopBar({ crumbs, actions }: { crumbs: { label: string; href?: string }[]; actions?: ReactNode }) {
+export function TopBar({ crumbs, actions, newScan = true }: { crumbs: { label: string; href?: string }[]; actions?: ReactNode; newScan?: boolean }) {
   return (
     <header className="topbar">
       <div className="crumbs">
@@ -276,10 +276,12 @@ export function TopBar({ crumbs, actions }: { crumbs: { label: string; href?: st
         {tr('Search', 'بحث')} <span className="kbd">⌘K</span>
       </button>
       {actions}
-      <a className="btn primary sm" href="#/new">
-        <Plus size={14} />
-        {tr('New scan', 'فحص جديد')}
-      </a>
+      {newScan ? (
+        <a className="btn primary sm" href="#/new">
+          <Plus size={14} />
+          {tr('New scan', 'فحص جديد')}
+        </a>
+      ) : null}
     </header>
   );
 }
