@@ -16,6 +16,7 @@ import { Menu } from '../components/Menu.js';
 import { PageDrawer } from '../components/PageDrawer.js';
 import { AREA_LABEL, CATEGORY_LABEL, dateTimeText, duration, findingTitle, hostOf, plural, SEVERITY_LABEL, shortUrl, siteKindText, verdictHeadline } from '../format.js';
 import { href, navigate } from '../router.js';
+import { AppMap, type AppState } from '../components/AppMap.js';
 import { Bar, CategoryTag, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
 import { currentLang, tr } from '../i18n.js';
 import { pictureIsLive, quietness, stepIndex, stepName } from '../scan-progress.js';
@@ -1353,6 +1354,7 @@ function CoverageTab({ detail, onOpenPage }: { detail: ScanDetail; onOpenPage: (
   const libraries = cov['libraries'] as { name: string; version: string; advisories: number }[] | undefined;
   return (
     <div className="stack" style={{ gap: 14 }}>
+      <AppMap states={(cov['appMap'] as AppState[] | undefined) ?? []} />
       <div className="two-col">
         <div className="panel panel-pad">
           <div className="kv">

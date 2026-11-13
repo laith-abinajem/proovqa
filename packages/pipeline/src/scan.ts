@@ -27,7 +27,7 @@ import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, checksRunOf, computeScores, tooLittleToScore, type ScanActivity } from './checklist.js';
 import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from './scan-steps.js';
-import { heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult } from './scout.js';
+import { heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult, type ScoutState } from './scout.js';
 import { lockedOut } from './locked-out.js';
 import { writeEnvironment } from './writes.js';
 import { briefBasis, keepBrief, storedBrief, understandApp } from './understand.js';
@@ -264,6 +264,8 @@ async function scoutLogin(o: {
   writes: boolean;
   refuse: (p: Pressed) => string | null;
   entryChoice: string | null;
+  /** The scan's pages left for this account: how far the map may go. */
+  pages: number;
   progress: () => Promise<unknown>;
 }): Promise<{ scouted: ScoutResult | null; held: HeldWrites | null; notes: string[] }> {
   const { run, entryChoice } = o;
@@ -282,6 +284,7 @@ async function scoutLogin(o: {
       onSite: o.onSite,
       allowWrites: o.writes,
       choose: entryChoice,
+      maxScreens: o.pages,
       log: (m) => console.warn(`[scout] ${role}: ${m}`),
     });
     if (scouted.entered) run.enteredApp(scouted, { writes: o.writes, refuse: o.refuse });
@@ -566,6 +569,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const entryWrites = verified && (envType === 'test' || (so.submitForms === true && !wroteBefore));
     // What the lists Scout chose from offered besides: no later test presses them.
     const elsewhere: string[] = [];
+    // The menus, dialogs and panels found inside the app, by account: the app map in the report, with their pictures.
+    const appStates: (ScoutState & { role: string })[] = [];
     let scoutRan = false;
     const loginNotes: string[] = [];
     if (!isFile && crawl && so.logins !== false && !steps.stopping) {
@@ -625,6 +630,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               writes: entryWrites,
               refuse: journeyRefusal,
               entryChoice: row.entryChoice,
+              pages: room,
               progress: () => progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the way into the app…` }, true),
             });
             heldWrites ??= held;
@@ -632,6 +638,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             if (scouted) {
               scoutRan = true;
               elsewhere.push(...(scouted.elsewhere ?? []));
+              appStates.push(...scouted.states.map((st) => ({ ...st, role })));
             }
             await progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the pages this account can see…` }, true);
             const found = await run.discover(loginBrowser, {
@@ -759,6 +766,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         return false;
       }
     };
+    // Each menu, dialog and panel the map opened, as it looked: the report's app map shows them.
+    const appMap = await Promise.all(
+      appStates.map(async (st, i) => {
+        const key = `scans/${scanId}/states/${i}.jpg`;
+        const saved = st.shot ? await saveShot(key, st.shot) : false;
+        return { role: st.role, url: st.url, kind: st.kind, path: st.steps.map(describeStep), ...(saved ? { shotKey: key } : {}) };
+      }),
+    );
 
     // ---- 4. page pass: several pages at once, each worker with its own browser -------------
     // A browser per worker (not one shared browser) so a page that wedges its browser can only
@@ -2247,6 +2262,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       facts,
       ...(appNotReached ? { appNotReached } : {}),
       ...(appBrief ? { appBrief } : {}),
+      ...(appMap.length ? { appMap } : {}),
       checksRun,
       ...(tooLittleTested ? { tooLittleTested } : {}),
       ...(heldWrites ? { heldWrites } : {}),

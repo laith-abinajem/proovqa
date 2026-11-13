@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FlowStep } from '@proov/replay';
-import { firstDataRow, mapRefusal, namesIt, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
+import { describeStep, type FlowStep } from '@proov/replay';
+import { firstDataRow, mapBudget, mapRefusal, namesIt, openedBy, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://app.test';
@@ -18,6 +18,8 @@ interface Page {
   lines?: Record<string, string[]>;
   /** A press that acts and then fails. */
   failsAfter?: string;
+  /** What a press opens on the same page (a menu, a dialog), by the control's name. */
+  overlays?: Record<string, string>;
 }
 
 /** A site as a map from a step's text to where it leads; the screen is named by its address. */
@@ -30,14 +32,16 @@ function site(where: Record<string, string> = {}, o: Page = {}): ScoutBrowser & 
     open: async (url, opt) => {
       opened.push({ url, writes: opt.writes });
       let at = url;
+      let overlay = '';
       let last = { pressed: [] as string[], visible: [] as string[], around: '', stopped: false, missing: false };
       return {
         live: {
           url: () => at,
-          outline: async () => `- heading "${at}"${o.shows?.[at] ? `\n${o.shows[at]}` : ''}`,
+          outline: async () => `- heading "${at}"${o.shows?.[at] ? `\n${o.shows[at]}` : ''}${overlay}`,
           clickables: async () => o.clickables?.[at] ?? [],
           lastStep: () => last,
           lines: async () => o.lines?.[at] ?? [],
+          screenshot: async () => new Uint8Array([1]),
           close: async () => {},
           run: async (step: FlowStep) => {
             last = { pressed: [], visible: [], around: '', stopped: false, missing: false };
@@ -49,6 +53,8 @@ function site(where: Record<string, string> = {}, o: Page = {}): ScoutBrowser & 
             const words = [step.kind === 'select' ? step.value : name];
             last = { pressed: words, visible: words, around: o.around?.[name] ?? '', stopped: false, missing: false };
             if (o.failsAfter === name) return { ok: false as const, problem: 'the page did not answer in time', stopped: false };
+            if (o.overlays?.[name]) overlay += `\n${o.overlays[name]}`;
+            if (where[name]) overlay = '';
             at = where[name] ?? at;
             return { ok: true as const };
           },
@@ -322,6 +328,42 @@ describe('mapping what is inside', () => {
   it('a control that leaves the site is not a page of it', async () => {
     const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Help') }), site({ Help: 'https://elsewhere.test/help' })));
     expect(r.screens).toEqual([]);
+  });
+
+  it('opens a menu on its page, takes its picture, and follows what is inside it', async () => {
+    const b = site({ 'Edit Profile': `${O}/app/profile` }, { overlays: { Account: '- menu "Account":\n  - menuitem "Edit Profile"\n  - menuitem "Clock in/out"' } });
+    const g: ModelGateway = {
+      run: async (req) => {
+        if (req.system.startsWith('You help test')) return { text: inside };
+        if (req.prompt.includes('menuitem "Edit Profile"')) return { text: JSON.stringify({ open: [{ role: 'menuitem', name: 'Edit Profile' }] }) };
+        return { text: opens('Account') };
+      },
+    };
+    const r = await scoutApp(options(g, b));
+    expect(r.states).toHaveLength(1);
+    expect(r.states[0]).toMatchObject({ url: `${O}/login`, kind: 'menu', shot: new Uint8Array([1]) });
+    expect(r.states[0]!.steps.map(describeStep)).toEqual([expect.stringContaining('Account')]);
+    expect(r.screens.map((s) => s.url)).toEqual([`${O}/app/profile`]);
+    expect(b.opened.slice(1).every((x) => !x.writes)).toBe(true);
+  });
+
+  it('a press that changes nothing on its page is no place of its own', async () => {
+    const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Refresh') }), site()));
+    expect(r.states).toEqual([]);
+    expect(r.screens).toEqual([]);
+  });
+
+  it('tells a dialog, a menu and a panel apart, and a page that hardly changed', () => {
+    expect(openedBy('- heading "x"', '- heading "x"\n- dialog "New work order":\n  - textbox "Title"')).toBe('dialog');
+    expect(openedBy('- button "Account"', '- button "Account"\n- menu:\n  - menuitem "Edit Profile"')).toBe('menu');
+    expect(openedBy('- button "Bell"', '- button "Bell"\n- list:\n  - listitem "Invoice paid"\n  - listitem "New lead"\n  - listitem "Booking request"')).toBe('panel');
+    expect(openedBy('- button "Bell"', '- button "Bell"\n- text "Saved"')).toBeNull();
+  });
+
+  it('reaches as far as the scan has pages for, within bounds', () => {
+    expect(mapBudget(undefined)).toMatchObject({ screens: 12, ms: 3 * 60_000 });
+    expect(mapBudget(40)).toEqual({ screens: 40, states: 40, presses: 240, ms: 320_000 });
+    expect(mapBudget(1000)).toMatchObject({ screens: 150, ms: 15 * 60_000 });
   });
 
   it('stops at its limits', async () => {

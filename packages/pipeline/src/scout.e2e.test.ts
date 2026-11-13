@@ -41,10 +41,18 @@ function draw() {
     return;
   }
   const path = location.pathname === '/' || location.pathname === '/login' ? '/app' : location.pathname;
-  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button><button data-go="/app/people">People</button></nav>';
-  const body = path === '/app/notes' ? '<form id="note"><label>Note <input name="note" required></label><button>Save note</button></form>' : path === '/app/people' ? '<p>Nobody yet.</p>' : '<p>Welcome back.</p>';
+  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button><button data-go="/app/people">People</button><button id="acct">Account</button></nav>';
+  const body = path === '/app/notes' ? '<form id="note"><label>Note <input name="note" required></label><button>Save note</button></form>' : path === '/app/people' ? '<p>Nobody yet.</p>' : path === '/app/profile' ? '<p>Your profile.</p>' : '<p>Welcome back.</p>';
   root.innerHTML = menu + '<main><h1>' + path + '</h1>' + body + '</main>';
   for (const b of root.querySelectorAll('[data-go]')) b.onclick = () => go(b.dataset.go);
+  document.getElementById('acct').onclick = () => {
+    const m = document.createElement('div');
+    m.setAttribute('role', 'menu');
+    m.setAttribute('aria-label', 'Account');
+    m.innerHTML = '<button role="menuitem">Edit profile</button>';
+    m.querySelector('button').onclick = () => go('/app/profile');
+    root.appendChild(m);
+  };
   const note = document.getElementById('note');
   if (note) note.onsubmit = async (e) => { e.preventDefault(); await fetch('/api/notes', { method: 'POST', body: '{}' }); };
 }
@@ -54,7 +62,7 @@ draw();
 const scripted: ModelGateway = {
   run: async (req) => {
     if (req.system.startsWith('You help test')) return { text: req.prompt.includes('Your workspaces') ? '{"next":{"kind":"click","target":{"text":"Acme"}},"choosing":"Acme"}' : '{"inside":true,"app":"A notes app"}' };
-    if (req.system.startsWith('You map a web app')) return { text: '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"}]}' };
+    if (req.system.startsWith('You map a web app')) return { text: req.prompt.includes('menuitem "Edit profile"') ? '{"open":[{"role":"menuitem","name":"Edit profile"}]}' : '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"},{"role":"button","name":"Account"}]}' };
     return { text: '{"verdict":"unsure"}' };
   },
 };
@@ -83,7 +91,7 @@ async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGatew
   const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}) });
   const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   const visited = (await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId))).map((p) => new URL(p.url ?? '').pathname);
-  const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string };
+  const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string; appMap?: { role: string; kind: string; path: string[]; shotKey?: string }[] };
   return { out, row: row!, cov, visited, posts };
 }
 
@@ -105,6 +113,14 @@ describe('an app with no links behind its login', () => {
     expect(cov.appNotReached).toBeUndefined();
     expect(Object.keys(row.scores as object).length).toBeGreaterThan(0);
     expect(out.status).toBe('done');
+    expect(posts).toEqual([]);
+  }, 300_000);
+
+  it('opens the account menu, keeps its picture, and tests the page inside it', async () => {
+    const { cov, visited, posts } = await scan({ ai: true });
+    expect(cov.appMap).toEqual([expect.objectContaining({ role: 'owner', kind: 'menu', path: [expect.stringContaining('Account')], shotKey: expect.stringMatching(/\/states\/0\.jpg$/) })]);
+    expect(await storage.get(cov.appMap![0]!.shotKey!)).toBeTruthy();
+    expect(visited).toContain('/app/profile');
     expect(posts).toEqual([]);
   }, 300_000);
 

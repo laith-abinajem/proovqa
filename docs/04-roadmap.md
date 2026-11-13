@@ -281,6 +281,15 @@ Too much for one block of weeks, so it is split. Durations are estimates for one
 - **Experience round** (step 7b): pattern matching, ranking, run within budget; stats per pattern.
 - **Feature test mode**: feature/acceptance-criteria intake (text + Jira/Linear/GitHub), scope-to-change, pass/fail-per-criterion result, re-run on demand/schedule/webhook. The recurring product — pilot it with a design-partner team that has 0–1 QA.
 
+### Whole-app coverage (founder, 2026-11-13)
+
+Founder, after a scan of a large CRM reached 7 of its ~15 sections: the AI should tour the whole app first, understand the business and every user's journeys, plan for full coverage, and the checks then run on every page and state.
+
+1. **See the whole app** — ✅ built 2026-11-13. The map grows with the scan's pages (12–150 screens, 3–15 min) instead of a fixed 12 screens / 60 presses / 3 min. A press that opens a menu, dialog or panel without leaving the page is a place of its own: pictured, and mapped inside, two levels deep (account menu → Edit Profile). *Coverage → Inside the app* lists them. (`packages/pipeline/src/scout.ts` `mapInside`, `openedBy`, `mapBudget`.)
+2. **Every place, and its permissions** — next. Back to the chooser for each workspace, organization or branch the account has (up to 5, test sites only, as switching sends a request); each mapped; a table of sections × places (opens / hidden / error), and a flag on a page that opens by its address where the menu hides it. Test data still only in the place the owner named.
+3. **Understand first, then test** — after 2. The AI's tour becomes a written picture of the business and each role's journeys, a coverage plan with a percentage (sections, menus and dialogs, journeys, forms) and what is missing and why, then every journey walked.
+4. **Checks on the opened states** — with 2: the page checks (console errors, accessibility, broken controls) on each menu, dialog and panel, not only their pictures.
+
 ### Platform direction: Salla first
 
 Decided 2026-10-28 (founder delegated the choice). Facts as of that date:

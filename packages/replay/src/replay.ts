@@ -437,6 +437,8 @@ export interface StepSession {
   lastStep(): LastStep;
   /** The lines of text the page shows. */
   lines(): Promise<string[]>;
+  /** What the page looks like now (a JPEG of the window), or null when the browser could not take it. */
+  screenshot(): Promise<Uint8Array | null>;
   url(): string;
   close(): Promise<void>;
 }
@@ -495,6 +497,7 @@ export async function openStepSession(ctx: BrowserContext, startUrl: string, o: 
     clickables: () => page.evaluate(clickableTexts, MAX_CLICKABLES).catch(() => []),
     lastStep: () => last,
     lines: async () => (await bodyText(page)).split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 400),
+    screenshot: () => page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null),
     url: () => page.url(),
     close: () => page.close().catch(() => {}),
   };
