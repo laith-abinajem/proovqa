@@ -10,20 +10,29 @@ export interface MenuItem {
   icon?: ReactNode;
 }
 
+const MENU_WIDTH = 250;
+
 /** Small dropdown menu (closes on outside click / Escape). */
 export function Menu({ label, icon, items }: { label: string; icon?: ReactNode; items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
+  // Opens toward the side with room: rightward from a button on the left, leftward near the right edge.
+  const [alignEnd, setAlignEnd] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, open, useCallback(() => setOpen(false), []));
+  const toggle = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!open && r) setAlignEnd(document.documentElement.dir === 'rtl' ? r.right - MENU_WIDTH < 16 : r.left + MENU_WIDTH > window.innerWidth - 16);
+    setOpen((o) => !o);
+  };
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button className="btn sm" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button className="btn sm" onClick={toggle} aria-expanded={open}>
         {icon}
         {label}
         <ChevronDown size={13} />
       </button>
       {open ? (
-        <div role="menu" className="popover end" style={{ minWidth: 250 }}>
+        <div role="menu" className={`popover${alignEnd ? ' end' : ''}`} style={{ minWidth: MENU_WIDTH }}>
           {items.map((it) => {
             const inner = (
               <>

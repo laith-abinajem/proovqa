@@ -426,8 +426,10 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
         <div className="score-block">
           <ScoreRing score={score} />
           <div className="stack" style={{ gap: 6 }}>
-            <div className="eyebrow">{tr('Score', 'الدرجة')}</div>
-            <Grade score={score} large />
+            <div className="row" style={{ gap: 10 }}>
+              <span className="eyebrow">{tr('Score', 'الدرجة')}</span>
+              <Grade score={score} large />
+            </div>
             {checksRun ? (
               <div className="faint" style={{ fontSize: 12 }}>
                 {typeof cov['tooLittleTested'] === 'string'
@@ -440,7 +442,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       </div>
 
       <div className="toolbar">
-        <button className="btn sm" onClick={() => void rerun()}>
+        <button className="btn primary sm" onClick={() => void rerun()}>
           <RefreshCcw size={13} /> {tr('Run again', 'إعادة الفحص')}
         </button>
         <Menu
