@@ -22,6 +22,8 @@ import {
   type VaultKey,
 } from '@proov/auth-kit';
 import { BrowserSession, type ContextOptions } from '@proov/browser';
+import { siteLinks } from '@proov/crawler';
+import { FEW_LINKS } from '@proov/profiler';
 import { inboxAddress } from '@proov/core/inbox';
 import { schema, type Db } from '@proov/db';
 import { gatekeeperCheck } from '@proov/gatekeeper';
@@ -98,7 +100,13 @@ export function loginUrlProblem(loginUrl: string, origin: string, opts: { allowH
  *  load of the page it ends on. */
 export async function detectLoginWall(
   target: string,
-  opts: { trustTargets: boolean; userAgent: string; fetchImpl?: typeof fetch },
+  opts: {
+    trustTargets: boolean;
+    userAgent: string;
+    fetchImpl?: typeof fetch;
+    /** The page as a browser draws it (drawPage), for an app whose sign-in form only its scripts draw; null when none is free. */
+    draw?: (url: string, allowPrivate: boolean) => Promise<{ finalUrl: string; body: string | null } | null>;
+  },
 ): Promise<{ loginWall: boolean; loginUrl?: string }> {
   if (!/^https?:\/\//i.test(target)) return { loginWall: false };
   const host = new URL(target).hostname;
@@ -108,12 +116,33 @@ export async function detectLoginWall(
   if (looksLikeSignIn(gate.finalUrl)) return { loginWall: true, loginUrl: gate.finalUrl };
   try {
     const res = await (opts.fetchImpl ?? guardedFetch({ allowPrivate }))(gate.finalUrl, { headers: { 'user-agent': opts.userAgent }, signal: AbortSignal.timeout(15_000) });
-    if (hasPasswordField((await readCappedText(res, 500_000)).text)) return { loginWall: true, loginUrl: gate.finalUrl };
+    const html = (await readCappedText(res, 500_000)).text;
+    if (hasPasswordField(html)) return { loginWall: true, loginUrl: gate.finalUrl };
+    // A page drawn by scripts shows its sign-in form only in a browser: HTML with almost no links is such a page.
+    if (opts.draw && siteLinks(html, gate.finalUrl, target).length < FEW_LINKS) {
+      const drawn = await opts.draw(gate.finalUrl, allowPrivate);
+      if (drawn && (looksLikeSignIn(drawn.finalUrl) || hasPasswordField(drawn.body ?? ''))) return { loginWall: true, loginUrl: drawn.finalUrl };
+    }
   } catch (e) {
     // The safety check already reached the site; a failed second read only means "not detected".
     console.warn(`[logins] login-page check could not read ${gate.finalUrl}: ${(e as Error).message}`);
   }
   return { loginWall: false };
+}
+
+/** A page as a browser draws it, in a browser of its own; null when it could not be drawn. */
+export async function drawPage(url: string, ctxOpts: ContextOptions): Promise<{ finalUrl: string; body: string | null } | null> {
+  const browser = new BrowserSession();
+  try {
+    await browser.open();
+    const page = await browser.render(await browser.newContext(ctxOpts), url);
+    return { finalUrl: page.finalUrl, body: page.body };
+  } catch (e) {
+    console.warn(`[logins] the page could not be drawn in a browser: ${(e as Error).message.split('\n')[0]}`);
+    return null;
+  } finally {
+    await browser.close().catch((e: unknown) => console.warn(`[logins] closing the drawing browser failed: ${(e as Error).message}`));
+  }
 }
 
 export async function listLogins(db: Db, projectId: string, vk?: VaultKey): Promise<LoginSummary[]> {

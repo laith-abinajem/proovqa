@@ -2,7 +2,7 @@ import { MemoryInbox, vaultKeyFrom } from '@proov/auth-kit';
 import { createDb, schema } from '@proov/db';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { deleteLogin, detectLoginWall, listLogins, loginsForScan, loginUrlProblem, openCredentials, openLogin, purgeExpiredLogins, ROLE_NAME, saveLogin } from './logins.js';
+import { deleteLogin, detectLoginWall, drawPage, listLogins, loginsForScan, loginUrlProblem, openCredentials, openLogin, purgeExpiredLogins, ROLE_NAME, saveLogin } from './logins.js';
 import { getOrCreateProject } from './project.js';
 import { TEST_DB_URL } from './test-db.js';
 import { customerTodos } from './todos.js';
@@ -126,6 +126,8 @@ describe('detectLoginWall', () => {
       if (req.url === '/') return res.writeHead(302, { location: '/login?next=%2F' }).end();
       if (req.url?.startsWith('/login')) return res.writeHead(200, { 'content-type': 'text/html' }).end('<div id="app"></div>');
       if (req.url === '/portal') return res.writeHead(200, { 'content-type': 'text/html' }).end('<form><input name="u"><input type="password" name="p"></form>');
+      if (req.url === '/app') return res.writeHead(200, { 'content-type': 'text/html' }).end('<div id="root"></div><script src="/main.js"></script>');
+      if (req.url === '/news') return res.writeHead(200, { 'content-type': 'text/html' }).end(Array.from({ length: 8 }, (_, i) => `<a href="/news/${i}">Story ${i}</a>`).join(''));
       return res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Open shop</h1>');
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -137,10 +139,37 @@ describe('detectLoginWall', () => {
       expect(await detectLoginWall(`${base}/shop`, o)).toEqual({ loginWall: false });
       // Private addresses are only checked in local development.
       expect(await detectLoginWall(`${base}/`, { ...o, trustTargets: false })).toEqual({ loginWall: false });
+      // An app drawn by scripts (almost no links in its HTML) is drawn in a browser; one with links is not drawn at all.
+      const drawn: string[] = [];
+      const draw = async (url: string) => (drawn.push(url), url.endsWith('/app') ? { finalUrl: `${base}/app#/sign-in`, body: '<form><input type="email"><input type="password"></form>' } : { finalUrl: url, body: '<h1>Welcome</h1>' });
+      expect(await detectLoginWall(`${base}/app`, { ...o, draw })).toEqual({ loginWall: true, loginUrl: `${base}/app#/sign-in` });
+      expect(await detectLoginWall(`${base}/shop`, { ...o, draw })).toEqual({ loginWall: false });
+      expect(await detectLoginWall(`${base}/news`, { ...o, draw })).toEqual({ loginWall: false });
+      expect(drawn).toEqual([`${base}/app`, `${base}/shop`]);
+      // No browser free: what the HTML shows is the answer.
+      expect(await detectLoginWall(`${base}/app`, { ...o, draw: async () => null })).toEqual({ loginWall: false });
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
   });
+});
+
+describe('drawPage', () => {
+  it('draws what only scripts show: a sign-in form an app builds after loading', async () => {
+    const { createServer } = await import('node:http');
+    const server = createServer((_req, res) =>
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<div id="root"></div><script>document.getElementById("root").innerHTML = "<form><input type=email><input type=password></form>";</script>'),
+    );
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    try {
+      const drawn = await drawPage(url, { allowPrivate: true });
+      expect(drawn?.finalUrl).toBe(url);
+      expect(drawn?.body).toContain('type="password"');
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  }, 60_000);
 });
 
 describe('to-dos for logins', () => {

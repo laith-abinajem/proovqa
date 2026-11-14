@@ -14,7 +14,7 @@
 
 import { inboxAddress } from '@proov/core/inbox';
 import { schema } from '@proov/db';
-import { deleteLogin, detectLoginWall, getOrCreateProject, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, siteHeaders, testSavedLogin } from '@proov/pipeline';
+import { deleteLogin, detectLoginWall, drawPage, getOrCreateProject, isVerified, listLogins, loginShotKey, loginUrlProblem, ROLE_NAME, saveLogin, siteHeaders, testSavedLogin } from '@proov/pipeline';
 import { isPrivateOrReservedHost } from '@proov/safety';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -58,7 +58,17 @@ export function registerLoginRoutes(app: FastifyInstance, ctx: ApiContext): void
   app.post('/api/sites/login-check', async (req, reply) => {
     const t = cleanTarget((req.body as { target?: string } | null)?.target);
     if ('error' in t) return reply.code(400).send(t);
-    return detectLoginWall(t.target, { trustTargets: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, userAgent: ctx.cfg.SCANNER_USER_AGENT });
+    // An app drawn by scripts is drawn in a browser when one is free; without one, the check says what its HTML shows.
+    const draw = async (url: string, allowPrivate: boolean) => {
+      const release = takeBrowserSlot();
+      if (!release) return null;
+      try {
+        return await drawPage(url, { allowPrivate });
+      } finally {
+        release();
+      }
+    };
+    return detectLoginWall(t.target, { trustTargets: ctx.cfg.LOCAL_DEV_TRUST_TARGETS, userAgent: ctx.cfg.SCANNER_USER_AGENT, draw });
   });
 
   app.post('/api/sites', async (req, reply) => {
