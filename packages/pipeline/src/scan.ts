@@ -57,7 +57,7 @@ import { alsoFoundOf, changeBrief, changeComment, judgeApiPass, judgeFailure, MA
 import { apiWriteRefusal, graphqlOutlineOf, graphqlReads, runApiChecks } from './api-checks.js';
 import { authChanged, runAuthChecks } from './auth-checks.js';
 import { runChecks } from './checks-run.js';
-import { journeyRefusal, planJourneys } from './journeys.js';
+import { journeyBudget, journeyRefusal, planJourneys } from './journeys.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { postTicketComment, ticketForProject, trackerSiteFor, type CommentOnTicket, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
@@ -680,6 +680,12 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             for (const p of work) p.full = fullRole.has(p.key);
             pages.push(...work);
             roles.set(role, run);
+            // What went wrong on a press while mapping, put on the page it happened on, with the presses that reach it.
+            for (const problem of scouted?.problems ?? []) {
+              const at = work.find((x) => routePattern(x.url) === routePattern(problem.url)) ?? work[0] ?? home;
+              const reach = problem.steps.map(describeStep).join(' › ');
+              cands.push(scope({ ...problem.candidate, detail: [problem.candidate.detail, `Reached by: ${reach}, on ${problem.url}.`].filter(Boolean).join(' ') }, { ...at, url: problem.url, role }, 'chromium'));
+            }
             if (scouted?.entered && scouted.chose && scouted.elsewhere?.length) {
               if (entryWrites && creds.kind === 'password') placeRuns.push({ role, loginId: row.id, creds, main: placeFrom(scouted.chose, scouted, { named: false }), offered: scouted.elsewhere });
               else if (entryWrites) loginNotes.push(`As "${role}", Proov tested "${scouted.chose}" only: a pasted session cannot be signed in again for each place, and switching it would switch the browser it came from.`);
@@ -1325,9 +1331,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         try {
           const origin = new URL(startUrl).origin;
           const accounts = logins.filter((l) => l.ok && l.landingUrl && sameSite(l.landingUrl, origin)).map((l) => ({ name: l.role, startUrl: l.landingUrl! }));
-          const seen = pages.filter((p) => p.tested && !p.role && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}) }));
+          // Planned from everything tested, inside the app too, and what its menus and dialogs opened: each account's own tasks.
+          const seen = pages.filter((p) => p.tested && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) }));
+          const opens = appStates.map((st) => ({ role: st.role, url: st.url, path: st.steps.map(describeStep) }));
           await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
-          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts, ...(appBrief ? { brief: appBrief } : {}) });
+          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts, max: journeyBudget(maxPages), opens, ...(appBrief ? { brief: appBrief } : {}) });
           if (plan.note) journeys.notes.push(plan.note);
           const n = plan.journeys.length;
           const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: (p) => journeyRefusal(p) ?? stay(p), message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
@@ -1905,7 +1913,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               others.push({ name, entered: false, confirmed: false, why: out.message, found: new Map(), states: 0 });
               continue;
             }
-            const s = await scoutApp({ gateway, browser: run.scoutBrowser(pb, journeyRefusal), landing: out.landingUrl, origin, onSite, allowWrites: entryWrites, choose: name, maxScreens: pr.main.found.size, log: (m) => console.warn(`[places] ${pr.role} in ${name}: ${m}`) });
+            const s = await scoutApp({ gateway, browser: run.scoutBrowser(pb, journeyRefusal), landing: out.landingUrl, origin, onSite, allowWrites: entryWrites, choose: name, maxScreens: pr.main.found.size, checks: false, log: (m) => console.warn(`[places] ${pr.role} in ${name}: ${m}`) });
             others.push(placeFrom(name, s, { named: true }));
           }
           const places = [pr.main, ...others];

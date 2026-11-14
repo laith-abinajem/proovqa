@@ -41,15 +41,19 @@ function draw() {
     return;
   }
   const path = location.pathname === '/' || location.pathname === '/login' ? '/app' : location.pathname;
-  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button>' + (localStorage.getItem('workspace') === 'beta' ? '' : '<button data-go="/app/people">People</button>') + '<button id="acct">Account</button></nav>';
+  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button>' + (localStorage.getItem('workspace') === 'beta' ? '' : '<button data-go="/app/people">People</button>') + '<button id="acct">Account</button><button id="sync">Sync</button></nav>';
   const body = path === '/app/notes' ? '<form id="note"><label>Note <input name="note" required></label><button>Save note</button></form>' : path === '/app/people' ? '<p>Nobody yet.</p>' : path === '/app/profile' ? '<p>Your profile.</p>' : '<p>Welcome back.</p>';
   root.innerHTML = menu + '<main><h1>' + path + '</h1>' + body + '</main>';
   for (const b of root.querySelectorAll('[data-go]')) b.onclick = () => go(b.dataset.go);
+  document.getElementById('sync').onclick = async () => {
+    const r = await fetch('/api/sync');
+    if (!r.ok) root.insertAdjacentHTML('beforeend', '<p role="alert">Request failed</p>');
+  };
   document.getElementById('acct').onclick = () => {
     const m = document.createElement('div');
     m.setAttribute('role', 'menu');
     m.setAttribute('aria-label', 'Account');
-    m.innerHTML = '<button role="menuitem">Edit profile</button>';
+    m.innerHTML = '<button role="menuitem">Edit profile</button><button role="menuitem"><svg width="10" height="10"></svg></button>';
     m.querySelector('button').onclick = () => go('/app/profile');
     root.appendChild(m);
   };
@@ -66,7 +70,7 @@ const scripted: ModelGateway = {
       return { text: req.prompt.includes('Your workspaces') ? `{"next":{"kind":"click","target":{"text":"${pick}"}},"choosing":"${pick}"}` : '{"inside":true,"app":"A notes app"}' };
     }
     if (req.system.startsWith('You read what a chooser')) return { text: req.prompt.includes('Beta') ? '{"places":["Beta"]}' : '{"places":[]}' };
-    if (req.system.startsWith('You map a web app')) return { text: req.prompt.includes('menuitem "Edit profile"') ? '{"open":[{"role":"menuitem","name":"Edit profile"}]}' : '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"},{"role":"button","name":"Account"}]}' };
+    if (req.system.startsWith('You map a web app')) return { text: req.prompt.includes('menuitem "Edit profile"') ? '{"open":[{"role":"menuitem","name":"Edit profile"}]}' : '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"},{"role":"button","name":"Account"},{"role":"button","name":"Sync"}]}' };
     return { text: '{"verdict":"unsure"}' };
   },
 };
@@ -83,6 +87,7 @@ async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGatew
   server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/api/login') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"token":"t"}');
     if (req.method !== 'GET') posts.push(`${req.method} ${req.url}`);
+    if (req.url === '/api/sync') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"down"}');
     if ((req.url ?? '').startsWith('/api/')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
     res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
   });
@@ -96,7 +101,7 @@ async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGatew
   const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   const visited = (await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId))).map((p) => new URL(p.url ?? '').pathname);
   const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string; appMap?: { role: string; kind: string; path: string[]; shotKey?: string }[]; places?: { role: string; places: { name: string; entered: boolean }[]; rows: { route: string; reach: string[] }[] }[] };
-  const found = await db.select({ ruleId: schema.findings.ruleId, type: schema.findings.type, url: schema.findings.url }).from(schema.findings).where(eq(schema.findings.scanId, scanId));
+  const found = await db.select({ ruleId: schema.findings.ruleId, type: schema.findings.type, url: schema.findings.url, actual: schema.findings.actual }).from(schema.findings).where(eq(schema.findings.scanId, scanId));
   return { out, row: row!, cov, visited, posts, found };
 }
 
@@ -127,6 +132,14 @@ describe('an app with no links behind its login', () => {
     expect(await storage.get(cov.appMap![0]!.shotKey!)).toBeTruthy();
     expect(visited).toContain('/app/profile');
     expect(posts).toEqual([]);
+  }, 300_000);
+
+  it('a press the site answers with a failure, and a menu item with no name, are findings with the presses that reach them', async () => {
+    const { found } = await scan({ ai: true });
+    const failing = found.find((f) => f.ruleId === 'ui-error-after-click');
+    expect(failing).toMatchObject({ url: expect.stringMatching(/\/app$/) });
+    const unnamed = found.find((f) => (f.ruleId ?? '').startsWith('a11y-') && /Click button "Account"/.test(f.actual ?? ''));
+    expect(unnamed).toBeDefined();
   }, 300_000);
 
   it('enters every workspace the chooser offers, and marks a section one hides but opens by its address', async () => {

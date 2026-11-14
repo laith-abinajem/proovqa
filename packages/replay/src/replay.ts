@@ -4,7 +4,7 @@
 // "stopped", not failed — sending was off), and a step that deletes, cancels or logs out is
 // never pressed in a replay.
 
-import { inPage, phoneTail, safeRoute } from '@proov/browser';
+import { inPage, phoneTail, runAxeWithin, safeRoute, type DetectorCandidate } from '@proov/browser';
 import { isOnSite, labelRisk } from '@proov/safety';
 import type { BrowserContext, ElementHandle, Page, Route } from 'playwright';
 import { describeStep, type Flow, type FlowStep } from './flow.js';
@@ -238,6 +238,8 @@ export interface LastStep {
   around: string;
   stopped: boolean;
   missing: boolean;
+  /** A write to another site (an outside service the app saves through) was stopped. */
+  stoppedElsewhere?: boolean;
 }
 const NO_STEP: LastStep = { pressed: [], visible: [], around: '', stopped: false, missing: false };
 const NO_PICKS = { words: [], around: '', alone: false };
@@ -404,21 +406,25 @@ async function runStep(page: Page, step: FlowStep, timeout: number, refuse?: (p:
   }
 }
 
-/** A new page under the replay's rules: dialogs dismissed and, without permission, every write
- *  stopped. `blocked()` counts the site's own stopped writes (an analytics beacon does not count). */
-async function guardedPage(ctx: BrowserContext, startUrl: string, allowWrites: boolean): Promise<{ page: Page; blocked: () => number }> {
+/** A new page under the replay's rules: dialogs dismissed and, without permission, every write stopped. `blocked()`
+ *  counts the site's own stopped writes, `blockedElsewhere()` those to other sites (a beacon counts in neither). */
+async function guardedPage(ctx: BrowserContext, startUrl: string, allowWrites: boolean): Promise<{ page: Page; blocked: () => number; blockedElsewhere: () => number }> {
   const page = await ctx.newPage();
   page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   let blockedWrites = 0;
+  let blockedOff = 0;
   if (!allowWrites) {
     await page.route('**/*', safeRoute((route: Route) => {
       const r = route.request();
       if (!isWrite(r.method())) return route.fallback();
-      if (isOnSite(r.url(), startUrl) && r.resourceType() !== 'ping') blockedWrites++;
+      if (r.resourceType() !== 'ping') {
+        if (isOnSite(r.url(), startUrl)) blockedWrites++;
+        else blockedOff++;
+      }
       return route.abort('blockedbyclient');
     }));
   }
-  return { page, blocked: () => blockedWrites };
+  return { page, blocked: () => blockedWrites, blockedElsewhere: () => blockedOff };
 }
 
 /** One step's result in a step session: done, or why not; `stopped` when sending was off. */
@@ -439,6 +445,10 @@ export interface StepSession {
   lines(): Promise<string[]>;
   /** What the page looks like now (a JPEG of the window), or null when the browser could not take it. */
   screenshot(): Promise<Uint8Array | null>;
+  /** The site's own answers of 500 or above since the page opened, oldest first. */
+  serverErrors(): { status: number; url: string }[];
+  /** WCAG violations inside what is open over the page (`selectors`: a dialog, a menu), not the page behind it. */
+  axeWithin(selectors: string[]): Promise<DetectorCandidate[]>;
   url(): string;
   close(): Promise<void>;
 }
@@ -466,7 +476,11 @@ const clickableTexts = inPage((max: number): string[] => {
 /** Opens `startUrl` for a step session, or says why it did not open. */
 export async function openStepSession(ctx: BrowserContext, startUrl: string, o: ReplayOptions): Promise<StepSession | { problem: string }> {
   const timeout = o.stepTimeoutMs ?? 8000;
-  const { page, blocked } = await guardedPage(ctx, startUrl, o.allowWrites);
+  const { page, blocked, blockedElsewhere } = await guardedPage(ctx, startUrl, o.allowWrites);
+  const failed: { status: number; url: string }[] = [];
+  page.on('response', (r) => {
+    if (r.status() >= 500 && isOnSite(r.url(), startUrl)) failed.push({ status: r.status(), url: r.url() });
+  });
   try {
     await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await settle(page);
@@ -482,13 +496,14 @@ export async function openStepSession(ctx: BrowserContext, startUrl: string, o: 
       const never = neverReplayed(step);
       if (never) return { ok: false, problem: never, stopped: false };
       const sentBefore = blocked();
+      const offBefore = blockedElsewhere();
       let r: StepProblem;
       try {
         r = await runStep(page, step, timeout, o.refuse, o.readPicks);
       } catch (e) {
         r = { problem: (e as Error).message.split('\n')[0] || 'the step could not run' };
       }
-      last = { ...NO_STEP, ...pressedBy.get(page), stopped: blocked() > sentBefore, missing: !!r?.missing };
+      last = { ...NO_STEP, ...pressedBy.get(page), stopped: blocked() > sentBefore, missing: !!r?.missing, ...(blockedElsewhere() > offBefore ? { stoppedElsewhere: true } : {}) };
       if (!r) return { ok: true };
       // As in a replay: once a write was stopped, a later failure is explained by sending being off.
       return { ok: false, problem: r.problem, stopped: !r.never && blocked() > 0 };
@@ -498,6 +513,8 @@ export async function openStepSession(ctx: BrowserContext, startUrl: string, o: 
     lastStep: () => last,
     lines: async () => (await bodyText(page)).split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 400),
     screenshot: () => page.screenshot({ type: 'jpeg', quality: 65 }).catch(() => null),
+    serverErrors: () => [...failed],
+    axeWithin: (selectors) => runAxeWithin(page, selectors),
     url: () => page.url(),
     close: () => page.close().catch(() => {}),
   };

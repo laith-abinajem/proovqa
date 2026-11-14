@@ -8,7 +8,7 @@ const answering = (text: string): ModelGateway & { prompts: string[] } => {
   const prompts: string[] = [];
   return { prompts, run: async (req) => (prompts.push(req.prompt), { text }) };
 };
-const scouted = (o: Partial<ScoutResult>): ScoutResult => ({ entered: true, steps: [], picks: [], screens: [], states: [], ...o });
+const scouted = (o: Partial<ScoutResult>): ScoutResult => ({ entered: true, steps: [], picks: [], screens: [], states: [], problems: [], ...o });
 
 describe('the other places a chooser offered', () => {
   it('keeps only names the chooser itself offered, at most a few', async () => {
@@ -75,7 +75,7 @@ describe('what each place reaches', () => {
       open: async (url, o) => {
         opened.push({ url, writes: o.writes, place: o.state === insideBeta ? 'Beta' : 'elsewhere' });
         return {
-          live: { url: () => url, lines: async () => ['People'], outline: async () => '', clickables: async () => [], lastStep: () => ({ pressed: [], visible: [], around: '', stopped: false, missing: false }), run: async () => ({ ok: true as const }), screenshot: async () => null, close: async () => {} },
+          live: { url: () => url, lines: async () => ['People'], outline: async () => '', clickables: async () => [], lastStep: () => ({ pressed: [], visible: [], around: '', stopped: false, missing: false }), run: async () => ({ ok: true as const }), screenshot: async () => null, serverErrors: () => [], axeWithin: async () => [], close: async () => {} },
           state: async () => ({ cookies: [], origins: [] }),
           close: async () => {},
         };

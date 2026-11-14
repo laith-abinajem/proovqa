@@ -51,10 +51,34 @@ export async function contrastFailures(page: Page): Promise<string[]> {
   return page.evaluate(contrastInPage);
 }
 
+/** What opens over a page: a dialog, a menu, a list of options. */
+export const OVERLAY_SELECTORS = ['[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]', 'dialog[open]'];
+
+const runAxeWithinInPage = inPage(async (selectors: string[]) => {
+  const include = selectors.filter((s) => document.querySelector(s)).map((s) => [s]);
+  if (!include.length) return { violations: [], incomplete: [] };
+  // @ts-expect-error axe is injected by runAxeWithin before this runs
+  return await axe.run({ include }, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+    rules: { 'target-size': { enabled: true } },
+  });
+});
+
+/** WCAG violations inside what is open over the page (`selectors`), not the page behind it, which its own pass checks.
+ *  Only violations: what axe could not decide inside a menu is not worth a reviewer's time. */
+export async function runAxeWithin(page: Page, selectors: string[]): Promise<DetectorCandidate[]> {
+  await page.evaluate(AXE_SOURCE);
+  const results = (await page.evaluate(runAxeWithinInPage, selectors)) as { violations: AxeResult[]; incomplete: AxeResult[] };
+  return candidatesFrom(page, { violations: results.violations, incomplete: [] });
+}
+
 export async function runAxe(page: Page): Promise<DetectorCandidate[]> {
   await page.evaluate(AXE_SOURCE);
   const results = (await page.evaluate(runAxeInPage)) as { violations: AxeResult[]; incomplete: AxeResult[] };
+  return candidatesFrom(page, results);
+}
 
+async function candidatesFrom(page: Page, results: { violations: AxeResult[]; incomplete: AxeResult[] }): Promise<DetectorCandidate[]> {
   const out: DetectorCandidate[] = [];
   // Rules our own detectors already cover (avoid reporting the same issue twice).
   const DUPLICATES = new Set(['document-title']);

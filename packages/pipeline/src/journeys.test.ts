@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { judgeCheck } from './change.js';
 import { buildChecklist } from './checklist.js';
 import { groupCandidates } from './findings.js';
-import { defaultJourneys, journeyRefusal, MAX_JOURNEYS, planJourneys } from './journeys.js';
+import { defaultJourneys, journeyBudget, journeyRefusal, planJourneys } from './journeys.js';
 import type { ModelGateway } from './triage.js';
 
 /** A scan where every kind of check ran. */
@@ -15,6 +15,27 @@ const app = { ...shop, profiles: ['P1', 'P4'] as ('P1' | 'P2' | 'P3' | 'P4')[], 
 const answer = (text: string | Error): ModelGateway => ({ run: () => (text instanceof Error ? Promise.reject(text) : Promise.resolve({ text })) });
 
 describe('the main journeys', () => {
+  it('a larger scan walks more journeys', () => {
+    expect([journeyBudget(1), journeyBudget(10), journeyBudget(40), journeyBudget(150)]).toEqual([2, 2, 4, 8]);
+  });
+
+  it('plans from the pages each account saw and the menus and dialogs opened inside the app, and walks no more than asked', async () => {
+    const prompts: { system: string; prompt: string }[] = [];
+    const many = JSON.stringify({ checks: Array.from({ length: 9 }, (_, i) => ({ name: `Journey ${i}`, verify: 'It opens', startUrl: `${O}/app` })) });
+    const g: ModelGateway = { run: async (req) => (prompts.push(req), { text: many }) };
+    const { journeys } = await planJourneys(g, app, {
+      origin: O,
+      pages: [{ url: `${O}/app/work-orders`, title: 'Work orders', role: 'owner' }],
+      roles: [{ name: 'owner', startUrl: `${O}/app` }],
+      max: 4,
+      opens: [{ role: 'owner', url: `${O}/app`, path: ['Click button "Account"'] }],
+    });
+    expect(journeys).toHaveLength(4);
+    expect(prompts[0]!.system).toContain('At most 4 journeys');
+    expect(prompts[0]!.prompt).toContain('/app/work-orders — Work orders (signed in as owner)');
+    expect(prompts[0]!.prompt).toContain('<inside>\nas owner, on ');
+  });
+
   it('a shop gets the money tour from its home page; an app gets its main area as the first test account', () => {
     expect(defaultJourneys(shop, { origin: O, roles: [] })).toEqual([expect.objectContaining({ name: 'Money tour: from a product to checkout', startUrl: `${O}/`, verify: expect.stringContaining('Stop before paying') })]);
     expect(defaultJourneys(app, { origin: O, roles: [{ name: 'admin', startUrl: `${O}/dashboard` }, { name: 'viewer', startUrl: `${O}/home` }] })).toEqual([
@@ -55,27 +76,27 @@ describe('the main journeys', () => {
         { name: 'As a stranger', verify: 'x', startUrl: `${O}/`, role: 'nobody' },
       ],
     });
-    const { journeys, note } = await planJourneys(answer(reply), shop, { origin: O, pages: [{ url: `${O}/`, title: 'Home' }], roles: [{ name: 'admin', startUrl: `${O}/admin` }] });
+    const { journeys, note } = await planJourneys(answer(reply), shop, { origin: O, pages: [{ url: `${O}/`, title: 'Home' }], roles: [{ name: 'admin', startUrl: `${O}/admin` }], max: 3 });
     expect(note).toBeUndefined();
     expect(journeys.map((j) => j.name)).toEqual(['Buy a phone case', 'Search the shop', 'Orders as admin']);
-    expect(journeys.length).toBeLessThanOrEqual(MAX_JOURNEYS);
+    expect(journeys.length).toBeLessThanOrEqual(3);
     expect(journeys[0]!.verify).toMatch(/Stop before paying or placing the order/);
     expect(journeys[1]!.verify).not.toMatch(/Stop before/);
     expect(journeys[2]).toMatchObject({ role: 'admin' });
   });
 
   it('without a usable plan the defaults are walked, and the scan says why', async () => {
-    const down = await planJourneys(answer(new Error('This month’s AI allowance is used up')), shop, { origin: O, pages: [], roles: [] });
+    const down = await planJourneys(answer(new Error('This month’s AI allowance is used up')), shop, { origin: O, pages: [], roles: [], max: 3 });
     expect(down.journeys.map((j) => j.name)).toEqual(['Money tour: from a product to checkout']);
     expect(down.note).toMatch(/AI journey planning was not available \(This month’s AI allowance is used up\)/);
-    const unread = await planJourneys(answer('no json'), shop, { origin: O, pages: [], roles: [] });
+    const unread = await planJourneys(answer('no json'), shop, { origin: O, pages: [], roles: [], max: 3 });
     expect(unread.journeys).toHaveLength(1);
     expect(unread.note).toBe("The journey plan could not be read, so only the site's default journeys were walked.");
     const twice = `{"checks":[{"name":"Old","verify":"x","startUrl":"${O}/","role":null}]}\n\nWait, I need to correct the role. Corrected output:\n\n{"checks":[{"name":"Search the shop","verify":"It finds the lantern","startUrl":"${O}/search"},{"name":"Open a product","verify":"It shows its price","startUrl":"${O}/"}]}`;
-    const corrected = await planJourneys(answer(twice), shop, { origin: O, pages: [], roles: [] });
+    const corrected = await planJourneys(answer(twice), shop, { origin: O, pages: [], roles: [], max: 3 });
     expect(corrected.journeys.map((j) => j.name)).toEqual(['Search the shop', 'Open a product']);
     expect(corrected.note).toBeUndefined();
-    expect(await planJourneys(answer('no json'), { ...app, profiles: ['P1'] }, { origin: O, pages: [], roles: [] })).toEqual({ journeys: [], note: 'The journey plan could not be read, so no journeys were walked.' });
+    expect(await planJourneys(answer('no json'), { ...app, profiles: ['P1'] }, { origin: O, pages: [], roles: [], max: 3 })).toEqual({ journeys: [], note: 'The journey plan could not be read, so no journeys were walked.' });
   });
 
   it('a pass is looked at again: steps that reached the result another way are not a pass', async () => {

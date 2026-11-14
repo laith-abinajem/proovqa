@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { describeStep, type FlowStep } from '@proov/replay';
+import type { DetectorCandidate } from '@proov/browser';
+import { describeStep, type FlowStep, type LastStep } from '@proov/replay';
 import { firstDataRow, mapBudget, mapRefusal, namesIt, openedBy, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
 import type { ModelGateway } from './triage.js';
 
@@ -20,6 +21,15 @@ interface Page {
   failsAfter?: string;
   /** What a press opens on the same page (a menu, a dialog), by the control's name. */
   overlays?: Record<string, string>;
+  /** A press the page answers with this error message, by the control's name. */
+  errorText?: Record<string, string>;
+  /** A press the site answers with this server status, by the control's name. */
+  serverError?: Record<string, number>;
+  /** A press whose data the scan stopped, on the site or (`stopsElsewhere`) at a service the app saves through. */
+  stops?: string;
+  stopsElsewhere?: string;
+  /** What an accessibility check finds inside an open menu or dialog. */
+  overlayA11y?: DetectorCandidate[];
 }
 
 /** A site as a map from a step's text to where it leads; the screen is named by its address. */
@@ -33,15 +43,19 @@ function site(where: Record<string, string> = {}, o: Page = {}): ScoutBrowser & 
       opened.push({ url, writes: opt.writes });
       let at = url;
       let overlay = '';
-      let last = { pressed: [] as string[], visible: [] as string[], around: '', stopped: false, missing: false };
+      let shownError = '';
+      const failed: { status: number; url: string }[] = [];
+      let last: LastStep = { pressed: [], visible: [], around: '', stopped: false, missing: false };
       return {
         live: {
           url: () => at,
           outline: async () => `- heading "${at}"${o.shows?.[at] ? `\n${o.shows[at]}` : ''}${overlay}`,
           clickables: async () => o.clickables?.[at] ?? [],
           lastStep: () => last,
-          lines: async () => o.lines?.[at] ?? [],
+          lines: async () => [...(o.lines?.[at] ?? []), ...(shownError ? [shownError] : [])],
           screenshot: async () => new Uint8Array([1]),
+          serverErrors: () => [...failed],
+          axeWithin: async () => (overlay ? (o.overlayA11y ?? []) : []),
           close: async () => {},
           run: async (step: FlowStep) => {
             last = { pressed: [], visible: [], around: '', stopped: false, missing: false };
@@ -54,6 +68,10 @@ function site(where: Record<string, string> = {}, o: Page = {}): ScoutBrowser & 
             last = { pressed: words, visible: words, around: o.around?.[name] ?? '', stopped: false, missing: false };
             if (o.failsAfter === name) return { ok: false as const, problem: 'the page did not answer in time', stopped: false };
             if (o.overlays?.[name]) overlay += `\n${o.overlays[name]}`;
+            if (o.errorText?.[name]) shownError = o.errorText[name];
+            if (o.serverError?.[name]) failed.push({ status: o.serverError[name], url: `${O}/api/${name}` });
+            if (o.stops === name) last = { ...last, stopped: true };
+            if (o.stopsElsewhere === name) last = { ...last, stoppedElsewhere: true };
             if (where[name]) overlay = '';
             at = where[name] ?? at;
             return { ok: true as const };
@@ -364,6 +382,35 @@ describe('mapping what is inside', () => {
     expect(mapBudget(undefined)).toMatchObject({ screens: 12, ms: 3 * 60_000 });
     expect(mapBudget(40)).toEqual({ screens: 40, states: 40, presses: 240, ms: 320_000 });
     expect(mapBudget(1000)).toMatchObject({ screens: 150, ms: 15 * 60_000 });
+  });
+
+  it('a press the page answers with an error, or the site with a failure, is a problem with the presses that reach it', async () => {
+    const b = site({}, { errorText: { Export: 'Something went wrong. Please try again.' }, serverError: { Refresh: 500 } });
+    const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Export', 'Refresh') }), b));
+    expect(r.problems.map((p) => [p.url, p.steps.map(describeStep), p.candidate.title, p.candidate.severity])).toEqual([
+      [`${O}/login`, [expect.stringContaining('Export')], expect.stringContaining('ends in an error'), 'S3'],
+      [`${O}/login`, [expect.stringContaining('Refresh')], expect.stringContaining('ends in an error'), 'S2'],
+    ]);
+  });
+
+  it('a map made only to compare places checks no press', async () => {
+    const b = site({}, { errorText: { Export: 'Something went wrong.' }, serverError: { Export: 500 } });
+    const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Export') }), b, { checks: false }));
+    expect(r.problems).toEqual([]);
+  });
+
+  it('an error after a press whose data the scan stopped is not the site failing', async () => {
+    const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Save') }), site({}, { errorText: { Save: 'Request failed' }, stops: 'Save' })));
+    expect(r.problems).toEqual([]);
+    const outside = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Save') }), site({}, { errorText: { Save: 'Request failed' }, stopsElsewhere: 'Save' })));
+    expect(outside.problems).toEqual([]);
+  });
+
+  it('a menu is checked for accessibility inside it, with the presses that open it', async () => {
+    const fault: DetectorCandidate = { detector: 'axe', ruleId: 'a11y-aria-menuitem-name', category: 'accessibility', severity: 'S3', oracle: 'standards', deterministic: true, title: 'ARIA menu items must have an accessible name', locator: '[role=menuitem]' };
+    const b = site({}, { overlays: { Account: '- menu "Account":\n  - menuitem "Edit Profile"' }, overlayA11y: [fault] });
+    const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Account') }), b));
+    expect(r.problems).toEqual([{ url: `${O}/login`, steps: [expect.objectContaining({ kind: 'click' })], candidate: fault }]);
   });
 
   it('stops at its limits', async () => {

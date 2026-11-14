@@ -1,6 +1,6 @@
 // The way into an app behind a login, and what is inside it: a crawler follows links, and many apps have none.
 // The AI chooses where to go; the guards every test has decide what may be pressed, and nothing here judges the site.
-import type { SessionState } from '@proov/browser';
+import { ERROR_WORDING, errorAfterClick, OVERLAY_SELECTORS, type DetectorCandidate, type SessionState } from '@proov/browser';
 import { routePattern } from '@proov/crawler';
 import { describeStep, type FlowStep, type Pressed, type StepSession } from '@proov/replay';
 import { switchesAccount } from '@proov/safety';
@@ -93,7 +93,19 @@ export interface ScoutResult {
   screens: ScoutScreen[];
   /** The menus, dialogs and panels it opened on those screens. */
   states: ScoutState[];
+  /** What went wrong on a press while mapping (an error shown, the site failing, a menu people cannot use), each with
+   *  the page and the presses that reach it. */
+  problems: ScoutProblem[];
 }
+
+export interface ScoutProblem {
+  url: string;
+  steps: FlowStep[];
+  candidate: DetectorCandidate;
+}
+
+/** The lines of a page that say something failed. */
+const errorLines = (lines: string[]) => lines.filter((l) => l.length <= 200 && ERROR_WORDING.test(l));
 
 /** Why a scan sends no test data: Scout chose a place by itself, could not confirm the owner's, or did not get in. */
 export interface HeldWrites {
@@ -132,6 +144,8 @@ export interface ScoutOptions {
   now?: () => number;
   /** How a wait for a changing screen passes: a test's stand-in. */
   pause?: (ms: number) => Promise<void>;
+  /** False maps without checking each press (another place, compared only for what it reaches). */
+  checks?: boolean;
 }
 
 const allowedToEnter = (s: FlowStep) => s.kind === 'click' || s.kind === 'select' || s.kind === 'press';
@@ -250,7 +264,7 @@ async function ask(o: ScoutOptions, system: string, prompt: string): Promise<Rec
 }
 
 /** Takes the steps between signing in and the app itself. */
-async function getInside(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' | 'states' | 'mapStopped'>> {
+async function getInside(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' | 'states' | 'problems' | 'mapStopped'>> {
   const opened = await o.browser.open(o.landing, { writes: o.allowWrites, entering: true });
   if ('problem' in opened) return { entered: false, steps: [], picks: [], why: opened.problem };
   const { live } = opened;
@@ -386,7 +400,7 @@ async function openView(o: ScoutOptions, view: View, refuse: (p: Pressed) => str
 /** Finds the screens of the app from where it begins, and the menus, dialogs and panels on them. Each control is
  *  pressed in a fresh session with writes stopped (the first in the one the view was read in), so mapping changes
  *  nothing, and no press affects the next. */
-async function mapInside(o: ScoutOptions, landing: string, state: SessionState | undefined, elsewhere: string[]): Promise<{ screens: ScoutScreen[]; states: ScoutState[]; stopped?: string }> {
+async function mapInside(o: ScoutOptions, landing: string, state: SessionState | undefined, elsewhere: string[]): Promise<{ screens: ScoutScreen[]; states: ScoutState[]; problems: ScoutProblem[]; stopped?: string }> {
   const refuse = mapRefusal(elsewhere);
   const now = o.now ?? Date.now;
   const budget = mapBudget(o.maxScreens);
@@ -396,6 +410,7 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
   const pressed = new Set<string>();
   const found: ScoutScreen[] = [];
   const states: ScoutState[] = [];
+  const problems: ScoutProblem[] = [];
   const queue: View[] = [{ url: landing, steps: [] }];
   let presses = 0;
   try {
@@ -405,6 +420,8 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
       if (!unpressed) continue;
       try {
         const { outline, clickables } = await readScreen(unpressed.live);
+        const checks = o.checks !== false;
+        const errorsBefore = new Set(checks ? errorLines(await unpressed.live.lines()) : []);
         const row = view.steps.length ? null : firstDataRow(outline);
         const controls = [...(await controlsOf(o, outline, clickables, [...seen, ...pressed])), ...(row ? [row] : [])];
         for (const control of controls) {
@@ -416,7 +433,18 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
           unpressed = null;
           if (!opened) continue;
           try {
+            const failedBefore = opened.live.serverErrors().length;
             if (!(await opened.live.run(control)).ok) continue;
+            const steps = [...view.steps, control];
+            // A press the page answers with an error, or the site with a failure, is a problem wherever it led.
+            if (checks) {
+              const newErrors = errorLines(await opened.live.lines()).filter((e) => !errorsBefore.has(e));
+              const failed = opened.live.serverErrors().slice(failedBefore);
+              // An error after a write the scan stopped, to the site or to a service it saves through, is the scan's doing.
+              const last = opened.live.lastStep();
+              const went = errorAfterClick(label, label, { newErrors, failed, blocked: last.stopped || last.stoppedElsewhere === true });
+              if (went) problems.push({ url: view.url, steps, candidate: went });
+            }
             const url = opened.live.url();
             const route = routePattern(url);
             if (route !== routePattern(view.url)) {
@@ -429,12 +457,13 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
             // Still on its page: a menu, dialog or panel it opened is a place of its own, mapped inside in turn.
             if (view.steps.length >= MAX_STATE_DEPTH || states.length >= budget.states) continue;
             const kind = openedBy(outline, await opened.live.outline().catch(() => ''));
-            const steps = [...view.steps, control];
             const key = `${route} ${steps.map(describeStep).join(' › ')}`;
             if (!kind || seenStates.has(key)) continue;
             seenStates.add(key);
             const shot = await opened.live.screenshot().catch(() => null);
             states.push({ url: view.url, steps, kind, ...(shot ? { shot } : {}) });
+            // A dialog or menu is checked as a page is, inside it only: a panel has no edge to keep the page out.
+            if (checks && kind !== 'panel') for (const c of await opened.live.axeWithin(OVERLAY_SELECTORS).catch(() => [])) problems.push({ url: view.url, steps, candidate: c });
             queue.push({ url: view.url, steps });
           } finally {
             await opened.close();
@@ -446,13 +475,13 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
     }
   } catch (e) {
     // What was found stays found: an allowance used up or a browser gone ends the map, and is said.
-    return { screens: found, states, stopped: (e as Error).message.split('\n')[0] || 'it could not go on' };
+    return { screens: found, states, problems, stopped: (e as Error).message.split('\n')[0] || 'it could not go on' };
   }
-  return { screens: found, states };
+  return { screens: found, states, problems };
 }
 
 /** Only the way in, for an account entering a place again: what it chose, and its session once inside. */
-export async function enterApp(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' | 'states' | 'mapStopped'>> {
+export async function enterApp(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' | 'states' | 'problems' | 'mapStopped'>> {
   try {
     return await getInside(o);
   } catch (e) {
@@ -464,11 +493,11 @@ export async function enterApp(o: ScoutOptions): Promise<Omit<ScoutResult, 'scre
 export async function scoutApp(o: ScoutOptions): Promise<ScoutResult> {
   try {
     const inside = await getInside(o);
-    if (!inside.entered) return { ...inside, screens: [], states: [] };
+    if (!inside.entered) return { ...inside, screens: [], states: [], problems: [] };
     const map = await mapInside(o, inside.landing ?? o.landing, inside.state, inside.elsewhere ?? []);
     o.log?.(`in after ${inside.steps.length} step(s), ${map.screens.length} screen(s) and ${map.states.length} menu(s), dialog(s) or panel(s) found`);
-    return { ...inside, screens: map.screens, states: map.states, ...(map.stopped ? { mapStopped: map.stopped } : {}) };
+    return { ...inside, screens: map.screens, states: map.states, problems: map.problems, ...(map.stopped ? { mapStopped: map.stopped } : {}) };
   } catch (e) {
-    return { entered: false, steps: [], picks: [], why: (e as Error).message.split('\n')[0] || 'it could not run', screens: [], states: [] };
+    return { entered: false, steps: [], picks: [], why: (e as Error).message.split('\n')[0] || 'it could not run', screens: [], states: [], problems: [] };
   }
 }

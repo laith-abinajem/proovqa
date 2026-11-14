@@ -1383,6 +1383,50 @@ h2.sec {
   display: block;
   width: 100%;
 }
+/* The test plan: one share covered, and each part of the plan with how much of it was done. */
+.plan-body {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 24px;
+  padding: 18px 20px;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .plan-body {
+    grid-template-columns: 1fr;
+  }
+}
+.plan-share {
+  display: grid;
+  gap: 2px;
+}
+.plan-number {
+  font-size: 40px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.plan-rows {
+  display: grid;
+  gap: 12px;
+}
+.plan-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) 64px;
+  gap: 4px 14px;
+  align-items: center;
+  font-size: 13px;
+}
+.plan-row .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.plan-note {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
 /* Every place an account works in: sections down, places across, each cell how the section is reached there. */
 .places-table th {
   vertical-align: bottom;
