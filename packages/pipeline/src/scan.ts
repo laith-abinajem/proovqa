@@ -27,7 +27,8 @@ import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, checksRunOf, computeScores, tooLittleToScore, type ScanActivity } from './checklist.js';
 import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from './scan-steps.js';
-import { heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult, type ScoutState } from './scout.js';
+import { checkByAddress, openOnlyByAddress, placeFrom, placesAmong, tableOf, type Place, type PlacesTable } from './places.js';
+import { enterApp, heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult, type ScoutState } from './scout.js';
 import { lockedOut } from './locked-out.js';
 import { writeEnvironment } from './writes.js';
 import { briefBasis, keepBrief, storedBrief, understandApp } from './understand.js';
@@ -393,7 +394,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     ...(engines.includes('webkit') ? [] : (['safari'] as const)),
     ...(engines.includes('firefox') ? [] : (['firefox'] as const)),
     ...(so.change ? [] : (['checks', 'change-api', 'change-login'] as const)),
-    ...(gateway && useBrowser ? [] : (['checks', 'journeys', 'understand'] as const)),
+    ...(gateway && useBrowser ? [] : (['checks', 'journeys', 'understand', 'places'] as const)),
     ...(useBrowser ? [] : (['settings', 'times', 'privacy', 'outage', 'touch', 'forms', 'flows', 'amounts', 'many', 'phone-logins'] as const)),
   ]);
   onBrowserActivity(browsers, () => steps.touch());
@@ -571,6 +572,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const elsewhere: string[] = [];
     // The menus, dialogs and panels found inside the app, by account: the app map in the report, with their pictures.
     const appStates: (ScoutState & { role: string })[] = [];
+    // The accounts whose chooser offered other places, to be entered one by one once the scan's own tests are done.
+    const placeRuns: { role: string; loginId: string; creds: RoleCredentials; main: Place; offered: string[] }[] = [];
     let scoutRan = false;
     const loginNotes: string[] = [];
     if (!isFile && crawl && so.logins !== false && !steps.stopping) {
@@ -677,6 +680,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             for (const p of work) p.full = fullRole.has(p.key);
             pages.push(...work);
             roles.set(role, run);
+            if (scouted?.entered && scouted.chose && scouted.elsewhere?.length) {
+              if (entryWrites && creds.kind === 'password') placeRuns.push({ role, loginId: row.id, creds, main: placeFrom(scouted.chose, scouted, { named: false }), offered: scouted.elsewhere });
+              else if (entryWrites) loginNotes.push(`As "${role}", Proov tested "${scouted.chose}" only: a pasted session cannot be signed in again for each place, and switching it would switch the browser it came from.`);
+              else loginNotes.push(`As "${role}", Proov tested "${scouted.chose}" only: entering another of the account's places sends a request, which this scan does not send. Scan it as Staging / test to compare every place.`);
+            }
             const wentIn = scouted?.entered && scouted.steps.length ? ` Proov then went in: ${scouted.steps.map(describeStep).join(', ')}.` : '';
             logins.push({ role, ok: true, message: `${out.message}${wentIn}`, landingUrl: run.outcome?.landingUrl ?? out.landingUrl, pages: work.length, skippedLinks: found.crawl.skipped.length, relogins: 0, ...(scouted ? { entered: scouted.entered } : {}), ...(scouted?.app ? { app: scouted.app } : {}) });
             if (found.offSite && !so.onlyPage) {
@@ -1813,7 +1821,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     // ---- 4e2. each test login once more on a phone (role-session.ts) ------------------------
-    // Last of the browser steps: on a site that allows one session per account, a new login
+    // Last but the places of each account: on a site that allows one session per account, a new login
     // ends the one the scan used. Only a refusal or a missing form counts against the site; a
     // CAPTCHA or an unreachable page on the phone is noted, not reported.
     const phoneLogins: { role: string; ok: boolean }[] = [];
@@ -1865,6 +1873,88 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (phoneLogins.length) {
       phone ??= { pages: 0, menu: [], sliders: { tested: 0, autoplay: 0 } };
       phone.logins = phoneLogins;
+    }
+
+    // ---- 4e3. every place the account works in (places.ts) --------------------------------
+    // Last, as entering another place may switch the account: nothing of the scan's own testing follows it there.
+    const placesTables: PlacesTable[] = [];
+    if (gateway && useBrowser && placeRuns.length && steps.begin('places')) {
+      const pb = new BrowserSession();
+      try {
+        await pb.open();
+        const origin = new URL(startUrl).origin;
+        const onSite = (u: string) => isOnSite(u, target);
+        for (const pr of placeRuns) {
+          const names = await placesAmong(gateway, pr.offered);
+          if (!names.length) continue;
+          // Each entry is a login of its own; one with an authenticator code waits for the next code, as one may be refused again.
+          const codeWait = pr.creds.kind === 'password' && pr.creds.input.totp ? 31_000 : 0;
+          let lastLoginAt = Date.now();
+          const login = async () => {
+            const run = new RoleSession(pr.loginId, pr.role, pr.creds, { allowPrivate, ...siteOpt });
+            if (codeWait) await new Promise((r) => setTimeout(r, Math.max(0, codeWait - (Date.now() - lastLoginAt))));
+            const out = await run.login(pb);
+            lastLoginAt = Date.now();
+            return { run, out };
+          };
+          const others: Place[] = [];
+          for (const [k, name] of names.entries()) {
+            await progress({ stage: 'browser', percent: 90, message: `As "${pr.role}", entering place ${k + 1} of ${names.length}: ${name.slice(0, 60)}…` }, true);
+            const { run, out } = await login();
+            if (!out.ok) {
+              others.push({ name, entered: false, confirmed: false, why: out.message, found: new Map(), states: 0 });
+              continue;
+            }
+            const s = await scoutApp({ gateway, browser: run.scoutBrowser(pb, journeyRefusal), landing: out.landingUrl, origin, onSite, allowWrites: entryWrites, choose: name, maxScreens: pr.main.found.size, log: (m) => console.warn(`[places] ${pr.role} in ${name}: ${m}`) });
+            others.push(placeFrom(name, s, { named: true }));
+          }
+          const places = [pr.main, ...others];
+          const table = tableOf(pr.role, places);
+          // An app may keep the chosen place on the account rather than the session: each place is entered again right before
+          // its own address checks, and the place the scan tested comes last, so the account is left where the scan found it.
+          for (const i of [...places.keys()].slice(1).concat(0)) {
+            const place = places[i]!;
+            if (!place.entered) continue;
+            await progress({ stage: 'browser', percent: 90, message: `As "${pr.role}" in ${place.name.slice(0, 60)}, opening by their address the sections its menus did not show…` }, true);
+            const { run, out } = await login();
+            const inside = out.ok ? await enterApp({ gateway, browser: run.scoutBrowser(pb, journeyRefusal), landing: out.landingUrl, origin, onSite, allowWrites: entryWrites, choose: place.name }) : null;
+            // Inside, but not seen picking this place (the app went straight to the last one used, or another was picked): nothing is put down to it.
+            if (!inside?.entered || !inside.state || inside.named !== true) {
+              if (i === 0) loginNotes.push(`After comparing the places of "${pr.role}", Proov could not confirm it took the account back into "${pr.main.name}" (${inside?.why ?? (out.ok ? "it was not seen choosing it" : out.message)}), so a recording of a bug page may show another place.`);
+              continue;
+            }
+            await checkByAddress(table, i, inside.state, new URL(inside.landing ?? out.landingUrl).origin, run.scoutBrowser(pb, journeyRefusal));
+            const tested = roles.get(pr.role);
+            if (i === 0 && tested) tested.state = inside.state;
+          }
+          placesTables.push(table);
+          for (const hole of openOnlyByAddress(table)) {
+            const p = pages.find((x) => x.role === pr.role && x.tested && routePattern(x.url) === hole.route) ?? pages.find((x) => x.role === pr.role && x.tested) ?? home;
+            cands.push(
+              scope(
+                {
+                  detector: 'places',
+                  ruleId: 'opens-only-by-address',
+                  category: 'security',
+                  severity: 'S2',
+                  oracle: 'purpose',
+                  deterministic: true,
+                  needsReview: true,
+                  title: `${hole.route} opens by its address as "${pr.role}" in "${hole.place.slice(0, 60)}", whose menus do not offer it`,
+                  locator: `place:${hole.route}`,
+                  detail: `Logged in as "${pr.role}" in "${hole.place}", ${hole.example} opened by its address, though Proov's walk of that place's menus did not reach it; in ${hole.shownIn.join(", ")} they do. If "${hole.place}" should not see it, this is a permissions hole; if it should, its menu may be missing the way there; and if the app took the account into another place on opening it, neither.`,
+                },
+                { ...p, url: hole.example },
+                'chromium',
+              ),
+            );
+          }
+        }
+      } catch (e) {
+        loginNotes.push(`Comparing the account's places could not finish: ${(e as Error).message.split("\n")[0]}`);
+      } finally {
+        await pb.close().catch((e: unknown) => console.warn(`[scan] closing the places browser failed: ${(e as Error).message}`));
+      }
     }
 
     // ---- 5. group, 6. history ------------------------------------------------------------
@@ -2263,6 +2353,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       ...(appNotReached ? { appNotReached } : {}),
       ...(appBrief ? { appBrief } : {}),
       ...(appMap.length ? { appMap } : {}),
+      ...(placesTables.length ? { places: placesTables } : {}),
       checksRun,
       ...(tooLittleTested ? { tooLittleTested } : {}),
       ...(heldWrites ? { heldWrites } : {}),

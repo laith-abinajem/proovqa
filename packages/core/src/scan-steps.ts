@@ -20,6 +20,7 @@ export const SCAN_STEPS = [
   { key: 'change-login', en: "The change's sign-in", ar: 'تسجيل الدخول للتغيير' },
   { key: 'many', en: 'Many users at once', ar: 'عدة مستخدمين معًا' },
   { key: 'phone-logins', en: 'Logging in on a phone', ar: 'تسجيل الدخول من الهاتف' },
+  { key: 'places', en: 'Every organization', ar: 'كل المؤسسات' },
 ] as const;
 
 export type ScanStepKey = (typeof SCAN_STEPS)[number]['key'];

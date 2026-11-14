@@ -37,7 +37,7 @@ export function jsonFromModel(text: string): Record<string, unknown> | null {
 }
 
 /** Text from outside, made safe inside a data tag: it cannot close the tag and speak as Proov. */
-export const asData = (text: string) => text.replace(/<(\/?)(ticket|summary|diff|impact|routes|endpoints|graphql|change|test|outline|answer|check|done|pages|screen|clickable|known|tested|finding|lesson|address|app|home|inside)\b/gi, '< $1$2');
+export const asData = (text: string) => text.replace(/<(\/?)(ticket|summary|diff|impact|routes|endpoints|graphql|change|test|outline|answer|check|done|pages|screen|clickable|known|tested|finding|lesson|address|app|home|inside|offered)\b/gi, '< $1$2');
 
 /** A finding as a model reads it: its fields inside a <finding> tag that its text cannot close. */
 export function findingAsData(f: { title: string; category: string; severity: string; steps: string[]; expected: string; actual: string }, severityLabel = 'Severity'): string {

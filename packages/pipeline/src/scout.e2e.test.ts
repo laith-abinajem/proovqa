@@ -36,12 +36,12 @@ function draw() {
     return;
   }
   if (!localStorage.getItem('workspace')) {
-    root.innerHTML = '<main><h1>Your workspaces</h1><div class="card" id="w"><strong>Acme</strong></div></main>';
-    document.getElementById('w').onclick = () => { localStorage.setItem('workspace', 'acme'); go('/app'); };
+    root.innerHTML = '<main><h1>Your workspaces</h1><div class="card" data-ws="acme"><strong>Acme</strong></div><div class="card" data-ws="beta"><strong>Beta</strong></div></main>';
+    for (const c of root.querySelectorAll('[data-ws]')) c.onclick = () => { localStorage.setItem('workspace', c.dataset.ws); go('/app'); };
     return;
   }
   const path = location.pathname === '/' || location.pathname === '/login' ? '/app' : location.pathname;
-  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button><button data-go="/app/people">People</button><button id="acct">Account</button></nav>';
+  const menu = '<nav aria-label="Main"><button data-go="/app">Home</button><button data-go="/app/notes">Notes</button>' + (localStorage.getItem('workspace') === 'beta' ? '' : '<button data-go="/app/people">People</button>') + '<button id="acct">Account</button></nav>';
   const body = path === '/app/notes' ? '<form id="note"><label>Note <input name="note" required></label><button>Save note</button></form>' : path === '/app/people' ? '<p>Nobody yet.</p>' : path === '/app/profile' ? '<p>Your profile.</p>' : '<p>Welcome back.</p>';
   root.innerHTML = menu + '<main><h1>' + path + '</h1>' + body + '</main>';
   for (const b of root.querySelectorAll('[data-go]')) b.onclick = () => go(b.dataset.go);
@@ -61,7 +61,11 @@ draw();
 
 const scripted: ModelGateway = {
   run: async (req) => {
-    if (req.system.startsWith('You help test')) return { text: req.prompt.includes('Your workspaces') ? '{"next":{"kind":"click","target":{"text":"Acme"}},"choosing":"Acme"}' : '{"inside":true,"app":"A notes app"}' };
+    if (req.system.startsWith('You help test')) {
+      const pick = req.prompt.includes('The owner named: Beta') ? 'Beta' : 'Acme';
+      return { text: req.prompt.includes('Your workspaces') ? `{"next":{"kind":"click","target":{"text":"${pick}"}},"choosing":"${pick}"}` : '{"inside":true,"app":"A notes app"}' };
+    }
+    if (req.system.startsWith('You read what a chooser')) return { text: req.prompt.includes('Beta') ? '{"places":["Beta"]}' : '{"places":[]}' };
     if (req.system.startsWith('You map a web app')) return { text: req.prompt.includes('menuitem "Edit profile"') ? '{"open":[{"role":"menuitem","name":"Edit profile"}]}' : '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"},{"role":"button","name":"Account"}]}' };
     return { text: '{"verdict":"unsure"}' };
   },
@@ -74,7 +78,7 @@ afterEach(async () => {
   server = null;
 });
 
-async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway }) {
+async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway; live?: boolean }) {
   const posts: string[] = [];
   server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/api/login') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"token":"t"}');
@@ -87,12 +91,13 @@ async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGatew
   await freshSite(db, base);
   const { projectId } = await getOrCreateProject(db, base);
   await saveLogin(db, vaultKey, projectId, { role: 'owner', loginUrl: `${base}login`, username: 'o@books.test', password: 'Owner-Pass-1', keepDays: 1, ...(o.entryChoice ? { entryChoice: o.entryChoice } : {}) });
-  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: 'test', submitForms: true, journeys: false, conditions: false });
+  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: o.live ? 'production' : 'test', submitForms: !o.live, journeys: false, conditions: false });
   const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}) });
   const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   const visited = (await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId))).map((p) => new URL(p.url ?? '').pathname);
-  const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string; appMap?: { role: string; kind: string; path: string[]; shotKey?: string }[] };
-  return { out, row: row!, cov, visited, posts };
+  const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string; appMap?: { role: string; kind: string; path: string[]; shotKey?: string }[]; places?: { role: string; places: { name: string; entered: boolean }[]; rows: { route: string; reach: string[] }[] }[] };
+  const found = await db.select({ ruleId: schema.findings.ruleId, type: schema.findings.type, url: schema.findings.url }).from(schema.findings).where(eq(schema.findings.scanId, scanId));
+  return { out, row: row!, cov, visited, posts, found };
 }
 
 describe('an app with no links behind its login', () => {
@@ -121,6 +126,23 @@ describe('an app with no links behind its login', () => {
     expect(cov.appMap).toEqual([expect.objectContaining({ role: 'owner', kind: 'menu', path: [expect.stringContaining('Account')], shotKey: expect.stringMatching(/\/states\/0\.jpg$/) })]);
     expect(await storage.get(cov.appMap![0]!.shotKey!)).toBeTruthy();
     expect(visited).toContain('/app/profile');
+    expect(posts).toEqual([]);
+  }, 300_000);
+
+  it('enters every workspace the chooser offers, and marks a section one hides but opens by its address', async () => {
+    const { cov, posts, found } = await scan({ ai: true });
+    expect(cov.places).toHaveLength(1);
+    expect(cov.places![0]!.places).toEqual([expect.objectContaining({ name: 'Acme', entered: true }), expect.objectContaining({ name: 'Beta', entered: true })]);
+    expect(cov.places![0]!.rows.find((r) => r.route === '/app/people')?.reach).toEqual(['menu', 'address']);
+    expect(cov.places![0]!.rows.find((r) => r.route === '/app/notes')?.reach).toEqual(['menu', 'menu']);
+    expect(found.filter((f) => f.ruleId === 'opens-only-by-address')).toEqual([expect.objectContaining({ type: 'needs-review', url: expect.stringMatching(/\/app\/people$/) })]);
+    expect(posts).toEqual([]);
+  }, 400_000);
+
+  it('on a live site that sends nothing, the other workspaces are not entered, and the report says how to compare them', async () => {
+    const { cov, posts } = await scan({ ai: true, live: true });
+    expect(cov.places).toBeUndefined();
+    expect(cov.notCovered.join('\n')).toContain('Scan it as Staging / test to compare every place');
     expect(posts).toEqual([]);
   }, 300_000);
 

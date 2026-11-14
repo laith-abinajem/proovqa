@@ -451,6 +451,15 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
   return { screens: found, states };
 }
 
+/** Only the way in, for an account entering a place again: what it chose, and its session once inside. */
+export async function enterApp(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' | 'states' | 'mapStopped'>> {
+  try {
+    return await getInside(o);
+  } catch (e) {
+    return { entered: false, steps: [], picks: [], why: (e as Error).message.split('\n')[0] || 'it could not run' };
+  }
+}
+
 /** Gets inside the app as this account, and maps it. Never throws: what it cannot do, it says. */
 export async function scoutApp(o: ScoutOptions): Promise<ScoutResult> {
   try {

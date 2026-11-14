@@ -1383,6 +1383,59 @@ h2.sec {
   display: block;
   width: 100%;
 }
+/* Every place an account works in: sections down, places across, each cell how the section is reached there. */
+.places-table th {
+  vertical-align: bottom;
+  max-width: 180px;
+}
+.place-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+.reach {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.reach-menu {
+  color: var(--verdict-ready);
+  background: color-mix(in srgb, var(--verdict-ready) 12%, transparent);
+}
+.reach-address {
+  color: var(--highlight-text);
+  background: var(--verdict-risks);
+}
+.reach-refused {
+  color: var(--text-muted);
+  background: var(--raised);
+}
+.reach-unchecked {
+  color: var(--text-faint);
+}
+.places-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 10px 16px 14px;
+  font-size: 12px;
+}
+.places-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* The app map: each menu, dialog and panel opened inside the app, as a picture and how it was reached. */
 .state-grid {
   display: grid;
