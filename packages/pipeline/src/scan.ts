@@ -1335,7 +1335,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           const seen = pages.filter((p) => p.tested && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) }));
           const opens = appStates.map((st) => ({ role: st.role, url: st.url, path: st.steps.map(describeStep) }));
           await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
-          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts, max: journeyBudget(maxPages), opens, ...(appBrief ? { brief: appBrief } : {}) });
+          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts, max: journeyBudget(maxPages), writes: checkWrites, opens, ...(appBrief ? { brief: appBrief } : {}) });
           if (plan.note) journeys.notes.push(plan.note);
           const n = plan.journeys.length;
           const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: (p) => journeyRefusal(p) ?? stay(p), message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];

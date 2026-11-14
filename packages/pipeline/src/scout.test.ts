@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DetectorCandidate } from '@proov/browser';
 import { describeStep, type FlowStep, type LastStep } from '@proov/replay';
-import { firstDataRow, mapBudget, mapRefusal, namesIt, openedBy, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
+import { firstDataRow, mapBudget, mapRefusal, menuItems, namesIt, nameShown, openedBy, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://app.test';
@@ -211,6 +211,18 @@ describe('getting inside', () => {
 
   it('the owner’s name is the page’s whole name, or what comes before a separator', () => {
     for (const [words, owner] of [['Acme', ' acme '], ['Acme · 3 members', 'Acme'], ['Acme (test)', 'Acme'], ['Open Acme', 'Acme'], ['Acme - Test', 'Acme']] as const) expect(namesIt(words, owner), words).toBe(true);
+    // A card is called by its first line that is not an avatar's initials.
+    const screen = ['Choose an organization', 'PG', 'Plan Test Garage', 'Employee', 'HA', 'Hanoiz', 'Employee'];
+    expect(nameShown(['PG', 'Plan Test Garage', 'Employee', 'Status: Active'], screen)).toBe('Plan Test Garage');
+    expect(nameShown(['Acme'], ['Acme'])).toBe('Acme');
+    expect(nameShown(['HA'], screen)).toBeUndefined();
+    // A line every card shows does not tell them apart: the place is entered again by this name.
+    expect(nameShown(['Employee', 'Status: Active'], screen)).toBe('Status: Active');
+    expect(nameShown(['Employee'], screen)).toBeUndefined();
+    // An avatar's initials before the name on a card are not part of it, on the page's side only.
+    expect(namesIt('PG Plan Test Garage', 'Plan Test Garage')).toBe(true);
+    expect(namesIt('CD Foods', 'AB Foods')).toBe(false);
+    expect(namesIt('Plan Test Garage', 'PG Plan Test Garage')).toBe(false);
     for (const [words, owner] of [['Acme Prod', 'Acme'], ['Acme-Prod', 'Acme'], ['Acme 2', 'Acme'], ['Beta', 'Acme'], ['Acme', '']] as const) expect(namesIt(words, owner), words).toBe(false);
   });
 
@@ -411,6 +423,17 @@ describe('mapping what is inside', () => {
     const b = site({}, { overlays: { Account: '- menu "Account":\n  - menuitem "Edit Profile"' }, overlayA11y: [fault] });
     const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Account') }), b));
     expect(r.problems).toEqual([{ url: `${O}/login`, steps: [expect.objectContaining({ kind: 'click' })], candidate: fault }]);
+  });
+
+  it('reads every item of the main and side menus from the outline, and nothing outside them', () => {
+    const outline = ['- navigation "Main":', '  - link "Dashboard":', '    - /url: /dashboard', '  - button "Archive"', '- complementary:', '  - button "Help and Support"', '- main:', '  - button "New client"'].join('\n');
+    expect(menuItems(outline).map((s) => ('target' in s ? s.target.name : ''))).toEqual(['Dashboard', 'Archive', 'Help and Support']);
+  });
+
+  it('opens a menu item the AI left out', async () => {
+    const b = site({ Customers: `${O}/app/customers`, Archive: `${O}/app/archive` }, { shows: { [`${O}/login`]: '- navigation:\n  - button "Customers"\n  - button "Archive"' } });
+    const r = await scoutApp(options(model([inside], { [`${O}/login`]: opens('Customers') }), b));
+    expect(r.screens.map((s) => s.url).sort()).toEqual([`${O}/app/archive`, `${O}/app/customers`]);
   });
 
   it('stops at its limits', async () => {

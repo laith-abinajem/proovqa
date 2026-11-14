@@ -95,6 +95,9 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
   };
   // Asked before a scan of a site that opens with a sign-in page and has no test login: a visitor sees only that page.
   const [ask, setAsk] = useState<{ target: string; loginUrl: string } | null>(null);
+  // Asked before a test-data scan when the last one chose the account's place by itself, and so created nothing.
+  const [placeAsk, setPlaceAsk] = useState<{ projectId: string; role: string; chose: string } | null>(null);
+  const [placeName, setPlaceName] = useState('');
 
   const body = () => {
     const p = PRESETS[preset];
@@ -117,9 +120,15 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     };
   };
 
-  const start = async (asVisitor = false) => {
+  const start = async (asVisitor = false, placeAnswered = false) => {
     const t = target.trim();
     if (!t) return;
+    const held = site?.heldPlace;
+    if (!asVisitor && !placeAnswered && held && site.verified && env === 'test' && loggedIn) {
+      setPlaceAsk({ projectId: site.id, ...held });
+      setPlaceName(held.chose.length <= 60 ? held.chose : '');
+      return;
+    }
     setBusy('scan');
     if (!asVisitor && !roles.length) {
       // A check that fails only means no question here; the scan itself reports a login wall.
@@ -135,6 +144,24 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
       scanStarted();
       if (note) toast(note);
       navigate({ name: 'scan', id: scanId, tab: 'overview' });
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(null);
+    }
+  };
+  const savePlace = async () => {
+    const at = placeAsk;
+    const name = placeName.trim();
+    if (!at || !name) return;
+    setBusy('scan');
+    try {
+      const { logins } = await api.logins(at.projectId);
+      const l = logins.find((x) => x.role === at.role);
+      if (!l) throw new Error(tr(`The "${at.role}" test login is no longer saved.`, `لم يعد حساب الاختبار "${at.role}" محفوظًا.`));
+      await api.saveLogin(at.projectId, { role: l.role, loginUrl: l.loginUrl, username: l.username, kind: l.kind, entryChoice: name });
+      setPlaceAsk(null);
+      sites.reload();
+      await start(false, true);
     } catch (e) {
       toast((e as Error).message, true);
       setBusy(null);
@@ -436,6 +463,42 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
               }}
             >
               <Lock size={13} /> {tr('Add a test login', 'إضافة حساب اختبار')}
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+      {placeAsk ? (
+        <Modal title={tr('Which organization should Proov test in?', 'في أي مؤسسة يختبر Proov؟')} onClose={() => setPlaceAsk(null)}>
+          <p style={{ marginTop: 0 }}>
+            {tr(
+              `Last time, "${placeAsk.role}" could open more than one place and Proov picked "${placeAsk.chose}" by itself, so it created nothing there: no record was saved and no form was sent. Name the place where test records may be made, as the app shows it.`,
+              `في المرة السابقة كان بإمكان الحساب "${placeAsk.role}" فتح أكثر من مكان، فاختار Proov "${placeAsk.chose}" بنفسه، لذلك لم ينشئ فيه شيئًا: لم يحفظ أي سجل ولم يرسل أي نموذج. اكتب اسم المكان الذي يمكن إنشاء سجلات الاختبار فيه كما يعرضه التطبيق.`,
+            )}
+          </p>
+          <input
+            className="input"
+            autoFocus
+            dir="auto"
+            maxLength={120}
+            value={placeName}
+            onChange={(e) => setPlaceName(e.target.value)}
+            aria-label={tr('The organization to test in', 'المؤسسة التي يُختبر فيها')}
+            placeholder={tr('e.g. Acme Test Shop', 'مثال: متجر الاختبار')}
+          />
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy !== null}
+              onClick={() => {
+                setPlaceAsk(null);
+                void start(false, true);
+              }}
+            >
+              {tr('Scan without creating records', 'افحص دون إنشاء سجلات')}
+            </button>
+            <button type="button" className="btn primary" disabled={busy !== null || !placeName.trim()} onClick={() => void savePlace()}>
+              {busy === 'scan' ? <Loader2 size={13} className="spin" /> : null} {tr('Save and scan', 'احفظ وافحص')}
             </button>
           </div>
         </Modal>

@@ -8,7 +8,7 @@
 
 import type { Page } from 'playwright';
 import type { DetectorCandidate } from './browser-types.js';
-import { inPage } from './in-page.js';
+import { inPage, pageText } from './in-page.js';
 import { guardNetwork, type NetGuardOptions } from './net-guard.js';
 
 export interface ListSearchResult {
@@ -162,13 +162,15 @@ export function pickWord(rows: string[]): { word: string; row: number } | null {
 }
 
 /** The verdict after searching `word`: a finding, or null when the search behaved. `anywhere`:
- *  the word shows in some list on the page after the search (a results page of its own). */
-export function judgeSearch(word: string, before: string[], after: string[], anywhere: boolean, boxLabel: string): Omit<DetectorCandidate, 'reproductions'> | null {
+ *  the word shows in some list on the page after the search (a results page of its own). `changedElsewhere`: the
+ *  page's text outside the list changed, so the search did something, to a list other than the one read (the list
+ *  read may be a folder menu or a board's stage headers beside the records it filters). */
+export function judgeSearch(word: string, before: string[], after: string[], anywhere: boolean, boxLabel: string, changedElsewhere = false): Omit<DetectorCandidate, 'reproductions'> | null {
   const has = (r: string) => fold(r).includes(fold(word));
   if (after.some(has) || anywhere) {
     const unchanged = after.length === before.length && after.every((r, i) => r === before[i]);
     const others = before.filter((r) => !has(r)).length;
-    if (!unchanged || !others) return null;
+    if (!unchanged || !others || changedElsewhere) return null;
     return {
       detector: 'list-search',
       ruleId: 'list-search-does-nothing',
@@ -199,6 +201,7 @@ interface Searched {
   word: string;
   after: string[];
   anywhere: boolean;
+  changedElsewhere: boolean;
 }
 
 async function searchOnce(page: Page, url: string, opts: NetGuardOptions): Promise<Searched | { skip: string; typed: boolean }> {
@@ -207,6 +210,7 @@ async function searchOnce(page: Page, url: string, opts: NetGuardOptions): Promi
   const pick = pickWord(list.rows);
   if (!pick) return { skip: `the rows have no word that only some of them contain (search box "${list.boxLabel}")`, typed: false };
   const guard = await guardNetwork(page, url, opts);
+  const textBefore = await pageText(page);
   try {
     const read = async () => (await page.evaluate(readList, { mode: 'same', path: list.path, sig: list.sig } as Read)).rows;
     const unchanged = (rows: string[]) => rows.length === list.rows.length && rows.every((r, i) => r === list.rows[i]);
@@ -232,7 +236,7 @@ async function searchOnce(page: Page, url: string, opts: NetGuardOptions): Promi
     // A search Proov's guard blocked (one sent as a write, on production) cannot be judged.
     if (guard.net.blocked) return { skip: `the search is sent as a write, which Proov does not send on production (search box "${list.boxLabel}")`, typed: true };
     const anywhere = after.length ? false : (await page.evaluate(readList, { mode: 'anywhere', word: pick.word } as Read)).anywhere;
-    return { list, word: pick.word, after, anywhere };
+    return { list, word: pick.word, after, anywhere, changedElsewhere: (await pageText(page)) !== textBefore };
   } finally {
     await guard.remove();
   }
@@ -244,14 +248,14 @@ export async function checkListSearch(page: Page, url: string, opts: NetGuardOpt
   const first = await searchOnce(page, url, opts);
   if ('skip' in first) return { note: `List search not tested: ${first.skip}.`, typed: first.typed, searched: false, candidates: [] };
   const note = `List search: "${first.list.boxLabel}" searched for "${first.word}" over ${first.list.rows.length} rows.`;
-  const verdict = judgeSearch(first.word, first.list.rows, first.after, first.anywhere, first.list.boxLabel);
+  const verdict = judgeSearch(first.word, first.list.rows, first.after, first.anywhere, first.list.boxLabel, first.changedElsewhere);
   if (!verdict) return { note, typed: true, searched: true, candidates: [] };
   // Once more on a freshly loaded page before it counts as a bug; seen once it stays "needs review".
   const repeated = async () => {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForTimeout(800);
     const again = await searchOnce(page, url, opts);
-    return !('skip' in again) && judgeSearch(again.word, again.list.rows, again.after, again.anywhere, again.list.boxLabel)?.ruleId === verdict.ruleId;
+    return !('skip' in again) && judgeSearch(again.word, again.list.rows, again.after, again.anywhere, again.list.boxLabel, again.changedElsewhere)?.ruleId === verdict.ruleId;
   };
   try {
     return { note, typed: true, searched: true, candidates: [{ ...verdict, reproductions: (await repeated()) ? 2 : 1 }] };

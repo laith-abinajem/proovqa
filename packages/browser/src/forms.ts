@@ -9,7 +9,7 @@
 // as "the page let it go", which is what a validation check needs to know.
 
 import type { Dialog, Frame, Page, Request, Response, Route } from 'playwright';
-import { inPage } from './in-page.js';
+import { inPage, pageText } from './in-page.js';
 import { interceptedBy } from './phone.js';
 import { addRoute } from './safe-route.js';
 import { sourceOf, watchErrors } from './script-errors.js';
@@ -268,6 +268,9 @@ export interface CaseOutcome {
   /** Script errors thrown while the form was sent. */
   scriptErrors: string[];
   navigated: boolean;
+  /** The page's text changed after the press, on the same page (a row or a field added, a list grown): the press did
+   *  something, though it sent nothing. */
+  changed?: boolean;
   /** Fields Proov could not fill (gone, or not editable). */
   notFilled: string[];
   /** The submit button could not be pressed: what was on top of it, or why. */
@@ -568,6 +571,7 @@ export async function runFormCase(
 
     const before = new Set((await page.evaluate(markInvalid, [])).messages);
     await page.evaluate(listenInvalid);
+    const textBefore = await pageText(page);
     const startUrl = page.url();
     const marked = page.locator(`[data-proov-submit="${form.index}"]`).first();
     const submit = (await marked.count()) > 0 ? marked : box.locator('button[type="submit"], input[type="submit"], button:not([type])').first();
@@ -639,6 +643,7 @@ export async function runFormCase(
       seen = await read();
     }
     out.navigated = seen.navigated;
+    if (!seen.navigated) out.changed = (await pageText(page)) !== textBefore;
     out.invalid = seen.navigated ? [] : seen.invalid;
     out.messages = [...said, ...seen.messages.filter((m) => !before.has(m))];
     // The page after submit shows the entry and the site's answer together — unless Proov

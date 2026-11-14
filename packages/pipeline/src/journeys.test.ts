@@ -16,7 +16,7 @@ const answer = (text: string | Error): ModelGateway => ({ run: () => (text insta
 
 describe('the main journeys', () => {
   it('a larger scan walks more journeys', () => {
-    expect([journeyBudget(1), journeyBudget(10), journeyBudget(40), journeyBudget(150)]).toEqual([2, 2, 4, 8]);
+    expect([journeyBudget(1), journeyBudget(10), journeyBudget(40), journeyBudget(150)]).toEqual([2, 2, 5, 12]);
   });
 
   it('plans from the pages each account saw and the menus and dialogs opened inside the app, and walks no more than asked', async () => {
@@ -28,12 +28,24 @@ describe('the main journeys', () => {
       pages: [{ url: `${O}/app/work-orders`, title: 'Work orders', role: 'owner' }],
       roles: [{ name: 'owner', startUrl: `${O}/app` }],
       max: 4,
+      writes: true,
       opens: [{ role: 'owner', url: `${O}/app`, path: ['Click button "Account"'] }],
     });
     expect(journeys).toHaveLength(4);
     expect(prompts[0]!.system).toContain('At most 4 journeys');
     expect(prompts[0]!.prompt).toContain('/app/work-orders — Work orders (signed in as owner)');
     expect(prompts[0]!.prompt).toContain('<inside>\nas owner, on ');
+    expect(prompts[0]!.system).toContain('for each main thing the app keeps');
+    expect(prompts[0]!.system).toContain('saves it, and ends when the new record shows in its list');
+  });
+
+  it('where nothing may be saved, plans each main form filled to the last field and stops before saving', async () => {
+    const prompts: { system: string; prompt: string }[] = [];
+    const g: ModelGateway = { run: async (req) => (prompts.push(req), { text: '{"checks":[]}' }) };
+    await planJourneys(g, app, { origin: O, pages: [], roles: [], max: 4, writes: false });
+    expect(prompts[0]!.system).toContain('Proov may not save anything on this site');
+    expect(prompts[0]!.system).toContain('without saving');
+    expect(prompts[0]!.system).not.toContain('saves it, and ends');
   });
 
   it('a shop gets the money tour from its home page; an app gets its main area as the first test account', () => {
@@ -76,7 +88,7 @@ describe('the main journeys', () => {
         { name: 'As a stranger', verify: 'x', startUrl: `${O}/`, role: 'nobody' },
       ],
     });
-    const { journeys, note } = await planJourneys(answer(reply), shop, { origin: O, pages: [{ url: `${O}/`, title: 'Home' }], roles: [{ name: 'admin', startUrl: `${O}/admin` }], max: 3 });
+    const { journeys, note } = await planJourneys(answer(reply), shop, { origin: O, pages: [{ url: `${O}/`, title: 'Home' }], roles: [{ name: 'admin', startUrl: `${O}/admin` }], max: 3, writes: false });
     expect(note).toBeUndefined();
     expect(journeys.map((j) => j.name)).toEqual(['Buy a phone case', 'Search the shop', 'Orders as admin']);
     expect(journeys.length).toBeLessThanOrEqual(3);
@@ -86,17 +98,17 @@ describe('the main journeys', () => {
   });
 
   it('without a usable plan the defaults are walked, and the scan says why', async () => {
-    const down = await planJourneys(answer(new Error('This month’s AI allowance is used up')), shop, { origin: O, pages: [], roles: [], max: 3 });
+    const down = await planJourneys(answer(new Error('This month’s AI allowance is used up')), shop, { origin: O, pages: [], roles: [], max: 3, writes: false });
     expect(down.journeys.map((j) => j.name)).toEqual(['Money tour: from a product to checkout']);
     expect(down.note).toMatch(/AI journey planning was not available \(This month’s AI allowance is used up\)/);
-    const unread = await planJourneys(answer('no json'), shop, { origin: O, pages: [], roles: [], max: 3 });
+    const unread = await planJourneys(answer('no json'), shop, { origin: O, pages: [], roles: [], max: 3, writes: false });
     expect(unread.journeys).toHaveLength(1);
     expect(unread.note).toBe("The journey plan could not be read, so only the site's default journeys were walked.");
     const twice = `{"checks":[{"name":"Old","verify":"x","startUrl":"${O}/","role":null}]}\n\nWait, I need to correct the role. Corrected output:\n\n{"checks":[{"name":"Search the shop","verify":"It finds the lantern","startUrl":"${O}/search"},{"name":"Open a product","verify":"It shows its price","startUrl":"${O}/"}]}`;
-    const corrected = await planJourneys(answer(twice), shop, { origin: O, pages: [], roles: [], max: 3 });
+    const corrected = await planJourneys(answer(twice), shop, { origin: O, pages: [], roles: [], max: 3, writes: false });
     expect(corrected.journeys.map((j) => j.name)).toEqual(['Search the shop', 'Open a product']);
     expect(corrected.note).toBeUndefined();
-    expect(await planJourneys(answer('no json'), { ...app, profiles: ['P1'] }, { origin: O, pages: [], roles: [], max: 3 })).toEqual({ journeys: [], note: 'The journey plan could not be read, so no journeys were walked.' });
+    expect(await planJourneys(answer('no json'), { ...app, profiles: ['P1'] }, { origin: O, pages: [], roles: [], max: 3, writes: false })).toEqual({ journeys: [], note: 'The journey plan could not be read, so no journeys were walked.' });
   });
 
   it('a pass is looked at again: steps that reached the result another way are not a pass', async () => {

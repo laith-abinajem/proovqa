@@ -4,6 +4,7 @@
 import { routePattern } from '@proov/crawler';
 import { apiCheckFrom, MAX_API_CHECKS, type ApiCheck } from '@proov/api-testing';
 import { describeStep, type FlowStep, type Target } from '@proov/replay';
+import { TEST_PHONES, TEST_VALUES } from './forms.js';
 import { asData, jsonFromModel, pagesAsData, str, strs } from './model-json.js';
 import type { ModelGateway } from './triage.js';
 
@@ -84,7 +85,8 @@ export interface ChangeCheckResult extends ChangeCheck {
 
 export const MAX_PAGES = 5;
 export const MAX_CHECKS = 6;
-const MAX_STEPS = 12;
+/** Enough for a create form of a dozen fields, its lists and its save, and the proof after it. */
+const MAX_STEPS = 30;
 const DIFF_BUDGET = 6000;
 const OUTLINE_BUDGET = 8000;
 
@@ -114,11 +116,12 @@ const NEXT_SYSTEM = [
   'Each turn you get the check, the steps done so far (with any that failed), the current address and the page outline.',
   'Use ONLY elements in the outline, by their role and exact accessible name as written there. Never invent an element; if a step failed, try another way.',
   'Never sign in or type a password: a check that needs a login starts signed in, so one that reaches a sign-in form answers {"cannot":"<why>"}.',
-  'Steps: {"kind":"click","target":{"role":"<role>","name":"<name in the outline>"}}, {"kind":"fill","target":{"role":"textbox","name":"<name in the outline>"},"value":"proov-test"},',
+  'Steps: {"kind":"click","target":{"role":"<role>","name":"<name in the outline>"}}, {"kind":"fill","target":{"role":"textbox","name":"<name in the outline>"},"value":"<a value of the field\'s kind>"},',
   '{"kind":"select","target":{"role":"combobox","name":"<name in the outline>"},"value":"<an option>"}, {"kind":"press","key":"Enter"}, {"kind":"goto","url":"<absolute same-site url>"}.',
   'Proofs: {"kind":"expect-text","text":"<text shown only when it works>"}, {"kind":"expect-url","contains":"<part of the address after it works>"}, {"kind":"expect-order","texts":["<shown first>","<shown next>"]} for a sort, read from the outline,',
   '{"kind":"expect-change"} for a filter or a toggle whose result you cannot name: the page\'s text changed after your last action.',
   'A label alone ("Phone:") proves nothing: prove the value it shows.',
+  `Fill each field with test data of its own kind, never one word everywhere: a name "${TEST_VALUES.full}" (first "${TEST_VALUES.first}", last "${TEST_VALUES.last}"), a company "${TEST_VALUES.company}", an email proov-test@proovqa.com, a phone ${TEST_PHONES[0]} (fictional; never another number), an address "${TEST_VALUES.address}", a city "${TEST_VALUES.city}", a note or description "${TEST_VALUES.message}", a number, price or quantity 10, a date or time in the coming week as the field shows it. In a list, picker or combobox (a client, a vehicle, an asset, a service, a staff member, a status) choose an option it already offers; never type a new one. Fill every field a form shows, not only the required ones.`,
   'When a field must keep its value through a save, or the outline hides a value as [PHONE] or [EMAIL]: before changing anything, {"next":{"kind":"remember","target":{"role":"textbox","name":"<name in the outline>"}}}; once saved, {"check":{"kind":"expect-remembered"}}. Proov keeps the value itself.',
   'When the check follows one value across pages, read it where it starts, then prove that same value on each page with {"check":<proof>}, and open the next page with {"next":{"kind":"goto","url":"<address>"}}; one proof on a page is enough.',
   'The proof comes from the check\'s "When it works", never from what the page happens to show: do not soften it to match a broken page. Use the site\'s own words for a thing it does show, as the outline names them.',
@@ -354,12 +357,25 @@ export interface CheckPage {
 }
 
 const MISSES = 2;
+/** A page that looks broken, or as if the check cannot be done, is looked at again this long after (an app still
+ *  drawing its list under its menus), up to MAX_LOOKS times in a check. */
+const LOOK_AGAIN_MS = 2500;
+const MAX_LOOKS = 3;
 
 /** Works one check out step by step on a live page: the model sees the page before each step and
  *  the steps that worked become the flow a replay then judges. Two missed steps, and it stops.
  *  `refused` is why a review turned down its last test of this check; `broken` is what it saw wrong
  *  on a page where no proof could hold, with the page, for a review to confirm. */
-export async function exploreCheck(gateway: ModelGateway, check: ChangeCheck, page: CheckPage, origin: string, refused?: string): Promise<{ steps: FlowStep[] } | { reason: string } | { broken: string; outline: string }> {
+export async function exploreCheck(
+  gateway: ModelGateway,
+  check: ChangeCheck,
+  page: CheckPage,
+  origin: string,
+  refused?: string,
+  o: { pause?: (ms: number) => Promise<void> } = {},
+): Promise<{ steps: FlowStep[] } | { reason: string } | { broken: string; outline: string }> {
+  const pause = o.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let looks = 0;
   const done: FlowStep[] = [];
   const history: string[] = refused ? [`(a review turned down your last test of this check: ${refused} Test what the check names, by its own route.)`] : [];
   let misses = 0;
@@ -386,8 +402,17 @@ export async function exploreCheck(gateway: ModelGateway, check: ChangeCheck, pa
     } catch (e) {
       return { reason: `AI was not available (${(e as Error).message.split('\n')[0]})` };
     }
-    if ('cannot' in move) return { reason: move.cannot };
-    if ('broken' in move) return { broken: move.broken, outline };
+    if ('cannot' in move || 'broken' in move) {
+      if (looks < MAX_LOOKS) {
+        looks++;
+        await pause(LOOK_AGAIN_MS);
+        if ((await page.outline().catch(() => '')) !== outline) {
+          history.push(`(looked again ${LOOK_AGAIN_MS / 1000} s later: the page had changed, as it was still loading)`);
+          continue;
+        }
+      }
+      return 'cannot' in move ? { reason: move.cannot } : { broken: move.broken, outline };
+    }
     if ('proofs' in move) {
       const fresh = move.proofs.filter((p) => !proved.has(provedKey(p)));
       if (fresh.length || done.some(isProof)) return finish([...done, ...fresh]);

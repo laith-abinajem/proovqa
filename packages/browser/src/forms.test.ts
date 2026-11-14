@@ -39,6 +39,11 @@ beforeAll(async () => {
     // A theme script broken on every page, the search results too.
     if (req.url?.startsWith('/theme-search')) return html(`<script>throw new Error('theme broke')</script><form action="/theme-search"><label>Search <input name="s"></label><button>Search</button></form>`);
     switch (req.url) {
+      case '/add-row':
+        // "Add tag" adds one more tag field; the form is saved elsewhere.
+        return html(`<form onsubmit="event.preventDefault(); const l = document.createElement('label'); l.innerHTML = 'Tag ' + (this.querySelectorAll('input').length + 1) + ' <input name=t>'; this.querySelector('button').before(l)"><label>Tag 1 <input name="t1"></label><button>Add tag</button></form>`);
+      case '/dead-button':
+        return html(`<form onsubmit="event.preventDefault()"><label>Tag 1 <input name="t1"></label><button>Add tag</button></form>`);
       case '/handler-error':
         return html(`<form onsubmit="event.preventDefault(); notDefinedOnThisPage.go()"><label>Search <input name="q"></label><button>Go</button></form>`);
       case '/widget-on-send':
@@ -194,6 +199,15 @@ describe('runFormCase', () => {
     expect(sent.shot?.length).toBeGreaterThan(1000);
     expect(posts.length).toBe(before + 1);
     await b.ctx.close();
+  }, 60_000);
+
+  it('a press that adds a field changes the page; one wired to nothing does not', async () => {
+    for (const [path, changed] of [['/add-row', true], ['/dead-button', false]] as const) {
+      const { ctx, p, forms } = await open(path);
+      const r = await runFormCase(p, forms[0]!, { [forms[0]!.fields[0]!.key]: 'Proov Test' }, { send: false });
+      expect(r, path).toMatchObject({ attempted: false, changed });
+      await ctx.close();
+    }
   }, 60_000);
 
   it('a form that asks "Press OK to proceed!" goes on as a person pressing OK, and what the dialog said is kept', async () => {

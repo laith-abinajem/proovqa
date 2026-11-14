@@ -167,6 +167,11 @@ const within = (big: string, small: string) => ` ${plainWords(big)} `.includes(`
 const hostOf = (u: string) => (URL.canParse(u) ? new URL(u).host : u.slice(0, 80));
 /** A verb a list puts before each name ("Open Beta"): the name is what follows it. */
 const LEAD = /^(open|go to|switch to|enter|select|choose|use|launch|continue to|continue with|sign in to|log in to|visit)\s+/i;
+/** An avatar's initials drawn on a place's card ("PG"): not part of its name. */
+const INITIALS = '[A-Z]{1,3}';
+/** Initials before the name on a card ("PG Plan Test Garage"): left out on the page's side only. */
+const AVATAR = new RegExp(`^${INITIALS}\\s+(?=[A-Z])`);
+const ONLY_INITIALS = new RegExp(`^${INITIALS}$`);
 
 /** What may stand between a name and what follows it: "Acme · 3 members", "Acme - Test". */
 const SEPARATOR = '[·•|/—–(,:]';
@@ -177,7 +182,7 @@ const BEFORE_SEPARATOR = new RegExp(`\\s*${SEPARATOR}\\s*|\\s-\\s`);
  *  never the start of a longer name ("Acme Prod", "Acme-Prod"). */
 export function namesIt(words: string, owner: string): boolean {
   const o = plainWords(owner);
-  return !!o && [words, words.replace(LEAD, '')].some((said) => {
+  return !!o && [words, words.replace(LEAD, ''), words.replace(AVATAR, '')].some((said) => {
     const w = plainWords(said);
     return w === o || (w.startsWith(o) && AFTER_NAME.test(w.slice(o.length)));
   });
@@ -236,6 +241,12 @@ interface Choice {
   /** For a person to read: those words, or the AI's when the page gives none. */
   seen: string;
 }
+
+/** What a person calls a picked card: its first line that is not an avatar's initials and that no other line on the
+ *  screen repeats ("Plan Test Garage", not "PG Plan Test Garage Employee Status: Active", nor "Employee", which every
+ *  card shows). The place is entered again by this name, so it must tell the cards apart. */
+export const nameShown = (lines: string[], screen: string[]): string | undefined =>
+  lines.find((l) => !ONLY_INITIALS.test(l) && l.length <= 80 && screen.filter((x) => x === l).length <= 1);
 
 /** Proov saw itself pick the owner's place: what it pressed names it, and no other line on that screen does. */
 function confirms(c: Choice, owner: string): boolean {
@@ -317,7 +328,8 @@ async function getInside(o: ScoutOptions): Promise<Omit<ScoutResult, 'screens' |
       const aiChoosing = answer?.['choosing'];
       const madeChoice = step.kind === 'select' || picked.length > 0 || nameRepeats || aiChoosing !== false;
       if ((r.ok || last.pressed.length) && madeChoice) {
-        choices.push({ picked, visible: [...card, ...last.visible], screen, seen: picked[0] ?? (typeof aiChoosing === 'string' && aiChoosing.trim() ? aiChoosing.trim().slice(0, 120) : describeStep(step)) });
+        const visible = [...card, ...last.visible];
+        choices.push({ picked, visible, screen, seen: nameShown(visible, screen) ?? picked[0] ?? (typeof aiChoosing === 'string' && aiChoosing.trim() ? aiChoosing.trim().slice(0, 120) : describeStep(step)) });
         elsewhere.push(...controlsOn(outline, clickables).filter((n) => !picked.some((p) => namesIt(p, n))));
         if (r.ok) picks.push(steps.length - 1);
       }
@@ -344,6 +356,32 @@ async function controlsOf(o: ScoutOptions, outline: string, clickables: string[]
     const step = stepFrom({ kind: 'click', target }, o.origin);
     return 'reason' in step ? [] : [step];
   });
+}
+
+const MENU_ROLES = new Set(['link', 'button', 'menuitem', 'tab']);
+const MAX_MENU_ITEMS = 40;
+
+/** Every item of the app's main and side menus, from the outline: each is opened whatever the AI picks, so a section
+ *  the AI leaves out (one at the end of a long menu) is still reached. */
+export function menuItems(outline: string): FlowStep[] {
+  const out: FlowStep[] = [];
+  const names = new Set<string>();
+  let menuIndent = -1;
+  for (const line of outline.split('\n')) {
+    const indent = line.length - line.trimStart().length;
+    if (menuIndent >= 0 && indent <= menuIndent) menuIndent = -1;
+    if (menuIndent < 0) {
+      if (/^\s*- (navigation|complementary)\b/.test(line)) menuIndent = indent;
+      continue;
+    }
+    const item = QUOTED.exec(line);
+    if (!item || !MENU_ROLES.has(item[2]!)) continue;
+    const name = unquote(item[3]!);
+    if (names.has(name) || out.length >= MAX_MENU_ITEMS) continue;
+    names.add(name);
+    out.push({ kind: 'click', target: { role: item[2]!, name, css: '' } });
+  }
+  return out;
 }
 
 /** The first row of a table that holds data, from the outline: one example of each list is always opened,
@@ -423,7 +461,8 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
         const checks = o.checks !== false;
         const errorsBefore = new Set(checks ? errorLines(await unpressed.live.lines()) : []);
         const row = view.steps.length ? null : firstDataRow(outline);
-        const controls = [...(await controlsOf(o, outline, clickables, [...seen, ...pressed])), ...(row ? [row] : [])];
+        const menu = view.steps.length ? [] : menuItems(outline);
+        const controls = [...menu, ...(await controlsOf(o, outline, clickables, [...seen, ...pressed])), ...(row ? [row] : [])];
         for (const control of controls) {
           const label = describeStep(control);
           if (pressed.has(label) || presses >= budget.presses || now() >= deadline) continue;

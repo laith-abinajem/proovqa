@@ -435,7 +435,28 @@ describe('what the tester may call a proof', () => {
     expect(nextFrom('{"broken":"Every task reads undefined."}', O)).toEqual({ broken: 'Every task reads undefined.' });
     const page: CheckPage = { run: async () => ({ ok: true }), outline: async () => '- link "undefined"', url: () => `${O}/` };
     const g: ModelGateway = { run: async () => ({ text: '{"broken":"Every task reads undefined."}' }) };
-    expect(await exploreCheck(g, { name: 'Board', verify: 'Tasks are named', startUrl: `${O}/` }, page, O)).toEqual({ broken: 'Every task reads undefined.', outline: '- link "undefined"' });
+    const waits: number[] = [];
+    const pause = async (ms: number) => void waits.push(ms);
+    expect(await exploreCheck(g, { name: 'Board', verify: 'Tasks are named', startUrl: `${O}/` }, page, O, undefined, { pause })).toEqual({ broken: 'Every task reads undefined.', outline: '- link "undefined"' });
+    // Looked at once more before it is said: the page did not change.
+    expect(waits).toEqual([2500]);
+  });
+
+  it('a page still drawing its list is looked at again before it is called broken or the check impossible', async () => {
+    // The clients page: its menus first, its list and buttons a few seconds later.
+    let reads = 0;
+    const page: CheckPage = {
+      run: async () => ({ ok: true }),
+      outline: async () => (++reads < 2 ? '- navigation\n  - link "Clients"' : '- navigation\n  - link "Clients"\n- button "Add New Client"\n- row "Proov Test"'),
+      url: () => `${O}/clients`,
+    };
+    const prompts: string[] = [];
+    const answers = ['{"broken":"The clients page shows an empty main area."}', JSON.stringify({ done: true, expect: [{ kind: 'expect-text', text: 'Proov Test' }] })];
+    const g: ModelGateway = { run: async (r) => (prompts.push(r.prompt), { text: answers.shift() ?? '{"cannot":"out of answers"}' }) };
+    const r = await exploreCheck(g, { name: 'Browse clients', verify: 'The client list shows', startUrl: `${O}/clients` }, page, O, undefined, { pause: async () => {} });
+    expect(r).toEqual({ steps: [{ kind: 'expect-text', text: 'Proov Test' }] });
+    expect(prompts[1]).toContain('looked again 2.5 s later: the page had changed, as it was still loading');
+    expect(prompts[1]).toContain('Add New Client');
   });
 
   it('a long reason from the model ends at a sentence or a word, not in the middle', () => {

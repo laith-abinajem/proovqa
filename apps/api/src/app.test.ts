@@ -318,6 +318,27 @@ describe('each organization sees only its own', () => {
   });
 });
 
+describe('the place a scan chose by itself', () => {
+  it('comes with the site, to be asked about, until its login names a place', async () => {
+    const c = await account('pia@places.test');
+    const site = (await call('POST', '/api/sites', { cookie: c, body: { target: 'https://app.places.test/' } })).json() as { id: string };
+    const login = { role: 'owner', loginUrl: 'https://app.places.test/login', username: 'qa@places.test', password: 'a test password' };
+    expect((await call('POST', `/api/projects/${site.id}/logins`, { cookie: c, body: login })).statusCode).toBe(200);
+    const scan = (await call('POST', '/api/scans', { cookie: c, body: { target: 'https://app.places.test/' } })).json() as { scanId: string };
+    const held = async () => ((await call('GET', '/api/projects', { cookie: c })).json() as { id: string; heldPlace: unknown }[]).find((p) => p.id === site.id)?.heldPlace;
+    expect(await held()).toBeNull();
+    await db
+      .update(schema.scans)
+      .set({ status: 'done', finishedAt: new Date(), coverage: { heldWrites: { role: 'owner', chose: 'Plan Test Garage', why: 'self-chosen' } } })
+      .where(eq(schema.scans.id, scan.scanId));
+    expect(await held()).toEqual({ role: 'owner', chose: 'Plan Test Garage' });
+    // Named, it is no longer asked about; the password is kept.
+    const { password: _kept, ...named } = login;
+    expect((await call('POST', `/api/projects/${site.id}/logins`, { cookie: c, body: { ...named, entryChoice: 'Plan Test Garage' } })).statusCode).toBe(200);
+    expect(await held()).toBeNull();
+  });
+});
+
 describe('a ticket that reaches "ready to test" starts a change test', () => {
   /** The tracker calling its webhook: a GitHub issue event. */
   const hook = (path: string, payload: unknown, event = 'issues') =>

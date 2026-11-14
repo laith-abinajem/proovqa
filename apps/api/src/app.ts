@@ -27,7 +27,7 @@ import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, isArtifactKey, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { requestStop, buildReportData, changeContextFrom, checkOwnership, cleanupScan, contextsOf, countJudgement, isOwnershipMethod, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
+import { requestStop, buildReportData, changeContextFrom, checkOwnership, cleanupScan, contextsOf, countJudgement, isOwnershipMethod, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type HeldWrites, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -376,7 +376,17 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
         .where(eq(schema.scans.projectId, p.id))
         .orderBy(desc(schema.scans.createdAt))
         .limit(1);
-      const logins = (await listLogins(db, p.id)).map((l) => ({ role: l.role, lastOk: l.lastOk }));
+      const saved = await listLogins(db, p.id);
+      const logins = saved.map((l) => ({ role: l.role, lastOk: l.lastOk }));
+      // The place the last finished scan chose by itself, while its login still names none: no test data went there.
+      const [done] = await db
+        .select({ held: sql<HeldWrites | null>`${schema.scans.coverage}->'heldWrites'` })
+        .from(schema.scans)
+        .where(and(eq(schema.scans.projectId, p.id), eq(schema.scans.status, 'done')))
+        .orderBy(desc(schema.scans.finishedAt))
+        .limit(1);
+      const held = done?.held;
+      const heldPlace = held?.why === 'self-chosen' && saved.some((l) => l.role === held.role && !l.entryChoice) ? { role: held.role, chose: held.chose } : null;
       const [access] = await db.select().from(schema.siteAccess).where(eq(schema.siteAccess.projectId, p.id));
       out.push({
         id: p.id,
@@ -385,6 +395,7 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
         verified: await isVerified(db, p.id),
         lastScan: last ?? null,
         logins,
+        heldPlace,
         access: { bypassHeader: !!access?.bypassSecret, stagingPassword: !!access?.basicAuth },
         tracker: (await trackerFor(db, p.id))?.label ?? null,
       });

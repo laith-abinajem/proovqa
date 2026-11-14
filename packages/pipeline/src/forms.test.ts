@@ -200,6 +200,11 @@ describe('judge', () => {
     const optional = judge(caseNamed('Only the required fields'), outcome({ invalid: ['phone'] }), contact, name);
     expect(optional.candidate).toMatchObject({ ruleId: 'form-optional-required', title: expect.stringContaining('"Phone"') });
     expect(judge(caseNamed('Complete, correct entry'), outcome({}), contact, name).candidate).toMatchObject({ ruleId: 'form-submit-does-nothing', severity: 'S2' });
+    // A press that changed the page (a row or field added) did something: a look, not a bug.
+    const grew = judge(caseNamed('Complete, correct entry'), outcome({ changed: true }), contact, name);
+    expect(grew).toMatchObject({ result: 'review' });
+    expect(grew.candidate).toBeUndefined();
+    expect(grew.detail).toMatch(/changed the page but sent nothing/);
   });
 
   // Found on a shop whose checkout says "Thank you! Your order … has been placed" without a server.

@@ -43,6 +43,10 @@ const PAGES: Record<string, string> = {
   '/icon-button': html(
     `<input type="text" id="search_product" placeholder="Search Product"><button type="button" id="submit_search"><i class="fa fa-search"></i></button>${table(PEOPLE)}<script>document.getElementById('submit_search').onclick = () => { location = '/server?q=' + document.getElementById('search_product').value; };</script>`,
   ),
+  // A mailbox: the folder menu is the longest list, and the search filters the messages beside it.
+  '/folders': html(
+    `<input id="q" type="search" placeholder="Search mailbox"><ul class="folders"><li>Inbox</li><li>Sent</li><li>Drafts</li><li>Archive</li><li>Trash</li></ul><div class="mails"><div class="mail">Ahmad Saleh, invoice for May</div><div class="mail">Mona Haddad, a new booking</div><div class="mail">Omar Khalil, the quote</div></div><script>document.getElementById('q').addEventListener('input', (e) => { for (const m of document.querySelectorAll('.mail')) m.style.display = m.innerText.toLowerCase().includes(e.target.value.toLowerCase()) ? '' : 'none'; });</script>`,
+  ),
   // No search box: nothing to test.
   '/no-box': html(table(PEOPLE)),
 };
@@ -97,6 +101,12 @@ describe('the word to search', () => {
     expect(judgeSearch('Haddad', ['Ahmad', 'Mona Haddad', 'Omar'], [], true, 'Search')).toBeNull();
     expect(judgeSearch('Haddad', ['Ahmad', 'Mona Haddad', 'Omar'], [], false, 'Search')?.ruleId).toBe('list-search-misses-row');
   });
+
+  it('a list that stayed while the page changed elsewhere is not a search that does nothing', () => {
+    const rows = ['Inbox', 'Sent', 'Drafts'];
+    expect(judgeSearch('Sent', rows, rows, false, 'Search mailbox')?.ruleId).toBe('list-search-does-nothing');
+    expect(judgeSearch('Sent', rows, rows, false, 'Search mailbox', true)).toBeNull();
+  });
 });
 
 describe('list search on a page', () => {
@@ -124,6 +134,10 @@ describe('list search on a page', () => {
     expect(dead.candidates.map((c) => [c.ruleId, c.reproductions])).toEqual([['list-search-does-nothing', 2]]);
     expect(dead.searched).toBe(true);
     expect(dead.candidates[0]!.detail).toBe('Searched "Haddad", a word from one row. All 4 rows stayed as they were, 3 of them without "Haddad".');
+    // The folder menu stays as the messages beside it are filtered: the search works.
+    const folders = await run('/folders');
+    expect(folders.candidates).toEqual([]);
+    expect(folders.note).toMatch(/over 5 rows\.$/);
     const none = await run('/no-box');
     expect(none).toEqual({ note: 'List search not tested: no search box beside a list of rows.', typed: false, searched: false, candidates: [] });
   }, 90_000);

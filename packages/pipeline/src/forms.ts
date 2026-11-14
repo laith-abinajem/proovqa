@@ -176,7 +176,7 @@ export interface FormTestOptions {
   onProgress?: (done: number, total: number) => void;
 }
 
-const TEST = {
+export const TEST_VALUES = {
   first: 'Proov',
   last: 'Test',
   full: 'Proov Test',
@@ -193,7 +193,7 @@ const isText = (f: FormField) => !['checkbox', 'radio', 'select', 'file', 'numbe
 
 // Fictional by design: 555-01xx numbers are reserved for fiction in the North American plan.
 // Used whole or not at all — a number cut or padded to fit a field could be someone's real one.
-const TEST_PHONES = ['+12025550123', '2025550123', '202-555-0123', '+1 202 555 0123'];
+export const TEST_PHONES = ['+12025550123', '2025550123', '202-555-0123', '+1 202 555 0123'];
 
 const matchesPattern = (v: string, f: FormField) => {
   if (!f.pattern) return true;
@@ -257,7 +257,7 @@ function inFormat(d: Date, placeholder = ''): string {
  *  forms it never sends); null for one only the site hands out (a promo or one-time code). */
 function codeValue(f: FormField, now: Date): string | null {
   const hint = hintOf(f);
-  if (/zip|postal|postcode|الرمز البريدي/.test(hint)) return fit(TEST.zip, f, ['12345']);
+  if (/zip|postal|postcode|الرمز البريدي/.test(hint)) return fit(TEST_VALUES.zip, f, ['12345']);
   if (/cvv|cvc|security code|cc-csc/.test(hint)) return fit('123', f);
   if (/expir|cc-exp/.test(hint)) {
     const d = new Date(now.getTime() + 2 * 365 * 86_400_000);
@@ -283,7 +283,7 @@ export function validValue(f: FormField, email: string, now = new Date(), phone?
     case 'tel':
       return testPhone(f, phone);
     case 'url':
-      return TEST.url;
+      return TEST_VALUES.url;
     case 'number':
     case 'range': {
       const lo = f.min ?? (f.max !== undefined ? Math.min(1, f.max) : 1);
@@ -305,7 +305,7 @@ export function validValue(f: FormField, email: string, now = new Date(), phone?
     case 'password':
       return 'Str0ng!Passw0rd-proov';
     case 'textarea':
-      return fit(TEST.message, f, ['Proov test message']);
+      return fit(TEST_VALUES.message, f, ['Proov test message']);
     default:
       switch (takes(f)) {
         case 'email':
@@ -315,17 +315,17 @@ export function validValue(f: FormField, email: string, now = new Date(), phone?
         case 'date':
           return fit(inFormat(dateFor(f, now), f.placeholder), f);
         case 'url':
-          return TEST.url;
+          return TEST_VALUES.url;
         case 'code':
           return codeValue(f, now);
       }
-      if (/first|given/.test(hint)) return fit(TEST.first, f);
-      if (/last|family|surname/.test(hint)) return fit(TEST.last, f);
-      if (/company|business|organi[sz]ation|شركة/.test(hint)) return fit(TEST.company, f);
-      if (/city|town|مدينة/.test(hint)) return fit(TEST.city, f);
-      if (/address|street|عنوان/.test(hint)) return fit(TEST.address, f);
+      if (/first|given/.test(hint)) return fit(TEST_VALUES.first, f);
+      if (/last|family|surname/.test(hint)) return fit(TEST_VALUES.last, f);
+      if (/company|business|organi[sz]ation|شركة/.test(hint)) return fit(TEST_VALUES.company, f);
+      if (/city|town|مدينة/.test(hint)) return fit(TEST_VALUES.city, f);
+      if (/address|street|عنوان/.test(hint)) return fit(TEST_VALUES.address, f);
       if (/price|amount|qty|quantity|count|age|year/.test(hint)) return fit('1', f, ['10', '2026']);
-      return fit(TEST.full, f, ['ProovTest', 'Proov123', '12345']);
+      return fit(TEST_VALUES.full, f, ['ProovTest', 'Proov123', '12345']);
   }
 }
 
@@ -360,7 +360,7 @@ export function casesFor(form: FoundForm, email: string, phone?: string): CaseSp
     const q = form.fields.find(isText);
     if (q) {
       out.push({ name: 'Search for a word', entered: `${fieldName(q)}: test`, expected: 'accepted', values: { [q.key]: 'test' } });
-      out.push({ name: 'Arabic, emoji and quotes', entered: `${fieldName(q)}: ${TEST.mixed}`, expected: 'accepted', values: { [q.key]: TEST.mixed } });
+      out.push({ name: 'Arabic, emoji and quotes', entered: `${fieldName(q)}: ${TEST_VALUES.mixed}`, expected: 'accepted', values: { [q.key]: TEST_VALUES.mixed } });
     }
     return out;
   }
@@ -435,9 +435,9 @@ export function casesFor(form: FoundForm, email: string, phone?: string): CaseSp
   if (texts.length) {
     out.push({
       name: 'Arabic, emoji and quotes',
-      entered: `${texts.map(fieldName).join(', ')}: ${TEST.mixed}`,
+      entered: `${texts.map(fieldName).join(', ')}: ${TEST_VALUES.mixed}`,
       expected: 'accepted',
-      values: { ...valid, ...Object.fromEntries(texts.map((f) => [f.key, fit(TEST.mixed, f) ?? valid[f.key]!])) },
+      values: { ...valid, ...Object.fromEntries(texts.map((f) => [f.key, fit(TEST_VALUES.mixed, f) ?? valid[f.key]!])) },
     });
   }
   // A form where Proov can rightly fill nothing (only a promo code) has no correct entry to try.
@@ -658,6 +658,8 @@ export function judge(c: CaseSpec, o: CaseOutcome, form: FoundForm, formName: st
       };
     }
     if (o.notFilled.length) return { result: 'review', detail: `Proov could not fill ${names(o.notFilled, form)}, so the form could not be sent.` };
+    // "Add tag" beside "Tag 1, Tag 2" adds a row to the form; the form is saved by another button.
+    if (o.changed) return { result: 'review', detail: `Pressing "${form.submitLabel || 'submit'}" changed the page but sent nothing and showed no message: it may add a row or a field to the form rather than save it.` };
     return {
       result: 'bug',
       detail: 'Pressing the button did nothing: nothing was sent and no message appeared.',

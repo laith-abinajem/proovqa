@@ -808,6 +808,7 @@ const CASE_DETAIL_AR: Array<[RegExp, Build]> = [
   [/^A correct entry was refused(?: — (.+) marked as wrong)?\. Proov's test value may not fit a rule the page does not state\.$/s, (f) => `رُفض إدخال صحيح${f ? ` — عُلِّم ${f} على أنه خاطئ` : ''}. قد لا توافق قيمة الاختبار من Proov قاعدة لا تذكرها الصفحة.`],
   [/^Proov could not fill (.+), so the form could not be sent\.$/s, (f) => `تعذّر على Proov تعبئة ${f}، فلم يُمكن إرسال النموذج.`],
   [/^Pressing the button did nothing: nothing was sent and no message appeared\.$/, () => 'الضغط على الزر لم يفعل شيئاً: لم يُرسَل شيء ولم تظهر أي رسالة.'],
+  [/^Pressing "(.+)" changed the page but sent nothing and showed no message: it may add a row or a field to the form rather than save it\.$/s, (b) => `الضغط على "${b}" غيّر الصفحة لكنه لم يرسل شيئاً ولم يعرض أي رسالة: قد يضيف صفاً أو حقلاً إلى النموذج بدلاً من حفظه.`],
   [/^Accepted by the page \(not sent: (.+)\)\.$/s, (why) => (WHY_NOT_SENT_AR[why] ? `قبلته الصفحة (لم يُرسَل: ${WHY_NOT_SENT_AR[why]}).` : '')],
   [/^The server refused a correct entry \(HTTP (\d+)\)\.$/, (st) => `رفض الخادم إدخالاً صحيحاً (HTTP ${st}).`],
   [/^Sent and accepted(?: \(HTTP (\d+)\))?, but nothing on the page confirms it\.$/, (st) => `أُرسل وقُبل${st ? ` (HTTP ${st})` : ''}، لكن لا شيء في الصفحة يؤكّد ذلك.`],

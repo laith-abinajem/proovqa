@@ -7,7 +7,14 @@
 // under tsx, vitest and plain tsc output. Every function passed to evaluate() goes through it
 // (enforced by in-page.test.ts).
 
+import type { Page } from 'playwright';
+
 export function inPage<F extends (...args: never[]) => unknown>(fn: F): F {
   // The source is our own compiled code, never page input.
   return new Function(`return function () { const __name = (f) => f; return (${fn.toString()}).apply(this, arguments); };`)() as F;
 }
+
+const bodyText = inPage((): string => document.body.innerText);
+
+/** The page's text as a person reads it (typed values are not part of it); empty when it cannot be read. */
+export const pageText = (page: Page): Promise<string> => page.evaluate(bodyText).catch(() => '');

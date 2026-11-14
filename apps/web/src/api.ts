@@ -211,6 +211,8 @@ export interface Project {
   verified: boolean;
   lastScan: { id: string; verdict: Verdict | null; status: ScanStatus; createdAt: string } | null;
   logins: { role: string; lastOk: boolean | null }[];
+  /** The place the last finished scan chose by itself for a login that names none: it sent no test data there. */
+  heldPlace: { role: string; chose: string } | null;
   access: { bypassHeader: boolean; stagingPassword: boolean };
   /** "GitHub · acme/shop" when an issue tracker is connected. */
   tracker: string | null;
