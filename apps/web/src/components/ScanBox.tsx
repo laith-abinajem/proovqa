@@ -84,15 +84,17 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     };
   }, [target, typed, roles.length]);
   const showWall = !!wall && wall.target === target.trim() && !roles.length;
-  const addLogin = async () => {
-    if (!wall) return;
+  const addLogin = async (at: { target: string; loginUrl: string } | null = wall) => {
+    if (!at) return;
     try {
-      const s = await api.ensureSite(wall.target);
-      setLoginsFor({ projectId: s.id, origin: s.origin, loginUrl: wall.loginUrl });
+      const s = await api.ensureSite(at.target);
+      setLoginsFor({ projectId: s.id, origin: s.origin, loginUrl: at.loginUrl });
     } catch (e) {
       toast((e as Error).message, true);
     }
   };
+  // Asked before a scan of a site that opens with a sign-in page and has no test login: a visitor sees only that page.
+  const [ask, setAsk] = useState<{ target: string; loginUrl: string } | null>(null);
 
   const body = () => {
     const p = PRESETS[preset];
@@ -115,9 +117,19 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
     };
   };
 
-  const start = async () => {
-    if (!target.trim()) return;
+  const start = async (asVisitor = false) => {
+    const t = target.trim();
+    if (!t) return;
     setBusy('scan');
+    if (!asVisitor && !roles.length) {
+      // A check that fails only means no question here; the scan itself reports a login wall.
+      const signIn = wall && wall.target === t ? wall : await api.loginCheck(t).then((r) => (r.loginWall && r.loginUrl ? { target: t, loginUrl: r.loginUrl } : null), () => null);
+      if (signIn) {
+        setAsk(signIn);
+        setBusy(null);
+        return;
+      }
+    }
     try {
       const { scanId, note } = await api.startScan(body());
       scanStarted();
@@ -370,7 +382,7 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
                 '). بدون حساب اختبار لا يستطيع Proov إلا اختبار ما يراه الزائر — وهو غالبًا صفحة الدخول هذه.',
               )}
             </span>
-            <button type="button" className="btn primary sm" onClick={() => void addLogin()}>
+            <button type="button" className="btn primary sm" onClick={() => void addLogin(wall)}>
               <Lock size={13} /> {tr('Add a test login', 'إضافة حساب اختبار')}
             </button>
           </div>
@@ -394,6 +406,40 @@ export function ScanBox({ autoFocus = false, initial = '' }: { autoFocus?: boole
         </div>
       ) : null}
       {plan ? <PlanModal plan={plan} onClose={() => setPlan(null)} onStart={() => void start()} /> : null}
+      {ask ? (
+        <Modal title={tr('This site opens with a sign-in page', 'يفتح هذا الموقع على صفحة تسجيل دخول')} onClose={() => setAsk(null)}>
+          <p style={{ marginTop: 0 }}>
+            {tr('Without a test login, Proov can test only what a visitor sees — mostly the sign-in page (', 'بدون حساب اختبار، لا يختبر Proov إلا ما يراه الزائر — وهو غالبًا صفحة الدخول (')}
+            <span className="mono" dir="ltr">
+              {shortUrl(ask.loginUrl)}
+            </span>
+            {tr('). Add a test account to have the app itself tested: every section, its menus, and each organization it can work in.', '). أضف حساب اختبار ليُختبر التطبيق نفسه: كل قسم وقوائمه وكل مؤسسة يعمل فيها.')}
+          </p>
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setAsk(null);
+                void start(true);
+              }}
+            >
+              {tr('Scan as a visitor only', 'افحص كزائر فقط')}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                const at = ask;
+                setAsk(null);
+                void addLogin(at);
+              }}
+            >
+              <Lock size={13} /> {tr('Add a test login', 'إضافة حساب اختبار')}
+            </button>
+          </div>
+        </Modal>
+      ) : null}
       {loginsFor ? (
         <LoginsDialog
           projectId={loginsFor.projectId}

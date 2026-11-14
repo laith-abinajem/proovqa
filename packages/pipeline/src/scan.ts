@@ -13,7 +13,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { analyzeApi, graphqlEndpoint, runSpecChecks, sweepChecks, type ApiCheck, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
-import { computeVerdict, type VerdictResult } from '@proov/core';
+import { computeVerdict, type ScanShotFolder, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
 import { advisoriesFor, bounded, BrowserSession, browsersInScope, checkConditions, closeBrowsers, inBrowserScope, onBrowserActivity, refuseBrowsers, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow, type FlowStep, type Pressed } from '@proov/replay';
@@ -1255,7 +1255,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const checkWrites = sendForms || writeEnv === 'test';
     // After Scout, no test takes the account to another workspace: every later write would follow it there.
     const stay = scoutRan ? staysRefusal(elsewhere) : () => null;
-    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: string; refuse?: (p: Pressed) => string | null; about?: string; message: (i: number, c: ChangeCheck) => string }) => {
+    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: ScanShotFolder; refuse?: (p: Pressed) => string | null; about?: string; message: (i: number, c: ChangeCheck) => string }) => {
       const cb = new BrowserSession();
       try {
         await cb.open();

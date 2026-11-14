@@ -25,7 +25,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
-import { grade, overallScore, PLANS } from '@proov/core';
+import { grade, isArtifactKey, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
 import { requestStop, buildReportData, changeContextFrom, checkOwnership, cleanupScan, contextsOf, countJudgement, isOwnershipMethod, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
@@ -522,10 +522,8 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
   // ---- artifacts --------------------------------------------------------------------------------
   app.get('/artifacts/*', async (req, reply) => {
     const key = (req.params as { '*': string })['*'];
-    // Only the keys Proov writes: page and finding screenshots, and the after-login screenshot.
-    const allowed =
-      /^scans\/[0-9a-f-]{36}\/(pages|findings|forms)\/[\w.-]+\.jpg$/i.test(key) || /^scans\/[0-9a-f-]{36}\/evidence\/\d+(\.webm|-trace\.zip)$/i.test(key) || /^logins\/[0-9a-f-]{36}\/landing\.jpg$/i.test(key);
-    if (!allowed) return reply.code(400).send({ error: 'bad key' });
+    // Only the keys the scanner writes (@proov/core artifacts.ts names them for both).
+    if (!isArtifactKey(key)) return reply.code(400).send({ error: 'bad key' });
     // Only the caller's organization's: a scan's files by its scan, a login's by its site.
     const owner = /^scans\/([0-9a-f-]{36})\//i.exec(key)?.[1];
     const login = /^logins\/([0-9a-f-]{36})\//i.exec(key)?.[1];

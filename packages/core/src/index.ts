@@ -5,3 +5,4 @@ export * from './score.js';
 export * from './plans.js';
 export * from './scan-steps.js';
 export * from './app-kinds.js';
+export * from './artifacts.js';
