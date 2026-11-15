@@ -67,7 +67,8 @@ export function customerTodos({ checklist, coverage, profile, isFile }: TodoInpu
       ar: 'لم يصل Proov إلى التطبيق نفسه خلف تسجيل الدخول، لذلك لا توجد درجة. إذا كان يحتاج إلى اختيار مساحة عمل أو فرع، فاكتب اسمه في المواقع ← تسجيلات الدخول ← «بعد تسجيل الدخول، اختر» ثم أعد الفحص.',
     });
   }
-  const held = coverage['heldWrites'] as HeldWrites | undefined;
+  const named = coverage['placeNamed'] as { role: string } | undefined;
+  const held = named && named.role === (coverage['heldWrites'] as HeldWrites | undefined)?.role ? undefined : (coverage['heldWrites'] as HeldWrites | undefined);
   if (held?.why === 'unconfirmed') {
     out.push({
       key: 'name-the-workspace',

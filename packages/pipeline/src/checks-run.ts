@@ -42,7 +42,7 @@ export async function runChecks(o: {
     } finally {
       await look.close().catch(() => {});
     }
-    if ('reason' in planned) return { run: { result: { ...check, outcome: 'not-verified', steps: [], reason: planned.reason } } };
+    if ('reason' in planned) return { run: { result: { ...check, outcome: 'not-verified', steps: [], reason: planned.reason, ...(planned.need ? { need: planned.need } : {}) } } };
     // No proof could hold on it, so only a review says it is the site: an AI's word alone is no verdict.
     if ('broken' in planned) {
       const judged = await judgeFailure(o.gateway, check, [], 'the page itself', planned.outline, o.about);

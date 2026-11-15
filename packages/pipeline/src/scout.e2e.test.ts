@@ -10,8 +10,10 @@ import { createDb, schema } from '@proov/db';
 import { createStorage } from '@proov/storage';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { saveLogin } from './logins.js';
+import { listLogins, saveLogin } from './logins.js';
 import { createScan, getOrCreateProject } from './project.js';
+import { answerScan } from './questions.js';
+import type { ChangeCheckResult } from './change.js';
 import { runScan, type LoginCoverage } from './scan.js';
 import { freshSite, TEST_DB_URL } from './test-db.js';
 import type { ModelGateway } from './triage.js';
@@ -82,7 +84,7 @@ afterEach(async () => {
   server = null;
 });
 
-async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway; live?: boolean }) {
+async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway; live?: boolean; answer?: string }) {
   const posts: string[] = [];
   server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/api/login') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"token":"t"}');
@@ -96,14 +98,39 @@ async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGatew
   await freshSite(db, base);
   const { projectId } = await getOrCreateProject(db, base);
   await saveLogin(db, vaultKey, projectId, { role: 'owner', loginUrl: `${base}login`, username: 'o@books.test', password: 'Owner-Pass-1', keepDays: 1, ...(o.entryChoice ? { entryChoice: o.entryChoice } : {}) });
-  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: o.live ? 'production' : 'test', submitForms: !o.live, journeys: false, conditions: false });
-  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}) });
+  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: o.live ? 'production' : 'test', submitForms: !o.live, journeys: o.answer !== undefined, conditions: false, ...(o.answer !== undefined ? { ask: true } : {}) });
+  // The person at the scan's page, answering what it asks; the writes seen until then were sent before any answer.
+  let sentBeforeAnswer: string[] | null = null;
+  const answering = setInterval(() => {
+    void (async () => {
+      const [r] = await db.select({ q: schema.scans.questions }).from(schema.scans).where(eq(schema.scans.id, scanId));
+      const open = (r?.q ?? []).filter((q) => !q.answer && !q.skipped);
+      if (!open.length || !o.answer) return;
+      sentBeforeAnswer ??= [...posts];
+      await answerScan(db, scanId, { answers: open.map((q) => ({ id: q.id, answer: o.answer! })) });
+    })();
+  }, 300);
+  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}) }).finally(() => clearInterval(answering));
   const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   const visited = (await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId))).map((p) => new URL(p.url ?? '').pathname);
   const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string; appMap?: { role: string; kind: string; path: string[]; shotKey?: string }[]; places?: { role: string; places: { name: string; entered: boolean }[]; rows: { route: string; reach: string[] }[] }[] };
   const found = await db.select({ ruleId: schema.findings.ruleId, type: schema.findings.type, url: schema.findings.url, actual: schema.findings.actual }).from(schema.findings).where(eq(schema.findings.scanId, scanId));
-  return { out, row: row!, cov, visited, posts, found };
+  return { out, row: row!, cov, visited, posts, found, sentBeforeAnswer, projectId };
 }
+
+/** One journey that saves a note: it reaches Save, and proves it ended on the notes page. */
+const noting: ModelGateway = {
+  run: async (req) => {
+    if (req.system.includes('choosing the main journeys')) return { text: JSON.stringify({ checks: [{ name: 'Write a note', verify: 'A note is saved on the notes page', startUrl: `${new URL(req.prompt.match(/https?:\/\/[^\s)]+/)![0]).origin}/app/notes`, role: 'owner' }] }) };
+    if (req.system.includes('one step at a time')) {
+      if (!req.prompt.includes('Type "Proov test note" into textbox "Note" — done')) return { text: JSON.stringify({ next: { kind: 'fill', target: { role: 'textbox', name: 'Note' }, value: 'Proov test note' } }) };
+      if (!req.prompt.includes('Click button "Save note" — done')) return { text: JSON.stringify({ next: { kind: 'click', target: { role: 'button', name: 'Save note' } } }) };
+      return { text: JSON.stringify({ done: true, expect: [{ kind: 'expect-url', contains: '/app/notes' }] }) };
+    }
+    if (req.system.startsWith('You review one browser test')) return { text: '{"tests":true}' };
+    return scripted.run(req);
+  },
+};
 
 describe('an app with no links behind its login', () => {
   it('with no AI nothing inside is seen, there is no score, and it says so', async () => {
@@ -125,6 +152,31 @@ describe('an app with no links behind its login', () => {
     expect(out.status).toBe('done');
     expect(posts).toEqual([]);
   }, 300_000);
+
+  it('asks which organization to test in, and once told it is the one it chose, saves its test records there', async () => {
+    const { out, row, cov, posts, sentBeforeAnswer, projectId } = await scan({ ai: true, gateway: noting, answer: 'Acme' });
+    expect(out.status).toBe('done');
+    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'Acme', why: 'self-chosen' });
+    expect(row.questions).toEqual([expect.objectContaining({ id: 'place', kind: 'place', role: 'owner', options: ['Acme'], answer: 'Acme' })]);
+    // Nothing was sent before the answer; after it, the create journey saved its note in Acme.
+    expect(sentBeforeAnswer).toEqual([]);
+    expect(posts).toContain('POST /api/notes');
+    // The first round's journey ran with writes stopped; the one planned after the answer saved, and passed.
+    const journeys = (row.coverage as { journeys: { results: ChangeCheckResult[] } }).journeys.results;
+    expect(journeys.map((j) => j.name)).toEqual(['Write a note', 'Write a note']);
+    expect(journeys[1]!.outcome).toBe('passed');
+    // The next scans go straight to Acme, and nothing is left to name.
+    expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual(['Acme']);
+    expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Acme', here: true } });
+  }, 400_000);
+
+  it('told another organization than the one it is in, it saves nothing now and goes there next time', async () => {
+    const { row, posts, projectId } = await scan({ ai: true, gateway: noting, answer: 'Beta' });
+    expect(row.questions?.[0]).toMatchObject({ id: 'place', answer: 'Beta' });
+    expect(posts).toEqual([]);
+    expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContain('You named "Beta" as the organization to test in as "owner". This scan was in "Acme", so it created nothing there; the next scan goes to "Beta".');
+    expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual(['Beta']);
+  }, 400_000);
 
   it('opens the account menu, keeps its picture, and tests the page inside it', async () => {
     const { cov, visited, posts } = await scan({ ai: true });

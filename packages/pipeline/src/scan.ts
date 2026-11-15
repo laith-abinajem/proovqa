@@ -13,7 +13,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { analyzeApi, graphqlEndpoint, runSpecChecks, sweepChecks, type ApiCheck, type ApiEndpoint, type SpecCheckResult } from '@proov/api-testing';
 import type { VaultKey } from '@proov/auth-kit';
-import { computeVerdict, type ScanShotFolder, type VerdictResult } from '@proov/core';
+import { computeVerdict, type ScanQuestion, type ScanShotFolder, type VerdictResult } from '@proov/core';
 import { inboxAddress } from '@proov/core/inbox';
 import { advisoriesFor, bounded, BrowserSession, browsersInScope, checkConditions, closeBrowsers, inBrowserScope, onBrowserActivity, refuseBrowsers, checkPhone, checkTimeZone, STAMP, TookTooLong, TZ_VISITORS, checkPrivacy, checkResilience, ENGINE_NAME, PHONE, recordPage, SCREENS, scanPageInBrowser, VIEWPORTS, type PageScanResult } from '@proov/browser';
 import { describeStep, replayFlow, type FlowStep, type Pressed } from '@proov/replay';
@@ -58,6 +58,7 @@ import { apiWriteRefusal, graphqlOutlineOf, graphqlReads, runApiChecks } from '.
 import { authChanged, runAuthChecks } from './auth-checks.js';
 import { runChecks } from './checks-run.js';
 import { journeyBudget, journeyRefusal, planJourneys } from './journeys.js';
+import { ANSWER_WAIT_MS, answersFor, askQuestions, blockedJourneys, namesPlace, placeQuestion, waitForAnswers, writeQuestions } from './questions.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { postTicketComment, ticketForProject, trackerSiteFor, type CommentOnTicket, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
@@ -88,6 +89,8 @@ export interface RunOptions {
   idleMs?: number;
   /** The scan's time limit: near it, what has not begun is skipped, so its results are still saved. */
   scanMaxMs?: number;
+  /** How long a scan that asked waits for the answers (ANSWER_WAIT_MS). */
+  answerWaitMs?: number;
   /** Reads the ticket a change names from the site's tracker (trackers' findTicket). Absent = not read. */
   findTicket?: FindTicket;
   /** Posts a change test's result on its ticket (trackers' commentOnIssueChecked). Absent = not posted. */
@@ -395,6 +398,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     ...(engines.includes('firefox') ? [] : (['firefox'] as const)),
     ...(so.change ? [] : (['checks', 'change-api', 'change-login'] as const)),
     ...(gateway && useBrowser ? [] : (['checks', 'journeys', 'understand', 'places'] as const)),
+    ...(gateway && useBrowser && so.ask ? [] : (['answers'] as const)),
     ...(useBrowser ? [] : (['settings', 'times', 'privacy', 'outage', 'touch', 'forms', 'flows', 'amounts', 'many', 'phone-logins'] as const)),
   ]);
   onBrowserActivity(browsers, () => steps.touch());
@@ -1255,14 +1259,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const checkWrites = sendForms || writeEnv === 'test';
     // After Scout, no test takes the account to another workspace: every later write would follow it there.
     const stay = scoutRan ? staysRefusal(elsewhere) : () => null;
-    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: ScanShotFolder; refuse?: (p: Pressed) => string | null; about?: string; message: (i: number, c: ChangeCheck) => string }) => {
+    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: ScanShotFolder; refuse?: (p: Pressed) => string | null; about?: string; writes?: boolean; shotName?: (i: number) => string; message: (i: number, c: ChangeCheck) => string }) => {
       const cb = new BrowserSession();
       try {
         await cb.open();
         return await runChecks({
           gateway: gw,
           checks,
-          allowWrites: checkWrites,
+          allowWrites: o.writes ?? checkWrites,
           origin: new URL(startUrl).origin,
           ...(o.refuse ? { refuse: o.refuse } : {}),
           ...(o.about ? { about: o.about } : {}),
@@ -1272,7 +1276,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             return cb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
           },
           saveShot: async (i, shot) => {
-            const key = `scans/${scanId}/${o.shots}/${i}.jpg`;
+            const key = `scans/${scanId}/${o.shots}/${o.shotName?.(i) ?? i}.jpg`;
             if (!(await saveShot(key, shot))) return null;
             showPicture(checks[i]?.startUrl ?? startUrl, key);
             return key;
@@ -1324,6 +1328,36 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // The money tour and a logged-in app's main area, on top of every page already tested.
     let journeys: { results: ChangeCheckResult[]; notes: string[] } | null = null;
+    // What the first round was planned from and what it planned, for a second round with the owner's answers.
+    let journeyInput: Omit<Parameters<typeof planJourneys>[2], 'max' | 'writes'> | null = null;
+    let journeyPlan: ChangeCheck[] = [];
+    let asking: { at: number } | null = null;
+    let questions: ScanQuestion[] = [];
+    // The organization the owner named while the scan ran: nothing more needs naming for that login.
+    let placeNamed: { role: string; name: string; here: boolean } | null = null;
+    const journeyFinding = (run: { result: ChangeCheckResult; failure?: { message: string; shot?: Uint8Array } }, i: number) => {
+      if (!run.failure) return;
+      cands.push(
+        scope(
+          {
+            detector: 'journeys',
+            ruleId: 'journey-failed',
+            category: 'functional',
+            severity: 'S2',
+            oracle: 'purpose',
+            deterministic: false,
+            reproductions: 2,
+            title: `A main journey does not work: ${run.result.name}`,
+            locator: `journey:${i}`,
+            detail: `${run.failure.message}\nSteps: ${run.result.steps.join(' · ')}`,
+            ...(run.failure.shot ? { shot: run.failure.shot } : {}),
+          },
+          pageOf(run.result),
+          'chromium',
+        ),
+      );
+    };
+    const journeyRefuse = (p: Pressed) => journeyRefusal(p) ?? stay(p);
     if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage)) && steps.begin('journeys')) {
       journeys = { results: [], notes: [] };
       if (!verified) journeys.notes.push('The main journeys were not walked: Proov clicks through a site only after its owner is verified (Sites → Verify).');
@@ -1334,36 +1368,29 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           // Planned from everything tested, inside the app too, and what its menus and dialogs opened: each account's own tasks.
           const seen = pages.filter((p) => p.tested && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) }));
           const opens = appStates.map((st) => ({ role: st.role, url: st.url, path: st.steps.map(describeStep) }));
+          journeyInput = { origin, pages: seen, roles: accounts, opens, ...(appBrief ? { brief: appBrief } : {}) };
           await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
-          const plan = await planJourneys(gateway, profile, { origin, pages: seen, roles: accounts, max: journeyBudget(maxPages), writes: checkWrites, opens, ...(appBrief ? { brief: appBrief } : {}) });
+          const plan = await planJourneys(gateway, profile, { ...journeyInput, max: journeyBudget(maxPages), writes: checkWrites });
           if (plan.note) journeys.notes.push(plan.note);
+          journeyPlan = plan.journeys;
           const n = plan.journeys.length;
-          const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: (p) => journeyRefusal(p) ?? stay(p), message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
+          const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: journeyRefuse, message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
           for (const [i, run] of runs.entries()) {
             journeys.results.push(run.result);
-            if (!run.failure) continue;
-            cands.push(
-              scope(
-                {
-                  detector: 'journeys',
-                  ruleId: 'journey-failed',
-                  category: 'functional',
-                  severity: 'S2',
-                  oracle: 'purpose',
-                  deterministic: false,
-                  reproductions: 2,
-                  title: `A main journey does not work: ${run.result.name}`,
-                  locator: `journey:${i}`,
-                  detail: `${run.failure.message}\nSteps: ${run.result.steps.join(' · ')}`,
-                  ...(run.failure.shot ? { shot: run.failure.shot } : {}),
-                },
-                pageOf(run.result),
-                'chromium',
-              ),
-            );
+            journeyFinding(run, i);
           }
           if (!checkWrites && runs.some((r) => r.result.outcome === 'not-verified' && /sending was off/.test(r.result.reason ?? ''))) {
             journeys.notes.push('Some journeys stopped where the site saves something (a cart, a form): tick "Submit forms with test data", or scan a test site, to walk past it.');
+          }
+          // The person who started the scan is asked what only they know; the scan goes on while they answer.
+          if (so.ask) {
+            const placeHeld = heldWrites?.why === 'self-chosen' && envType === 'test' && !wroteBefore ? heldWrites : null;
+            questions = [...(placeHeld ? [placeQuestion(placeHeld)] : []), ...(await writeQuestions(gateway, journeys.results, blockedJourneys(journeys.results), appBrief))];
+            if (questions.length) {
+              await askQuestions(db, scanId, questions);
+              asking = { at: Date.now() };
+              await progress({ stage: 'browser', percent: 90, message: `Proov has ${questions.length === 1 ? 'a question' : `${questions.length} questions`} for you on this page; it keeps testing while you answer.` }, true);
+            }
           }
         } catch (e) {
           journeys.notes.push(`The main journeys could not be walked: ${(e as Error).message.split('\n')[0]}`);
@@ -1883,6 +1910,63 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       phone.logins = phoneLogins;
     }
 
+    // ---- 4e2. the owner's answers (questions.ts): the stuck journeys again, told what they said -------------
+    // Before the places pass, which may switch the account: these work in the place the scan is in.
+    if (asking && journeys && gateway && journeyInput && steps.begin('answers')) {
+      const done = journeys;
+      const input = journeyInput;
+      questions = await waitForAnswers(db, scanId, {
+        until: asking.at + (opts.answerWaitMs ?? ANSWER_WAIT_MS),
+        going: () => !steps.stopping,
+        tick: (left, open) =>
+          progress({ stage: 'browser', percent: 90, message: `Waiting for your ${open === 1 ? 'answer' : `${open} answers`} on this page; Proov goes on without ${open === 1 ? 'it' : 'them'} in ${Math.max(1, Math.ceil(left / 60_000))} min…` }, true),
+      });
+      for (const q of questions.filter((x) => !x.answer)) done.notes.push(`Proov asked "${q.ask}" and had no answer${q.skipped ? ' (you let it go on)' : ' in time'}, so it went on without one.`);
+      const place = questions.find((q) => q.kind === 'place' && q.answer);
+      const held = heldWrites;
+      placeNamed = place?.answer && held && place.role === held.role ? { role: held.role, name: place.answer, here: namesPlace(place.answer, held.chose) } : null;
+      if (placeNamed && !placeNamed.here) done.notes.push(`You named "${placeNamed.name}" as the organization to test in as "${placeNamed.role}". This scan was in "${held!.chose}", so it created nothing there; the next scan goes to "${placeNamed.name}".`);
+      // Near its time limit or asked to stop, the scan starts nothing more.
+      if (steps.stopping) done.notes.push('The scan was ending, so the journeys were not walked again with your answers.');
+      else {
+        try {
+          const again = journeyPlan.flatMap((j, i) => {
+            const owner = answersFor(i, questions);
+            return owner.length ? [{ i, check: { ...j, owner } }] : [];
+          });
+          if (again.length) {
+            const runs = await walk(gateway, again.map((a) => a.check), { shots: 'journeys', shotName: (k) => `answered-${again[k]!.i}`, refuse: journeyRefuse, message: (k, c) => `With your answers, journey ${k + 1} of ${again.length}: ${c.name}…` });
+            for (const [k, run] of runs.entries()) {
+              const i = again[k]!.i;
+              done.results[i] = run.result;
+              journeyFinding(run, i);
+            }
+          }
+          // The place the scan chose by itself, now named by the owner: its create journeys save test records there.
+          if (placeNamed?.here && held && writeEnvironment(envType, { verified, held: false }) === 'test') {
+            const role = held.role;
+            await progress({ stage: 'browser', percent: 90, message: `Planning what to create in ${held.chose.slice(0, 60)}…` }, true);
+            const plan = await planJourneys(gateway, profile, { ...input, roles: input.roles.filter((r) => r.name === role), pages: input.pages.filter((p) => p.role === role), ...(input.opens ? { opens: input.opens.filter((o) => o.role === role) } : {}), max: journeyBudget(maxPages), writes: true });
+            if (plan.note) done.notes.push(plan.note);
+            const creates = plan.journeys.filter((j) => j.role === role);
+            if (creates.length) {
+              done.notes.push(`You named "${placeNamed.name}" during the scan, the organization it was in, so the journeys after that could save their test records there. Its forms had already been checked without sending; the next scan sends them.`);
+              // A restarted scan never sends test data twice.
+              await db.update(schema.scans).set({ coverage: { writesBegan: true } }).where(eq(schema.scans.id, scanId));
+              const from = done.results.length;
+              const runs = await walk(gateway, creates, { shots: 'journeys', writes: true, shotName: (k) => String(from + k), refuse: journeyRefuse, message: (k, c) => `In ${held.chose.slice(0, 40)}, journey ${k + 1} of ${creates.length}: ${c.name}…` });
+              for (const [k, run] of runs.entries()) {
+                done.results.push(run.result);
+                journeyFinding(run, from + k);
+              }
+            }
+          }
+        } catch (e) {
+          done.notes.push(`The journeys with your answers could not be walked: ${(e as Error).message.split('\n')[0]}`);
+        }
+      }
+    }
+
     // ---- 4e3. every place the account works in (places.ts) --------------------------------
     // Last, as entering another place may switch the account: nothing of the scan's own testing follows it there.
     const placesTables: PlacesTable[] = [];
@@ -2365,6 +2449,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       checksRun,
       ...(tooLittleTested ? { tooLittleTested } : {}),
       ...(heldWrites ? { heldWrites } : {}),
+      ...(placeNamed ? { placeNamed } : {}),
     };
     await db
       .update(schema.scans)

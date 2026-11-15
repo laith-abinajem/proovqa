@@ -246,6 +246,7 @@ const checksOf = (results: ChangeCheckResult[], assetSrc: (key: string) => Promi
       outcome: r.outcome,
       steps: r.steps,
       ...(r.reason ? { reason: r.reason } : {}),
+      ...(r.owner?.length ? { owner: r.owner } : {}),
       shotSrc: r.shotKey ? await assetSrc(r.shotKey) : null,
     })),
   );

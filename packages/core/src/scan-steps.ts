@@ -20,6 +20,7 @@ export const SCAN_STEPS = [
   { key: 'change-login', en: "The change's sign-in", ar: 'تسجيل الدخول للتغيير' },
   { key: 'many', en: 'Many users at once', ar: 'عدة مستخدمين معًا' },
   { key: 'phone-logins', en: 'Logging in on a phone', ar: 'تسجيل الدخول من الهاتف' },
+  { key: 'answers', en: 'Your answers', ar: 'إجاباتك' },
   { key: 'places', en: 'Every organization', ar: 'كل المؤسسات' },
 ] as const;
 
@@ -36,3 +37,27 @@ export interface ScanStepView {
   /** Why it was skipped. */
   note?: string;
 }
+
+/** A question Proov asks the person who started a scan, after its first round of journeys: what only
+ *  they know and what would let it finish a journey it could not (packages/pipeline/src/questions.ts). */
+export interface ScanQuestion {
+  id: string;
+  /** The question, in one plain sentence. */
+  ask: string;
+  /** What the answer lets Proov do. */
+  why: string;
+  /** Short answers to pick from; a typed answer is always allowed. */
+  options: string[];
+  /** The journeys it would let Proov finish, by their place in the scan's plan. */
+  for: number[];
+  /** "place": the organization to test in as this saved login; the answer is kept on the login. */
+  kind?: 'place';
+  role?: string;
+  answer?: string;
+  /** The person chose to let Proov go on without this answer. */
+  skipped?: true;
+  answeredAt?: string;
+}
+
+/** The longest answer kept. */
+export const ANSWER_MAX = 300;

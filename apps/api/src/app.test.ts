@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { AiGateway, AllowanceExceededError, BudgetLedger, type Allowance, type ModelClient } from '@proov/ai-gateway';
 import { totpCode, vaultKeyFrom } from '@proov/auth-kit';
 import { loadConfig } from '@proov/config';
-import { periodStart } from '@proov/core';
+import { periodStart, type ScanQuestion } from '@proov/core';
 import { closeDb, createDb, schema } from '@proov/db';
 import type { EmailMessage, Notifier } from '@proov/notify';
 import { giveScanBack, orgAllowance, saveTracker } from '@proov/pipeline';
@@ -336,6 +336,52 @@ describe('the place a scan chose by itself', () => {
     const { password: _kept, ...named } = login;
     expect((await call('POST', `/api/projects/${site.id}/logins`, { cookie: c, body: { ...named, entryChoice: 'Plan Test Garage' } })).statusCode).toBe(200);
     expect(await held()).toBeNull();
+  });
+});
+
+describe('what a running scan asks the person who started it', () => {
+  it('is asked only on a scan started from the dashboard, kept with its answers, and an organization named goes on the login', async () => {
+    const c = await account('quinn@questions.test');
+    const site = (await call('POST', '/api/sites', { cookie: c, body: { target: 'https://app.questions.test/' } })).json() as { id: string };
+    const login = { role: 'owner', loginUrl: 'https://app.questions.test/login', username: 'qa@questions.test', password: 'a test password' };
+    expect((await call('POST', `/api/projects/${site.id}/logins`, { cookie: c, body: login })).statusCode).toBe(200);
+    const scan = (await call('POST', '/api/scans', { cookie: c, body: { target: 'https://app.questions.test/' } })).json() as { scanId: string };
+    const options = async (id: string) => (await db.select({ o: schema.scans.options }).from(schema.scans).where(eq(schema.scans.id, id)))[0]!.o;
+    expect(await options(scan.scanId)).toMatchObject({ ask: true });
+    // A key's scan (CI, an agent) has nobody watching to answer.
+    const key = ((await call('POST', '/api/keys', { cookie: c, body: { name: 'CI' } })).json() as { key: string }).key;
+    const byKey = (await call('POST', '/api/scans', { key, body: { target: 'https://app.questions.test/' } })).json() as { scanId: string };
+    expect(await options(byKey.scanId)).not.toHaveProperty('ask');
+
+    const asked: ScanQuestion[] = [
+      { id: 'place', kind: 'place', role: 'owner', ask: 'As "owner", which organization should Proov create its test records in?', why: '', options: ['Plan Test Garage'], for: [] },
+      { id: 'q1', ask: 'Which service should a test invoice use?', why: '', options: ['Oil change', 'Brake check'], for: [2] },
+    ];
+    await db.update(schema.scans).set({ status: 'running', questions: asked }).where(eq(schema.scans.id, scan.scanId));
+    const answer = (body: unknown, cookie = c) => call('POST', `/api/scans/${scan.scanId}/answers`, { cookie, body });
+    expect((await answer({})).statusCode).toBe(400);
+    expect((await answer({ answers: [{ id: 'q1', answer: 'my password is hunter2' }] })).statusCode).toBe(400);
+    // Another organization's member cannot see the scan, so cannot answer it.
+    expect((await answer({ answers: [{ id: 'q1', answer: 'Oil change' }] }, await account('olga@other-org.test'))).statusCode).toBe(404);
+
+    const first = (await answer({ answers: [{ id: 'q1', answer: '  Oil   change ' }] })).json() as { questions: ScanQuestion[] };
+    expect(first.questions.find((q) => q.id === 'q1')).toMatchObject({ answer: 'Oil change' });
+    expect(first.questions.find((q) => q.id === 'place')?.answer).toBeUndefined();
+    const logins = async () => (await call('GET', `/api/projects/${site.id}/logins`, { cookie: c })).json() as { logins: { role: string; entryChoice: string | null }[] };
+    expect((await logins()).logins[0]!.entryChoice).toBeNull();
+
+    // Two answers sent at once: both stay.
+    await db.update(schema.scans).set({ questions: [...asked, { id: 'q2', ask: 'Which vehicle should a test appointment use?', why: '', options: [], for: [3] }] }).where(eq(schema.scans.id, scan.scanId));
+    await Promise.all([answer({ answers: [{ id: 'place', answer: 'Plan Test Garage' }] }), answer({ answers: [{ id: 'q2', answer: 'The white van' }] })]);
+    const kept = (await db.select({ q: schema.scans.questions }).from(schema.scans).where(eq(schema.scans.id, scan.scanId)))[0]!.q!;
+    expect(Object.fromEntries(kept.map((q) => [q.id, q.answer]))).toEqual({ place: 'Plan Test Garage', q1: undefined, q2: 'The white van' });
+    expect((await logins()).logins[0]!.entryChoice).toBe('Plan Test Garage');
+    const audit = await db.select({ action: schema.auditLog.action, meta: schema.auditLog.meta }).from(schema.auditLog).where(eq(schema.auditLog.target, site.id));
+    expect(audit.filter((a) => a.action === 'login.place').map((a) => a.meta)).toEqual([{ role: 'owner', scanId: scan.scanId }]);
+
+    // Finished, it takes no answer.
+    await db.update(schema.scans).set({ status: 'done', finishedAt: new Date() }).where(eq(schema.scans.id, scan.scanId));
+    expect((await answer({ skip: true })).statusCode).toBe(409);
   });
 });
 

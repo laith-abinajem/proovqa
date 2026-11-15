@@ -4,6 +4,7 @@
 // exactly, so the DB and the domain model can never drift apart.
 // Later-phase tables (charters, flows, patterns, billing…) are added as their phase arrives.
 
+import type { ScanQuestion } from '@proov/core';
 import { relations, sql } from 'drizzle-orm';
 import {
   bigint,
@@ -351,6 +352,8 @@ export const scans = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     /** Someone asked to stop: the scan ends early and keeps what it found. */
     stopRequestedAt: timestamp('stop_requested_at', { withTimezone: true }),
+    /** What Proov asked the person who started the scan, and their answers (written by the API only). */
+    questions: jsonb('questions').$type<ScanQuestion[]>(),
     createdAt: createdAt(),
   },
   (t) => ({ byProject: index('scans_project').on(t.projectId) }),

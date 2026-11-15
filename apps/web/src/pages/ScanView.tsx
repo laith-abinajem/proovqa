@@ -19,6 +19,7 @@ import { href, navigate } from '../router.js';
 import { AppMap, type AppState } from '../components/AppMap.js';
 import { Places, type PlacesCoverage } from '../components/Places.js';
 import { TestPlan } from '../components/TestPlan.js';
+import { ScanQuestions } from '../components/ScanQuestions.js';
 import { Bar, CategoryTag, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
 import { currentLang, tr } from '../i18n.js';
 import { pictureIsLive, quietness, stepIndex, stepName } from '../scan-progress.js';
@@ -198,6 +199,7 @@ function LiveRun({ detail }: { detail: ScanDetail }) {
           <Stat label={tr('Elapsed', 'الوقت المنقضي')} value={duration(s.startedAt, null)} />
         </div>
       </div>
+      {s.questions?.length ? <ScanQuestions scanId={s.id} questions={s.questions} /> : null}
 
       {pages.length || p.liveShot ? (
         <div className="live-grid" style={{ marginTop: 16 }}>
@@ -675,6 +677,12 @@ function CheckResults({ results, notes, none }: { results: ChangeCheck[]; notes:
                 {tr('When it works: ', 'عندما يعمل: ')}
                 {r.verify}
               </div>
+              {(r.owner ?? []).map((a) => (
+                <div key={a.ask} className="faint" style={{ fontSize: 12 }} dir="auto">
+                  {tr('With your answer: ', 'بإجابتك: ')}
+                  {a.ask} → {a.answer}
+                </div>
+              ))}
               {r.reason && r.outcome !== 'passed' ? (
                 <div className="muted" style={{ fontSize: 12.5 }} dir="auto">
                   {r.reason}

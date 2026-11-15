@@ -1,6 +1,6 @@
 // Typed client for the Proov API (same origin; Vite proxies it in development).
 
-import type { ScanStepView } from '@proov/core';
+import type { ScanQuestion, ScanStepView } from '@proov/core';
 import { tr } from './i18n.js';
 
 export type Verdict = 'ready' | 'ready-with-risks' | 'not-ready';
@@ -64,6 +64,8 @@ export interface Scan {
   error: string | null;
   progress: Progress | null;
   stopRequestedAt?: string | null;
+  /** What the scan asked the person who started it, and their answers. */
+  questions?: ScanQuestion[] | null;
   options: Record<string, unknown> | null;
   checklist: ChecklistRow[] | null;
   scores: Record<string, number | null> | null;
@@ -171,6 +173,8 @@ export interface ChangeCheck {
   steps: string[];
   reason?: string;
   shotSrc?: string | null;
+  /** What the site's owner answered when Proov asked, used in this try. */
+  owner?: { ask: string; answer: string }[];
 }
 
 export interface Journeys {
@@ -732,6 +736,7 @@ export const api = {
   stopRecorder: (sid: string) => request<{ ok: boolean }>(`/api/recorder/${sid}`, { method: 'DELETE' }),
   runFlow: (id: string) => request<FlowRun>(`/api/flows/${id}/run`, json('POST')),
   deleteFlow: (id: string) => request<{ ok: boolean }>(`/api/flows/${id}`, { method: 'DELETE' }),
+  answerScan: (scanId: string, body: { answers?: { id: string; answer: string }[]; skip?: true }) => request<{ questions: ScanQuestion[] }>(`/api/scans/${scanId}/answers`, json('POST', body)),
   stopScan: (scanId: string) => request<{ result: 'stopped' | 'stopping' | 'finished' }>(`/api/scans/${scanId}/stop`, json('POST')),
   cleanupScan: (scanId: string) => request<{ summary: CleanupSummary; reports: FormReport[] }>(`/api/scans/${scanId}/cleanup`, json('POST')),
   access: (projectId: string) => request<SiteAccess>(`/api/projects/${projectId}/access`),

@@ -8,6 +8,9 @@ import type { ChangeContext } from './change.js';
 export interface ScanOptions {
   /** Test a change: what it is (summary, ticket, diff); the scan plans and runs checks for it. */
   change?: ChangeContext;
+  /** Ask the person who started the scan, on its page, what only they know after the first round of journeys, and
+   *  walk the journeys it helps again with the answers. Set only for a scan a person started from the dashboard. */
+  ask?: boolean;
   /** Walk the site's main journeys with the AI (the money tour, a logged-in app's main area). On by
    *  default except for a change test and a one-page scan; false turns it off. */
   journeys?: boolean;

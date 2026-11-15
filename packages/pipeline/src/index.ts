@@ -14,6 +14,7 @@ export { doubtFor, type Doubt } from './doubts.js';
 export { contextsOf, countJudgement, NOT_HERE, notHere, type ReviewReason } from './lessons.js';
 export { customerTodos, type CustomerTodo } from './todos.js';
 export type { HeldWrites } from './scout.js';
+export { answerScan } from './questions.js';
 export * from './monitor.js';
 export * from './plan-limits.js';
 export * from './share.js';

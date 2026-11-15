@@ -68,6 +68,10 @@ describe('what the owner can do about it', () => {
     expect(held!.en).toContain('"Acme"');
     expect(held!.ar).toContain('"Acme"');
     expect(todos({})).not.toContain('name-the-workspace');
+    // Named while the scan ran: nothing is left to name.
+    const chosen = { role: 'owner', chose: 'Acme', why: 'self-chosen' };
+    expect(todos({ heldWrites: chosen, placeNamed: { role: 'owner', name: 'Acme', here: true } })).not.toContain('name-the-workspace');
+    expect(todos({ heldWrites: chosen, placeNamed: { role: 'manager', name: 'Acme', here: false } })).toContain('name-the-workspace');
   });
 
   it('says how to let Proov test more when too little ran for a score', () => {

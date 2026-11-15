@@ -6,6 +6,7 @@
 //   GET  /api/scans                          recent scans (with live progress)
 //   GET  /api/scans/:id                      scan detail: verdict, scores, checklist, findings, pages
 //   POST /api/scans/:id/stop                 ends a scan early; one running keeps what it found
+//   POST /api/scans/:id/answers {answers|skip} answers what a running scan asked
 //   GET  /api/scans/:id/report               HTML report (?lang=en|ar&mode=developer|owner)
 //   GET  /api/scans/:id/report.pdf           PDF report (same query)
 //   PATCH /api/findings/:id {customerStatus} review action -> verdict recomputed
@@ -27,7 +28,7 @@ import fastifyStatic from '@fastify/static';
 import { orgScoped, schema, type Db } from '@proov/db';
 import { grade, isArtifactKey, overallScore, PLANS } from '@proov/core';
 import type { Notifier } from '@proov/notify';
-import { requestStop, buildReportData, changeContextFrom, checkOwnership, cleanupScan, contextsOf, countJudgement, isOwnershipMethod, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type HeldWrites, type ScanOptions } from '@proov/pipeline';
+import { answerScan, requestStop, buildReportData, changeContextFrom, checkOwnership, cleanupScan, contextsOf, countJudgement, isOwnershipMethod, isVerified, listLogins, PlanLimitError, queueScan, recomputeVerdict, trackerFor, usageOf, withArabicForms, type HeldWrites, type ScanOptions } from '@proov/pipeline';
 import { renderReportHtml, type ReportLang, type ReportMode } from '@proov/report';
 import { generateToken } from '@proov/verify';
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
@@ -176,6 +177,8 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     if (b.writeTogether === true) options.writeTogether = true;
     if (b.rateLimits === true) options.rateLimits = true;
     if (b.journeys === false) options.journeys = false;
+    // A person at the dashboard can answer what the scan asks; a key's scan (CI, an agent) has nobody to ask.
+    if (memberOf(req).via === 'session') options.ask = true;
     if (typeof b.concurrency?.sessions === 'number' && Number.isFinite(b.concurrency.sessions)) options.concurrency = { sessions: Math.max(2, Math.min(25, Math.round(b.concurrency.sessions))) };
     if (Array.isArray(b.engines)) options.engines = [...new Set(b.engines.filter((e): e is 'webkit' | 'firefox' => e === 'webkit' || e === 'firefox'))];
     try {
@@ -318,6 +321,19 @@ export async function buildApp(base: Omit<ApiContext, 'systemDb'>, alerts: Notif
     if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
     if (!(await orgScan(ctx, req, id))) return reply.code(404).send({ error: 'scan not found' });
     return { result: await requestStop(db, id) };
+  });
+
+  app.post('/api/scans/:id/answers', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(400).send({ error: 'bad id' });
+    if (!(await orgScan(ctx, req, id))) return reply.code(404).send({ error: 'scan not found' });
+    const out = await answerScan(db, id, (req.body ?? {}) as { answers?: unknown; skip?: unknown });
+    if ('error' in out) return reply.code(out.status).send({ error: out.error });
+    // The organization named is where the next scans save test data: kept in the audit log as a login change.
+    for (const p of out.places) {
+      await db.insert(schema.auditLog).values({ orgId: memberOf(req).orgId, actorType: 'user', actorId: memberOf(req).userId ?? 'api-key', action: 'login.place', target: p.projectId, meta: { role: p.role, scanId: id } });
+    }
+    return { questions: out.questions };
   });
 
   app.post('/api/scans/:id/cleanup', async (req, reply) => {

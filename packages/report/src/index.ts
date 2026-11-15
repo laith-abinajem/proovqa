@@ -133,6 +133,8 @@ export interface ReportChangeCheck {
   steps: string[];
   reason?: string;
   shotSrc?: string | null;
+  /** What the site's owner answered when Proov asked, used in this try. */
+  owner?: { ask: string; answer: string }[];
 }
 
 export interface ReportChange {
@@ -224,6 +226,7 @@ const T = {
     branch: 'Branch',
     filesChanged: 'files changed',
     whenItWorks: 'When it works',
+    youSaid: 'With your answer',
     outcome: { passed: 'Works', failed: 'Does not work', 'not-verified': 'Not verified' } as Record<string, string>,
     noChecks: 'No checks were run for the change.',
     journeys: 'Main journeys',
@@ -274,6 +277,7 @@ const T = {
     branch: 'الفرع',
     filesChanged: 'ملفات تغيّرت',
     whenItWorks: 'عندما يعمل',
+    youSaid: 'بإجابتك',
     outcome: { passed: 'يعمل', failed: 'لا يعمل', 'not-verified': 'لم يُتحقَّق منه' } as Record<string, string>,
     noChecks: 'لم تُشغَّل فحوص للتغيير.',
     journeys: 'الرحلات الرئيسية',
@@ -414,7 +418,7 @@ function checksHtml(results: ReportChangeCheck[], notes: string[], none: string,
           return `<div class="f"><div class="fh"><span class="tag" style="color:${OUTCOME_COLOR[r.outcome]};border-color:${OUTCOME_COLOR[r.outcome]}">${escapeHtml(t.outcome[r.outcome] ?? r.outcome)}</span><div style="flex:1;min-width:0">
     <div class="ft">${escapeHtml(r.name)}</div>
     <div class="fm">${escapeHtml(r.startUrl)}${r.role ? ` · ${escapeHtml(r.role)}` : ''}</div>
-    <div class="fx"><b>${t.whenItWorks}:</b> ${escapeHtml(r.verify)}</div>${r.reason ? `<div class="why">${escapeHtml(r.reason)}</div>` : ''}${steps}${src ? `<img class="shot" src="${src}" alt="">` : ''}</div></div></div>`;
+    <div class="fx"><b>${t.whenItWorks}:</b> ${escapeHtml(r.verify)}</div>${(r.owner ?? []).map((a) => `<div class="fx"><b>${t.youSaid}:</b> ${escapeHtml(a.ask)} → ${escapeHtml(a.answer)}</div>`).join('')}${r.reason ? `<div class="why">${escapeHtml(r.reason)}</div>` : ''}${steps}${src ? `<img class="shot" src="${src}" alt="">` : ''}</div></div></div>`;
         })
         .join('')
     : `<div class="meta">${none}</div>`;

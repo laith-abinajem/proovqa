@@ -253,6 +253,13 @@
       "when": 1794134315593,
       "tag": "0035_secret_the_liberteens",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1794734454035,
+      "tag": "0036_curious_bulldozer",
+      "breakpoints": true
     }
   ]
 }
