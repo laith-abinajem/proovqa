@@ -16,7 +16,7 @@ describe('templatePath', () => {
 });
 
 describe('analyzeApi', () => {
-  it('one entry per endpoint: calls, statuses, timings, pages, accounts and the merged structure', () => {
+  it('one entry per endpoint: calls, statuses, timings, pages, accounts and the merged structure of its successful answers', () => {
     const { endpoints, findings } = analyzeApi([
       at('https://s.test/a', call('https://s.test/api/orders/1?page=1', { ms: 100, shape: { id: 'number', total: 'number' } })),
       at('https://s.test/b', call('https://s.test/api/orders/2', { ms: 300, shape: { id: 'number', note: 'string' } }), 'customer'),
@@ -26,7 +26,7 @@ describe('analyzeApi', () => {
     expect(findings).toEqual([]);
     const orders = endpoints.find((e) => e.path === '/api/orders/:id')!;
     expect(orders).toMatchObject({ key: 'GET s.test/api/orders/:id', calls: 3, statuses: { '200': 2, '404': 1 }, p50: 200, p95: 300, pages: ['https://s.test/a', 'https://s.test/b'], roles: ['customer'], query: ['page'] });
-    expect(orders.shape).toEqual({ id: 'number', total: 'number', note: 'string', error: 'string' });
+    expect(orders.shape).toEqual({ id: 'number', total: 'number', note: 'string' });
     expect(orders.sample).toBe('https://s.test/api/orders/1?page=1');
     expect(endpoints.map((e) => e.key)).toEqual(['GET s.test/api/orders/:id', 'POST s.test/api/cart']);
   });
@@ -70,5 +70,8 @@ describe('analyzeApi', () => {
     expect(analyzeApi([at('p', call('https://s.test/api/l', { shape: { items: 'array' } }))], list).findings).toEqual([]);
     // An endpoint that only failed this time is not compared.
     expect(analyzeApi([at('p', call('https://s.test/api/p/2', { status: 500, shape: { error: 'string' } }))], prev).findings).toEqual([]);
+    // Rate-limited last time, its "error" body is not a field the next scan can miss.
+    const limited = analyzeApi([at('p', call('https://s.test/api/s', { shape: { data: 'object' } })), at('p', call('https://s.test/api/s', { status: 429, shape: { error: 'string', message: 'string' } }))]).endpoints;
+    expect(analyzeApi([at('p', call('https://s.test/api/s', { shape: { data: 'object' } }))], limited).findings).toEqual([]);
   });
 });

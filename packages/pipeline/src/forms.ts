@@ -148,6 +148,8 @@ export interface FormTarget {
 export interface FormTestOptions {
   /** Let correct entries (and up to two wrong ones the page let out) reach the server. */
   submit: boolean;
+  /** Why nothing is sent though sending was asked for (the place the account is in was not named), in both languages. */
+  heldBecause?: { en: string; ar: string };
   /** Email address for test entries (the site's Proov inbox when there is one). */
   email: string;
   /** The test phone number the site's owner saved, tried before Proov's own. */
@@ -693,6 +695,8 @@ export function judge(c: CaseSpec, o: CaseOutcome, form: FoundForm, formName: st
       },
     };
   }
+  // A search answers with its results, not a word that it saved: no confirmation is owed (the list check judges results).
+  if (form.kind === 'search') return { result: 'ok', detail: `Searched${o.status ? ` (HTTP ${o.status})` : ''}.${said}` };
   if (!o.navigated && !o.messages.length) {
     return {
       result: 'review',
@@ -752,10 +756,21 @@ async function openDialog(page: Page, label: string, block: boolean): Promise<vo
   const guard = async (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
     block && !['GET', 'HEAD', 'OPTIONS'].includes(route.request().method()) ? route.abort('blockedbyclient') : route.fallback();
   const unroute = await addRoute(page, guard);
-  await page.getByRole('button', { name: label, exact: true }).first().click({ timeout: 3000 }).catch(() => {});
-  await page.waitForTimeout(800);
+  await opener(page, label).first().click({ timeout: 3000 }).catch(() => {});
+  // A dialog may load what it offers (services, staff) before it shows its form; a link opens a page of its own.
+  await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(500);
   await unroute().catch(() => {});
 }
+
+/** A button, or a link ("New client" that opens a page of its own), named `label`. */
+const opener = (page: Page, label: string | RegExp) => {
+  const name = typeof label === 'string' ? { name: label, exact: true } : { name: label };
+  return page.getByRole('button', name).or(page.getByRole('link', name));
+};
+
+/** Openers tried on one page: each is a fresh load, all within the page's time. */
+const MAX_OPENERS = 4;
 
 type PhoneLook = { missing: string } | { kb: Awaited<ReturnType<typeof keyboardHides>>; o: CaseOutcome; form: FoundForm };
 
@@ -1169,45 +1184,47 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
   for (const t of targets) {
     if (out.length >= opts.maxForms) break;
     const ctxs: BrowserContext[] = [];
+    const found: (Located & { form: FoundForm })[] = [];
     try {
-      // Forms are collected here and kept only when the whole page was searched in time.
-      const pageForms = await within(opts.pageLimitMs ?? PAGE_LIMIT_MS, 'looking for its forms', async () => {
-        const found: (Located & { form: FoundForm })[] = [];
+      await within(opts.pageLimitMs ?? PAGE_LIMIT_MS, 'looking for its forms', async () => {
         const { page, ended, offSite } = await load(t, opts, ctxs);
         if (ended) {
           notes.push(`Forms on ${t.url} were not tested: the site logged the "${t.role}" test account out and Proov could not log in again.`);
-          return found;
+          return;
         }
         if (offSite) {
           notes.push(`Forms on ${t.url} were not tested: the page moved to ${offSite}, which is not this site — Proov types and sends nothing there.`);
-          return found;
+          return;
         }
-        for (const form of await findForms(page)) found.push({ target: t, signature: form.signature, form });
-        // Forms that only open in a dialog: "Add customer", "New quote", "إضافة".
-        const openers = await page.getByRole('button', { name: OPENS_FORM }).all();
-        for (const b of openers.slice(0, 2)) {
+        const before = await findForms(page);
+        for (const form of before) found.push({ target: t, signature: form.signature, form });
+        // Forms that only open in a dialog or a page of their own: "Add customer", "New quote", "إضافة".
+        const labels = new Set<string>();
+        for (const b of await opener(page, OPENS_FORM).all()) {
           const label = ((await b.textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim();
-          if (!label || labelRisk(label)) continue;
+          if (label && !labelRisk(label)) labels.add(label);
+        }
+        const onPage = new Set(before.map((f) => f.signature));
+        for (const label of [...labels].slice(0, MAX_OPENERS)) {
           const loc: Located = { target: t, signature: '', openedWith: label };
-          const before = new Set((await findForms(page)).map((f) => f.signature));
           const fresh = await load(t, opts, ctxs);
           if (fresh.ended || fresh.offSite) continue;
           await openDialog(fresh.page, label, !opts.submit);
-          for (const form of await findForms(fresh.page)) if (!before.has(form.signature)) found.push({ ...loc, signature: form.signature, form });
+          for (const form of await findForms(fresh.page)) if (!onPage.has(form.signature)) found.push({ ...loc, signature: form.signature, form });
         }
-        return found;
       });
-      for (const f of pageForms) {
-        if (seen.has(f.signature)) continue;
-        seen.add(f.signature);
-        out.push(f);
-      }
     } catch (e) {
       const why = (e as Error).message.split('\n')[0];
       if (why?.startsWith('the page stopped responding')) notes.push(`Forms on ${t.url} were not tested: ${why}.`);
       console.warn(`[forms] could not look for forms on ${t.url}: ${why}`);
     } finally {
       for (const c of ctxs) await c.close().catch(() => {});
+    }
+    // What was found before the page ran out of time is kept: each form is opened afresh for every case.
+    for (const f of found) {
+      if (seen.has(f.signature)) continue;
+      seen.add(f.signature);
+      out.push(f);
     }
   }
   return out.slice(0, opts.maxForms);
@@ -1341,10 +1358,15 @@ export async function testForms(
     const canSend = opts.submit && !mayNotSend;
     if (mayNotSend) addNote(report, mayNotSend);
     else if (!opts.submit && form.kind !== 'search')
-      addNote(report, {
-        en: 'Checked without sending: nothing reached the site. Turn on "Submit forms with test data" to test what the server accepts.',
-        ar: 'فُحص دون إرسال: لم يصل شيء إلى الموقع. فعّل "إرسال النماذج ببيانات اختبار" لاختبار ما يقبله الخادم.',
-      });
+      addNote(
+        report,
+        opts.heldBecause
+          ? { en: `Checked without sending: nothing reached the site, as ${opts.heldBecause.en}.`, ar: `فُحص دون إرسال: لم يصل شيء إلى الموقع، لأن ${opts.heldBecause.ar}.` }
+          : {
+              en: 'Checked without sending: nothing reached the site. Turn on "Submit forms with test data" to test what the server accepts.',
+              ar: 'فُحص دون إرسال: لم يصل شيء إلى الموقع. فعّل "إرسال النماذج ببيانات اختبار" لاختبار ما يقبله الخادم.',
+            },
+      );
     const noValue = noTestValue(form, opts.email, opts.testPhone);
     if (noValue.length) {
       const phone = noValue.some((f) => f.type === 'tel' || /phone|mobile|whatsapp|جوال|هاتف/i.test(`${f.name} ${f.label}`));
@@ -1404,7 +1426,7 @@ export async function testForms(
               sent = o.attempted && !o.stopped;
             }
           }
-          const whyNotSent = !opts.submit ? 'sending was off — turn on "Submit forms with test data" to check' : mayNotSend ? 'this kind of form is never sent' : 'two wrong entries were already sent for this form';
+          const whyNotSent = !opts.submit ? (opts.heldBecause ? opts.heldBecause.en : 'sending was off — turn on "Submit forms with test data" to check') : mayNotSend ? 'this kind of form is never sent' : 'two wrong entries were already sent for this form';
           let j = judge(c, o, opened.form, formName, whyNotSent);
           // Client-side failures are confirmed once more before they are reported.
           if (j.result === 'bug' && !sent && j.candidate && !j.candidate.deterministic) {

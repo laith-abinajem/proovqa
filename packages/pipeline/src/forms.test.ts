@@ -172,6 +172,14 @@ describe('judge', () => {
     expect(j.candidate).toMatchObject({ ruleId: 'form-server-error', severity: 'S2' });
   });
 
+  it('a search that went out and was answered is fine with no message: it shows results, it saves nothing', () => {
+    const search = form([field('q', 'search', 'Search')], { kind: 'search', method: 'get' });
+    const j = judge(casesFor(search, EMAIL)[0]!, outcome({ attempted: true, status: 200 }), search, 'Form "Add shift" on /staff/timesheet');
+    expect(j).toMatchObject({ result: 'ok', detail: 'Searched (HTTP 200).' });
+    expect(j.candidate).toBeUndefined();
+    expect(judge(caseNamed('Complete, correct entry'), outcome({ attempted: true, status: 200 }), contact, name).candidate).toMatchObject({ ruleId: 'form-no-confirmation' });
+  });
+
   it('a wrong entry: stopped with the field marked is right; stopped without a word is a bug', () => {
     const bad = caseNamed('Email:');
     expect(judge(bad, outcome({ invalid: ['email'] }), contact, name)).toMatchObject({ result: 'ok', detail: expect.stringContaining('Email marked as wrong') });

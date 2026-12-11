@@ -4,6 +4,7 @@ import { api, type CreatedRecord, type FormReport, type FormsCoverage } from '..
 import { arText, plural, shortUrl } from '../format.js';
 import { currentLang, tr } from '../i18n.js';
 import { Empty, Stat, useToast } from '../ui.js';
+import { useShotViewer, type Shot } from './ShotViewer.js';
 
 const KIND: Record<FormReport['kind'], string> = {
   get search() { return tr('search', 'بحث'); },
@@ -41,6 +42,7 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
   const [forms, setForms] = useState(initial);
   const [cleaning, setCleaning] = useState(false);
   const toast = useToast();
+  const viewer = useShotViewer();
   const reports = forms?.reports ?? [];
   const records = reports.flatMap((r) => r.records ?? []);
   const left = records.filter((x) => x.cleanup?.result !== 'deleted' && x.cleanup?.result !== 'gone').length;
@@ -115,13 +117,31 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
         const bugs = r.cases.filter((c) => c.result === 'bug').length;
         const review = r.cases.filter((c) => c.result === 'review').length;
         const isOpen = open === i;
+        const title = tr(`“${r.submitLabel || KIND[r.kind]}” on ${shortUrl(r.pageUrl)}`, `“${r.submitLabel || KIND[r.kind]}” في ${shortUrl(r.pageUrl)}`);
+        const shots: Shot[] = [];
+        const shotAt = r.cases.map((c) => {
+          if (!c.shotKey) return -1;
+          shots.push({
+            src: `/artifacts/${c.shotKey}`,
+            alt: tr(`The form with the entry for "${c.name}"`, `النموذج مع إدخال الحالة "${c.nameAr ?? c.name}"`),
+            caption: (
+              <span className="stack" style={{ gap: 4 }}>
+                <span className="row" style={{ gap: 6 }}>
+                  {RESULT[c.result].icon} <b dir="auto">{tr(c.name, c.nameAr ?? c.name)}</b> <span className="faint">· {RESULT[c.result].label}</span>
+                </span>
+                <span className="faint" dir="auto">
+                  {title}
+                </span>
+              </span>
+            ),
+          });
+          return shots.length - 1;
+        });
         return (
           <div key={i} className="panel">
             <button className="panel-head" style={{ width: '100%', background: 'none', border: 0, textAlign: 'start', cursor: 'pointer', color: 'inherit' }} onClick={() => setOpen(isOpen ? null : i)} aria-expanded={isOpen}>
               <SquarePen size={14} />
-              <span className="title ellipsis">
-                {tr(`“${r.submitLabel || KIND[r.kind]}” on ${shortUrl(r.pageUrl)}`, `“${r.submitLabel || KIND[r.kind]}” في ${shortUrl(r.pageUrl)}`)}
-              </span>
+              <span className="title ellipsis">{title}</span>
               <span className="badge">{KIND[r.kind]}</span>
               {r.role ? (
                 <span className="badge">
@@ -218,9 +238,9 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
                                 </span>
                               ) : null}
                               {c.shotKey ? (
-                                <a className="shot-frame case-shot" href={`/artifacts/${c.shotKey}`} target="_blank" rel="noreferrer" title={tr('Open full size', 'فتح بالحجم الكامل')}>
+                                <button type="button" className="shot-frame case-shot" onClick={() => viewer.show(shots, shotAt[k] ?? 0)} title={tr('View larger', 'عرض أكبر')}>
                                   <img src={`/artifacts/${c.shotKey}`} alt={tr(`The form with the entry for "${c.name}"`, `النموذج مع إدخال الحالة "${c.nameAr ?? c.name}"`)} loading="lazy" />
-                                </a>
+                                </button>
                               ) : null}
                             </td>
                           </tr>
@@ -262,6 +282,7 @@ export function FormsTab({ forms: initial, scanId }: { forms: FormsCoverage | un
           </div>
         );
       })}
+      {viewer.view}
     </div>
   );
 }

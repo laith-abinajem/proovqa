@@ -1,6 +1,6 @@
 import type { FlowStep } from '@proov/replay';
 import { describe, expect, it } from 'vitest';
-import { alsoFoundOf, changeComment, changeContextFrom, diffText, inert, exploreCheck, judgeApiPass, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, WEAK_TEST, withContradictions, type ChangeContext, type CheckPage } from './change.js';
+import { alsoFoundOf, changeComment, changeContextFrom, diffText, inert, exploreCheck, judgeApiPass, MAX_CHECKS, nextFrom, outcomeOf, planChange, planFrom, sameSite, stepFrom, testValues, WEAK_TEST, withContradictions, type ChangeContext, type CheckPage } from './change.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://shop.test';
@@ -95,7 +95,7 @@ describe('stepFrom and nextFrom', () => {
     expect(nextFrom('{"next":{"kind":"expect-url","contains":"/pdf"}}', O)).toEqual({ proofs: [{ kind: 'expect-url', contains: '/pdf' }] });
     expect(nextFrom('{"cannot":"there is no export on this site"}', O)).toEqual({ cannot: 'there is no export on this site' });
     // A value the gateway hid from the AI is never tested as if the page showed it, which would report a false bug.
-    const hidden = { unreadable: 'a step used a value hidden from you, such as [SECRET] or [EMAIL]; work from what the page lets you name' };
+    const hidden = { unreadable: "a step used a value hidden from you, such as [SECRET] or [EMAIL]; work from what the page lets you name, and write {test-email} or {test-phone} for Proov's test email or phone" };
     expect(nextFrom(`{"next":{"kind":"goto","url":"${O}/reset?token=[SECRET]"}}`, O)).toEqual(hidden);
     expect(nextFrom('{"done":true,"expect":[{"kind":"expect-url","contains":"token=[SECRET]"}]}', O)).toEqual(hidden);
     expect(nextFrom('{"done":true,"expect":[{"kind":"expect-text","text":"[EMAIL]"}]}', O)).toEqual(hidden);
@@ -105,6 +105,15 @@ describe('stepFrom and nextFrom', () => {
     expect(nextFrom('{"next":{"kind":"expect-order","texts":["only one"]}}', O)).toEqual({ unreadable: 'an order proof needs two texts or more' });
     expect(nextFrom('{"done":true,"expect":[{"kind":"click","target":{"role":"button","name":"Go"}}]}', O)).toEqual({ unreadable: 'a proof was an action, not something to look for' });
     expect(nextFrom('nope', O)).toEqual({ unreadable: 'the AI answer could not be read' });
+  });
+
+  it("put Proov's own test email and phone where the AI wrote their words, in what it types and what it looks for", () => {
+    const v = testValues('ab12cd');
+    expect(v).toEqual({ email: 'proov-test-ab12cd@proovqa.com', phone: '+12025550123' });
+    expect(nextFrom('{"next":{"kind":"fill","target":{"role":"textbox","name":"Email"},"value":"{test-email}"}}', O, v)).toEqual({ step: { kind: 'fill', target: { css: '', role: 'textbox', name: 'Email' }, value: 'proov-test-ab12cd@proovqa.com' } });
+    expect(nextFrom('{"next":{"kind":"fill","target":{"role":"textbox","name":"Phone"},"value":"{test-phone}"}}', O, v)).toEqual({ step: { kind: 'fill', target: { css: '', role: 'textbox', name: 'Phone' }, value: '+12025550123' } });
+    expect(nextFrom('{"done":true,"expect":[{"kind":"expect-text","text":"{test-email}"}]}', O, v)).toEqual({ proofs: [{ kind: 'expect-text', text: 'proov-test-ab12cd@proovqa.com' }] });
+    expect(testValues().email).not.toBe(testValues().email);
   });
 });
 
@@ -160,6 +169,22 @@ describe('exploreCheck (step by step, across pages)', () => {
     expect(g.prompts[1]).toContain('button "Export PDF"');
     expect(g.prompts[1]).toContain(`Address now: <address>${O}/invoices/7</address>`);
     expect(g.prompts[1]).toContain('1. Click link "Invoice 7" — done');
+  });
+
+  it("is told Proov's test email and phone as words, since the AI gateway hides any address or number it is sent", async () => {
+    let system = '';
+    const g: ModelGateway = {
+      run(req) {
+        system = req.system;
+        return Promise.resolve({ text: JSON.stringify({ next: { kind: 'fill', target: { role: 'textbox', name: 'Email' }, value: '{test-email}' } }) });
+      },
+    };
+    const site = { ...fakeSite(), run: (step: FlowStep) => Promise.resolve(step.kind === 'fill' && /^proov-test-\w+@proovqa\.com$/.test(step.value) ? { ok: true as const } : { ok: false as const, problem: 'wrong value', stopped: false }) };
+    await exploreCheck(g, check, site, O);
+    expect(system).toContain('an email {test-email} and a phone {test-phone}');
+    // What the gateway would hide (ai-gateway redact.ts): any email, any run of 9 to 15 digits.
+    expect(system).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    expect(system).not.toMatch(/\d[\d\s().-]{7,}\d/);
   });
 
   it('tells the model about a step that failed, and stops after two misses', async () => {

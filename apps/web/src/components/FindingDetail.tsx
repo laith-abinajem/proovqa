@@ -5,6 +5,7 @@ import { ago, arText, CATEGORY_LABEL, dateTimeText, findingTitle, SEVERITY_LABEL
 import { currentLang, tr } from '../i18n.js';
 import { SeverityTag, useCopy, useToast } from '../ui.js';
 import { EvidenceDock } from './Evidence.js';
+import { useShotViewer } from './ShotViewer.js';
 
 const STATUS_LABEL = (): Record<string, string> => ({
   disputed: tr('Marked not a bug', 'صُنِّف بأنه ليس خطأ'),
@@ -77,6 +78,21 @@ export function FindingDetail({
   ];
   const [shotView, setShotView] = useState(shots[0]?.viewport ?? '');
   const shot = shots.find((s) => s.viewport === shotView) ?? shots[0];
+  const viewer = useShotViewer();
+  const shotAlt = (viewport: string) => tr(`${VIEW_LABEL()[viewport] ?? viewport} screenshot`, `لقطة شاشة: ${VIEW_LABEL()[viewport] ?? viewport}`);
+  const title = findingTitle(finding);
+  const viewShots = shots.map((s) => ({
+    src: s.src,
+    alt: shotAlt(s.viewport),
+    caption: (
+      <span>
+        <b>{VIEW_LABEL()[s.viewport] ?? s.viewport}</b> ·{' '}
+        <span className="faint" dir={title.dir}>
+          {title.text}
+        </span>
+      </span>
+    ),
+  }));
   const failingUrl = (finding.ruleId === 'net-4xx' || finding.ruleId === 'net-5xx') && finding.actual ? finding.actual.split('\n')[1] : undefined;
 
   const setStatus = async (s: CustomerStatus) => {
@@ -181,12 +197,10 @@ export function FindingDetail({
               ))}
             </div>
           ) : null}
-          <a className="shot-frame evidence" href={shot.src} target="_blank" rel="noreferrer" title={tr('Open full size', 'فتح بالحجم الكامل')}>
-            <img
-              src={shot.src}
-              alt={tr(`${VIEW_LABEL()[shot.viewport] ?? shot.viewport} screenshot`, `لقطة شاشة: ${VIEW_LABEL()[shot.viewport] ?? shot.viewport}`)}
-            />
-          </a>
+          <button type="button" className="shot-frame evidence" onClick={() => viewer.show(viewShots, shots.indexOf(shot))} title={tr('View larger', 'عرض أكبر')}>
+            <img src={shot.src} alt={shotAlt(shot.viewport)} />
+          </button>
+          {viewer.view}
         </div>
       ) : null}
 

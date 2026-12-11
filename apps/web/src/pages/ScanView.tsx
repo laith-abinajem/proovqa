@@ -20,6 +20,7 @@ import { AppMap, type AppState } from '../components/AppMap.js';
 import { Places, type PlacesCoverage } from '../components/Places.js';
 import { TestPlan } from '../components/TestPlan.js';
 import { ScanQuestions } from '../components/ScanQuestions.js';
+import { useShotViewer, type Shot } from '../components/ShotViewer.js';
 import { Bar, CategoryTag, Empty, Grade, scoreColor, ScoreRing, SeverityBar, severityCounts, SeverityTag, Skeleton, Stat, useAsync, useCopy, usePoll, useToast, VerdictBadge } from '../ui.js';
 import { currentLang, tr } from '../i18n.js';
 import { pictureIsLive, quietness, stepIndex, stepName } from '../scan-progress.js';
@@ -551,7 +552,7 @@ function Result({ detail, tab }: { detail: ScanDetail; tab: string }) {
       {activeTab === 'findings' ? (
         <FindingsTab findings={findings} pages={detail.pages} onChanged={onChanged} onOpenDrawer={setOpenFinding} tracker={detail.tracker} />
       ) : activeTab === 'pages' ? (
-        <PagesTab pages={detail.pages} onOpen={setOpenPage} />
+        <PagesTab pages={detail.pages} appStates={(cov['appMap'] as AppState[] | undefined) ?? []} onOpen={setOpenPage} />
       ) : activeTab === 'forms' ? (
         <FormsTab forms={cov['forms'] as FormsCoverage | undefined} scanId={s.id} />
       ) : activeTab === 'api' ? (
@@ -659,10 +660,31 @@ function JourneysPanel({ journeys }: { journeys: Journeys }) {
 
 /** Checks walked in the browser (a change's or a journey): outcome, proof, reason, steps, picture. */
 function CheckResults({ results, notes, none }: { results: ChangeCheck[]; notes: string[]; none: string }) {
+  const viewer = useShotViewer();
+  const shots: Shot[] = [];
+  const shotAt = results.map((r) => {
+    if (!r.shotSrc) return -1;
+    const o = OUTCOME[r.outcome];
+    shots.push({
+      src: r.shotSrc,
+      alt: tr(`The page at the end of "${r.name}"`, `الصفحة في نهاية "${r.name}"`),
+      caption: (
+        <span className="row wrap" style={{ gap: 8 }}>
+          <span className={o.cls}>
+            {o.icon} {o.label()}
+          </span>
+          <b dir="auto">{r.name}</b>
+          {r.role ? <span className="faint">· {r.role}</span> : null}
+        </span>
+      ),
+    });
+    return shots.length - 1;
+  });
   return (
     <div className="list">
       {results.map((r, i) => {
         const o = OUTCOME[r.outcome];
+        const shot = shots[shotAt[i] ?? -1];
         return (
           <div key={i} className="item" style={{ alignItems: 'flex-start' }}>
             <span className={o.cls} style={{ flex: 'none' }}>
@@ -699,10 +721,10 @@ function CheckResults({ results, notes, none }: { results: ChangeCheck[]; notes:
                 </details>
               ) : null}
             </div>
-            {r.shotSrc ? (
-              <a href={r.shotSrc} target="_blank" rel="noopener noreferrer" style={{ flex: 'none' }}>
-                <img src={r.shotSrc} alt="" style={{ width: 120, borderRadius: 6, border: '1px solid var(--border)' }} />
-              </a>
+            {shot ? (
+              <button type="button" className="shot-frame" style={{ flex: 'none', width: 120, borderRadius: 6 }} onClick={() => viewer.show(shots, shots.indexOf(shot))} title={tr('View larger', 'عرض أكبر')}>
+                <img src={shot.src} alt={shot.alt} />
+              </button>
             ) : null}
           </div>
         );
@@ -713,6 +735,7 @@ function CheckResults({ results, notes, none }: { results: ChangeCheck[]; notes:
           {n}
         </div>
       ))}
+      {viewer.view}
     </div>
   );
 }
@@ -1228,7 +1251,7 @@ function FindingsTab({
   );
 }
 
-function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResult) => void }) {
+function PagesTab({ pages, appStates, onOpen }: { pages: PageResult[]; appStates: AppState[]; onOpen: (p: PageResult) => void }) {
   const [filter, setFilter] = useState<'all' | 'issues' | 'pass' | 'not-tested' | 'logged-in'>('all');
   const sorted = [...pages]
     .filter((p) => filter === 'all' || (filter === 'logged-in' ? !!p.role : p.status === filter))
@@ -1247,6 +1270,12 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
   };
   return (
     <>
+      {/* The app's insides Proov opened (menus, dialogs, panels) are its screens too: shown first, where pages are looked for. */}
+      {appStates.length ? (
+        <div style={{ marginBottom: 16 }}>
+          <AppMap states={appStates} />
+        </div>
+      ) : null}
       <div className="row wrap" style={{ marginBottom: 14 }}>
         {(['all', 'issues', 'pass', 'not-tested'] as const).map((k) => (
           <button key={k} className={`chip${filter === k ? ' on' : ''}`} onClick={() => setFilter(k)}>
@@ -1292,9 +1321,13 @@ function PagesTab({ pages, onOpen }: { pages: PageResult[]; onOpen: (p: PageResu
                       {tr(`changed ${pageChange(p)}%`, `تغيّر ${pageChange(p)}%`)}
                     </span>
                   ) : null}
-                  {screens.length ? <span className={`badge ${fits === screens.length ? 'v-ready' : 'v-not-ready'}`}>{tr(`${fits}/${screens.length} screens`, `${fits}/${screens.length} شاشة`)}</span> : null}
+                  {screens.length && !p.notTestedReason ? <span className={`badge ${fits === screens.length ? 'v-ready' : 'v-not-ready'}`}>{tr(`${fits}/${screens.length} screens`, `${fits}/${screens.length} شاشة`)}</span> : null}
                   <span className="sp" />
-                  <span className={`nowrap${p.findings ? '' : ' faint'}`}>{tr(plural(p.findings, 'issue'), `${p.findings} مشكلة`)}</span>
+                  {p.notTestedReason ? (
+                    <span className="nowrap faint">{tr('not tested', 'لم تُختبر')}</span>
+                  ) : (
+                    <span className={`nowrap${p.findings ? '' : ' faint'}`}>{tr(plural(p.findings, 'issue'), `${p.findings} مشكلة`)}</span>
+                  )}
                 </div>
               </div>
             </button>

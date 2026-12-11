@@ -60,7 +60,7 @@ function draw() {
     root.appendChild(m);
   };
   const note = document.getElementById('note');
-  if (note) note.onsubmit = async (e) => { e.preventDefault(); await fetch('/api/notes', { method: 'POST', body: '{}' }); };
+  if (note) note.onsubmit = async (e) => { e.preventDefault(); await fetch('/api/notes', { method: 'POST', body: '{}', headers: { 'x-workspace': localStorage.getItem('workspace') } }); };
 }
 draw();
 </script></body></html>`;
@@ -72,6 +72,11 @@ const scripted: ModelGateway = {
       return { text: req.prompt.includes('Your workspaces') ? `{"next":{"kind":"click","target":{"text":"${pick}"}},"choosing":"${pick}"}` : '{"inside":true,"app":"A notes app"}' };
     }
     if (req.system.startsWith('You read what a chooser')) return { text: req.prompt.includes('Beta') ? '{"places":["Beta"]}' : '{"places":[]}' };
+    // Reads the owner's answer about a place: "the first one" is Acme, any other words are taken as a name.
+    if (req.system.startsWith('The owner of a web app was asked')) {
+      const said = /<answer>([^<]*)<\/answer>/.exec(req.prompt)?.[1] ?? '';
+      return { text: JSON.stringify({ place: /first/i.test(said) ? 'Acme' : said }) };
+    }
     if (req.system.startsWith('You map a web app')) return { text: req.prompt.includes('menuitem "Edit profile"') ? '{"open":[{"role":"menuitem","name":"Edit profile"}]}' : '{"open":[{"role":"button","name":"Notes"},{"role":"button","name":"People"},{"role":"button","name":"Account"},{"role":"button","name":"Sync"}]}' };
     return { text: '{"verdict":"unsure"}' };
   },
@@ -84,38 +89,69 @@ afterEach(async () => {
   server = null;
 });
 
-async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway; live?: boolean; answer?: string }) {
+async function scan(o: { ai: boolean; entryChoice?: string; gateway?: ModelGateway; live?: boolean; answer?: string; answers?: Record<string, string>; late?: boolean; secondLogin?: boolean; placeInAddress?: boolean; switcher?: boolean; stray?: boolean }) {
+  let page = PAGE;
+  // Beta's own address, when the place is part of it.
+  if (o.placeInAddress) page = page.replace(`go('/app'); };`, `go(c.dataset.ws === 'beta' ? '/app?ws=beta' : '/app'); };`);
+  // A link in every menu that takes the account to Acme's notes, switching it there just by being opened.
+  if (o.switcher) {
+    page = page
+      .replace(`'<button id="acct">Account</button>`, `'<a href="/app/acme-notes">Acme</a><button id="acct">Account</button>`)
+      .replace(`location.pathname;\n`, `location.pathname;\n  if (path === '/app/acme-notes') localStorage.setItem('workspace', 'acme');\n`)
+      .replace(`const body = path === '/app/notes' ?`, `const body = path === '/app/notes' || path === '/app/acme-notes' ?`);
+    if (!page.includes(`localStorage.setItem('workspace', 'acme')`) || !page.includes('/app/acme-notes">Acme')) throw new Error('the switcher was not added to the practice app');
+  }
+  // Acme's notes reached first by a plain "Open" on the home page, and named "Acme" only on the notes page.
+  if (o.stray) {
+    page = page
+      .replace(`: '<p>Welcome back.</p>';`, `: '<p>Welcome back. <a href="/app/acme-notes">Open</a></p>';`)
+      .replace(`<button>Save note</button></form>'`, `<button>Save note</button></form><a href="/app/acme-notes">Acme</a>'`)
+      .replace(`location.pathname;\n`, `location.pathname;\n  if (path === '/app/acme-notes') localStorage.setItem('workspace', 'acme');\n`)
+      .replace(`const body = path === '/app/notes' ?`, `const body = path === '/app/notes' || path === '/app/acme-notes' ?`);
+    if (!page.includes('acme-notes">Open') || !page.includes('</form><a href="/app/acme-notes">Acme')) throw new Error('the stray links were not added to the practice app');
+  }
   const posts: string[] = [];
+  // The workspace each note was saved in.
+  const notesIn: string[] = [];
   server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/api/login') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"token":"t"}');
     if (req.method !== 'GET') posts.push(`${req.method} ${req.url}`);
+    if (req.method === 'POST' && req.url === '/api/notes') notesIn.push(String(req.headers['x-workspace']));
     if (req.url === '/api/sync') return res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"down"}');
     if ((req.url ?? '').startsWith('/api/')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-    res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
+    res.writeHead(200, { 'content-type': 'text/html' }).end(page);
   });
   await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await freshSite(db, base);
   const { projectId } = await getOrCreateProject(db, base);
   await saveLogin(db, vaultKey, projectId, { role: 'owner', loginUrl: `${base}login`, username: 'o@books.test', password: 'Owner-Pass-1', keepDays: 1, ...(o.entryChoice ? { entryChoice: o.entryChoice } : {}) });
-  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: o.live ? 'production' : 'test', submitForms: !o.live, journeys: o.answer !== undefined, conditions: false, ...(o.answer !== undefined ? { ask: true } : {}) });
+  if (o.secondLogin) await saveLogin(db, vaultKey, projectId, { role: 'staff', loginUrl: `${base}login`, username: 's@books.test', password: 'Staff-Pass-1', keepDays: 1 });
+  const scanId = await createScan(db, base, { maxPages: 6, maxFullPages: 1, envType: o.live ? 'production' : 'test', submitForms: !o.live, journeys: o.answer !== undefined || !!o.answers, conditions: false, ...(o.answer !== undefined || o.answers ? { ask: true } : {}) });
   // The person at the scan's page, answering what it asks; the writes seen until then were sent before any answer.
   let sentBeforeAnswer: string[] | null = null;
   const answering = setInterval(() => {
     void (async () => {
-      const [r] = await db.select({ q: schema.scans.questions }).from(schema.scans).where(eq(schema.scans.id, scanId));
+      const [r] = await db.select({ q: schema.scans.questions, progress: schema.scans.progress }).from(schema.scans).where(eq(schema.scans.id, scanId));
       const open = (r?.q ?? []).filter((q) => !q.answer && !q.skipped);
-      if (!open.length || !o.answer) return;
+      if (!open.length || !(o.answer || o.answers)) return;
+      // Late: once the scan stopped waiting for it, and went on with its journeys and forms.
+      const steps = (r?.progress as { steps?: { key: string; state: string }[] } | null)?.steps ?? [];
+      if (o.late && steps.find((st) => st.key === 'ask')?.state !== 'done') return;
       sentBeforeAnswer ??= [...posts];
-      await answerScan(db, scanId, { answers: open.map((q) => ({ id: q.id, answer: o.answer! })) });
+      const given = open.flatMap((q) => {
+        const answer = o.answers ? o.answers[q.id] : o.answer;
+        return answer ? [{ id: q.id, answer }] : [];
+      });
+      if (given.length) await answerScan(db, scanId, { answers: given });
     })();
   }, 300);
-  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}) }).finally(() => clearInterval(answering));
+  const out = await runScan(scanId, { db, storage, vaultKey, trustTargets: true, userAgent: 'ProovBot/0.1 (+https://proovqa.com/bot)', defaults: { maxPages: 6, maxFullPages: 1 }, ...(o.ai ? { ai: { makeGateway: () => o.gateway ?? scripted } } : {}), ...(o.late ? { answerWaitMs: 1500 } : {}) }).finally(() => clearInterval(answering));
   const [row] = await db.select().from(schema.scans).where(eq(schema.scans.id, scanId));
   const visited = (await db.select({ url: schema.pages.url }).from(schema.pageResults).innerJoin(schema.pages, eq(schema.pageResults.pageId, schema.pages.id)).where(eq(schema.pageResults.scanId, scanId))).map((p) => new URL(p.url ?? '').pathname);
   const cov = row!.coverage as { logins: LoginCoverage[]; notCovered: string[]; heldWrites?: { chose: string }; appNotReached?: string; appMap?: { role: string; kind: string; path: string[]; shotKey?: string }[]; places?: { role: string; places: { name: string; entered: boolean }[]; rows: { route: string; reach: string[] }[] }[] };
   const found = await db.select({ ruleId: schema.findings.ruleId, type: schema.findings.type, url: schema.findings.url, actual: schema.findings.actual }).from(schema.findings).where(eq(schema.findings.scanId, scanId));
-  return { out, row: row!, cov, visited, posts, found, sentBeforeAnswer, projectId };
+  return { out, row: row!, cov, visited, posts, notesIn, found, sentBeforeAnswer, projectId };
 }
 
 /** One journey that saves a note: it reaches Save, and proves it ended on the notes page. */
@@ -129,6 +165,28 @@ const noting: ModelGateway = {
     }
     if (req.system.startsWith('You review one browser test')) return { text: '{"tests":true}' };
     return scripted.run(req);
+  },
+};
+
+/** As `noting`, but its journey starts on one note's own page, a record of the place the scan was in. */
+const notingRecord: ModelGateway = {
+  run: async (req) => {
+    if (req.system.includes('choosing the main journeys')) return { text: JSON.stringify({ checks: [{ name: 'Edit a note', verify: 'The note is saved', startUrl: `${new URL(req.prompt.match(/https?:\/\/[^\s)]+/)![0]).origin}/app/notes/12345`, role: 'owner' }] }) };
+    return noting.run(req);
+  },
+};
+
+/** As `noting`, and asks before testing what the screens leave open (and, against its rules, which organization). */
+const foreseen: string[] = [];
+const planned: string[] = [];
+const foreseeing: ModelGateway = {
+  run: async (req) => {
+    if (req.system.includes('about to test a web app')) {
+      foreseen.push(req.prompt);
+      return { text: JSON.stringify({ questions: [{ ask: 'Which kind of note should a test write?', why: 'Notes are filed by kind.', options: ['Reminder', 'Plain'] }, { ask: 'Which organization should Proov use?', options: ['Acme', 'Beta'] }] }) };
+    }
+    if (req.system.includes('choosing the main journeys')) planned.push(req.prompt);
+    return noting.run(req);
   },
 };
 
@@ -153,29 +211,125 @@ describe('an app with no links behind its login', () => {
     expect(posts).toEqual([]);
   }, 300_000);
 
-  it('asks which organization to test in, and once told it is the one it chose, saves its test records there', async () => {
+  it('asks which organization to test in right after signing in, and once told it is the one it chose, its journeys save there', async () => {
     const { out, row, cov, posts, sentBeforeAnswer, projectId } = await scan({ ai: true, gateway: noting, answer: 'Acme' });
     expect(out.status).toBe('done');
-    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'Acme', why: 'self-chosen' });
-    expect(row.questions).toEqual([expect.objectContaining({ id: 'place', kind: 'place', role: 'owner', options: ['Acme'], answer: 'Acme' })]);
-    // Nothing was sent before the answer; after it, the create journey saved its note in Acme.
+    // Named before the journeys and forms: nothing stays held.
+    expect(cov.heldWrites).toBeUndefined();
+    expect(row.questions).toEqual([expect.objectContaining({ id: 'place', kind: 'place', role: 'owner', options: ['Acme', 'Beta'], answer: 'Acme' })]);
+    // Nothing was sent before the answer; after it, the first round's create journey saved its note in Acme, and passed.
     expect(sentBeforeAnswer).toEqual([]);
     expect(posts).toContain('POST /api/notes');
-    // The first round's journey ran with writes stopped; the one planned after the answer saved, and passed.
-    const journeys = (row.coverage as { journeys: { results: ChangeCheckResult[] } }).journeys.results;
-    expect(journeys.map((j) => j.name)).toEqual(['Write a note', 'Write a note']);
-    expect(journeys[1]!.outcome).toBe('passed');
+    const journeys = (row.coverage as { journeys: { results: ChangeCheckResult[]; notes: string[] } }).journeys;
+    expect(journeys.results.map((j) => [j.name, j.outcome])).toEqual([['Write a note', 'passed']]);
+    expect(journeys.notes).toContain('You named "Acme", the organization the scan was in as "owner": any test data its journeys and forms send goes there.');
     // The next scans go straight to Acme, and nothing is left to name.
     expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual(['Acme']);
     expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Acme', here: true } });
   }, 400_000);
 
-  it('told another organization than the one it is in, it saves nothing now and goes there next time', async () => {
-    const { row, posts, projectId } = await scan({ ai: true, gateway: noting, answer: 'Beta' });
-    expect(row.questions?.[0]).toMatchObject({ id: 'place', answer: 'Beta' });
+  it('answered only after its journeys and forms, it saves its test records with journeys planned then', async () => {
+    const { row, cov, posts, sentBeforeAnswer } = await scan({ ai: true, gateway: noting, answer: 'Acme', late: true });
+    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'Acme', why: 'self-chosen' });
+    expect(sentBeforeAnswer).toEqual([]);
+    expect(posts).toContain('POST /api/notes');
+    // The first round's journey ran with writes stopped; the one planned after the answer saved, and passed.
+    const journeys = (row.coverage as { journeys: { results: ChangeCheckResult[]; notes: string[] } }).journeys;
+    expect(journeys.results.map((j) => j.name)).toEqual(['Write a note', 'Write a note']);
+    expect(journeys.results[1]!.outcome).toBe('passed');
+    expect(journeys.notes).toContain('You named "Acme" late in the scan, the organization it was in, so the journeys after that could save their test records there. Its forms had already been checked without sending; the next scan sends them.');
+    expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Acme', here: true } });
+  }, 400_000);
+
+  it('asks everything right after signing in, with answers to pick from what it saw, and its first journeys use the answers', async () => {
+    foreseen.length = 0;
+    planned.length = 0;
+    const { row, posts } = await scan({ ai: true, gateway: foreseeing, answers: { place: 'Acme', a1: 'Reminder' } });
+    // The organization is Proov's own question; the AI's is about what the screens showed ("Nobody yet." on People).
+    expect(row.questions?.map((q) => [q.id, q.options, q.for, q.answer])).toEqual([
+      ['place', ['Acme', 'Beta'], [], 'Acme'],
+      ['a1', ['Reminder', 'Plain'], [], 'Reminder'],
+    ]);
+    expect(foreseen[0]).toContain('Nobody yet.');
+    // Answered before the journeys: they are planned and walked with it, once, and save in Acme.
+    expect(planned[0]).toContain('The owner said: Reminder');
+    const journeys = (row.coverage as { journeys: { results: ChangeCheckResult[] } }).journeys.results;
+    expect(journeys.map((j) => [j.name, j.outcome, j.owner])).toEqual([['Write a note', 'passed', [{ ask: 'Which kind of note should a test write?', answer: 'Reminder' }]]]);
+    expect(posts).toContain('POST /api/notes');
+  }, 400_000);
+
+  it('told another of the account\'s organizations before its journeys and forms, it goes in there and saves its test records there', async () => {
+    const { row, cov, notesIn, projectId } = await scan({ ai: true, gateway: noting, answer: 'Beta' });
+    expect(row.questions?.[0]).toMatchObject({ id: 'place', options: ['Acme', 'Beta'], answer: 'Beta' });
+    expect(cov.heldWrites).toBeUndefined();
+    // People is Acme's only, so it is not found again inside Beta, and the note says so.
+    expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContainEqual(
+      expect.stringMatching(/^You named "Beta", so Proov signed in again as "owner" and went into it before its journeys and forms: any test data they send goes there\. The pages tested before that were seen in "Acme"; [1-9]\d* of those \d+ were not found inside "Beta", so no journey or form used them\.$/),
+    );
+    // Every note the journey and the form saved went to Beta, none to Acme.
+    expect(notesIn.length).toBeGreaterThan(0);
+    expect(new Set(notesIn)).toEqual(new Set(['beta']));
+    expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual(['Beta']);
+    expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Beta', here: true } });
+  }, 400_000);
+
+  it('gone into another organization, it follows no link named after the first one and sends nothing there through it', async () => {
+    const { cov, notesIn } = await scan({ ai: true, gateway: noting, answer: 'Beta', switcher: true });
+    expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Beta', here: true } });
+    expect(notesIn.length).toBeGreaterThan(0);
+    expect(new Set(notesIn)).toEqual(new Set(['beta']));
+    expect(cov.notCovered).toContainEqual(expect.stringMatching(/^The forms on \d+ page\(s\) Proov found before it went into the organization you named, and did not find again inside it/));
+  }, 400_000);
+
+  it('a page of the first organization opened before a link named it keeps it out of the one named, and nothing is sent', async () => {
+    const { row, cov, posts } = await scan({ ai: true, gateway: noting, answer: 'Beta', stray: true });
+    expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContainEqual(expect.stringContaining('before it saw a link naming it after another organization, which may have moved the account there, so it created nothing there'));
+    expect(cov.heldWrites).toMatchObject({ role: 'owner', chose: 'Acme' });
+    expect(posts.filter((x) => x.startsWith('POST /api/notes'))).toEqual([]);
+  }, 400_000);
+
+  it('gone into another organization, it walks no journey from a record of the first one', async () => {
+    const { row, cov } = await scan({ ai: true, gateway: notingRecord, answer: 'Beta' });
+    expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Beta', here: true } });
+    const journeys = (row.coverage as { journeys: { results: { name: string; outcome: string; reason?: string }[] } }).journeys.results;
+    expect(journeys).toEqual([expect.objectContaining({ name: 'Edit a note', outcome: 'not-verified', reason: expect.stringContaining('which Proov did not find inside the organization you named') })]);
+  }, 400_000);
+
+  it('told another organization while a second login is in a place nobody named, it still sends nothing in this scan', async () => {
+    const { row, posts, projectId } = await scan({ ai: true, gateway: noting, answer: 'Beta', secondLogin: true });
+    expect(posts).toEqual([]);
+    expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContain('You named "Beta" for "owner", and the next scans go there. This scan still sent no test data, as Proov chose "Acme" by itself as "staff".');
+    expect((await listLogins(db, projectId)).find((l) => l.role === 'owner')?.entryChoice).toBe('Beta');
+  }, 400_000);
+
+  it('told another organization the app shows at another address, it does not go there, as the pages found may lead back', async () => {
+    const { row, cov, posts } = await scan({ ai: true, gateway: noting, answer: 'Beta', placeInAddress: true });
+    expect(posts).toEqual([]);
+    expect(cov.heldWrites).toEqual({ role: 'owner', chose: 'Acme', why: 'self-chosen' });
+    const notes = (row.coverage as { journeys: { notes: string[] } }).journeys.notes;
+    expect(notes.find((n) => n.startsWith('You named "Beta" as the organization to test in as "owner". This scan was in "Acme", and the app shows "Beta" at another address ('))).toContain('so it created nothing there; the next scan goes to "Beta".');
+  }, 400_000);
+
+  it('told another organization only after its journeys and forms, it saves nothing now and goes there next time', async () => {
+    const { row, posts, projectId } = await scan({ ai: true, gateway: noting, answer: 'Beta', late: true });
     expect(posts).toEqual([]);
     expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContain('You named "Beta" as the organization to test in as "owner". This scan was in "Acme", so it created nothing there; the next scan goes to "Beta".');
     expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual(['Beta']);
+  }, 400_000);
+
+  it('told "the first one", it works out which organization that is on the screen, and saves its test records there', async () => {
+    const { row, cov, posts, projectId } = await scan({ ai: true, gateway: noting, answer: 'the first one' });
+    expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContain('You answered "the first one"; Proov took it to mean "Acme", as the organization screen shows it.');
+    expect(posts).toContain('POST /api/notes');
+    expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual(['Acme']);
+    expect(cov).toMatchObject({ placeNamed: { role: 'owner', name: 'Acme', here: true } });
+  }, 400_000);
+
+  it('an answer that names no organization on the screen is not kept, and nothing is saved', async () => {
+    const { row, posts, projectId } = await scan({ ai: true, gateway: noting, answer: 'Gamma Garage' });
+    expect((row.coverage as { journeys: { notes: string[] } }).journeys.notes).toContain('Proov could not tell which organization "Gamma Garage" means among those the account is offered, so it kept nothing; the next scan asks again.');
+    expect(posts).toEqual([]);
+    expect((await listLogins(db, projectId)).map((l) => l.entryChoice)).toEqual([null]);
   }, 400_000);
 
   it('opens the account menu, keeps its picture, and tests the page inside it', async () => {

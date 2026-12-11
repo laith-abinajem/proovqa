@@ -40,7 +40,7 @@ export function ScanQuestions({ scanId, questions }: { scanId: string; questions
         <span className="title">{open.length ? tr('Proov has a question for you', 'لدى Proov سؤال لك') : tr('Your answers', 'إجاباتك')}</span>
         <span className="faint" style={{ fontSize: 12, flex: 1 }}>
           {open.length
-            ? tr('It keeps testing while you answer, then tries again what it could not finish.', 'يستمر في الاختبار أثناء إجابتك، ثم يعيد ما لم يستطع إكماله.')
+            ? tr('It keeps testing while you answer; answers given before its journeys and forms start are used by them.', 'يستمر في الاختبار أثناء إجابتك؛ والإجابات التي تصل قبل بدء رحلاته ونماذجه تُستخدم فيها.')
             : tr('Proov uses them before the scan ends.', 'يستخدمها Proov قبل انتهاء الفحص.')}
         </span>
         {open.length ? (

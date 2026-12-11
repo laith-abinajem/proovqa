@@ -124,7 +124,9 @@ export function analyzeApi(seen: SeenCall[], previous: ApiEndpoint[] = []): { en
       e.sample = s.call.url;
       g.okSample = true;
     }
-    for (const [k, t] of Object.entries(s.call.shape ?? {})) {
+    // The structure is what the endpoint answers when it works: an error's body (a rate limit's "error") is not part of it,
+    // or a later scan with no error would report that field gone.
+    for (const [k, t] of Object.entries(s.call.status < 400 ? (s.call.shape ?? {}) : {})) {
       const had = e.shape[k];
       if (!had) e.shape[k] = t;
       else if (!had.split('|').includes(t)) e.shape[k] = `${had}|${t}`;

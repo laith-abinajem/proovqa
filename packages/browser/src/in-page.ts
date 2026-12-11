@@ -18,3 +18,14 @@ const bodyText = inPage((): string => document.body.innerText);
 
 /** The page's text as a person reads it (typed values are not part of it); empty when it cannot be read. */
 export const pageText = (page: Page): Promise<string> => page.evaluate(bodyText).catch(() => '');
+
+const bodyShape = inPage((): string => {
+  const fields = Array.from(document.querySelectorAll<HTMLInputElement>('input:not([type="hidden"]), textarea, select'))
+    .filter((el) => el.getClientRects().length > 0)
+    .map((el) => [el.tagName, el.type, el.name, el.getAttribute('aria-label') ?? '', el.getAttribute('placeholder') ?? ''].join(':'));
+  return [document.body.innerText, ...fields].join('\n');
+});
+
+/** The page as a person sees it: its text and the fields it shows, not what is typed in them. An empty field added (a
+ *  "Tag 4" box under "Add tag") changes it, though not the text; empty when it cannot be read. */
+export const pageShape = (page: Page): Promise<string> => page.evaluate(bodyShape).catch(() => '');

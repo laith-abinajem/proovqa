@@ -115,6 +115,14 @@ const PLAN_SYSTEM = [
   '{"pages":["<absolute url>"],"checks":[{"name":"<short>","verify":"<what the user sees when it works>","startUrl":"<absolute url>","role":"<saved test account or omit>"}],"api":[{"name":"<short>","method":"GET|POST|PUT|PATCH","path":"</path?query>","role":"<saved test account or omit>","body":{},"verify":"<what a right answer holds>","expectStatus":[200],"expectFields":["<field, or list[].field>"]}]}',
 ].join('\n');
 
+/** Proov's own test email and phone, as the words the AI writes for them: the AI gateway hides every email and phone
+ *  number it is sent, Proov's own too, so given the values the AI would only see, and type, "[EMAIL]". */
+export const TEST_WORDS = { email: '{test-email}', phone: '{test-phone}' } as const;
+export type TestValues = { email: string; phone: string };
+/** A new address for each check: a site that keeps one record per email still takes the next scan's. */
+export const testValues = (tag = Math.random().toString(36).slice(2, 8)): TestValues => ({ email: `proov-test-${tag}@proovqa.com`, phone: TEST_PHONES[0]! });
+const withTestValues = (text: string, values: TestValues) => text.replaceAll(TEST_WORDS.email, values.email).replaceAll(TEST_WORDS.phone, values.phone);
+
 const NEXT_SYSTEM = [
   'You are testing one check of a website in a real browser, one step at a time.',
   'Each turn you get the check, the steps done so far (with any that failed), the current address and the page outline.',
@@ -125,7 +133,7 @@ const NEXT_SYSTEM = [
   'Proofs: {"kind":"expect-text","text":"<text shown only when it works>"}, {"kind":"expect-url","contains":"<part of the address after it works>"}, {"kind":"expect-order","texts":["<shown first>","<shown next>"]} for a sort, read from the outline,',
   '{"kind":"expect-change"} for a filter or a toggle whose result you cannot name: the page\'s text changed after your last action.',
   'A label alone ("Phone:") proves nothing: prove the value it shows.',
-  `Fill each field with test data of its own kind, never one word everywhere: a name "${TEST_VALUES.full}" (first "${TEST_VALUES.first}", last "${TEST_VALUES.last}"), a company "${TEST_VALUES.company}", an email proov-test@proovqa.com, a phone ${TEST_PHONES[0]} (fictional; never another number), an address "${TEST_VALUES.address}", a city "${TEST_VALUES.city}", a note or description "${TEST_VALUES.message}", a number, price or quantity 10, a date or time in the coming week as the field shows it. In a list, picker or combobox (a client, a vehicle, an asset, a service, a staff member, a status) choose an option it already offers; never type a new one. Fill every field a form shows, not only the required ones.`,
+  `Fill each field with test data of its own kind, never one word everywhere: a name "${TEST_VALUES.full}" (first "${TEST_VALUES.first}", last "${TEST_VALUES.last}"), a company "${TEST_VALUES.company}", an email ${TEST_WORDS.email} and a phone ${TEST_WORDS.phone}, written exactly so (Proov types its own fictional address and number in their place; never another email or number), an address "${TEST_VALUES.address}", a city "${TEST_VALUES.city}", a note or description "${TEST_VALUES.message}", a number, price or quantity 10, a date or time in the coming week as the field shows it. In a list, picker or combobox (a client, a vehicle, an asset, a service, a staff member, a status) choose an option it already offers; never type a new one. Fill every field a form shows, not only the required ones.`,
   'When a field must keep its value through a save, or the outline hides a value as [PHONE] or [EMAIL]: before changing anything, {"next":{"kind":"remember","target":{"role":"textbox","name":"<name in the outline>"}}}; once saved, {"check":{"kind":"expect-remembered"}}. Proov keeps the value itself.',
   'When the check follows one value across pages, read it where it starts, then prove that same value on each page with {"check":<proof>}, and open the next page with {"next":{"kind":"goto","url":"<address>"}}; one proof on a page is enough.',
   'The proof comes from the check\'s "When it works", never from what the page happens to show: do not soften it to match a broken page. Use the site\'s own words for a thing it does show, as the outline names them.',
@@ -269,7 +277,7 @@ const isProof = (s: FlowStep) => s.kind === 'expect-text' || s.kind === 'expect-
 const MAX_ORDERED = 12;
 
 /** One step from the model, validated: a kind Proov runs, a named element, a same-site address. */
-export function stepFrom(v: unknown, origin: string): FlowStep | { reason: string } {
+export function stepFrom(v: unknown, origin: string, values: TestValues = testValues('0')): FlowStep | { reason: string } {
   if (!v || typeof v !== 'object') return { reason: 'the AI wrote a step that is not a step' };
   const s = v as Record<string, unknown>;
   const kind = s['kind'];
@@ -283,7 +291,7 @@ export function stepFrom(v: unknown, origin: string): FlowStep | { reason: strin
   }
   if (kind === 'fill' || kind === 'select') {
     const target = targetFrom(s['target']);
-    return target && typeof s['value'] === 'string' ? { kind, target, value: s['value'].slice(0, 500) } : { reason: 'a step named no element or value' };
+    return target && typeof s['value'] === 'string' ? { kind, target, value: withTestValues(s['value'].slice(0, 500), values) } : { reason: 'a step named no element or value' };
   }
   if (kind === 'press') {
     return typeof s['key'] === 'string' && KEYS.has(s['key']) ? { kind, key: s['key'] as 'Enter' | 'Tab' | 'Escape' } : { reason: 'a step pressed an unsupported key' };
@@ -291,7 +299,7 @@ export function stepFrom(v: unknown, origin: string): FlowStep | { reason: strin
   if (kind === 'expect-text') {
     const t = str(s['text'], 300);
     if (!t) return { reason: 'a proof had no text to look for' };
-    return isBareLabel(t) ? { reason: labelRefused(t) } : { kind, text: t };
+    return isBareLabel(t) ? { reason: labelRefused(t) } : { kind, text: withTestValues(t, values) };
   }
   if (kind === 'expect-url') {
     const c = str(s['contains'], 300);
@@ -327,22 +335,22 @@ export type NextMove = { step: FlowStep; proofHere?: true } | { proofs: FlowStep
 /** What the AI gateway's redact puts in place of a value: a step using one would test the placeholder. */
 const HIDDEN_VALUE = /\[(?:EMAIL|IBAN|CARD|PHONE|SECRET)\]/;
 
-export function nextFrom(text: string, origin: string): NextMove {
+export function nextFrom(text: string, origin: string, values?: TestValues): NextMove {
   const o = jsonFromModel(text);
   if (!o) return { unreadable: 'the AI answer could not be read' };
   if (typeof o['cannot'] === 'string') return { cannot: prose(o['cannot']) || 'this site offers no way to do it' };
   if (typeof o['need'] === 'string' && o['need'].trim()) return { need: prose(o['need'], 200) };
   if (typeof o['broken'] === 'string' && o['broken'].trim()) return { broken: prose(o['broken']) };
-  if (HIDDEN_VALUE.test(JSON.stringify(o))) return { unreadable: 'a step used a value hidden from you, such as [SECRET] or [EMAIL]; work from what the page lets you name' };
+  if (HIDDEN_VALUE.test(JSON.stringify(o))) return { unreadable: `a step used a value hidden from you, such as [SECRET] or [EMAIL]; work from what the page lets you name, and write ${TEST_WORDS.email} or ${TEST_WORDS.phone} for Proov's test email or phone` };
   if (o['check'] !== undefined) {
-    const s = stepFrom(o['check'], origin);
+    const s = stepFrom(o['check'], origin, values);
     if ('reason' in s) return { unreadable: s.reason };
     return isProof(s) ? { step: s, proofHere: true } : { unreadable: 'a check was an action, not something to look for' };
   }
   if (o['done'] === true || Array.isArray(o['expect'])) {
     const proofs: FlowStep[] = [];
     for (const p of Array.isArray(o['expect']) ? o['expect'] : []) {
-      const s = stepFrom(p, origin);
+      const s = stepFrom(p, origin, values);
       if ('reason' in s) return { unreadable: s.reason };
       if (!isProof(s)) return { unreadable: 'a proof was an action, not something to look for' };
       proofs.push(s);
@@ -350,7 +358,7 @@ export function nextFrom(text: string, origin: string): NextMove {
     return { proofs };
   }
   // A model may send the step itself, without "next": it says the same thing.
-  const s = stepFrom(typeof o['kind'] === 'string' ? o : o['next'], origin);
+  const s = stepFrom(typeof o['kind'] === 'string' ? o : o['next'], origin, values);
   if ('reason' in s) return { unreadable: s.reason };
   // A proof sent as the next step means the actions are done.
   return isProof(s) ? { proofs: [s] } : { step: s };
@@ -382,6 +390,7 @@ export async function exploreCheck(
   o: { pause?: (ms: number) => Promise<void> } = {},
 ): Promise<{ steps: FlowStep[] } | { reason: string; need?: string } | { broken: string; outline: string }> {
   const pause = o.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const values = testValues();
   let looks = 0;
   const done: FlowStep[] = [];
   const history: string[] = refused ? [`(a review turned down your last test of this check: ${refused} Test what the check names, by its own route.)`] : [];
@@ -406,7 +415,7 @@ export async function exploreCheck(
     ].join('\n\n');
     let move: NextMove;
     try {
-      move = nextFrom((await gateway.run({ tier: 'small', system: NEXT_SYSTEM, prompt, estimatedCost: NEXT_ESTIMATE })).text, origin);
+      move = nextFrom((await gateway.run({ tier: 'small', system: NEXT_SYSTEM, prompt, estimatedCost: NEXT_ESTIMATE })).text, origin, values);
     } catch (e) {
       return { reason: `AI was not available (${(e as Error).message.split('\n')[0]})` };
     }

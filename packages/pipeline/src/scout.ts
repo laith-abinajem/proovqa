@@ -7,9 +7,11 @@ import { switchesAccount } from '@proov/safety';
 import { stepFrom } from './change.js';
 import { asData, jsonFromModel } from './model-json.js';
 import { plainWords } from './plain-text.js';
+import type { Reenter } from './role-session.js';
 import type { ModelGateway } from './triage.js';
 
 const MAX_ENTRY_STEPS = 6;
+const MAX_CHOOSER_LINES = 60;
 const MAX_MISSES = 2;
 /** A screen still changing after a press is looked at again this long later, at most this many times. */
 const WAIT_MS = 2500;
@@ -52,6 +54,8 @@ const MAP_SYSTEM = [
 /** One screen found inside. */
 export interface ScoutScreen {
   url: string;
+  /** The start of its outline, as Scout read it: what the questions asked before testing are written from. */
+  lines?: string[];
 }
 
 /** A menu, dialog or panel a press opened without leaving its page: found while mapping, and mapped inside too. */
@@ -63,6 +67,8 @@ export interface ScoutState {
   kind: 'dialog' | 'menu' | 'panel';
   /** How it looked once open (a JPEG), when the browser could take one. */
   shot?: Uint8Array;
+  /** The outline lines the press brought up (a dialog's fields and the options they offer), capped. */
+  lines?: string[];
 }
 
 export interface ScoutResult {
@@ -81,6 +87,9 @@ export interface ScoutResult {
   chose?: string;
   /** Every choice was the one the owner named, by the words on the page. */
   named?: boolean;
+  /** The lines of the screen the first choice was made on, in order: what the owner's answer about a place is
+   *  read against. */
+  chooser?: string[];
   /** Which of `steps` picked something: taken again after a new login, each must still be there. */
   picks: number[];
   /** What the lists it chose from offered besides: never pressed later in the scan. */
@@ -112,13 +121,23 @@ export interface HeldWrites {
   role: string;
   /** The place as the page names it; "the way in" when Scout did not get in. */
   chose: string;
-  why: 'self-chosen' | 'unconfirmed' | 'outside';
+  /** `strayed`: finding pages, Proov opened one before it saw a link naming it after another place, and opening it may
+   *  have moved the account there; naming a place does not lift it in that scan. */
+  why: 'self-chosen' | 'unconfirmed' | 'outside' | 'strayed';
 }
 
 /** Why no test data is sent, for a person to read. */
 export function heldReason(h: HeldWrites): string {
   if (h.why === 'outside') return `Proov did not get into the app as "${h.role}"`;
+  if (h.why === 'strayed') return `finding pages as "${h.role}", Proov opened one of another organization before it saw a link naming it, which may have moved the account there`;
   return h.why === 'unconfirmed' ? `Proov could not confirm "${h.role}" was in "${h.chose}", the place you named` : `Proov chose "${h.chose}" by itself as "${h.role}"`;
+}
+
+/** The same, in Arabic. */
+export function heldReasonAr(h: HeldWrites): string {
+  if (h.why === 'outside') return `Proov لم يدخل إلى التطبيق بحساب "${h.role}"`;
+  if (h.why === 'strayed') return `أثناء البحث عن الصفحات بحساب "${h.role}"، فتح Proov صفحة من مؤسسة أخرى قبل أن يرى رابطًا يسمّيها، وقد يكون ذلك نقل الحساب إليها`;
+  return h.why === 'unconfirmed' ? `Proov لم يتأكد أن "${h.role}" داخل "${h.chose}"، المكان الذي سمّيته` : `Proov اختار "${h.chose}" بنفسه بحساب "${h.role}"`;
 }
 
 export interface ScoutBrowser {
@@ -208,17 +227,24 @@ function controlsOn(outline: string, clickables: string[]): string[] {
   return [...new Set(out.flatMap((n) => [n, n.replace(LEAD, ''), n.split(BEFORE_SEPARATOR)[0]!]).map((n) => n.trim()).filter(Boolean))];
 }
 
+/** The other place these words lead to, if any of `elsewhere`. A one-word name only as the whole name (or before a
+ *  separator), so "Settings" does not refuse "Account settings". Used for presses and, alone, for links: a link is
+ *  opened by its address, which the logged-in address rule judges, so only a place it names keeps it shut. */
+export function leadsTo(elsewhere: string[]): (said: string) => string | undefined {
+  const away = [...new Set(elsewhere.map(plainWords))].filter((s) => s.length > 1);
+  const leads = (said: string, a: string) => namesIt(said, a) || (a.includes(' ') && within(said, a));
+  return (said) => away.find((a) => leads(said, a));
+}
+
 /** After the way in, nothing takes the account elsewhere: no other item of a list it chose from, nothing that
  *  switches or leaves. Judged on everything that describes the control. */
 export function staysRefusal(elsewhere: string[]): (p: Pressed) => string | null {
-  const away = [...new Set(elsewhere.map(plainWords))].filter((s) => s.length > 1);
-  // A one-word name only as the whole name (or before a separator), so "Settings" does not refuse "Account settings".
-  const leads = (said: string, a: string) => namesIt(said, a) || (a.includes(' ') && within(said, a));
+  const to = leadsTo(elsewhere);
   return (p) => {
     for (const said of [p.name, p.shown, p.more]) {
       if (!said) continue;
       if (switchesAccount(said)) return `"${p.name.slice(0, 80)}" would take the account to another workspace — never pressed: Proov stays where it went in.`;
-      const other = away.find((a) => leads(said, a));
+      const other = to(said);
       if (other) return `"${p.name.slice(0, 80)}" leads to "${other}", where Proov did not go in — never pressed.`;
     }
     return null;
@@ -255,10 +281,10 @@ function confirms(c: Choice, owner: string): boolean {
 }
 
 /** What the way in chose, and whether each choice was confirmed as the one the owner named. */
-function chosen(choices: Choice[], owner: string | null | undefined): Pick<ScoutResult, 'chose' | 'named'> {
+function chosen(choices: Choice[], owner: string | null | undefined): Pick<ScoutResult, 'chose' | 'named' | 'chooser'> {
   if (!choices.length) return {};
   const named = !!owner && choices.every((c) => confirms(c, owner));
-  return { chose: [...new Set(choices.map((c) => c.seen))].join(' → ').slice(0, 200), named };
+  return { chose: [...new Set(choices.map((c) => c.seen))].join(' → ').slice(0, 200), named, chooser: choices[0]!.screen.slice(0, MAX_CHOOSER_LINES) };
 }
 
 /** What the AI is shown of a screen: its outline, and what can be clicked though the outline shows it as text. */
@@ -403,15 +429,16 @@ export function mapBudget(pages: number | undefined): { screens: number; states:
   return { screens, states: screens, presses: screens * PRESSES_PER_SCREEN, ms: Math.min(MAX_MAP_MS, Math.max(MIN_MAP_MS, screens * MS_PER_SCREEN)) };
 }
 
+/** The outline lines that were not on the view before a press. */
+function newLines(before: string, after: string): string[] {
+  const had = new Set(before.split('\n').map((l) => l.trim()));
+  return after.split('\n').filter((l) => l.trim() && !had.has(l.trim()));
+}
+
 /** What a press opened on the same page, from the outline before and after it: a dialog, a menu, or a panel of at
  *  least three new controls (a drawer, notifications, a tab's content); null when nothing opened. */
 export function openedBy(before: string, after: string): ScoutState['kind'] | null {
-  const had = new Set(before.split('\n').map((l) => l.trim()));
-  const roles = after
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !had.has(l))
-    .map((l) => /^- ([a-z]+)/.exec(l)?.[1] ?? '');
+  const roles = newLines(before, after).map((l) => /^- ([a-z]+)/.exec(l.trim())?.[1] ?? '');
   if (roles.some((r) => r === 'dialog' || r === 'alertdialog')) return 'dialog';
   if (roles.some((r) => r === 'menu' || r === 'menuitem' || r === 'listbox')) return 'menu';
   return roles.filter((r) => CONTROL_ROLES.has(r)).length >= 3 ? 'panel' : null;
@@ -434,6 +461,11 @@ async function openView(o: ScoutOptions, view: View, refuse: (p: Pressed) => str
   }
   return opened;
 }
+
+/** The most outline lines kept of a screen or of what a press opened. */
+const MAX_KEPT_LINES = 40;
+/** What a press brought up, capped: what is kept of a dialog or menu for the questions asked before testing. */
+export const openedLines = (before: string, after: string): string[] => newLines(before, after).slice(0, MAX_KEPT_LINES);
 
 /** Finds the screens of the app from where it begins, and the menus, dialogs and panels on them. Each control is
  *  pressed in a fresh session with writes stopped (the first in the one the view was read in), so mapping changes
@@ -458,6 +490,8 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
       if (!unpressed) continue;
       try {
         const { outline, clickables } = await readScreen(unpressed.live);
+        const screen = view.steps.length ? undefined : found.find((f) => f.url === view.url);
+        if (screen) screen.lines = outline.split('\n').filter((l) => l.trim()).slice(0, MAX_KEPT_LINES);
         const checks = o.checks !== false;
         const errorsBefore = new Set(checks ? errorLines(await unpressed.live.lines()) : []);
         const row = view.steps.length ? null : firstDataRow(outline);
@@ -495,12 +529,14 @@ async function mapInside(o: ScoutOptions, landing: string, state: SessionState |
             }
             // Still on its page: a menu, dialog or panel it opened is a place of its own, mapped inside in turn.
             if (view.steps.length >= MAX_STATE_DEPTH || states.length >= budget.states) continue;
-            const kind = openedBy(outline, await opened.live.outline().catch(() => ''));
+            const after = await opened.live.outline().catch(() => '');
+            const kind = openedBy(outline, after);
             const key = `${route} ${steps.map(describeStep).join(' › ')}`;
             if (!kind || seenStates.has(key)) continue;
             seenStates.add(key);
             const shot = await opened.live.screenshot().catch(() => null);
-            states.push({ url: view.url, steps, kind, ...(shot ? { shot } : {}) });
+            const lines = openedLines(outline, after);
+            states.push({ url: view.url, steps, kind, ...(shot ? { shot } : {}), ...(lines.length ? { lines } : {}) });
             // A dialog or menu is checked as a page is, inside it only: a panel has no edge to keep the page out.
             if (checks && kind !== 'panel') for (const c of await opened.live.axeWithin(OVERLAY_SELECTORS).catch(() => [])) problems.push({ url: view.url, steps, candidate: c });
             queue.push({ url: view.url, steps });
@@ -526,6 +562,12 @@ export async function enterApp(o: ScoutOptions): Promise<Omit<ScoutResult, 'scre
   } catch (e) {
     return { entered: false, steps: [], picks: [], why: (e as Error).message.split('\n')[0] || 'it could not run' };
   }
+}
+
+/** The way in once more after a new login, from that login's session and in its browser, choosing the place chosen
+ *  before (or the owner's): for when the steps as recorded no longer work. */
+export function wayInAgain(o: Omit<ScoutOptions, 'landing' | 'choose' | 'browser'> & { choose: string | null }): Reenter {
+  return (browser, state, landing, place) => enterApp({ ...o, browser: { open: (url, x) => browser.open(url, { ...x, state: x.state ?? state }) }, landing, choose: place ?? o.choose });
 }
 
 /** Gets inside the app as this account, and maps it. Never throws: what it cannot do, it says. */

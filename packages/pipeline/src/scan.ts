@@ -27,8 +27,8 @@ import type { Storage } from '@proov/storage';
 import { and, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { buildChecklist, checksRunOf, computeScores, tooLittleToScore, type ScanActivity } from './checklist.js';
 import { FINISH_MARGIN_MS, ScanSteps, stepLabel, unfinishedRow, watchScan } from './scan-steps.js';
-import { checkByAddress, openOnlyByAddress, placeFrom, placesAmong, tableOf, type Place, type PlacesTable } from './places.js';
-import { enterApp, heldReason, scoutApp, staysRefusal, type HeldWrites, type ScoutResult, type ScoutState } from './scout.js';
+import { checkByAddress, MAX_OTHER_PLACES, openOnlyByAddress, placeFrom, placesAmong, sameAddress, tableOf, type Place, type PlacesTable } from './places.js';
+import { enterApp, heldReason, heldReasonAr, leadsTo, scoutApp, staysRefusal, wayInAgain, type HeldWrites, type ScoutResult, type ScoutState } from './scout.js';
 import { lockedOut } from './locked-out.js';
 import { writeEnvironment } from './writes.js';
 import { briefBasis, keepBrief, storedBrief, understandApp } from './understand.js';
@@ -56,9 +56,10 @@ import { abstractFindings } from './abstract.js';
 import { alsoFoundOf, changeBrief, changeComment, judgeApiPass, judgeFailure, MAX_PAGES, planChange, sameSite, withContradictions, type ChangeCheck, type ChangeCheckResult, type ChangeContext, type ChangePlan } from './change.js';
 import { apiWriteRefusal, graphqlOutlineOf, graphqlReads, runApiChecks } from './api-checks.js';
 import { authChanged, runAuthChecks } from './auth-checks.js';
-import { runChecks } from './checks-run.js';
+import { runChecks, type CheckRun } from './checks-run.js';
 import { journeyBudget, journeyRefusal, planJourneys } from './journeys.js';
-import { ANSWER_WAIT_MS, answersFor, askQuestions, blockedJourneys, namesPlace, placeQuestion, waitForAnswers, writeQuestions } from './questions.js';
+import { ANSWER_WAIT_MS, answersFor, askQuestions, blockedJourneys, currentQuestions, foreseeQuestions, placeIn, placeQuestion, waitForAnswers, whichPlace, writeQuestions } from './questions.js';
+import { plainWords } from './plain-text.js';
 import { curate, dbLessonStore, makeGrader } from './curate.js';
 import { postTicketComment, ticketForProject, trackerSiteFor, type CommentOnTicket, type FindTicket } from './issues.js';
 import { aiTriage, type ModelGateway } from './triage.js';
@@ -204,6 +205,14 @@ const LOAD_FAILURE = /page\.goto|net::|timed out after \d+s during load/;
 /** Sessions that send each form together in the several-users-writing test (staging / test only). */
 export const WRITE_TOGETHER_SESSIONS = 5;
 type PageScanOpts = NonNullable<Parameters<typeof scanPageInBrowser>[2]>;
+/** A page's browser result; `signedOut` when the account's session ended there and could not be renewed. */
+type Browsed = PageScanResult & { signedOut?: true };
+
+/** The page checks on what was kept of a page when its browser test failed. A page the account could not see signed
+ *  in gets none: what was kept is a sign-in screen or a script's empty shell, which says nothing about that page. */
+export function keptHtmlChecks(html: string, at: Parameters<typeof runPageDetectors>[1], r: Pick<Browsed, 'signedOut'>): DetectorCandidate[] {
+  return r.signedOut ? [] : runPageDetectors(html, at);
+}
 async function scanWithRetry(session: BrowserSession, url: string, o: PageScanOpts): Promise<PageScanResult> {
   const first = await scanPageInBrowser(session, url, o);
   if (!first.error || !LOAD_FAILURE.test(first.error)) return first;
@@ -291,7 +300,16 @@ async function scoutLogin(o: {
       maxScreens: o.pages,
       log: (m) => console.warn(`[scout] ${role}: ${m}`),
     });
-    if (scouted.entered) run.enteredApp(scouted, { writes: o.writes, refuse: o.refuse });
+    // A card's date or count may change during a scan: the AI then finds the way in again from the new login.
+    const reenter = wayInAgain({
+      gateway: o.gateway,
+      origin: new URL(o.startUrl).origin,
+      onSite: o.onSite,
+      allowWrites: o.writes,
+      choose: entryChoice,
+      log: (m) => console.warn(`[login] ${role}, getting in again: ${m}`),
+    });
+    if (scouted.entered) run.enteredApp(scouted, { writes: o.writes, refuse: o.refuse, reenter });
     else {
       // Not inside, the account sits at a chooser or a popup, and a link there could lead anywhere.
       held = { role, chose: scouted.chose ?? 'the way in', why: 'outside' };
@@ -379,7 +397,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
   // Not a scan already stopped (past its time limit) or finished: that one stays as it is.
   const [started] = await db
     .update(schema.scans)
-    .set({ status: 'running', startedAt: new Date(), error: null })
+    .set({ status: 'running', startedAt: new Date(), error: null, questions: null })
     .where(and(eq(schema.scans.id, scanId), notInArray(schema.scans.status, ['done', 'failed'])))
     .returning({ id: schema.scans.id });
   if (!started) return { scanId, status: 'failed', verdict: null, findingCount: 0, pagesTested: 0, error: 'the scan was stopped or finished before this run began' };
@@ -564,9 +582,22 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- 3b. logged-in area: log in with each saved test account, find its own pages -------
     const roles = new Map<string, RoleSession>();
+    // The accounts the owner's answer moved into another of their places before the journeys and the forms.
+    const movedRoles = new Set<string>();
+    // The pages each such account found again inside the place it was moved to.
+    const foundInPlace = new Map<string, Set<string>>();
+    // A page of a moved account that it did not find again inside the named place: found in the first place, it may
+    // show one of that place's records whatever its address looks like, so nothing is sent there or walked from it.
+    const outOfPlace = (role: string | undefined, url: string) => !!role && movedRoles.has(role) && !foundInPlace.get(role)?.has(normalizeUrl(url) ?? url);
     const logins: LoginCoverage[] = [];
     // Scout chose a workspace by itself, could not confirm the owner's, or did not get in: no test data is sent.
     let heldWrites: HeldWrites | null = null;
+    // Every login held so, by account: the hold lifts only when none is left.
+    const heldAll: HeldWrites[] = [];
+    // The lines of the screen where that place was chosen: what the owner's answer about a place is read against.
+    let heldChooser: string[] = [];
+    // What that screen offered besides the place chosen: the account's other places are picked among them.
+    let heldOffered: string[] = [];
     // A run restarted after the scanner stopped (the queue tries a scan twice) sends nothing again:
     // what the first run wrote to the site is not written a second time.
     const wroteBefore = (scan.coverage as { writesBegan?: boolean } | null)?.writesBegan === true;
@@ -576,10 +607,15 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const elsewhere: string[] = [];
     // The menus, dialogs and panels found inside the app, by account: the app map in the report, with their pictures.
     const appStates: (ScoutState & { role: string })[] = [];
+    // The screens Scout read inside the app, by account, with the start of each: what the first questions come from.
+    const appScreens: { role: string; url: string; lines: string[] }[] = [];
     // The accounts whose chooser offered other places, to be entered one by one once the scan's own tests are done.
-    const placeRuns: { role: string; loginId: string; creds: RoleCredentials; main: Place; offered: string[] }[] = [];
+    const placeRuns: { role: string; loginId: string; creds: RoleCredentials; main: Place; others: string[] }[] = [];
     let scoutRan = false;
     const loginNotes: string[] = [];
+    // What a visitor sees: a page found behind a login that a visitor sees too is not that login's own.
+    const publicPages = new Set((crawl?.pages ?? []).filter((p) => p.status === 200 && p.html).map((p) => normalizeUrl(p.finalUrl) ?? p.finalUrl));
+    const isPublic = (u: string) => publicPages.has(normalizeUrl(u) ?? u);
     if (!isFile && crawl && so.logins !== false && !steps.stopping) {
       const saved = await loginsForScan(db, scan.projectId, so.roles, storage);
       const what = `Pages behind your ${saved.length === 1 ? `"${saved[0]?.role}" test login` : `${saved.length} test logins`}`;
@@ -593,8 +629,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         loginNotes.push(`${what} — this worker has no vault key, so it cannot open saved logins.`);
       } else {
         const vaultKey = opts.vaultKey;
-        const publicPages = new Set(crawl.pages.filter((p) => p.status === 200 && p.html).map((p) => normalizeUrl(p.finalUrl) ?? p.finalUrl));
-        const isPublic = (u: string) => publicPages.has(normalizeUrl(u) ?? u);
         const loginBrowser = new BrowserSession();
         try {
           await loginBrowser.open();
@@ -640,12 +674,22 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               pages: room,
               progress: () => progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the way into the app…` }, true),
             });
+            // The account's other places, read once from all its choosers offered besides (a chooser also offers "Create
+            // organization" or "Sign out"): the place question offers them, the places pass goes into each, and no link
+            // that names one is followed. When they cannot be read, no link that names anything else offered is followed.
+            const others = gateway && scouted?.elsewhere?.length ? await placesAmong(gateway, scouted.elsewhere).catch((e: unknown) => (console.warn(`[scan] the other places "${role}" is offered could not be read: ${(e as Error).message.split('\n')[0]}`), null)) : [];
+            if (!heldWrites && held) {
+              heldChooser = scouted?.chooser ?? [];
+              heldOffered = others ?? [];
+            }
             heldWrites ??= held;
+            if (held) heldAll.push(held);
             loginNotes.push(...notes);
             if (scouted) {
               scoutRan = true;
               elsewhere.push(...(scouted.elsewhere ?? []));
               appStates.push(...scouted.states.map((st) => ({ ...st, role })));
+              appScreens.push(...scouted.screens.flatMap((sc) => (sc.lines?.length ? [{ role, url: sc.url, lines: sc.lines }] : [])));
             }
             await progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the pages this account can see…` }, true);
             const found = await run.discover(loginBrowser, {
@@ -656,6 +700,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               userAgent: opts.userAgent,
               isPublic,
               fetchImpl: sf,
+              ...(scouted?.elsewhere?.length ? { leadsAway: leadsTo(others ?? scouted.elsewhere) } : {}),
               onProgress: (d, t) => void progress({ stage: 'login', percent: 34, message: `Pages as "${role}"… ${d} found`, pagesDone: d, pagesTotal: t }),
             });
             // A page a visitor already saw is left out — except under "This page": a single-page
@@ -691,7 +736,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               cands.push(scope({ ...problem.candidate, detail: [problem.candidate.detail, `Reached by: ${reach}, on ${problem.url}.`].filter(Boolean).join(' ') }, { ...at, url: problem.url, role }, 'chromium'));
             }
             if (scouted?.entered && scouted.chose && scouted.elsewhere?.length) {
-              if (entryWrites && creds.kind === 'password') placeRuns.push({ role, loginId: row.id, creds, main: placeFrom(scouted.chose, scouted, { named: false }), offered: scouted.elsewhere });
+              if (entryWrites && creds.kind === 'password') placeRuns.push({ role, loginId: row.id, creds, main: placeFrom(scouted.chose, scouted, { named: false }), others: others ?? [] });
               else if (entryWrites) loginNotes.push(`As "${role}", Proov tested "${scouted.chose}" only: a pasted session cannot be signed in again for each place, and switching it would switch the browser it came from.`);
               else loginNotes.push(`As "${role}", Proov tested "${scouted.chose}" only: entering another of the account's places sends a request, which this scan does not send. Scan it as Staging / test to compare every place.`);
             }
@@ -704,6 +749,16 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               const eg = found.crawl.skipped.find((x) => x.reason !== 'is the login page') ?? found.crawl.skipped[0]!;
               loginNotes.push(`${found.crawl.skipped.length} link(s) were not opened while logged in as "${role}" because they would log out or change data (e.g. ${eg.url}).`);
             }
+            const away = found.crawl.namedAway;
+            if (away.length) loginNotes.push(`${away.length} page(s) named after another of the account's organizations were left out as "${role}" (e.g. ${away[0]!.url}, which ${away[0]!.reason}).`);
+            // Opened before a link named it: the account may be in that other place now, so nothing is sent as it.
+            const strayed = away.find((x) => x.opened);
+            if (strayed && entryWrites) {
+              const h: HeldWrites = { role, chose: scouted?.chose ?? 'the way in', why: 'strayed' };
+              heldWrites ??= h;
+              heldAll.push(h);
+              loginNotes.push(`Finding pages as "${role}", Proov opened ${strayed.url} before it saw a link naming it after another organization; opening it may have moved the account there, so this scan sent no test data as "${role}".`);
+            }
           }
         } catch (e) {
           loginNotes.push(`Pages behind your test logins — the login browser failed: ${(e as Error).message.split('\n')[0]}`);
@@ -713,7 +768,120 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    const writeEnv = writeEnvironment(envType, { verified, held: !!heldWrites });
+    let writeEnv = writeEnvironment(envType, { verified, held: !!heldWrites });
+    // What only the owner knows is asked now, while the pages are tested: the organization a test scan chose by itself,
+    // and what the screens Scout saw leave open, with answers to pick. Answers that come before the journeys and the
+    // forms are used by them in this scan.
+    let asking: { at: number } | null = null;
+    let questions: ScanQuestion[] = [];
+    // The organization the owner named while the scan ran: nothing more needs naming for that login.
+    let placeNamed: { role: string; name: string; here: boolean } | null = null;
+    // The answer about it was read: it is not read, or acted on, twice.
+    let placeSettled = false;
+    // What came of it before the journeys: shown with them, as it decides whether they saved anything.
+    const placeNotes: string[] = [];
+    const placeHeld = so.ask && gateway && heldWrites?.why === 'self-chosen' && envType === 'test' && !wroteBefore ? heldWrites : null;
+    // The main journeys run when asked for, or by default on a whole-site scan.
+    const journeysAsked = so.journeys ?? (!so.change && !so.onlyPage);
+    const journeysOn = !!gateway && useBrowser && !isFile && verified && journeysAsked;
+    const foreseen =
+      so.ask && gateway && journeysOn && scoutRan
+        ? await foreseeQuestions(gateway, {
+            app: logins.flatMap((l) => (l.app ? [l.app] : [])),
+            pages: pages.filter((p) => p.role).map((p) => ({ url: p.url, title: p.title ?? null, ...(p.role ? { role: p.role } : {}) })),
+            screens: appScreens,
+            opens: appStates.flatMap((st) => (st.lines?.length ? [{ role: st.role, url: st.url, path: st.steps.map(describeStep), lines: st.lines }] : [])),
+          })
+        : [];
+    const first = [...(placeHeld && gateway ? [placeQuestion(placeHeld, heldOffered)] : []), ...foreseen];
+    if (first.length) {
+      questions = await askQuestions(db, scanId, first);
+      asking = { at: Date.now() };
+      await progress({ stage: 'login', percent: 35, message: `Proov has ${first.length === 1 ? 'a question' : `${first.length} questions`} for you on this page; it keeps testing while you answer.` }, true);
+    }
+    // What the answer names, once given: "the first one" or a typo is read against the chooser's own lines, and what it
+    // is taken to mean is kept on the login instead.
+    const readPlace = async (qs: ScanQuestion[], notes: string[]): Promise<typeof placeNamed> => {
+      const asked = qs.find((q) => q.kind === 'place' && q.answer && q.role === placeHeld?.role);
+      const said = asked?.answer;
+      if (!said || !placeHeld || !gateway || placeSettled) return null;
+      placeSettled = true;
+      // Only a place the question offered: a line of the chooser such as "Create organization" is never taken for one.
+      const offered = asked.options.length ? asked.options : [placeHeld.chose];
+      // Exactly one of them: "Acme - Staging" also names "Acme", and the two are different places.
+      const line = placeIn(said, offered) ? said : await whichPlace(gateway, said, heldChooser, offered);
+      const meant = line ? placeIn(line, offered) : null;
+      if (meant !== said) {
+        await db.update(schema.siteLogins).set({ entryChoice: meant, updatedAt: new Date() }).where(and(eq(schema.siteLogins.projectId, scan.projectId), eq(schema.siteLogins.role, placeHeld.role)));
+        if (!meant || plainWords(meant) !== plainWords(said)) notes.push(meant ? `You answered "${said}"; Proov took it to mean "${meant}", as the organization screen shows it.` : `Proov could not tell which organization "${said}" means among those the account is offered, so it kept nothing; the next scan asks again.`);
+      }
+      if (!meant) return null;
+      return { role: placeHeld.role, name: meant, here: plainWords(meant) === plainWords(placeHeld.chose) };
+    };
+    const elsewhereNamed = (named: NonNullable<typeof placeNamed>, why: string) =>
+      `You named "${named.name}" as the organization to test in as "${named.role}". This scan was in "${placeHeld?.chose ?? 'another one'}"${why}, so it created nothing there; the next scan goes to "${named.name}".`;
+    // Named before the journeys and the forms, another of the account's places is gone into now: the account signs in
+    // afresh and the AI takes it there, confirmed by the page's own words, and every later login takes that way in.
+    const moveInto = async (named: NonNullable<typeof placeNamed>, notes: string[]): Promise<boolean> => {
+      const run = roles.get(named.role);
+      const fresh = run?.fresh();
+      if (!run || !fresh || !gateway || !entryWrites) {
+        notes.push(elsewhereNamed(named, run && !fresh ? ' and a pasted session cannot be signed in again to go into another' : ''));
+        return false;
+      }
+      await progress({ stage: 'browser', percent: 86, message: `Going into "${named.name.slice(0, 60)}" as "${named.role}", as you said…` }, true);
+      const mb = new BrowserSession();
+      try {
+        await mb.open();
+        const out = await fresh.login(mb);
+        const origin = new URL(startUrl).origin;
+        const onSite = (u: string) => isOnSite(u, target);
+        const tested = pages.filter((p) => p.role === named.role);
+        const inside = out.ok ? await scoutApp({ gateway, browser: fresh.scoutBrowser(mb, journeyRefusal), landing: out.landingUrl, origin, onSite, allowWrites: entryWrites, choose: named.name, maxScreens: Math.max(1, tested.length), checks: false, log: (m) => console.warn(`[scan] ${named.role} going into ${named.name}: ${m}`) }) : null;
+        if (!inside?.entered || !inside.state || inside.named !== true) {
+          const why = !out.ok ? out.message : (inside?.why ?? `it was not seen choosing "${named.name}"`);
+          notes.push(elsewhereNamed(named, `, and Proov could not go into "${named.name}" (${why.slice(0, 200)})`));
+          return false;
+        }
+        // The pages found so far were found in the first place: their addresses lead to it when the place is part of them.
+        const was = run.outcome?.landingUrl;
+        if (!was || !inside.landing || !sameAddress(was, inside.landing)) {
+          notes.push(elsewhereNamed(named, `, and the app shows "${named.name}" at another address (${inside.landing ?? 'unknown'}, not ${was ?? 'unknown'}), so the pages Proov found may belong to "${placeHeld?.chose ?? 'the first one'}"`));
+          return false;
+        }
+        // Its pages, found again from inside the named place by the new login: the only ones its forms and journeys use
+        // from now on. The scan's login takes the new way in only once they are found.
+        const way = { writes: entryWrites, refuse: journeyRefusal, reenter: wayInAgain({ gateway, origin, onSite, allowWrites: entryWrites, choose: named.name }) };
+        fresh.enteredApp(inside, way);
+        const away = [...(placeHeld ? [placeHeld.chose] : []), ...heldOffered].filter((x) => plainWords(x) !== plainWords(named.name));
+        const again = await fresh.discover(mb, { startUrl, alsoOpen: inside.screens.map((x) => x.url), maxPages: Math.max(1, tested.length), userAgent: opts.userAgent, isPublic, fetchImpl: sf, leadsAway: leadsTo(away) });
+        const strayed = again.crawl.namedAway.find((x) => x.opened);
+        if (strayed) {
+          notes.push(elsewhereNamed(named, `, and inside "${named.name}" Proov opened ${strayed.url} before it saw a link naming it after another organization, which may have moved the account there`));
+          return false;
+        }
+        const seenThere = new Set(again.crawl.pages.filter((p) => p.status === 200 && p.html && !fresh.isLoggedOut(p.finalUrl, p.html ?? undefined, undefined, p.url)).map((p) => p.url));
+        const both = tested.filter((p) => seenThere.has(p.url)).length;
+        if (!both) {
+          notes.push(elsewhereNamed(named, `, and inside "${named.name}" Proov found none of the ${tested.length} page(s) it had tested as "${named.role}"`));
+          return false;
+        }
+        run.enteredApp(inside, way);
+        foundInPlace.set(named.role, seenThere);
+        // No later test presses the way back to where the scan was: the lists stay shared by every login, so nothing is
+        // taken off them.
+        elsewhere.push(...(placeHeld ? [placeHeld.chose] : []), ...(inside.elsewhere ?? []));
+        movedRoles.add(named.role);
+        const rest = tested.length - both;
+        notes.push(`You named "${named.name}", so Proov signed in again as "${named.role}" and went into it before its journeys and forms: any test data they send goes there. The pages tested before that were seen in "${placeHeld?.chose ?? 'the organization it chose'}"${rest ? `; ${rest} of those ${tested.length} were not found inside "${named.name}", so no journey or form used them` : ''}.`);
+        return true;
+      } catch (e) {
+        notes.push(elsewhereNamed(named, `, and going into "${named.name}" failed (${(e as Error).message.split('\n')[0]})`));
+        return false;
+      } finally {
+        await mb.close().catch((e: unknown) => console.warn(`[scan] closing the browser that went into "${named.name}" failed: ${(e as Error).message}`));
+      }
+    };
     if (envType === 'test' && !verified) accessNotes.push('This scan was set to Staging / test, but the site’s owner is not verified, so Proov sent it no test data.');
     const apiToken = so.change && opts.vaultKey ? await apiTokenOf(db, opts.vaultKey, scan.projectId) : null;
     const savedPhone = opts.vaultKey ? await testPhoneOf(db, opts.vaultKey, scan.projectId) : null;
@@ -854,7 +1022,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // A page of a logged-in account is tested with that account's session. If it lands on the
     // login form, the site ended the session: log in again (shared by every worker) and retry.
-    const browse = async (session: BrowserSession, p: PageWork, pageOpts: PageScanOpts): Promise<PageScanResult> => {
+    const browse = async (session: BrowserSession, p: PageWork, pageOpts: PageScanOpts): Promise<Browsed> => {
       const o = { ...pageOpts, ...siteOpt };
       const run = p.role ? roles.get(p.role) : undefined;
       if (!run?.state) return scanWithRetry(session, p.url, o);
@@ -864,8 +1032,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before, p.url)) return r;
       if (await run.relogin(session, gen)) r = await scanWithRetry(session, p.url, { ...o, storageState: run.state });
       if (r.error || !run.isLoggedOut(r.finalUrl, r.html, before, p.url)) return r;
-      return { ...r, candidates: [], shots: [], error: `the site logged the "${run.role}" test account out (the page showed the login form)` };
+      return { ...r, candidates: [], shots: [], signedOut: true, error: `the site logged the "${run.role}" test account out (the page showed the login form)` };
     };
+    const fallbackHtml = (p: PageWork, r: Browsed) => keptHtmlChecks(p.html!, { url: p.url, locale: p.locale }, r);
 
     const testPage = async (p: PageWork, session: BrowserSession | null): Promise<ScopedCandidate[]> => {
       const found: ScopedCandidate[] = [];
@@ -881,7 +1050,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         if (r.error) {
           p.notTestedReason = `browser: ${r.error}`;
           p.full = false;
-          for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
+          for (const c of fallbackHtml(p, r)) found.push(scope(c, p, 'html'));
         } else {
           for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers, ...(r.text ? { shownText: r.text } : {}) })) found.push(scope(c, p, 'chromium'));
           for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
@@ -891,7 +1060,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         p.result = r;
         if (r.error) {
           p.notTestedReason = `browser: ${r.error}`;
-          for (const c of runPageDetectors(p.html!, { url: p.url, locale: p.locale })) found.push(scope(c, p, 'html'));
+          for (const c of fallbackHtml(p, r)) found.push(scope(c, p, 'html'));
         } else {
           for (const c of runPageDetectors(r.html || p.html!, { url: p.url, locale: p.locale, headers: r.headers, ...(r.text ? { shownText: r.text } : {}) })) found.push(scope(c, p, 'chromium'));
           for (const c of r.candidates) found.push(scope(c, p, 'chromium', viewportOf(c)));
@@ -1233,7 +1402,36 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
+    // ---- 4b9. the first questions (questions.ts): answered by now, or within their wait, they are used from here on. The
+    // place the scan is in, named, lets the journeys and the forms send their test data there --------------------------
+    if (asking && steps.begin('ask')) {
+      questions = await waitForAnswers(db, scanId, {
+        until: asking.at + (opts.answerWaitMs ?? ANSWER_WAIT_MS),
+        going: () => !steps.stopping,
+        tick: (left, open) =>
+          progress({ stage: 'browser', percent: 86, message: `Waiting for your ${open === 1 ? 'answer' : `${open} answers`} on this page before the journeys and forms; Proov goes on without ${open === 1 ? 'it' : 'them'} in ${Math.max(1, Math.ceil(left / 60_000))} min…` }, true),
+      });
+      placeNamed = await readPlace(questions, placeNotes);
+      // Forms and journeys are not sent login by login: another login still where nobody said keeps the whole scan held.
+      const named = placeNamed;
+      const stillHeld = named ? heldAll.find((h) => h.role !== named.role || h.why === 'strayed') : undefined;
+      if (named && stillHeld) placeNotes.push(`You named "${named.name}" for "${named.role}", and the next scans go there. This scan still sent no test data, as ${heldReason(stillHeld)}.`);
+      else if (named && !named.here && (await moveInto(named, placeNotes))) {
+        heldWrites = null;
+        writeEnv = writeEnvironment(envType, { verified, held: false });
+        placeNamed = { ...named, here: true };
+      } else if (named?.here) {
+        heldWrites = null;
+        writeEnv = writeEnvironment(envType, { verified, held: false });
+        placeNotes.push(`You named "${named.name}", the organization the scan was in as "${named.role}": any test data its journeys and forms send goes there.`);
+      }
+    }
+    // The answers the first round of journeys is given: those about the app as a whole, heard by now.
+    const heard = new Set(questions.filter((q) => q.answer).map((q) => q.id));
+    const firstAnswers = answersFor(null, questions);
     const sendForms = so.submitForms === true && verified && !wroteBefore && !heldWrites;
+    // Sending was asked for, and the only reason nothing goes is the place the account is in.
+    const heldBecause = so.submitForms === true && verified && !wroteBefore && heldWrites ? { en: `${heldReason(heldWrites)}, and it sends test data only to a place you name`, ar: `${heldReasonAr(heldWrites)}، وهو لا يرسل بيانات اختبار إلا إلى مكان تسمّيه` } : null;
 
     // ---- 4c0. what the app is for (understand.ts): its owner's words, or what Proov made of what it showed -----------
     // Read from a scan that saw the app: not one page, a change alone or no browser, and not another site it moved to.
@@ -1259,7 +1457,14 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const checkWrites = sendForms || writeEnv === 'test';
     // After Scout, no test takes the account to another workspace: every later write would follow it there.
     const stay = scoutRan ? staysRefusal(elsewhere) : () => null;
-    const walk = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: ScanShotFolder; refuse?: (p: Pressed) => string | null; about?: string; writes?: boolean; shotName?: (i: number) => string; message: (i: number, c: ChangeCheck) => string }) => {
+    const walk = async (gw: ModelGateway, all: ChangeCheck[], o: { shots: ScanShotFolder; refuse?: (p: Pressed) => string | null; about?: string; writes?: boolean; shotName?: (i: number) => string; message: (i: number, c: ChangeCheck) => string }) => {
+      // A login moved into the place the owner named starts nothing on a page it did not find again there.
+      const kept = all.flatMap((c, i) => (outOfPlace(c.role, c.startUrl) ? [] : [i]));
+      const checks = kept.map((i) => all[i]!);
+      const runs = checks.length ? await walkKept(gw, checks, { ...o, shotName: (k) => o.shotName?.(kept[k]!) ?? String(kept[k]), message: (k, c) => o.message(kept[k]!, c) }) : [];
+      return all.map((c, i): CheckRun => runs[kept.indexOf(i)] ?? { result: { ...c, outcome: 'not-verified', steps: [], reason: `It starts on ${c.startUrl}, which Proov did not find inside the organization you named, so it was not walked there.` } });
+    };
+    const walkKept = async (gw: ModelGateway, checks: ChangeCheck[], o: { shots: ScanShotFolder; refuse?: (p: Pressed) => string | null; about?: string; writes?: boolean; shotName: (i: number) => string; message: (i: number, c: ChangeCheck) => string }) => {
       const cb = new BrowserSession();
       try {
         await cb.open();
@@ -1276,7 +1481,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             return cb.newContext({ allowPrivate, ...siteOpt, ...(state ? { storageState: state } : {}) });
           },
           saveShot: async (i, shot) => {
-            const key = `scans/${scanId}/${o.shots}/${o.shotName?.(i) ?? i}.jpg`;
+            const key = `scans/${scanId}/${o.shots}/${o.shotName(i)}.jpg`;
             if (!(await saveShot(key, shot))) return null;
             showPicture(checks[i]?.startUrl ?? startUrl, key);
             return key;
@@ -1331,10 +1536,6 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // What the first round was planned from and what it planned, for a second round with the owner's answers.
     let journeyInput: Omit<Parameters<typeof planJourneys>[2], 'max' | 'writes'> | null = null;
     let journeyPlan: ChangeCheck[] = [];
-    let asking: { at: number } | null = null;
-    let questions: ScanQuestion[] = [];
-    // The organization the owner named while the scan ran: nothing more needs naming for that login.
-    let placeNamed: { role: string; name: string; here: boolean } | null = null;
     const journeyFinding = (run: { result: ChangeCheckResult; failure?: { message: string; shot?: Uint8Array } }, i: number) => {
       if (!run.failure) return;
       cands.push(
@@ -1358,23 +1559,24 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       );
     };
     const journeyRefuse = (p: Pressed) => journeyRefusal(p) ?? stay(p);
-    if (gateway && useBrowser && !isFile && (so.journeys ?? (!so.change && !so.onlyPage)) && steps.begin('journeys')) {
-      journeys = { results: [], notes: [] };
+    if (gateway && useBrowser && !isFile && journeysAsked && steps.begin('journeys')) {
+      journeys = { results: [], notes: [...placeNotes] };
       if (!verified) journeys.notes.push('The main journeys were not walked: Proov clicks through a site only after its owner is verified (Sites → Verify).');
       else {
         try {
           const origin = new URL(startUrl).origin;
           const accounts = logins.filter((l) => l.ok && l.landingUrl && sameSite(l.landingUrl, origin)).map((l) => ({ name: l.role, startUrl: l.landingUrl! }));
           // Planned from everything tested, inside the app too, and what its menus and dialogs opened: each account's own tasks.
-          const seen = pages.filter((p) => p.tested && p.status === 200).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) }));
-          const opens = appStates.map((st) => ({ role: st.role, url: st.url, path: st.steps.map(describeStep) }));
+          const seen = pages.filter((p) => p.tested && p.status === 200 && !outOfPlace(p.role, p.url)).map((p) => ({ url: p.url, ...(p.title ? { title: p.title } : {}), ...(p.role ? { role: p.role } : {}) }));
+          const opens = appStates.filter((st) => !outOfPlace(st.role, st.url)).map((st) => ({ role: st.role, url: st.url, path: st.steps.map(describeStep) }));
           journeyInput = { origin, pages: seen, roles: accounts, opens, ...(appBrief ? { brief: appBrief } : {}) };
           await progress({ stage: 'browser', percent: 90, message: 'Planning the main journeys…' }, true);
-          const plan = await planJourneys(gateway, profile, { ...journeyInput, max: journeyBudget(maxPages), writes: checkWrites });
+          const plan = await planJourneys(gateway, profile, { ...journeyInput, max: journeyBudget(maxPages), writes: checkWrites, ...(firstAnswers.length ? { owner: firstAnswers } : {}) });
           if (plan.note) journeys.notes.push(plan.note);
           journeyPlan = plan.journeys;
           const n = plan.journeys.length;
-          const runs = n ? await walk(gateway, plan.journeys, { shots: 'journeys', refuse: journeyRefuse, message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
+          const told = plan.journeys.map((j) => (firstAnswers.length ? { ...j, owner: firstAnswers } : j));
+          const runs = n ? await walk(gateway, told, { shots: 'journeys', refuse: journeyRefuse, message: (i, c) => `Walking journey ${i + 1} of ${n}: ${c.name}…` }) : [];
           for (const [i, run] of runs.entries()) {
             journeys.results.push(run.result);
             journeyFinding(run, i);
@@ -1384,12 +1586,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           }
           // The person who started the scan is asked what only they know; the scan goes on while they answer.
           if (so.ask) {
-            const placeHeld = heldWrites?.why === 'self-chosen' && envType === 'test' && !wroteBefore ? heldWrites : null;
-            questions = [...(placeHeld ? [placeQuestion(placeHeld)] : []), ...(await writeQuestions(gateway, journeys.results, blockedJourneys(journeys.results), appBrief))];
-            if (questions.length) {
-              await askQuestions(db, scanId, questions);
+            const more = await writeQuestions(gateway, journeys.results, blockedJourneys(journeys.results), appBrief, await currentQuestions(db, scanId));
+            if (more.length) {
+              questions = await askQuestions(db, scanId, more);
               asking = { at: Date.now() };
-              await progress({ stage: 'browser', percent: 90, message: `Proov has ${questions.length === 1 ? 'a question' : `${questions.length} questions`} for you on this page; it keeps testing while you answer.` }, true);
+              await progress({ stage: 'browser', percent: 90, message: `Proov has ${more.length === 1 ? 'a question' : `${more.length} questions`} for you on this page; it keeps testing while you answer.` }, true);
             }
           }
         } catch (e) {
@@ -1415,8 +1616,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     const rateLimits = so.rateLimits === true && verified && !wroteBefore && !heldWrites;
     if (so.rateLimits && !verified) formNotes.push('The rate-limit check was asked for, but it runs only on sites whose owner is verified.');
     // Pages with fields: the key pages first, then every other page that has an input on it.
-    const formPages = pages
-      .filter((p) => p.tested && !p.result?.error && /<(form|input|textarea|select)\b/i.test(p.result?.html || p.html || ''))
+    const withFields = pages.filter((p) => p.tested && !p.result?.error && /<(form|input|textarea|select)\b/i.test(p.result?.html || p.html || ''));
+    const notFoundAgain = withFields.filter((p) => outOfPlace(p.role, p.url));
+    if (notFoundAgain.length) formNotes.push(`The forms on ${notFoundAgain.length} page(s) Proov found before it went into the organization you named, and did not find again inside it (such as ${notFoundAgain[0]!.url}), were not tested, as they may belong to the first one.`);
+    const formPages = withFields
+      .filter((p) => !outOfPlace(p.role, p.url))
       .sort((a, b) => Number(b.full) - Number(a.full))
       .slice(0, 25);
     if (useBrowser && so.forms !== false && formPages.length && steps.begin('forms')) {
@@ -1429,6 +1633,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           formPages.map((p) => ({ url: p.url, ...(p.role ? { role: p.role } : {}) })),
           {
             submit: sendForms,
+            ...(heldBecause ? { heldBecause } : {}),
             together,
             rateLimits,
             email: opts.inbox ? inboxAddress(scan.projectId, 'forms', opts.inbox.domain) : 'proov-test@proovqa.com',
@@ -1474,7 +1679,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       phone.forms = { checked: onPhone.filter((f) => f.phone!.result !== 'not-found').length, problems: onPhone.filter((f) => f.phone!.result === 'problem').length, notFound: onPhone.filter((f) => f.phone!.result === 'not-found').length };
     }
     if (formsTested.length && !sendForms && formsTested.some((f) => f.kind !== 'search')) {
-      formNotes.push(`${formsTested.length} form(s) were checked without sending: what the server accepts or rejects was not tested. Tick "Submit forms with test data" to test it (it creates test records).`);
+      formNotes.push(`${formsTested.length} form(s) were checked without sending: what the server accepts or rejects was not tested. ${heldBecause ? `Nothing was sent as ${heldBecause.en}.` : 'Tick "Submit forms with test data" to test it (it creates test records).'}`);
     }
 
     // ---- 4c2. recorded flows: each replayed in a fresh browser (packages/replay) ------------
@@ -1496,10 +1701,13 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             flowNotes.push(`Flow "${f.name}" was not replayed: it starts logged in as "${f.role}", and that test login did not work in this scan.`);
             continue;
           }
+          // A login moved into the place the owner named saves only on pages found there again.
+          const away = outOfPlace(f.role, f.startUrl);
+          if (away && allowWrites) flowNotes.push(`Flow "${f.name}" was replayed without saving: it starts on ${f.startUrl}, which Proov did not find inside the organization you named for "${f.role}".`);
           const replay = async () => {
             const ctx = await fl.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
             try {
-              return await replayFlow(ctx, f, { allowWrites, refuse: stay });
+              return await replayFlow(ctx, f, { allowWrites: allowWrites && !away, refuse: stay });
             } finally {
               await ctx.close().catch(() => {});
             }
@@ -1604,7 +1812,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       const found = amountsOf(html, url);
       return { ...found, items: found.items.map((i) => ({ ...i, href: normalizeUrl(i.href) ?? i.href })) };
     };
-    const differences = valueDifferences(pages.flatMap((p) => (p.result?.html && p.status === 200 ? [{ url: p.url, ...(p.role ? { role: p.role } : {}), amounts: seenAmounts(p.result.html, p.url) }] : [])));
+    // A moved account's pages were read in the first place and would be looked at again in the named one: its amounts are not
+    // compared, as two places' figures differ for no fault.
+    const differences = valueDifferences(pages.flatMap((p) => (p.result?.html && p.status === 200 && !(p.role && movedRoles.has(p.role)) ? [{ url: p.url, ...(p.role ? { role: p.role } : {}), amounts: seenAmounts(p.result.html, p.url) }] : [])));
     if (differences.length && useBrowser && steps.begin('amounts')) {
       await progress({ stage: 'browser', percent: 90, message: 'Looking again at amounts that differ between pages…' }, true);
       const vb = new BrowserSession();
@@ -1690,7 +1900,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     // ---- 4c3a. the change's API calls, past the UI (api-checks.ts) ----------------------------
     if (change && steps.begin('change-api')) {
       const apiAccounts = [...roles.keys(), ...(apiToken ? [API_TOKEN_ROLE] : [])];
-      const planned = change.plan.api ?? [];
+      // A write planned for an account moved since then was planned from what it saw in the first place: its ids may be
+      // that place's, so it is not sent.
+      const plannedAll = change.plan.api ?? [];
+      const planned = plannedAll.filter((c) => !(c.role && movedRoles.has(c.role) && c.method !== 'GET' && !c.readOnly));
+      if (planned.length < plannedAll.length) change.notes.push(`${plannedAll.length - planned.length} planned API write(s) were not sent: they were planned before Proov went into the organization you named, from what it saw in the first one.`);
       const n = planned.length;
       if (!useBrowser) change.notes.push(n ? `The ${n} API check(s) need the browser pass, so they did not run.` : "The site's API was not checked: that needs the browser pass.");
       else if (!verified) change.notes.push(n ? `The ${n} API check(s) were not run: Proov calls a site's API past its pages only after its owner is verified (Sites → Verify).` : "The site's API was not checked: Proov calls an API past its pages only after the site's owner is verified (Sites → Verify).");
@@ -1912,7 +2126,9 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
 
     // ---- 4e2. the owner's answers (questions.ts): the stuck journeys again, told what they said -------------
     // Before the places pass, which may switch the account: these work in the place the scan is in.
-    if (asking && journeys && gateway && journeyInput && steps.begin('answers')) {
+    // Something is still to hear: a question the first round did not have the answer to, or the organization.
+    const toHear = questions.some((q) => q.kind !== 'place' && !heard.has(q.id)) || (!!placeHeld && !placeSettled);
+    if (asking && toHear && journeys && gateway && journeyInput && steps.begin('answers')) {
       const done = journeys;
       const input = journeyInput;
       questions = await waitForAnswers(db, scanId, {
@@ -1922,18 +2138,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           progress({ stage: 'browser', percent: 90, message: `Waiting for your ${open === 1 ? 'answer' : `${open} answers`} on this page; Proov goes on without ${open === 1 ? 'it' : 'them'} in ${Math.max(1, Math.ceil(left / 60_000))} min…` }, true),
       });
       for (const q of questions.filter((x) => !x.answer)) done.notes.push(`Proov asked "${q.ask}" and had no answer${q.skipped ? ' (you let it go on)' : ' in time'}, so it went on without one.`);
-      const place = questions.find((q) => q.kind === 'place' && q.answer);
-      const held = heldWrites;
-      placeNamed = place?.answer && held && place.role === held.role ? { role: held.role, name: place.answer, here: namesPlace(place.answer, held.chose) } : null;
-      if (placeNamed && !placeNamed.here) done.notes.push(`You named "${placeNamed.name}" as the organization to test in as "${placeNamed.role}". This scan was in "${held!.chose}", so it created nothing there; the next scan goes to "${placeNamed.name}".`);
+      // Named only now, after the journeys and forms: the create journeys run there below.
+      const named = await readPlace(questions, done.notes);
+      if (named && !named.here) done.notes.push(elsewhereNamed(named, ''));
+      placeNamed = named ?? placeNamed;
+      const late = named?.here && !heldAll.some((h) => h.why === 'strayed' && h.role === named.role) ? placeHeld : null;
       // Near its time limit or asked to stop, the scan starts nothing more.
       if (steps.stopping) done.notes.push('The scan was ending, so the journeys were not walked again with your answers.');
       else {
         try {
-          const again = journeyPlan.flatMap((j, i) => {
-            const owner = answersFor(i, questions);
-            return owner.length ? [{ i, check: { ...j, owner } }] : [];
-          });
+          // Walked again: a journey an answer the first round did not have is about, told every answer.
+          const fresh = questions.filter((q) => !heard.has(q.id));
+          const again = journeyPlan.flatMap((j, i) => (answersFor(i, fresh).length ? [{ i, check: { ...j, owner: answersFor(i, questions) } }] : []));
           if (again.length) {
             const runs = await walk(gateway, again.map((a) => a.check), { shots: 'journeys', shotName: (k) => `answered-${again[k]!.i}`, refuse: journeyRefuse, message: (k, c) => `With your answers, journey ${k + 1} of ${again.length}: ${c.name}…` });
             for (const [k, run] of runs.entries()) {
@@ -1943,18 +2159,18 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             }
           }
           // The place the scan chose by itself, now named by the owner: its create journeys save test records there.
-          if (placeNamed?.here && held && writeEnvironment(envType, { verified, held: false }) === 'test') {
-            const role = held.role;
-            await progress({ stage: 'browser', percent: 90, message: `Planning what to create in ${held.chose.slice(0, 60)}…` }, true);
-            const plan = await planJourneys(gateway, profile, { ...input, roles: input.roles.filter((r) => r.name === role), pages: input.pages.filter((p) => p.role === role), ...(input.opens ? { opens: input.opens.filter((o) => o.role === role) } : {}), max: journeyBudget(maxPages), writes: true });
+          if (late && writeEnvironment(envType, { verified, held: false }) === 'test') {
+            const role = late.role;
+            await progress({ stage: 'browser', percent: 90, message: `Planning what to create in ${late.chose.slice(0, 60)}…` }, true);
+            const plan = await planJourneys(gateway, profile, { ...input, roles: input.roles.filter((r) => r.name === role), pages: input.pages.filter((p) => p.role === role), ...(input.opens ? { opens: input.opens.filter((o) => o.role === role) } : {}), max: journeyBudget(maxPages), writes: true, owner: answersFor(null, questions) });
             if (plan.note) done.notes.push(plan.note);
-            const creates = plan.journeys.filter((j) => j.role === role);
+            const creates = plan.journeys.filter((j) => j.role === role).map((j) => ({ ...j, owner: answersFor(null, questions) }));
             if (creates.length) {
-              done.notes.push(`You named "${placeNamed.name}" during the scan, the organization it was in, so the journeys after that could save their test records there. Its forms had already been checked without sending; the next scan sends them.`);
+              done.notes.push(`You named "${late.chose}" late in the scan, the organization it was in, so the journeys after that could save their test records there. Its forms had already been checked without sending; the next scan sends them.`);
               // A restarted scan never sends test data twice.
               await db.update(schema.scans).set({ coverage: { writesBegan: true } }).where(eq(schema.scans.id, scanId));
               const from = done.results.length;
-              const runs = await walk(gateway, creates, { shots: 'journeys', writes: true, shotName: (k) => String(from + k), refuse: journeyRefuse, message: (k, c) => `In ${held.chose.slice(0, 40)}, journey ${k + 1} of ${creates.length}: ${c.name}…` });
+              const runs = await walk(gateway, creates, { shots: 'journeys', writes: true, shotName: (k) => String(from + k), refuse: journeyRefuse, message: (k, c) => `In ${late.chose.slice(0, 40)}, journey ${k + 1} of ${creates.length}: ${c.name}…` });
               for (const [k, run] of runs.entries()) {
                 done.results.push(run.result);
                 journeyFinding(run, from + k);
@@ -1977,16 +2193,13 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
         const origin = new URL(startUrl).origin;
         const onSite = (u: string) => isOnSite(u, target);
         for (const pr of placeRuns) {
-          const names = await placesAmong(gateway, pr.offered);
+          const names = pr.others.slice(0, MAX_OTHER_PLACES);
           if (!names.length) continue;
-          // Each entry is a login of its own; one with an authenticator code waits for the next code, as one may be refused again.
-          const codeWait = pr.creds.kind === 'password' && pr.creds.input.totp ? 31_000 : 0;
-          let lastLoginAt = Date.now();
+          // Each entry is a login of its own, on the account's own sign-in clock: one with an authenticator code waits for
+          // the next code, as one may be refused again.
           const login = async () => {
-            const run = new RoleSession(pr.loginId, pr.role, pr.creds, { allowPrivate, ...siteOpt });
-            if (codeWait) await new Promise((r) => setTimeout(r, Math.max(0, codeWait - (Date.now() - lastLoginAt))));
+            const run = new RoleSession(pr.loginId, pr.role, pr.creds, { allowPrivate, ...siteOpt }, roles.get(pr.role)?.clock);
             const out = await run.login(pb);
-            lastLoginAt = Date.now();
             return { run, out };
           };
           const others: Place[] = [];
@@ -2017,8 +2230,11 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
             }
             await checkByAddress(table, i, inside.state, new URL(inside.landing ?? out.landingUrl).origin, run.scoutBrowser(pb, journeyRefusal));
             const tested = roles.get(pr.role);
-            if (i === 0 && tested) tested.state = inside.state;
+            if (i === 0 && tested && !movedRoles.has(pr.role)) tested.state = inside.state;
           }
+          // An account moved where the owner said is left there: it signs in again by the way in that took it there.
+          const tested = roles.get(pr.role);
+          if (tested && movedRoles.has(pr.role) && !(await tested.login(pb)).ok) loginNotes.push(`After comparing the places of "${pr.role}", Proov could not sign it in again into the organization you named, so a recording of a bug page may show another place.`);
           placesTables.push(table);
           for (const hole of openOnlyByAddress(table)) {
             const p = pages.find((x) => x.role === pr.role && x.tested && routePattern(x.url) === hole.route) ?? pages.find((x) => x.role === pr.role && x.tested) ?? home;
@@ -2274,7 +2490,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           await es.open();
           for (const [n, [pageKey, { ids }]] of toRecord.entries()) {
             const p = pages.find((x) => x.key === pageKey);
-            if (!p) continue;
+            // A page of the first place, opened in the place the owner named, may show something else than the bug.
+            if (!p || outOfPlace(p.role, p.url)) continue;
             const state = p.role ? roles.get(p.role)?.state : undefined;
             const rec = await recordPage(es, p.url, { allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}) });
             const saved: { type: string; key: string }[] = [];
@@ -2341,7 +2558,7 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (browserLaunchError) notCovered.push(`The browser could not start (${browserLaunchError}) — pages got HTML checks only.`);
     if (shotErrors.length) notCovered.push(`${shotErrors.length} screenshot(s) could not be saved (storage error: ${shotErrors[0]}) — the findings are complete, the pictures are missing.`);
     for (const l of logins) l.relogins = roles.get(l.role)?.relogins ?? 0;
-    notCovered.push(...accessNotes, ...loginNotes, ...formNotes, ...flowNotes, ...loadNotes, ...apiNotes, ...conditionNotes.slice(0, 5));
+    notCovered.push(...accessNotes, ...loginNotes, ...(journeys ? [] : placeNotes), ...formNotes, ...flowNotes, ...loadNotes, ...apiNotes, ...conditionNotes.slice(0, 5));
     const needsFlows = checklist.find((c) => c.key === 'business-flows')?.state === 'not-testable';
     if (needsFlows) {
       notCovered.push(

@@ -1252,6 +1252,127 @@ h2.sec {
   animation-name: fade;
 }
 
+/* ---------- picture viewer (ShotViewer.tsx): one picture large, with previous / next ---------- */
+.overlay.viewer-overlay {
+  z-index: 55;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(6px);
+}
+.viewer {
+  position: fixed;
+  z-index: 56;
+  inset: 24px;
+  margin: auto;
+  max-width: 1320px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  animation: fade 0.15s ease;
+}
+.viewer:focus-visible {
+  outline: none;
+}
+.viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  padding-inline-start: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.viewer-count {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.viewer-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 16px 14px;
+  background: var(--bg);
+}
+.viewer-stage.one {
+  grid-template-columns: minmax(0, 1fr);
+}
+.viewer-pic {
+  position: relative;
+  align-self: stretch;
+  min-height: 0;
+  overflow: hidden;
+}
+.viewer-pic img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+/* A whole-page screenshot: full width, scrolled. */
+.viewer-pic.tall {
+  overflow: auto;
+}
+.viewer-pic.tall img {
+  position: static;
+  display: block;
+  max-height: none;
+}
+.viewer-nav {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.viewer-nav:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+}
+.viewer-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.viewer-caption {
+  display: grid;
+  gap: 3px;
+  padding: 12px 18px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+@media (max-width: 640px) {
+  .viewer {
+    inset: 8px;
+  }
+  .viewer-stage {
+    grid-template-columns: 36px minmax(0, 1fr) 36px;
+    gap: 6px;
+    padding: 10px 8px;
+  }
+  .viewer-nav {
+    width: 36px;
+    height: 36px;
+  }
+}
+
 /* ---------- toast ---------- */
 .toasts {
   position: fixed;
@@ -1383,6 +1504,19 @@ h2.sec {
   display: block;
   width: 100%;
 }
+/* A picture that opens the picture viewer. */
+button.shot-frame {
+  display: block;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: zoom-in;
+  transition: border-color 0.15s;
+}
+button.shot-frame:hover {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+}
 /* The test plan: one share covered, and each part of the plan with how much of it was done. */
 .plan-body {
   display: grid;
@@ -1481,6 +1615,14 @@ h2.sec {
 }
 
 /* The app map: each menu, dialog and panel opened inside the app, as a picture and how it was reached. */
+.state-intro {
+  margin: 0;
+  padding: 12px 18px 0;
+  max-width: 82ch;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
 .state-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -1494,6 +1636,7 @@ h2.sec {
   align-content: start;
 }
 .state-card .shot-frame {
+  width: 100%;
   aspect-ratio: 16 / 10;
 }
 .state-card .shot-frame img {
@@ -1507,13 +1650,33 @@ h2.sec {
   font-size: 12px;
   color: var(--text-faint);
 }
-.state-path {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.state-card figcaption {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.state-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.state-title {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.state-line {
   font-size: 12px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.state-line.faint {
+  color: var(--text-faint);
 }
 .screens {
   display: flex;
@@ -1557,6 +1720,7 @@ h2.sec {
   background: var(--raised);
 }
 .shot-frame.evidence {
+  width: 100%;
   display: grid;
   place-items: center;
   max-height: 340px;

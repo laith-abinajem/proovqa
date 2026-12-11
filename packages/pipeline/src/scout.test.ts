@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DetectorCandidate } from '@proov/browser';
 import { describeStep, type FlowStep, type LastStep } from '@proov/replay';
-import { firstDataRow, mapBudget, mapRefusal, menuItems, namesIt, nameShown, openedBy, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
+import { firstDataRow, mapBudget, mapRefusal, menuItems, namesIt, nameShown, openedBy, openedLines, scoutApp, type ScoutBrowser, type ScoutOptions } from './scout.js';
 import type { ModelGateway } from './triage.js';
 
 const O = 'https://app.test';
@@ -388,6 +388,14 @@ describe('mapping what is inside', () => {
     expect(openedBy('- button "Account"', '- button "Account"\n- menu:\n  - menuitem "Edit Profile"')).toBe('menu');
     expect(openedBy('- button "Bell"', '- button "Bell"\n- list:\n  - listitem "Invoice paid"\n  - listitem "New lead"\n  - listitem "Booking request"')).toBe('panel');
     expect(openedBy('- button "Bell"', '- button "Bell"\n- text "Saved"')).toBeNull();
+  });
+
+  it("keeps what a press brought up, a dialog's fields and the options they offer, and not the page behind it", () => {
+    const page = '- heading "Calendar"\n- button "New appointment"';
+    const dialog = `${page}\n- dialog "Create Appointment":\n  - textbox "Title"\n  - combobox "Service":\n    - option "Oil change"`;
+    expect(openedLines(page, dialog)).toEqual(['- dialog "Create Appointment":', '  - textbox "Title"', '  - combobox "Service":', '    - option "Oil change"']);
+    const long = `${page}\n${Array.from({ length: 60 }, (_, i) => `- option "Service ${i}"`).join('\n')}`;
+    expect(openedLines(page, long)).toHaveLength(40);
   });
 
   it('reaches as far as the scan has pages for, within bounds', () => {

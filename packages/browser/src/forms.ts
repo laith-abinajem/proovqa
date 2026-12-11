@@ -9,7 +9,7 @@
 // as "the page let it go", which is what a validation check needs to know.
 
 import type { Dialog, Frame, Page, Request, Response, Route } from 'playwright';
-import { inPage, pageText } from './in-page.js';
+import { inPage, pageShape } from './in-page.js';
 import { interceptedBy } from './phone.js';
 import { addRoute } from './safe-route.js';
 import { sourceOf, watchErrors } from './script-errors.js';
@@ -220,6 +220,20 @@ function kindOf(f: RawForm): FormKind {
   return 'data';
 }
 
+/** The same form on another load: its kind of sending, address, button and fields. A run of numbered fields ("Tag 1",
+ *  "Tag 2" or "tags[3]", by name or else by label) counts once, so the form stays the same form while "Add tag" grows it. */
+export function signatureOf(f: { formless: boolean; method: string; submitLabel: string; fields: Pick<FormField, 'type' | 'name' | 'label'>[] }, action: string): string {
+  const numbered = (x: Pick<FormField, 'name' | 'label'>) => /^(.*?\D)[\s._-]*\[?\d+\]?$/.exec(x.name || x.label)?.[1]?.trim().toLowerCase();
+  const runs = new Set<string>();
+  const fields: string[] = [];
+  for (const x of f.fields) {
+    const stem = numbered(x);
+    if (stem) runs.add(`${x.type}:${stem}#`);
+    else fields.push(`${x.type}:${x.name}`);
+  }
+  return [f.formless ? 'formless' : f.method, action, f.submitLabel.toLowerCase(), ...[...fields, ...runs].sort()].join('|');
+}
+
 /** Every form on the page, with its fields. Marks them with data-proov-form / data-proov-field. */
 export async function findForms(page: Page): Promise<FoundForm[]> {
   const raw = await page.evaluate(findInPage, SENDS_FORM);
@@ -232,7 +246,7 @@ export async function findForms(page: Page): Promise<FoundForm[]> {
     }
     return {
       index: f.index,
-      signature: [f.formless ? 'formless' : f.method, action, f.submitLabel.toLowerCase(), ...f.fields.map((x) => `${x.type}:${x.name}`).sort()].join('|'),
+      signature: signatureOf(f, action),
       kind: kindOf(f),
       method: f.method === 'get' ? 'get' : 'post',
       action: f.action,
@@ -268,8 +282,8 @@ export interface CaseOutcome {
   /** Script errors thrown while the form was sent. */
   scriptErrors: string[];
   navigated: boolean;
-  /** The page's text changed after the press, on the same page (a row or a field added, a list grown): the press did
-   *  something, though it sent nothing. */
+  /** The page's text or fields changed after the press, on the same page (a row or a field added, a list grown): the
+   *  press did something, though it sent nothing. */
   changed?: boolean;
   /** Fields Proov could not fill (gone, or not editable). */
   notFilled: string[];
@@ -571,7 +585,7 @@ export async function runFormCase(
 
     const before = new Set((await page.evaluate(markInvalid, [])).messages);
     await page.evaluate(listenInvalid);
-    const textBefore = await pageText(page);
+    const shapeBefore = await pageShape(page);
     const startUrl = page.url();
     const marked = page.locator(`[data-proov-submit="${form.index}"]`).first();
     const submit = (await marked.count()) > 0 ? marked : box.locator('button[type="submit"], input[type="submit"], button:not([type])').first();
@@ -643,7 +657,7 @@ export async function runFormCase(
       seen = await read();
     }
     out.navigated = seen.navigated;
-    if (!seen.navigated) out.changed = (await pageText(page)) !== textBefore;
+    if (!seen.navigated) out.changed = (await pageShape(page)) !== shapeBefore;
     out.invalid = seen.navigated ? [] : seen.invalid;
     out.messages = [...said, ...seen.messages.filter((m) => !before.has(m))];
     // The page after submit shows the entry and the site's answer together — unless Proov

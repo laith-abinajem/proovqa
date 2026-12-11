@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findForms, phoneTail, runFormCase, type FoundForm } from './forms.js';
+import { findForms, phoneTail, runFormCase, signatureOf, type FoundForm } from './forms.js';
 import { watchErrors } from './script-errors.js';
 import { BrowserSession } from './session.js';
 
@@ -42,6 +42,9 @@ beforeAll(async () => {
       case '/add-row':
         // "Add tag" adds one more tag field; the form is saved elsewhere.
         return html(`<form onsubmit="event.preventDefault(); const l = document.createElement('label'); l.innerHTML = 'Tag ' + (this.querySelectorAll('input').length + 1) + ' <input name=t>'; this.querySelector('button').before(l)"><label>Tag 1 <input name="t1"></label><button>Add tag</button></form>`);
+      case '/add-box':
+        // The same, as an app draws it: the new box has no text of its own, only its name.
+        return html(`<form onsubmit="event.preventDefault(); const i = document.createElement('input'); i.setAttribute('aria-label', 'Customer tag ' + (this.querySelectorAll('input').length + 1)); this.querySelector('button').before(i)"><input aria-label="Customer tag 1"><button>Add customer tag</button></form>`);
       case '/dead-button':
         return html(`<form onsubmit="event.preventDefault()"><label>Tag 1 <input name="t1"></label><button>Add tag</button></form>`);
       case '/handler-error':
@@ -166,6 +169,18 @@ describe('findForms', () => {
   }, 60_000);
 });
 
+describe('a form found again', () => {
+  it('is the same form while "Add tag" grows its numbered fields, and not another form with as many fields', async () => {
+    const tags = (n: number) => Array.from({ length: n }, (_, i) => ({ type: 'text', name: '', label: `Customer tag ${i + 1}` }));
+    const form = (fields: { type: string; name: string; label: string }[], submitLabel = 'Add customer tag') => signatureOf({ formless: true, method: 'post', submitLabel, fields }, '');
+    expect(form(tags(4))).toBe(form(tags(3)));
+    expect(form([{ type: 'text', name: 'tags[2]', label: '' }])).toBe(form([{ type: 'text', name: 'tags[0]', label: '' }, { type: 'text', name: 'tags[1]', label: '' }]));
+    const unnamed = (n: number) => Array.from({ length: n }, () => ({ type: 'text', name: '', label: 'Name' }));
+    expect(form(unnamed(2), 'Save')).not.toBe(form(unnamed(5), 'Save'));
+    expect(form(tags(3), 'Add lead source')).not.toBe(form(tags(3)));
+  });
+});
+
 describe('runFormCase', () => {
   it('an empty form is stopped by the browser, with every required field marked', async () => {
     const { ctx, p, forms } = await open('/contact');
@@ -202,7 +217,7 @@ describe('runFormCase', () => {
   }, 60_000);
 
   it('a press that adds a field changes the page; one wired to nothing does not', async () => {
-    for (const [path, changed] of [['/add-row', true], ['/dead-button', false]] as const) {
+    for (const [path, changed] of [['/add-row', true], ['/add-box', true], ['/dead-button', false]] as const) {
       const { ctx, p, forms } = await open(path);
       const r = await runFormCase(p, forms[0]!, { [forms[0]!.fields[0]!.key]: 'Proov Test' }, { send: false });
       expect(r, path).toMatchObject({ attempted: false, changed });

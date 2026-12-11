@@ -18,14 +18,33 @@ const PLACES_SYSTEM = [
   'Reply with ONE JSON object and nothing else: {"places":["<exact text as offered>"]}, or {"places":[]}.',
 ].join('\n');
 
-/** The other places a chooser offered, by its exact words: at most MAX_OTHER_PLACES, none the AI made up. */
+/** The other places a chooser offered, by its exact words, none the AI made up: all of them, as no link to any is
+ *  followed (the places pass enters MAX_OTHER_PLACES). Read 40 names at a time; an answer that cannot be read, or more
+ *  names than READ_AT_MOST, throws, so the caller knows they were not read. */
 export async function placesAmong(gateway: ModelGateway, offered: string[]): Promise<string[]> {
-  const unique = [...new Set(offered.map((s) => s.trim()).filter(Boolean))].slice(0, 40);
-  if (!unique.length) return [];
-  const answer = jsonFromModel((await gateway.run({ tier: 'small', system: PLACES_SYSTEM, prompt: `<offered>\n${asData(unique.join('\n'))}\n</offered>`, estimatedCost: ESTIMATE })).text);
-  const named = Array.isArray(answer?.['places']) ? (answer['places'] as unknown[]) : [];
-  const picked = named.filter((p): p is string => typeof p === 'string').map((p) => p.trim());
-  return [...new Set(picked.filter((p) => unique.includes(p)))].slice(0, MAX_OTHER_PLACES);
+  const unique = [...new Set(offered.map((s) => s.trim()).filter(Boolean))];
+  if (unique.length > READ_AT_MOST) throw new Error(`the chooser offered ${unique.length} names, more than ${READ_AT_MOST} to read`);
+  const found: string[] = [];
+  for (let at = 0; at < unique.length; at += READ_EACH) {
+    const batch = unique.slice(at, at + READ_EACH);
+    const answer = jsonFromModel((await gateway.run({ tier: 'small', system: PLACES_SYSTEM, prompt: `<offered>\n${asData(batch.join('\n'))}\n</offered>`, estimatedCost: ESTIMATE })).text);
+    const named = answer?.['places'];
+    if (!Array.isArray(named)) throw new Error('the AI gave no list of places');
+    found.push(...named.filter((p): p is string => typeof p === 'string').map((p) => p.trim()).filter((p) => batch.includes(p)));
+  }
+  return [...new Set(found)];
+}
+const READ_EACH = 40;
+const READ_AT_MOST = 200;
+
+/** Whether two addresses of the app are one page: same host, path, query and part after #. Two places landing at
+ *  different addresses keep the place in the address, so a page found in one may lead back to it. What follows # may
+ *  be the place ("#/w/2", "#ws=beta", "#beta") as well as an anchor, and the two cannot be told apart, so it counts. */
+export function sameAddress(a: string, b: string): boolean {
+  if (!URL.canParse(a) || !URL.canParse(b)) return a === b;
+  const [x, y] = [new URL(a), new URL(b)];
+  const path = (u: URL) => u.pathname.replace(/\/+$/, '');
+  return x.origin === y.origin && path(x) === path(y) && x.search === y.search && x.hash === y.hash;
 }
 
 /** One place as Proov saw it: whether it got in, and the sections its menus and links reached. */

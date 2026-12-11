@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { crawlSite, isDisallowed, normalizeUrl, parseRobots, parseSitemap, routePattern, sameSite, siteLinks } from './index.js';
+import { parse } from 'node-html-parser';
+import { crawlSite, isDisallowed, linkWords, normalizeUrl, parseRobots, parseSitemap, routePattern, sameSite, siteLinks, type LinkWords } from './index.js';
 
 // A tiny fake website served by a fake fetch.
 const SITE: Record<string, { status: number; body: string; ct?: string }> = {
@@ -301,6 +302,52 @@ describe('logged-in discovery options', () => {
     // With 3 pages allowed, the account pages win over the public /about page found first.
     expect(r.pages.map((p) => p.url)).toEqual(['https://shop.test/account', 'https://shop.test/account/orders', 'https://shop.test/account/orders/7']);
     expect(r.sitemapUrls).toBe(0);
+  });
+});
+
+describe('links named after another place', () => {
+  // Inside "Beta": the switcher links to Acme, and a plain "Overview" link reaches an Acme page first.
+  const ORG: Record<string, string> = {
+    'https://app.test/beta': '<html><body><a href="/beta/clients">Clients</a><a href="/beta">Beta</a><a href="/acme/home"><span>AC</span><span>Acme</span></a><a href="/beta" aria-label="Acme">x</a></body></html>',
+    'https://app.test/beta/clients': '<html><body><a href="/acme/overview">Overview</a><a href="/beta/clients/9">Client 9</a></body></html>',
+    'https://app.test/acme/overview': '<html><body><a href="/acme/clients">Clients</a></body></html>',
+    'https://app.test/acme/clients': '<html><body><a href="/acme/overview" title="Acme">Back</a></body></html>',
+    'https://app.test/beta/clients/9': '<html><body><a href="/beta/clients">Clients</a></body></html>',
+  };
+  const fetchPageOf = (opened: string[]) => async (url: string) => {
+    opened.push(url);
+    const body = ORG[url];
+    return body
+      ? { status: 200, finalUrl: url, contentType: 'text/html', body, headers: { 'content-type': 'text/html' } }
+      : { status: 404, finalUrl: url, contentType: 'text/html', body: '<html>nf</html>', headers: {} };
+  };
+  const names = (says: LinkWords) => [says.text, says.joined, says.label ?? '', ...says.more];
+  const skipLink = (_u: string, says: LinkWords) => (names(says).some((w) => /(^| )Acme$/.test(w)) ? 'leads to "Acme"' : null);
+
+  it('never opens a link that names another place, and leaves out a page such a link names after it was opened, with what was found through it', async () => {
+    const opened: string[] = [];
+    const r = await crawlSite('https://app.test/beta', { fetchImpl: fakeFetch, fetchPage: fetchPageOf(opened), sitemaps: false, maxExternalChecks: 0, concurrency: 1, skipLink });
+    expect(opened).not.toContain('https://app.test/acme/home');
+    // Reached by "Overview" before any link named it, then named "Acme" on a page found through it.
+    expect(opened).toContain('https://app.test/acme/overview');
+    expect(r.pages.map((p) => p.url).sort()).toEqual(['https://app.test/beta', 'https://app.test/beta/clients', 'https://app.test/beta/clients/9']);
+    expect(r.namedAway.sort((a, b) => a.url.localeCompare(b.url))).toEqual([
+      { url: 'https://app.test/acme/clients', reason: 'was found through https://app.test/acme/overview, which leads to "Acme"', opened: true },
+      { url: 'https://app.test/acme/home', reason: 'leads to "Acme"', opened: false },
+      { url: 'https://app.test/acme/overview', reason: 'leads to "Acme"', opened: true },
+    ]);
+    // Not a link that logs out or changes data, and a link back to the start names nothing by its address.
+    expect(r.skipped).toEqual([]);
+  });
+
+  it('without the rule every link is followed', async () => {
+    const r = await crawlSite('https://app.test/beta', { fetchImpl: fakeFetch, fetchPage: fetchPageOf([]), sitemaps: false, maxExternalChecks: 0, concurrency: 1 });
+    expect(r.pages.map((p) => p.url)).toContain('https://app.test/acme/home');
+  });
+
+  it('reads everything that describes a link, as a press is described: label, words apart and together, tooltip, inner labels', () => {
+    const page = parse('<p id="n1">Beta</p><p id="n2">Foods</p><a href="/x" aria-label="Open" aria-labelledby="n1 n2" title="Acme"><img alt="logo"><span>PG</span><span>Plan  Test</span><span role="img" aria-label="Gamma"></span></a>');
+    expect(linkWords(page.querySelector('a')!, page)).toEqual({ label: 'Open Beta Foods', text: 'logo PG Plan Test', joined: 'PGPlan Test', more: ['Gamma', 'Acme'] });
   });
 });
 

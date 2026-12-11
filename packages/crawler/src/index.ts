@@ -4,7 +4,7 @@
 // links are checked with a polite HEAD/GET sample, pages are clustered by template, and
 // representatives + critical pages are picked for deep (browser) testing.
 
-import { parse } from 'node-html-parser';
+import { HTMLElement, parse, TextNode, type Node } from 'node-html-parser';
 import { isAsset, isCriticalPath, normalizeUrl, noteSection, pageKind, routePattern, sameSite, skeletonHash } from './urls.js';
 import { isDisallowed, parseRobots, parseSitemap, type Robots } from './robots.js';
 import { guardedFetch, readCappedText } from '@proov/safety';
@@ -61,6 +61,9 @@ export interface CrawlResult {
   startApi?: string;
   /** Links not opened because `skipUrl` refused them (e.g. logout links while logged in). */
   skipped: { url: string; reason: string }[];
+  /** Pages left out because a link's words named them as another place (`skipLink`), each with why. `opened` when the
+   *  page was opened before such a link was seen: opening it may have moved the session there. */
+  namedAway: { url: string; reason: string; opened: boolean }[];
 }
 
 /** What a home address answers when it has no page there. */
@@ -87,6 +90,10 @@ export interface CrawlOptions {
   recheckAfterMs?: number;
   /** Return a reason to never open a URL (it is listed in `skipped`), or null to allow it. */
   skipUrl?: (url: string) => string | null;
+  /** Return a reason to never open a link because of what it says (a link named after another organization), or
+   *  null. A page one link refuses is opened from no link, and if it was opened before that link was seen, it and
+   *  every page found through it are left out of the result; each is listed in `namedAway`. */
+  skipLink?: (url: string, says: LinkWords) => string | null;
   /** Pages for which this returns true are taken first (e.g. pages a visitor cannot see). */
   prefer?: (url: string) => boolean;
   /** More pages to start from, besides the start page. */
@@ -147,6 +154,41 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Prom
   await Promise.all(workers);
 }
 
+/** Everything that describes a link, as a press is described (packages/replay `describe`), each read on its own. */
+export interface LinkWords {
+  /** Its own label: `aria-label` and the text `aria-labelledby` points at. */
+  label?: string;
+  /** The words it shows and its pictures' alt text, a space between parts, so initials drawn before a name stay apart. */
+  text: string;
+  /** The words it shows as the page runs them together ("Ac<b>me</b>"). */
+  joined: string;
+  /** Its tooltip and the labels of what is inside it. */
+  more: string[];
+}
+
+export function linkWords(a: HTMLElement, page?: HTMLElement): LinkWords {
+  const parts: string[] = [];
+  const more: string[] = [];
+  const walk = (n: Node) => {
+    if (n instanceof TextNode) {
+      const t = n.text.trim();
+      if (t) parts.push(t);
+    } else if (n instanceof HTMLElement) {
+      const alt = n.tagName === 'IMG' ? n.getAttribute('alt')?.trim() : undefined;
+      if (alt) parts.push(alt);
+      const inner = n === a ? undefined : n.getAttribute('aria-label')?.trim();
+      if (inner) more.push(inner);
+      n.childNodes.forEach(walk);
+    }
+  };
+  walk(a);
+  const title = a.getAttribute('title')?.trim();
+  if (title) more.push(title);
+  const labelled = (a.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id && page ? (page.getElementById(id)?.text ?? '') : ''));
+  const label = [a.getAttribute('aria-label') ?? '', ...labelled].join(' ').replace(/\s+/g, ' ').trim();
+  return { ...(label ? { label } : {}), text: parts.join(' ').replace(/\s+/g, ' '), joined: a.text.replace(/\s+/g, ' ').trim(), more };
+}
+
 /** The site's own pages that a page's HTML links to (no scripts, styles or pictures), each once. */
 export function siteLinks(html: string, pageUrl: string, site: string): string[] {
   const out = new Set<string>();
@@ -174,7 +216,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
       : { found: false, disallowAll: false, disallow: [], allow: [], ownGroup: false, sitemaps: [], blocksProov: false, blockedAgents: [] };
   if (robots.blocksProov) {
     // The owner opted out of ProovBot: discover nothing.
-    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, notOpened: 0, discoveredTotal: 0, nonHtml: 0, skipped: [] };
+    return { start, pages: [], brokenInternal: [], brokenExternal: [], externalChecked: 0, robots, sitemapUrls: 0, skippedByRobots: [start], capped: false, notOpened: 0, discoveredTotal: 0, nonHtml: 0, skipped: [], namedAway: [] };
   }
 
   const skipped: CrawlResult['skipped'] = [];
@@ -208,6 +250,17 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   const extra = (opts.extraStarts ?? []).map((u) => normalizeUrl(u)).filter((u): u is string => !!u && u !== start && sameSite(u, start) && !sitemapUrls.has(u) && allowed(u));
   for (const u of new Set(extra)) queue.push({ url: u, depth: 1, foundBy: 'link' });
   const seen = new Set<string>([start, ...sitemapUrls, ...extra]);
+  const starts = new Set([start, ...extra]);
+  // The page each page was first found on, and the pages a link's words refused, with why.
+  const foundOn = new Map<string, string>();
+  const refusedByLink = new Map<string, string>();
+  const refusedPath = (u: string): string | undefined => {
+    for (let at: string | undefined = u, hops = 0; at && hops <= maxDepth + 1; at = foundOn.get(at), hops++) {
+      const why = refusedByLink.get(at);
+      if (why) return at === u ? why : `was found through ${at}, which ${why}`;
+    }
+    return undefined;
+  };
   const linkSources = new Map<string, Set<string>>(); // target -> pages linking to it
   const external = new Map<string, Set<string>>();
   const pages: CrawledPage[] = [];
@@ -277,6 +330,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
           skippedByRobots.push(item.url);
           return;
         }
+        if (refusedPath(item.url)) return;
         const r = opts.fetchPage ? await opts.fetchPage(item.url) : await get(item.url, f, ua);
         const json = !!r.body && isJsonText(r.body);
         const html = r.body && !json && /html/i.test(r.contentType || 'text/html') ? r.body : null;
@@ -295,6 +349,7 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
         if (html) {
           const root = parse(html);
           title = root.querySelector('title')?.text.trim() || null;
+          const here = normalizeUrl(r.finalUrl || item.url);
           for (const a of root.querySelectorAll('a[href]')) {
             const n = normalizeUrl(a.getAttribute('href') ?? '', r.finalUrl || item.url);
             if (!n || isAsset(n)) continue;
@@ -302,8 +357,13 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
               links.push(n);
               if (!linkSources.has(n)) linkSources.set(n, new Set());
               linkSources.get(n)!.add(item.url);
-              if (!seen.has(n) && allowed(n)) {
+              // A link back to the page it is on or to a page the crawl starts from changes nothing by its address (a
+              // menu item a script runs).
+              const said = opts.skipLink && !refusedByLink.has(n) && !starts.has(n) && n !== item.url && n !== here ? opts.skipLink(n, linkWords(a, root)) : null;
+              if (said) refusedByLink.set(n, said);
+              if (!seen.has(n) && !refusedByLink.has(n) && allowed(n)) {
                 seen.add(n);
+                foundOn.set(n, item.url);
                 noteSection(sections, n);
                 discoveredTotal++;
                 if (item.depth + 1 <= maxDepth) enqueue({ url: n, depth: item.depth + 1, foundBy: 'link' });
@@ -351,9 +411,17 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
   // redirect to a page already kept, and report a cap that was never reached.)
   const notOpened = queue.filter((it) => !isDisallowed(it.url, robots)).length;
 
+  // A link's words refused a page after it was opened: it and what was found through it are not this crawl's.
+  const opened = new Set(pages.map((p) => p.url));
+  const namedAway: CrawlResult['namedAway'] = [];
+  for (const u of new Set([...refusedByLink.keys(), ...opened])) {
+    const why = refusedPath(u);
+    if (why) namedAway.push({ url: u, reason: why, opened: opened.has(u) });
+  }
+  const kept = pages.filter((p) => !refusedPath(p.url));
   // De-duplicate pages that redirected to the same final URL.
   const byFinal = new Map<string, CrawledPage>();
-  for (const p of pages) if (!byFinal.has(p.finalUrl)) byFinal.set(p.finalUrl, p);
+  for (const p of kept) if (!byFinal.has(p.finalUrl)) byFinal.set(p.finalUrl, p);
   const unique = [...byFinal.values()];
   // Final page kinds, now that every discovered sibling is known.
   for (const p of unique) p.pattern = pageKind(p.finalUrl || p.url, sections);
@@ -413,5 +481,6 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions = {}): Prom
     ...(startIsApi ? { startIsApi } : {}),
     ...(startApi ? { startApi } : {}),
     skipped,
+    namedAway,
   };
 }

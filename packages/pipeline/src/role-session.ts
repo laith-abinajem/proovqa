@@ -6,12 +6,16 @@
 
 import { checkSession, hasPasswordField, looksLikeSignIn, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
 import { PHONE, type BrowserSession, type ContextOptions, type RenderedPage, type SessionState } from '@proov/browser';
-import { crawlSite, sameSite, type CrawlResult } from '@proov/crawler';
+import { crawlSite, sameSite, type CrawlResult, type LinkWords } from '@proov/crawler';
 import { openStepSession, type FlowStep, type Pressed } from '@proov/replay';
 import { loggedInUrlRisk } from '@proov/safety';
 import type { ScoutBrowser, ScoutResult } from './scout.js';
 
 type BrowserContext = Awaited<ReturnType<BrowserSession['newContext']>>;
+
+/** The AI's way in again from a new login's session, in that login's own browser, asked to choose `place`; what it
+ *  found, or null. */
+export type Reenter = (browser: ScoutBrowser, state: SessionState, landing: string, place: string | undefined) => Promise<Pick<ScoutResult, 'entered' | 'steps' | 'picks' | 'state' | 'chose' | 'named'> | null>;
 
 export const MAX_RELOGINS = 3;
 
@@ -20,6 +24,15 @@ export const RISK_REASON = {
   'changes-data': 'looks like it changes data (cancel, delete, remove…)',
   'switches-account': 'would switch the account to another workspace or user',
 } as const;
+
+/** Why a link is not followed: one of the things describing it names another place. */
+function linkAway(says: LinkWords, leadsAway: (said: string) => string | undefined): string | null {
+  for (const said of [says.label, says.text, says.joined, ...says.more]) {
+    const other = said ? leadsAway(said) : undefined;
+    if (other) return `leads to "${other}", where Proov did not go in`;
+  }
+  return null;
+}
 
 /** How the account signs in: Proov logs in with a password, or uses a pasted session. */
 export type RoleCredentials = { kind: 'password'; input: LoginInput } | { kind: 'session'; state: SessionState; checkUrl: string };
@@ -32,7 +45,7 @@ export class RoleSession {
   private pending: Promise<boolean> | null = null;
   /** What stands between signing in and the app (a chooser, a popup): taken again after each new login, with
    *  the write permission and the refusals it was first taken with. */
-  private wayIn: { steps: FlowStep[]; picks: number[]; writes: boolean; refuse: (p: Pressed) => string | null } | null = null;
+  private wayIn: { steps: FlowStep[]; picks: number[]; place?: string; writes: boolean; refuse: (p: Pressed) => string | null; reenter?: Reenter } | null = null;
 
   constructor(
     readonly loginId: string,
@@ -40,6 +53,9 @@ export class RoleSession {
     private readonly creds: RoleCredentials,
     /** Every browser context of this account: private-address policy and the site's access headers. */
     private readonly ctxOpts: Pick<ContextOptions, 'allowPrivate' | 'siteHeaders'>,
+    /** When Proov last logged in with this account, shared by every sign-in of it (an authenticator code is accepted
+     *  once, whichever session used it). */
+    readonly clock: { at: number } = { at: 0 },
   ) {}
 
   /** The address the account signs in at (password logins) or the page that proves the session. */
@@ -55,9 +71,6 @@ export class RoleSession {
   private get formUrl(): string {
     return this.outcome?.formUrl ?? this.entryUrl;
   }
-
-  /** When Proov last logged in with this account (an authenticator code is accepted once). */
-  private lastLoginAt = 0;
 
   /** The account's own name on the site, to notice it in another account's answers. */
   get accountName(): string | undefined {
@@ -99,31 +112,28 @@ export class RoleSession {
   async loginOnPhone(session: BrowserSession): Promise<LoginOutcome | null> {
     const creds = this.creds;
     if (creds.kind !== 'password') return null;
-    if (creds.input.totp) {
-      // The code of the last login may still be current: wait for the next one.
-      const wait = 31_000 - (Date.now() - this.lastLoginAt);
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    }
+    await this.nextCode();
     const ctx = await session.newContext({ ...this.ctxOpts, viewport: PHONE, mobile: true });
     try {
       return await performLogin(ctx, creds.input);
     } finally {
-      this.lastLoginAt = Date.now();
+      this.clock.at = Date.now();
       await ctx.close().catch(() => {});
     }
   }
 
   private async attempt(session: BrowserSession): Promise<LoginOutcome> {
     const creds = this.creds;
+    await this.nextCode();
     const ctx = await session.newContext({ ...this.ctxOpts, wayIn: true, ...(creds.kind === 'session' ? { storageState: creds.state } : {}) });
-    this.lastLoginAt = Date.now();
     try {
-      const out = creds.kind === 'password' ? await performLogin(ctx, creds.input) : await checkSession(ctx, creds.checkUrl);
+      // The code's clock starts once it was typed, whether or not the login worked: a slow login types it late.
+      const out = creds.kind === 'password' ? await performLogin(ctx, creds.input).finally(() => (this.clock.at = Date.now())) : await checkSession(ctx, creds.checkUrl);
       if (out.ok) {
         // Logged in but not back inside: the session would test, and send data to, whatever the login reached.
-        const lost = await this.walkIn(ctx, out.landingUrl);
-        if (lost) return { ...out, ok: false, message: `Logged in, but the way into the app no longer works: ${lost}` };
-        this.state = await ctx.storageState();
+        const back = await this.walkIn(session, ctx, out.landingUrl);
+        if (back.lost) return { ...out, ok: false, message: `Logged in, but the way into the app no longer works: ${back.lost}` };
+        this.state = back.state ?? (await ctx.storageState());
         this.generation++;
       }
       return out;
@@ -132,18 +142,32 @@ export class RoleSession {
     }
   }
 
-  /** Takes the way into the app again; why it no longer works, or null. A popup shown once may be gone the second
-   *  time and is skipped; a choice that is gone is not. */
-  private async walkIn(ctx: BrowserContext, landing: string): Promise<string | null> {
-    if (!this.wayIn?.steps.length) return null;
-    const { steps, picks, writes, refuse } = this.wayIn;
-    const live = await openStepSession(ctx, landing, { allowWrites: writes, refuse });
+  /** Takes the way into the app again. When the steps as recorded no longer work (a card's date or count changed),
+   *  the AI gets in once more from this login, into the same place only, and its steps are kept for the next login. */
+  private async walkIn(session: BrowserSession, ctx: BrowserContext, landing: string): Promise<{ lost: string | null; state?: SessionState }> {
+    const way = this.wayIn;
+    if (!way?.steps.length) return { lost: null };
+    const lost = await this.replayWayIn(ctx, landing, way);
+    if (!lost || !way.reenter) return { lost };
+    const again = await way.reenter(this.scoutBrowser(session, way.refuse), await ctx.storageState(), landing, way.place);
+    // Into the place the first way in chose, confirmed by the page's words; with no choice then, with none now.
+    const samePlace = way.place ? !!again?.chose && again.named === true : !again?.chose;
+    if (!again?.entered || !again.state || !samePlace) return { lost: again?.entered && !samePlace ? `${lost} The AI found a way in, but ${way.place ? `not into "${way.place}"` : `only by choosing "${again.chose}", which the first way in did not choose`}.` : lost };
+    this.wayIn = { ...way, steps: again.steps, picks: again.picks };
+    console.warn(`[login] the AI found the way into the app as "${this.role}" again${way.place ? `, into "${way.place}"` : ''}`);
+    return { lost: null, state: again.state };
+  }
+
+  /** The recorded steps once more; why they no longer get in, or null. A popup shown once may be gone the second time
+   *  and is skipped; a choice that is gone is not. */
+  private async replayWayIn(ctx: BrowserContext, landing: string, way: NonNullable<RoleSession['wayIn']>): Promise<string | null> {
+    const live = await openStepSession(ctx, landing, { allowWrites: way.writes, refuse: way.refuse });
     if ('problem' in live) return live.problem;
     try {
-      for (const [i, step] of steps.entries()) {
+      for (const [i, step] of way.steps.entries()) {
         const r = await live.run(step);
-        if (r.ok || (live.lastStep().missing && !picks.includes(i))) continue;
-        console.warn(`[login] the way into the app as "${this.role}" no longer works: ${r.problem}`);
+        if (r.ok || (live.lastStep().missing && !way.picks.includes(i))) continue;
+        console.warn(`[login] the way into the app as "${this.role}" no longer works as recorded: ${r.problem}`);
         return r.problem;
       }
       return null;
@@ -153,10 +177,23 @@ export class RoleSession {
   }
 
   /** Scout found the way in: from now on this account starts inside the app. */
-  enteredApp(scouted: Pick<ScoutResult, 'steps' | 'state' | 'landing' | 'picks'>, again: { writes: boolean; refuse: (p: Pressed) => string | null }): void {
-    this.wayIn = { steps: scouted.steps, picks: scouted.picks, ...again };
+  enteredApp(scouted: Pick<ScoutResult, 'steps' | 'state' | 'landing' | 'picks' | 'chose'>, again: { writes: boolean; refuse: (p: Pressed) => string | null; reenter?: Reenter }): void {
+    this.wayIn = { steps: scouted.steps, picks: scouted.picks, ...(scouted.chose ? { place: scouted.chose } : {}), ...again };
     if (scouted.state) this.state = scouted.state;
     if (this.outcome && scouted.landing) this.outcome = { ...this.outcome, landingUrl: scouted.landing };
+  }
+
+  /** The same account signed in afresh, with nothing of this session's way in: for going into another of its places.
+   *  Null for a pasted session, which Proov cannot sign in again. */
+  fresh(): RoleSession | null {
+    return this.creds.kind === 'password' ? new RoleSession(this.loginId, this.role, this.creds, this.ctxOpts, this.clock) : null;
+  }
+
+  /** An account with an authenticator code waits for the next code when the last one may still be current. */
+  private async nextCode(): Promise<void> {
+    if (this.creds.kind !== 'password' || !this.creds.input.totp) return;
+    const wait = 31_000 - (Date.now() - this.clock.at);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   }
 
   /** Live pages with this account's session, each in a browser session of its own, for Scout. */
@@ -236,7 +273,8 @@ export class RoleSession {
           const t0 = Date.now();
           const out = await performLogin(ctx, creds.input).catch((): LoginOutcome => ({ ok: false, landingUrl: '', message: 'the login could not run', ms: 0 }));
           const ms = Date.now() - t0;
-          const ok = out.ok && !(await this.walkIn(ctx, out.landingUrl));
+          // The steps as last recorded: a login that needed the AI to get in again has already kept its new steps.
+          const ok = out.ok && (!this.wayIn?.steps.length || !(await this.replayWayIn(ctx, out.landingUrl, this.wayIn)));
           if (!ok) await ctx.close().catch(() => {});
           return { ctx: ok ? ctx : null, ok, ms };
         }),
@@ -272,6 +310,9 @@ export class RoleSession {
       onProgress?: (done: number, total: number) => void;
       /** For robots.txt: adds the site's access headers. */
       fetchImpl?: typeof fetch;
+      /** The other place words lead to (scout.ts leadsTo): a link whose label, words, tooltip or inner label names
+       *  one is not followed. */
+      leadsAway?: (said: string) => string | undefined;
     },
   ): Promise<{ crawl: CrawlResult; start: string; offSite: boolean }> {
     if (!this.state || !this.outcome) throw new Error('discover() before a successful login');
@@ -315,6 +356,7 @@ export class RoleSession {
           if (this.creds.kind === 'session') return looksLikeSignIn(u) ? 'is a sign-in page' : null;
           return samePage(u, this.formUrl) || samePage(u, this.creds.input.loginUrl) ? 'is the login page' : null;
         },
+        ...(o.leadsAway ? { skipLink: (_u: string, says: LinkWords) => linkAway(says, o.leadsAway!) } : {}),
         prefer: (u) => !o.isPublic(u),
         ...(o.onProgress ? { onProgress: (d: number, t: number) => o.onProgress!(d, t) } : {}),
       });
