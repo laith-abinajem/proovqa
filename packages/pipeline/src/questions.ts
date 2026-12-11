@@ -1,6 +1,5 @@
-// What Proov asks the person who started a scan: right after signing in, what the screens it saw leave open, with
-// answers to pick; after its first round of journeys, only what a stuck journey needs that nobody asked. Only what
-// they know. The scan keeps working while they answer.
+// What Proov asks the person who started a scan, only what they know: right after signing in, what the screens left
+// open, with answers to pick; later, only what a stuck journey needs. The scan keeps working while they answer.
 
 import { ANSWER_MAX, type ScanQuestion } from '@proov/core';
 import { schema, type Db } from '@proov/db';

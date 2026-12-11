@@ -1,8 +1,5 @@
-// One test account's logged-in session during a scan: log in, find the pages only that account
-// can see, and log in again when the site ends the session (at most MAX_RELOGINS times).
-// The password stays inside this object for the length of the scan and is only ever typed into
-// the login form by the auth kit. An account whose only sign-in is Google / Microsoft comes as a
-// pasted session instead: it is checked, used as it is, and cannot be renewed by Proov.
+// One test account's session during a scan: log in, find the pages only it can see, log in again when the site ends
+// the session; the password is typed only into the login form. A Google / Microsoft account comes as a pasted session.
 
 import { checkSession, hasPasswordField, looksLikeSignIn, performLogin, samePage, type LoginInput, type LoginOutcome } from '@proov/auth-kit';
 import { PHONE, type BrowserSession, type ContextOptions, type RenderedPage, type SessionState } from '@proov/browser';
@@ -106,9 +103,8 @@ export class RoleSession {
     }
   }
 
-  /** Logs in once more on a phone (390 × 844, touch), in a context of its own that is then
-   *  closed: the session the scan uses is kept. Password logins only (a pasted session has no
-   *  login to try); null for those. */
+  /** Logs in once more on a phone (390 × 844, touch) in a context of its own, keeping the scan's session. Password
+   *  logins only; null for a pasted session. */
   async loginOnPhone(session: BrowserSession): Promise<LoginOutcome | null> {
     const creds = this.creds;
     if (creds.kind !== 'password') return null;
@@ -241,9 +237,8 @@ export class RoleSession {
     return this.pending;
   }
 
-  /** True when a page that should be logged in ended on the login form instead. `before` is
-   *  the same page's HTML when it was known to be logged in (a page that has its own password
-   *  field, like "change password", is then not mistaken for a logout). */
+  /** True when a page that should be logged in ended on the login form. `before` is its HTML when logged in, so a page
+   *  with its own password field ("change password") is not taken for a logout. */
   isLoggedOut(finalUrl: string, html?: string, before?: string, requested?: string): boolean {
     if (before !== undefined && !!html && hasPasswordField(html) && !hasPasswordField(before)) return true;
     if (this.creds.kind === 'session') {
@@ -260,10 +255,8 @@ export class RoleSession {
     return false;
   }
 
-  /** Log in `n` times at once, each in its own browser context, for the many-users test. A
-   *  plain password login really runs `n` times in parallel; an account with two-step login,
-   *  email codes or a pasted session logs in once and that session is shared (a code cannot be
-   *  used several times at once). The open contexts are returned; the caller closes them. */
+  /** Log in `n` times at once, each in its own context, for the many-users test; two-step, email-code and pasted
+   *  sessions log in once and share it. The caller closes the returned contexts. */
   async loginMany(session: BrowserSession, n: number): Promise<{ contexts: BrowserContext[]; logins: { ok: boolean; ms: number }[]; shared: boolean }> {
     const creds = this.creds;
     if (creds.kind === 'password' && !creds.input.totp && !creds.input.mail) {

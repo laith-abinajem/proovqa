@@ -1,13 +1,5 @@
-// API checks on what the page pass saw (rulebook § 12, the passive part). The site's own fetch /
-// XHR calls become one inventory entry per endpoint — method + address template — with its
-// statuses, speed and answer structure. Findings that need no extra request:
-//   - an endpoint that answers slowly (p95 over 1 s for reads, 2 s for writes)
-//   - an error answer that shows internals (stack trace, database error, server paths)
-//   - secret fields in an answer (password hashes, private keys …) — names only, never values
-//   - credentials in an address (query string)
-//   - an answer whose structure changed since the last scan (removed fields, changed types)
-// The inventory carries no security details: those only travel as findings, which are hidden
-// from unverified requesters.
+// API checks on the calls the page pass saw (rulebook § 12): one entry per endpoint, then slow answers, leaked
+// internals, secret fields, credentials in addresses and changed answer shapes; security details travel only as findings.
 
 import type { ApiCall, DetectorCandidate } from '@proov/browser';
 

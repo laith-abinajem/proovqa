@@ -82,8 +82,8 @@ export interface ScoutResult {
   landing?: string;
   /** What it stands for, in one sentence. */
   app?: string;
-  /** The workspace, organization or branch chosen among several, as the page itself names it (or, when the page
-   *  does not say, as the AI did): what is tested, and where test data would go. */
+  /** The workspace, organization or branch chosen among several, as the page names it (else the AI's words): what is
+   *  tested, and where test data would go. */
   chose?: string;
   /** Every choice was the one the owner named, by the words on the page. */
   named?: boolean;
@@ -227,9 +227,8 @@ function controlsOn(outline: string, clickables: string[]): string[] {
   return [...new Set(out.flatMap((n) => [n, n.replace(LEAD, ''), n.split(BEFORE_SEPARATOR)[0]!]).map((n) => n.trim()).filter(Boolean))];
 }
 
-/** The other place these words lead to, if any of `elsewhere`. A one-word name only as the whole name (or before a
- *  separator), so "Settings" does not refuse "Account settings". Used for presses and, alone, for links: a link is
- *  opened by its address, which the logged-in address rule judges, so only a place it names keeps it shut. */
+/** The other place these words lead to, if any: a one-word name only whole or before a separator ("Settings" is not
+ *  "Account settings"). Links use this alone, as a link opens by an address the logged-in address rule judges. */
 export function leadsTo(elsewhere: string[]): (said: string) => string | undefined {
   const away = [...new Set(elsewhere.map(plainWords))].filter((s) => s.length > 1);
   const leads = (said: string, a: string) => namesIt(said, a) || (a.includes(' ') && within(said, a));
@@ -268,9 +267,8 @@ interface Choice {
   seen: string;
 }
 
-/** What a person calls a picked card: its first line that is not an avatar's initials and that no other line on the
- *  screen repeats ("Plan Test Garage", not "PG Plan Test Garage Employee Status: Active", nor "Employee", which every
- *  card shows). The place is entered again by this name, so it must tell the cards apart. */
+/** What a person calls a picked card: its first line that is no avatar's initials and that no other line repeats
+ *  ("Plan Test Garage", not "Employee"), as the place is entered again by this name. */
 export const nameShown = (lines: string[], screen: string[]): string | undefined =>
   lines.find((l) => !ONLY_INITIALS.test(l) && l.length <= 80 && screen.filter((x) => x === l).length <= 1);
 
@@ -467,9 +465,8 @@ const MAX_KEPT_LINES = 40;
 /** What a press brought up, capped: what is kept of a dialog or menu for the questions asked before testing. */
 export const openedLines = (before: string, after: string): string[] => newLines(before, after).slice(0, MAX_KEPT_LINES);
 
-/** Finds the screens of the app from where it begins, and the menus, dialogs and panels on them. Each control is
- *  pressed in a fresh session with writes stopped (the first in the one the view was read in), so mapping changes
- *  nothing, and no press affects the next. */
+/** Finds the app's screens and their menus, dialogs and panels; each control is pressed in a fresh session with
+ *  writes stopped, so mapping changes nothing and no press affects the next. */
 async function mapInside(o: ScoutOptions, landing: string, state: SessionState | undefined, elsewhere: string[]): Promise<{ screens: ScoutScreen[]; states: ScoutState[]; problems: ScoutProblem[]; stopped?: string }> {
   const refuse = mapRefusal(elsewhere);
   const now = o.now ?? Date.now;

@@ -1,13 +1,5 @@
-// The full scan pipeline (AI-free part of the plan, end to end):
-//   0 gatekeeper  -> 1 discover pages (robots, sitemap, links) -> 2 profile the site
-//   3 site-level checks (TLS, redirects, soft-404, robots, sitemap, favicon, broken links, headers)
-//   4 page pass: LIGHT checks on every page + FULL browser pass on representative/critical
-//     pages (screenshots, axe, responsive, performance, console/network, dead clicks)
-//   5 group findings across pages -> 6 history (new/existing/regressed/fixed)
-//   7 checklist -> verdict (code) -> scores -> 8 store pages, screenshots, findings, evidence
-// With saved test logins (verified sites only), step 3b logs in as each account and adds the
-// pages only that account can see; step 4 tests them logged in, logging in again if the site
-// ends the session. The AI flow agent (checkout, sign-up journeys) plugs in after step 4.
+// The scan pipeline: gatekeeper, discover pages, profile, site checks, page pass (light everywhere, full on key pages),
+// logins and journeys, group, history, checklist and verdict, scores, store. Steps are numbered in the sections below.
 
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -674,9 +666,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               pages: room,
               progress: () => progress({ stage: 'login', percent: 34, message: `Logged in as "${role}" — finding the way into the app…` }, true),
             });
-            // The account's other places, read once from all its choosers offered besides (a chooser also offers "Create
-            // organization" or "Sign out"): the place question offers them, the places pass goes into each, and no link
-            // that names one is followed. When they cannot be read, no link that names anything else offered is followed.
+            // The account's other places, read once (a chooser also offers "Create organization"): the question offers them, the
+            // places pass enters them, and no link naming one is followed; unreadable, every other name offered counts.
             const others = gateway && scouted?.elsewhere?.length ? await placesAmong(gateway, scouted.elsewhere).catch((e: unknown) => (console.warn(`[scan] the other places "${role}" is offered could not be read: ${(e as Error).message.split('\n')[0]}`), null)) : [];
             if (!heldWrites && held) {
               heldChooser = scouted?.chooser ?? [];
@@ -703,9 +694,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
               ...(scouted?.elsewhere?.length ? { leadsAway: leadsTo(others ?? scouted.elsewhere) } : {}),
               onProgress: (d, t) => void progress({ stage: 'login', percent: 34, message: `Pages as "${role}"… ${d} found`, pagesDone: d, pagesTotal: t }),
             });
-            // A page a visitor already saw is left out — except under "This page": a single-page
-            // app answers its address with the same shell for everyone, and the logged-in view of
-            // that address is exactly what was asked for.
+            // A page a visitor saw is left out, except under "This page": a single-page app answers its address with one shell
+            // for everyone, and the logged-in view of it is what was asked for.
             const mine = found.crawl.pages.filter((p) => p.status === 200 && p.html && !run.isLoggedOut(p.finalUrl, p.html ?? undefined, undefined, p.url) && (so.onlyPage || !isPublic(p.finalUrl)));
             const work: PageWork[] = mine.map((p, i) => ({
               key: `r${ri}-${i}`,
@@ -769,9 +759,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     }
 
     let writeEnv = writeEnvironment(envType, { verified, held: !!heldWrites });
-    // What only the owner knows is asked now, while the pages are tested: the organization a test scan chose by itself,
-    // and what the screens Scout saw leave open, with answers to pick. Answers that come before the journeys and the
-    // forms are used by them in this scan.
+    // What only the owner knows is asked now (the organization a test scan chose by itself, what Scout's screens left
+    // open); answers given before the journeys and forms are used by them.
     let asking: { at: number } | null = null;
     let questions: ScanQuestion[] = [];
     // The organization the owner named while the scan ran: nothing more needs naming for that login.
@@ -961,9 +950,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }),
     );
 
-    // ---- 4. page pass: several pages at once, each worker with its own browser -------------
-    // A browser per worker (not one shared browser) so a page that wedges its browser can only
-    // restart that worker's browser, never the pages other workers are testing.
+    // ---- 4. page pass: several pages at once, each worker with its own browser, so a page that wedges a browser ---
+    // restarts only that worker's, never the pages other workers test.
     const testable = pages.filter((p) => p.status === 200 && p.html);
     for (const p of pages) if (!(p.status === 200 && p.html)) p.notTestedReason = p.status === 0 ? 'unreachable' : `HTTP ${p.status}`;
     // Nothing to test behind a refusal or a password: the scan could not run, which is no verdict on the site.
@@ -1114,9 +1102,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
     if (steps.stopping) for (const p of testable) if (!p.tested) p.notTestedReason ??= 'the scan was stopped before this page';
     const browserRan = pages.some((p) => p.full && p.result && !p.result.error);
 
-    // ---- 4b. other engines: the key pages again in Safari's engine (as an iPhone) and Firefox --
-    // Chromium did every check; here each key page is loaded once more to catch what breaks only
-    // in that engine: script errors, failed requests, a page that does not load, layout overflow.
+    // ---- 4b. other engines: the key pages again in Safari's engine (as an iPhone) and Firefox, for what breaks only
+    // there: script errors, failed requests, a page that does not load, layout overflow.
     const enginesUsed: string[] = [];
     const engineNotes: string[] = [];
     const keyPages = pages.filter((p) => p.full && p.result && !p.result.error);
@@ -1206,9 +1193,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
                 const diffKey = `scans/${scanId}/pages/${idx}-${label}-vs-chrome.jpg`;
                 const keep = look.differentPercent >= 1 && (await saveShot(diffKey, look.diff));
                 (p.engineLooks ??= []).push({ engine, viewport: shot.viewport, differentPercent: look.differentPercent, ...(keep ? { diffKey } : {}) });
-                // Reported for Firefox only: it runs as a desktop browser, as Chrome's picture was
-                // taken. Safari's engine runs as an iPhone (touch, mobile rendering) against a
-                // narrowed desktop Chrome — too different a setting to judge; it is shown, not reported.
+                // Firefox only: it runs as a desktop, as Chrome's picture was taken; Safari's engine runs as an iPhone, too
+                // different from narrowed desktop Chrome to judge, so it is shown, not reported.
                 if (engine === 'firefox' && look.differentPercent >= ENGINE_LOOKS_DIFFERENT) {
                   cands.push(
                     scope(
@@ -1285,10 +1271,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    // ---- 4b2b. times for a visitor in another time zone (time-zone.ts) -----------------------
-    // Pages that carry timestamps — in their HTML, or fields named like times in their API
-    // answers — opened again by a visitor in Riyadh (and Dubai to confirm): a time shown as the
-    // UTC clock time instead of the one the page's own data states. Reads only.
+    // ---- 4b2b. time zones (time-zone.ts): pages with timestamps opened by a visitor in Riyadh (Dubai to confirm),
+    // for a time shown as UTC clock time instead of the one the page's data states. Reads only.
     let timeZone: { pages: number; stamps: number; checked: number; visitor: string } | null = null;
     const TIME_FIELD = /(?:^|_)(?:at|date|time|datetime|starts?|ends?|scheduled|slot)$|At$|Date$|Time$/;
     const hasStamp = (p: PageWork) => STAMP.test(p.result?.html ?? '');
@@ -1359,11 +1343,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    // ---- 4b5. phones, by touch: the menu and sliders on the key pages (phone.ts) ---------------
-    // Two visitor pages and the first page of each test login (an app's side bar folds into a
-    // menu button on phones). Pressing menu buttons and swiping is acting on the page: verified
-    // sites only, as for clicking controls. Forms on a phone are checked with the forms (4c),
-    // recorded flows with the flows (4c2), and logins last (4e2).
+    // ---- 4b5. phones, by touch (phone.ts): menu and sliders on two visitor pages and each login's first page, verified
+    // sites only; phone forms come with the forms (4c), flows with the flows (4c2), logins last (4e2).
     let phone: {
       pages: number;
       menu: string[];
@@ -1450,10 +1431,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       if (fresh) appBrief = (await keepBrief(db, scan.projectId, fresh)) ? fresh : await storedBrief(db, scan.projectId);
     }
 
-    // ---- 4c3. the change's checks, then 4c4. the main journeys (checks-run.ts). Before the forms:
-    // sending test data through an edit form changes what these checks read ------------------
-    // Both are worked out step by step on live pages and replayed fresh for the verdict; writes as
-    // for forms and flows: with the owner's permission, or on a test site.
+    // ---- 4c3. the change's checks, then 4c4. the main journeys (checks-run.ts), before the forms, whose writes change
+    // what they read: worked out step by step, replayed fresh for the verdict, writing as forms and flows do.
     const checkWrites = sendForms || writeEnv === 'test';
     // After Scout, no test takes the account to another workspace: every later write would follow it there.
     const stay = scoutRan ? staysRefusal(elsewhere) : () => null;
@@ -1719,9 +1698,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
           if (again && again.outcome !== 'failed') r = { ...r, message: `${r.message ?? ''} (It worked on a second try.)` };
           const summary = await recordFlowRun(db, f.id, again && confirmed ? again : r);
           flowRuns.push({ id: f.id, name: f.name, ...(f.role ? { role: f.role } : {}), ...summary });
-          // A flow that runs to the end on a computer, once more on a phone — never writing (a
-          // stopped save ends the replay as "stopped", not failed). Recorded on a computer, a
-          // phone may reach a step another way (through the menu): for a person to review.
+          // A flow that passed, once more on a phone and never writing (a stopped save is "stopped", not failed); a phone may
+          // reach a step another way, so this is for a person to review.
           if (r.outcome === 'passed') {
             const onPhone = async () => {
               const ctx = await fl.newContext({ allowPrivate: allowPrivate || isFile, ...siteOpt, ...(state ? { storageState: state } : {}), viewport: PHONE, mobile: true });
@@ -2069,10 +2047,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       }
     }
 
-    // ---- 4e2. each test login once more on a phone (role-session.ts) ------------------------
-    // Last but the places of each account: on a site that allows one session per account, a new login
-    // ends the one the scan used. Only a refusal or a missing form counts against the site; a
-    // CAPTCHA or an unreachable page on the phone is noted, not reported.
+    // ---- 4e2. each test login once more on a phone (role-session.ts), late, as one session per account ends the scan's;
+    // only a refusal or a missing form counts against the site, a CAPTCHA or unreachable page is noted.
     const phoneLogins: { role: string; ok: boolean }[] = [];
     const tryLogins = [...roles].filter(([role]) => logins.find((l) => l.role === role)?.ok);
     if (useBrowser && tryLogins.length && steps.begin('phone-logins')) {
@@ -2124,9 +2100,8 @@ export async function runScan(scanId: string, opts: RunOptions): Promise<ScanSum
       phone.logins = phoneLogins;
     }
 
-    // ---- 4e2. the owner's answers (questions.ts): the stuck journeys again, told what they said -------------
-    // Before the places pass, which may switch the account: these work in the place the scan is in.
-    // Something is still to hear: a question the first round did not have the answer to, or the organization.
+    // ---- 4e2. the owner's answers (questions.ts): stuck journeys again with what they said, before the places pass
+    // switches the account; when a question the first round lacked, or the organization, is still to hear.
     const toHear = questions.some((q) => q.kind !== 'place' && !heard.has(q.id)) || (!!placeHeld && !placeSettled);
     if (asking && toHear && journeys && gateway && journeyInput && steps.begin('answers')) {
       const done = journeys;

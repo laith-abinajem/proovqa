@@ -1,19 +1,5 @@
-// Form testing (scan step 4c): every distinct form on the key pages — public and logged in —
-// tested case by case like a QA engineer would:
-//   1. Empty form                       → must be stopped, required fields marked
-//   2. Only the required fields         → must be accepted (optional means optional)
-//   3. Spaces only in required fields   → should be stopped
-//   4. One wrong value at a time        → must be stopped (bad email, letters in a number, out of
-//                                          range, too short, wrong pattern …) — from the input engine
-//   5. Arabic, emoji and quotes         → must be accepted and survive the round trip
-//   6. A complete, correct entry        → must be accepted, and the server must save it
-//   7. The saved entries, read back      → shown as typed where the site shows them (read-back.ts)
-// Without permission ("Submit forms with test data" off) nothing a form sends leaves the browser
-// (to the site, a form service or anywhere else): Proov stops it there, which still shows
-// whether the page itself let the data out.
-// With permission, the correct entries go to the server, and up to two wrong entries the page
-// let out are sent to see whether the server rejects them. Login, payment and account forms,
-// forms with a CAPTCHA and delete / cancel actions are never submitted.
+// Form testing (scan step 4c): each distinct form tested case by case (empty, required only, spaces, one wrong value,
+// Arabic and emoji, a correct entry, read back); without permission nothing leaves the browser; some forms are never sent.
 
 import { answerDialog, findForms, inPage, keyboardFindings, keyboardHides, OPENS_FORM, phoneTail, runFormCase, addRoute, watchErrors, type BrowserSession, type CaseOutcome, type FormField, type FormKind, type FormValues, type FoundForm, type HoldUntil } from '@proov/browser';
 import { routePattern } from '@proov/crawler';
@@ -156,9 +142,8 @@ export interface FormTestOptions {
   testPhone?: string;
   /** A fresh, prepared context for a page (logged in for a role's pages, site headers, …). */
   contextFor: (t: FormTarget) => Promise<BrowserContext>;
-  /** A logged-in page as it loaded: 'live' when still logged in, 'renewed' when the site had
-   *  ended the session and a new login replaced it (the next context carries it), 'ended' when
-   *  it could not be renewed. */
+  /** A logged-in page as it loaded: 'live' still logged in, 'renewed' after a new login replaced an ended session (the
+   *  next context carries it), 'ended' when it could not be renewed. */
   checkSession?: (t: FormTarget, finalUrl: string, html: string) => Promise<'live' | 'renewed' | 'ended'>;
   maxForms: number;
   /** Time budget for one form, all its cases included. */
@@ -725,9 +710,8 @@ interface Located {
 
 const LOGGED_OUT = 'The test account was logged out by the site and could not log in again.';
 
-/** Load the target in a fresh context (added to `ctxs`, which the caller closes). A logged-in
- *  page that shows the login form gets one new login and is loaded again; `ended` when that
- *  did not bring the session back. */
+/** Load the target in a fresh context (added to `ctxs`, which the caller closes); a logged-in page showing the login
+ *  form gets one new login and loads again, `ended` when that did not bring the session back. */
 async function load(t: FormTarget, opts: FormTestOptions, ctxs: BrowserContext[]): Promise<{ page: Page; ended: boolean; offSite?: string }> {
   for (let renewed = false; ; renewed = true) {
     const ctx = await opts.contextFor(t);
@@ -774,10 +758,8 @@ const MAX_OPENERS = 4;
 
 type PhoneLook = { missing: string } | { kb: Awaited<ReturnType<typeof keyboardHides>>; o: CaseOutcome; form: FoundForm };
 
-/** The form on a phone (390 × 844, touch): with the on-screen keyboard open, is a field or the
- *  submit button hidden; and can the correct entry be made and sent as it was on a computer?
- *  Nothing is sent — every request the form makes is stopped. What fails is looked at again on
- *  a fresh load before it counts as a bug. */
+/** The form on a phone (390 × 844, touch): with the keyboard open, is a field or submit hidden, and can the correct
+ *  entry be made as on a computer? Nothing is sent; a failure is looked at again on a fresh load before it counts. */
 async function checkOnPhone(loc: Located, desk: FoundForm, formName: string, correct: { values: FormValues; o: CaseOutcome }, report: FormReport, opts: FormTestOptions): Promise<Omit<DetectorCandidate, 'detector' | 'locator'>[]> {
   const look = async (): Promise<PhoneLook> => {
     const ctxs: BrowserContext[] = [];
@@ -878,9 +860,8 @@ async function reopen(loc: Located, opts: FormTestOptions, block: boolean, ctxs:
 const PAGE_LIMIT_MS = 60_000;
 const CASE_LIMIT_MS = 45_000;
 
-/** A page whose script never ends answers no call, and a call Playwright makes into the page has
- *  no time limit of its own. The work races a timer; the caller's \`finally\` then closes the
- *  page's contexts, which ends the stuck call (its late rejection is handled by the race). */
+/** A page whose script never ends answers no call, and Playwright's calls into it have no time limit: the work races a
+ *  timer, and the caller's `finally` closes the contexts, ending the stuck call (the race handles its late rejection). */
 async function within<T>(ms: number, what: string, work: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -903,10 +884,8 @@ const RESET = /forgot|reset|recover|lost.?password|نسيت|استعادة|إع�
 const isResetForm = (form: FoundForm) =>
   form.kind === 'data' && form.fields.some((f) => f.type === 'email') && form.fields.length <= 2 && RESET.test(`${form.submitLabel} ${form.fields.map((f) => f.label).join(' ')}`);
 
-/** Why the rate-limit probe must not run on this form, or null. It runs only where a visitor
- *  arrives (never in a logged-in session, so no real account is ever tried), never presses a
- *  button that deletes, cancels or logs out, and a "login" must ask for an account as well as a
- *  password (a lone password field confirms a password, it does not sign in). */
+/** Why the rate-limit probe must not run on this form, or null: only where a visitor arrives, never on a delete, cancel
+ *  or logout button, and a login must ask for an account as well as a password. */
 function probeRefusal(loc: Located & { form: FoundForm }, kind: 'login' | 'reset'): Said | null {
   const { form } = loc;
   if (loc.target.role)
@@ -959,9 +938,8 @@ export function freshEntry(values: FormValues, form: FoundForm, tag: string): Fo
   for (const f of form.fields) {
     const v = values[f.key];
     if (typeof v !== 'string') continue;
-    // The tagged value still has to pass the field's own rules (length, pattern) — a name field
-    // that takes letters only gets a letters-only tag — or the correct entry would be refused.
-    // An address is tagged in whatever field holds it, not only in type="email".
+    // The tag must pass the field's own rules (length, pattern; letters only for a name) or the correct entry would be
+    // refused; an address is tagged in whatever field holds it, not only type="email".
     if (/^[^@\s+]+@[^@\s]+$/.test(v)) out[f.key] = fit(v.replace('@', `+${tag}@`), f) ?? v;
     else if (v.includes('Proov Test')) out[f.key] = fit(`${v} ${tag}`, f, [`${v} ${letters}`]) ?? v;
   }
@@ -984,10 +962,8 @@ function ledger(report: FormReport, caseName: string, o: CaseOutcome, loc: Locat
 
 type Judgement = Omit<DetectorCandidate, 'detector' | 'locator'>;
 
-/** Several users writing at once (opt-in, staging / test): the correct entry the site saved
- *  (`sent`) is sent again in a row; then new variants of it (`c`) by several sessions at the same
- *  moment and by a double click. The site's own answer to "the same entry twice in a row" is
- *  the oracle. */
+/** Several users at once (opt-in, staging / test): the saved correct entry (`sent`) again in a row, then new variants
+ *  (`c`) from several sessions at once and by a double click, judged against the site's own answer to a repeat. */
 async function writeTogether(
   loc: Located & { form: FoundForm },
   c: CaseSpec,
@@ -1093,10 +1069,8 @@ async function writeTogether(
   return out;
 }
 
-/** The rate-limit probe (opt-in, with the owner's permission): wrong logins with a made-up
- *  account, or reset requests for Proov's own test address, each from a fresh browser, until
- *  the site shows any limit — an HTTP 429, a "too many attempts" message, a CAPTCHA, the form
- *  gone, or answers that slow down sharply. Never a real account, so none can be locked. */
+/** The rate-limit probe (opt-in): wrong logins with a made-up account, or resets for Proov's own address, each from a
+ *  fresh browser, until the site shows a limit (429, a message, a CAPTCHA, the form gone, sharp slowdown). */
 async function probeRateLimit(loc: Located & { form: FoundForm }, kind: 'login' | 'reset', formName: string, report: FormReport, opts: FormTestOptions): Promise<Judgement[]> {
   const attempts = kind === 'login' ? RATE_PROBE.login : RATE_PROBE.reset;
   const tag = Math.random().toString(36).slice(2, 8);
@@ -1234,9 +1208,8 @@ async function discover(targets: FormTarget[], opts: FormTestOptions, notes: str
 export const titleOf = (form: FoundForm, url: string) => `Form "${form.submitLabel || form.kind}" on ${routePattern(url)}`;
 
 /** Test every distinct form on the targets. Returns the report per form and the candidates. */
-/** The cases whose saved entries may be read back (their text carries the entry's tag), best
- *  first: one read-back per form — the Arabic, emoji and quotes entry proves both that it was
- *  saved and that its text survived; the complete entry stands in when the form has no such case. */
+/** The cases whose saved entries may be read back, best first, one per form: the Arabic, emoji and quotes entry proves
+ *  it was saved and survived; the complete entry stands in when the form has no such case. */
 const READ_BACK = ['Arabic, emoji and quotes', 'Complete, correct entry'];
 
 const pageTexts = inPage((): { status: number; json: boolean; texts: string[] } => ({
@@ -1391,9 +1364,8 @@ export async function testForms(
         break;
       }
       const isLast = c.name === 'Complete, correct entry';
-      // Sent cases each get an entry the site has not seen (a tag in the email and the test
-      // text): a form that refuses a repeated email would otherwise refuse every case after the
-      // first one it saved — and the correct entry would look refused.
+      // Sent cases each get an entry the site has not seen (a tag in the email and text): a form refusing a repeated email
+      // would otherwise refuse every case after the first it saved.
       const tag = `c${++caseNo}${Math.random().toString(36).slice(2, 5)}`;
       const values = canSend ? freshEntry(c.values, form, tag) : c.values;
       if (isLast) sentCorrect = values;

@@ -1,8 +1,5 @@
-// Crawler — builds the page inventory for a site (no browser needed for discovery):
-//   robots.txt -> sitemaps -> start page -> BFS over same-site links (depth + page caps)
-// Every discovered internal URL gets a status (so broken internal links are found), external
-// links are checked with a polite HEAD/GET sample, pages are clustered by template, and
-// representatives + critical pages are picked for deep (browser) testing.
+// Crawler: robots.txt, sitemaps, then same-site links breadth first within depth and page caps; every internal address
+// gets a status, external links a polite sample, and pages are grouped by template with representatives picked.
 
 import { HTMLElement, parse, TextNode, type Node } from 'node-html-parser';
 import { isAsset, isCriticalPath, normalizeUrl, noteSection, pageKind, routePattern, sameSite, skeletonHash } from './urls.js';
@@ -82,17 +79,15 @@ export interface CrawlOptions {
   userAgent?: string;
   /** How pages and files are fetched; by default only public addresses are reached. */
   fetchImpl?: typeof fetch;
-  /** Load pages through this instead of plain HTTP (robots.txt and sitemaps still use HTTP).
-   *  Used for logged-in discovery: a browser with the session renders each page, so links
-   *  that scripts add are found and the session's cookies are sent. */
+  /** Load pages through this instead of HTTP (robots.txt and sitemaps still use HTTP): a logged-in browser renders
+   *  each page, so links scripts add are found and the session's cookies are sent. */
   fetchPage?: (url: string) => Promise<FetchedPage>;
   /** How long to wait before asking a page that answered a server error again (default 1.5 s). */
   recheckAfterMs?: number;
   /** Return a reason to never open a URL (it is listed in `skipped`), or null to allow it. */
   skipUrl?: (url: string) => string | null;
-  /** Return a reason to never open a link because of what it says (a link named after another organization), or
-   *  null. A page one link refuses is opened from no link, and if it was opened before that link was seen, it and
-   *  every page found through it are left out of the result; each is listed in `namedAway`. */
+  /** A reason to never open a link for what it says (named after another organization), or null. A page opened before
+   *  such a link was seen is left out with every page found through it; each is listed in `namedAway`. */
   skipLink?: (url: string, says: LinkWords) => string | null;
   /** Pages for which this returns true are taken first (e.g. pages a visitor cannot see). */
   prefer?: (url: string) => boolean;

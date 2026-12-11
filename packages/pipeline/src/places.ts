@@ -18,9 +18,8 @@ const PLACES_SYSTEM = [
   'Reply with ONE JSON object and nothing else: {"places":["<exact text as offered>"]}, or {"places":[]}.',
 ].join('\n');
 
-/** The other places a chooser offered, by its exact words, none the AI made up: all of them, as no link to any is
- *  followed (the places pass enters MAX_OTHER_PLACES). Read 40 names at a time; an answer that cannot be read, or more
- *  names than READ_AT_MOST, throws, so the caller knows they were not read. */
+/** Every other place a chooser offered, by its exact words, none made up; read 40 names at a time. An unreadable answer
+ *  or more than READ_AT_MOST names throws, so the caller knows they were not read. */
 export async function placesAmong(gateway: ModelGateway, offered: string[]): Promise<string[]> {
   const unique = [...new Set(offered.map((s) => s.trim()).filter(Boolean))];
   if (unique.length > READ_AT_MOST) throw new Error(`the chooser offered ${unique.length} names, more than ${READ_AT_MOST} to read`);
@@ -37,9 +36,8 @@ export async function placesAmong(gateway: ModelGateway, offered: string[]): Pro
 const READ_EACH = 40;
 const READ_AT_MOST = 200;
 
-/** Whether two addresses of the app are one page: same host, path, query and part after #. Two places landing at
- *  different addresses keep the place in the address, so a page found in one may lead back to it. What follows # may
- *  be the place ("#/w/2", "#ws=beta", "#beta") as well as an anchor, and the two cannot be told apart, so it counts. */
+/** Whether two addresses are one page: same host, path, query and part after #, which may hold the place ("#beta")
+ *  as well as an anchor. Places at different addresses keep the place in it, so a page found in one may lead back. */
 export function sameAddress(a: string, b: string): boolean {
   if (!URL.canParse(a) || !URL.canParse(b)) return a === b;
   const [x, y] = [new URL(a), new URL(b)];

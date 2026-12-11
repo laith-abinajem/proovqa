@@ -194,7 +194,7 @@ function changeText(ctx: ChangeContext): string {
   if (ctx.title) parts.push(`Pull request: ${asData(ctx.title)}`);
   if (ctx.branch) parts.push(`Branch: ${asData(ctx.branch)}`);
   if (ctx.summary) parts.push(`<summary>\n${asData(ctx.summary.slice(0, 4000))}\n</summary>`);
-  // A key is letters, digits and a few marks (WEB-1, #45, owner/repo#45): nothing in it can end the tag.
+  // A key is letters, digits and a few marks (a dash, a slash, a hash): nothing in it can end the tag.
   if (ctx.ticket) parts.push(`<ticket key="${ctx.ticket.key.replace(/[^\w#./-]/g, '')}">\n${asData(ctx.ticket.title)}\n\n${asData(ctx.ticket.body.slice(0, 6000))}\n</ticket>`);
   if (ctx.files?.length) parts.push(`<diff>\n${asData(diffText(ctx.files))}\n</diff>`);
   if (ctx.impact?.length) parts.push(`<impact>\n${asData(ctx.impact.map((i) => `${i.symbol} (changed in ${i.changedIn}) is also used by: ${i.usedIn.join(', ')}${i.total && i.total > i.usedIn.length ? ` and ${i.total - i.usedIn.length} more` : ''}`).join('\n'))}\n</impact>`);
@@ -377,10 +377,8 @@ const MISSES = 2;
 const LOOK_AGAIN_MS = 2500;
 const MAX_LOOKS = 3;
 
-/** Works one check out step by step on a live page: the model sees the page before each step and
- *  the steps that worked become the flow a replay then judges. Two missed steps, and it stops.
- *  `refused` is why a review turned down its last test of this check; `broken` is what it saw wrong
- *  on a page where no proof could hold, with the page, for a review to confirm. */
+/** Works one check out step by step on a live page (two missed steps stop it); the steps that worked become the flow a
+ *  replay judges. `refused` is why a review turned down its last test; `broken` is what it saw wrong where no proof holds. */
 export async function exploreCheck(
   gateway: ModelGateway,
   check: ChangeCheck,
@@ -547,9 +545,8 @@ const FAILURE_SYSTEM = [
 ].join('\n');
 const FAILURE_ESTIMATE = { inputTokens: 5000, outputTokens: 120, usd: 0.02 };
 
-/** A second look at a failure, by a call that did not write the test: is it the site, or the test's own
- *  wording? It decides what a person is told is a bug, so it runs on the strong tier. null when the
- *  answer cannot be had (the failure then stands, as the replay proved it twice). */
+/** A second look at a failure by a call that did not write the test, on the strong tier: the site, or the test's own
+ *  wording? null when it cannot be had, and the failure then stands, as the replay proved it twice. */
 export async function judgeFailure(gateway: ModelGateway, check: ChangeCheck, steps: string[], failedAt: string, outline: string, about = ''): Promise<{ real: true } | { real: false; why: string } | null> {
   try {
     const prompt = `${about ? `<change>\n${asData(about.slice(0, ABOUT_MAX))}\n</change>\n` : ''}<test>\n${asData(`Name: ${check.name}\nWhen it works: ${check.verify}\nSteps:\n${steps.join('\n')}\nFailed at: ${failedAt}`)}\n</test>\n<outline>\n${asData(outline.slice(0, OUTLINE_BUDGET))}\n</outline>`;

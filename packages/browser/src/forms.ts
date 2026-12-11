@@ -1,12 +1,5 @@
-// Form testing in the browser: find every form on a page (with or without a <form> tag), and run
-// one test case on it — fill the fields, press its submit button, and record what happened:
-// did the page let the data go out, what did the server answer, which fields show an error,
-// which messages appeared. The cases themselves (what to type, what should happen) are chosen
-// by the scan; this module only does and observes.
-//
-// Safety: while a case runs, every request the form sends to the site is stopped before it
-// leaves the browser unless the case is allowed to send (`send`). A stopped request still counts
-// as "the page let it go", which is what a validation check needs to know.
+// Form testing in the browser: finds every form (with or without <form>) and runs one case, recording what went out and
+// how the page and server answered. Unless a case may send, every request it makes is stopped before leaving the browser.
 
 import type { Dialog, Frame, Page, Request, Response, Route } from 'playwright';
 import { inPage, pageShape } from './in-page.js';
@@ -119,9 +112,8 @@ const findInPage = inPage((sends: SendsForm): RawForm[] => {
     if (!submit && f.querySelectorAll(sends.enter).length !== 1) continue;
     containers.push({ el: f, formless: false, submit });
   }
-  // Fields and a save button with no <form> around them: the smallest box around each save
-  // button that has a field in it. Smallest first, so a dialog's "Save" wins over a page-wide
-  // "Add …" button whose box would swallow the dialog.
+  // Fields and a save button with no <form>: the smallest box around each save button holding a field, smallest first,
+  // so a dialog's "Save" wins over a page-wide "Add …" whose box would swallow the dialog.
   const loose: { el: HTMLElement; submit: HTMLElement; size: number }[] = [];
   for (const b of Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], input[type="button"]'))) {
     if (b.closest('form') || !visible(b)) continue;
@@ -291,9 +283,8 @@ export interface CaseOutcome {
   pressFailed?: string;
   /** The page after submitting (JPEG). */
   shot?: Uint8Array;
-  /** With `evidence`: the screen that shows what was entered — the page after submitting when
-   *  the form still holds the entry (the entry and the site's answer together), else the form
-   *  filled in, just before submit (JPEG). */
+  /** With `evidence`: the page after submit when it still holds the entry (entry and answer together), else the form
+   *  filled in just before submit (JPEG). */
   evidence?: Uint8Array;
   /** What a sent, accepted entry created, as far as the answer says: the request, and the new
    *  record's address (Location header) or id (JSON answer). For the cleanup ledger. */
@@ -445,10 +436,8 @@ async function recordOf(req: Request, res: Response): Promise<NonNullable<CaseOu
   return record;
 }
 
-/** Fill a form with `values`, press its submit button, and record what happened. Without `send`,
- *  nothing Proov types and no write leaves the browser: every write from the page (to any host,
- *  analytics included) and every request that carries the entry are stopped, from the first key
- *  typed to the end of the case. A search box keeps its GET requests: a search only reads. */
+/** Fill a form, press submit and record what happened. Without `send`, every write from the page and every request
+ *  carrying the entry is stopped from the first key typed; a search box keeps its GET requests, as a search only reads. */
 export async function runFormCase(
   page: Page,
   form: FoundForm,
@@ -495,9 +484,8 @@ export async function runFormCase(
   let formRequest: Request | null = null;
   const sentRequests = new Set<Request>();
   let blockedOther = false;
-  // The form's own request, once submit is pressed: a page load in this tab, a write
-  // (POST/PUT/PATCH/DELETE) or a request carrying the entry — to any host but analytics (the
-  // site, or the form service it posts to: Formspree, HubSpot, Mailchimp …).
+  // The form's own request once submit is pressed: a page load here, a write, or a request carrying the entry, to any
+  // host but analytics (the site, or a form service such as Formspree, HubSpot or Mailchimp).
   const isFormRequest = (r: Request) => (r.isNavigationRequest() ? r.frame() === page.mainFrame() : (isWrite(r) || carriesEntry(r)) && !isTelemetry(r));
   const sameRequest = (a: Request, b: Request) => a.method() === b.method() && a.url().split('?')[0] === b.url().split('?')[0];
   const handler = async (route: Route) => {
@@ -660,9 +648,8 @@ export async function runFormCase(
     if (!seen.navigated) out.changed = (await pageShape(page)) !== shapeBefore;
     out.invalid = seen.navigated ? [] : seen.invalid;
     out.messages = [...said, ...seen.messages.filter((m) => !before.has(m))];
-    // The page after submit shows the entry and the site's answer together — unless Proov
-    // stopped the request itself: then any "network error" on the page is Proov's doing, and
-    // the form as filled in is the honest picture.
+    // The page after submit shows the entry and the answer together, unless Proov stopped the request: then a "network
+    // error" on the page is Proov's own, and the form as filled in is the honest picture.
     const proovStopped = out.stopped || blockedOther;
     const stillFilled = opts.evidence && !seen.navigated && !proovStopped && (await entryStillShown(page, form, values));
     if (opts.shot || stillFilled) {

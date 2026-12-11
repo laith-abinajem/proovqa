@@ -1,11 +1,5 @@
-// Functions sent into the page with page.evaluate()/locator.evaluate() travel as source text.
-// When this code is loaded through esbuild (tsx, which runs the API and worker), esbuild's
-// keepNames wraps every named inner function as `__name(fn, "name")` — a helper that exists in
-// Node but not in the page, so the call throws "ReferenceError: __name is not defined"
-// (verified: the non-Latin contrast check failed that way on every page under tsx).
-// inPage() rebuilds the function with a local no-op `__name` in scope, so the same source runs
-// under tsx, vitest and plain tsc output. Every function passed to evaluate() goes through it
-// (enforced by in-page.test.ts).
+// Functions sent into the page travel as source text, and esbuild's keepNames wraps them in `__name`, which the page
+// lacks; inPage() gives them a no-op `__name` so they run under tsx, vitest and tsc alike (in-page.test.ts enforces use).
 
 import type { Page } from 'playwright';
 
