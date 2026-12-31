@@ -776,7 +776,7 @@ Full threat model and controls: [06 Security](06-security.md). Summary:
 
 ## Rules enforced in code
 
-Borrowed from the ShopHawk discipline: every important rule has a check that blocks violations, not just a sentence in a prompt.
+Every important rule has a check that blocks violations, not just a sentence in a prompt.
 
 | Rule | Enforced by |
 |---|---|

@@ -35,7 +35,7 @@ The engine is **language- and region-neutral**. What is specific to a market liv
 
 ## Why this can win
 
-Source: [competitor teardown](../../shophawk/reports/AI%20QA%20agent%20competitor%20teardown.md) (2026-10-27).
+Source: [competitor synthesis](research/competitors/README.md) (2026-10-27).
 
 | Market fact | What we do about it |
 |---|---|
@@ -181,7 +181,6 @@ Rules for pricing (ours):
 | Market order | Recommendation: MENA first, US self-serve open | Phase 1 |
 | First payment aggregator to support | Moyasar (mada, STC Pay), Tamara, Tabby, HyperPay | Phase 2 |
 | Pilot prices | From the table above | Phase 2 |
-| Using ShopHawk as a benchmark target | Only with the company's written permission | Phase 2 |
 | Marketing site built in Framer vs in code | Framer is faster; check its Arabic/RTL support first | Phase 1 |
 | Legal wording of the verdict (terms of service) | Lawyer review in the company's country | Before first paid audit |
 | Re-test allowance and window | e.g. 2 re-tests within 30 days | Phase 2 pilots |

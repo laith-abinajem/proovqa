@@ -17,11 +17,8 @@ export type Db = ReturnType<typeof make>;
 
 const clients = new Map<string, Db>();
 
-/**
- * Create (or reuse) a Drizzle client bound to our schema. One pool per connection string,
- * so the API and the worker share connections instead of opening a pool per call.
- * The connection string comes from the caller (one config module), never read here directly.
- */
+/** One Drizzle client per connection string, shared by the API and the worker; the caller
+ *  passes the connection string from its config, never read here. */
 export function createDb(connectionString: string): Db {
   let db = clients.get(connectionString);
   if (!db) {
@@ -33,12 +30,8 @@ export function createDb(connectionString: string): Db {
 
 type Client = Db['$client'];
 
-/** A handle for one organization's request. Every query runs in its own short transaction as the
- *  role proov_api with app.org_id set, so Postgres row-level security (migration 0024) lets only
- *  that organization's rows through — even if a query forgets to say which organization. Each
- *  query takes a connection from the pool for its own transaction only: nothing is held while a
- *  request waits on something else (a connection held per request is how ShopHawk's event bus
- *  froze). Transactions (db.transaction) set both once, at their start. */
+/** Each query runs in its own short transaction as proov_api with app.org_id set, so row-level
+ *  security (migration 0024) returns only this organization's rows; no connection is held per request. */
 export function orgScoped(db: Db, orgId: string): Db {
   const base = db.$client;
   const enter = (tx: Client) => tx.unsafe("select set_config('role', 'proov_api', true), set_config('app.org_id', $1, true)", [orgId]);

@@ -20,7 +20,7 @@ describe('the app map caption', () => {
   });
 
   it('shows the page as a short readable path', () => {
-    expect(pageName('https://sandbox.shophawk.io/dashboard')).toBe('Dashboard');
+    expect(pageName('https://app.example.com/dashboard')).toBe('Dashboard');
     expect(pageName('https://a.io/settings/team-members/')).toBe('Settings / Team members');
     expect(pageName('https://a.io/customers/42/edit?tab=1')).toBe('Customers / 42 / Edit');
     expect(pageName('https://a.io/#/reports')).toBe('Reports');
@@ -29,7 +29,7 @@ describe('the app map caption', () => {
   });
 
   it('reads the Notifications card as a sentence instead of a breadcrumb', () => {
-    const s = { role: 'customer', url: 'https://sandbox.shophawk.io/dashboard', kind: 'dialog' as const, path: ['Click button "Notifications"'] };
+    const s = { role: 'customer', url: 'https://app.example.com/dashboard', kind: 'dialog' as const, path: ['Click button "Notifications"'] };
     const c = stateCaption(s);
     expect(c).toEqual({ title: 'Notifications', opened: 'Notifications', last: 'Click button "Notifications"', before: [], page: 'Dashboard' });
     expect(captionLines(s, c)).toEqual({ where: 'On Dashboard · after clicking "Notifications"', before: null, as: 'as customer' });

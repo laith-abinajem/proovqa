@@ -2,7 +2,7 @@
 
 Status: draft · 2026-10-27
 
-This is the method the agents follow to walk a site like a senior QA engineer. It is built on established practice: Session-Based Test Management, James Bach's Heuristic Test Strategy Model (HTSM v6.3, SFDIPOT), ISTQB black-box techniques, Michael Bolton's FEW HICCUPPS oracles, WCAG 2.2, OWASP Top 10:2025 (passive only), Core Web Vitals, and published research on LLM web-testing agents. Sources are in the [competitor teardown](../../shophawk/reports/AI%20QA%20agent%20competitor%20teardown.md#the-senior-qa-agent-needs-a-charter-an-oracle-and-a-reproduction-gate). Items marked *(ours)* are our own policy, not a cited standard.
+This is the method the agents follow to walk a site like a senior QA engineer. It is built on established practice: Session-Based Test Management, James Bach's Heuristic Test Strategy Model (HTSM v6.3, SFDIPOT), ISTQB black-box techniques, Michael Bolton's FEW HICCUPPS oracles, WCAG 2.2, OWASP Top 10:2025 (passive only), Core Web Vitals, and published research on LLM web-testing agents. Sources are in the [competitor synthesis](research/competitors/README.md). Items marked *(ours)* are our own policy, not a cited standard.
 
 Rules that matter most are enforced in code — see [02 § Rules enforced in code](02-architecture.md#rules-enforced-in-code).
 

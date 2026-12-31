@@ -39,6 +39,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install browsers (Chromium runs every check; WebKit = Safari's engine, and Firefox re-check key pages)
         run: pnpm --filter @proov/browser exec playwright install --with-deps chromium webkit firefox
+      - name: Let Chromium start its sandbox (Ubuntu 24.04 blocks the user namespaces it needs by default)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Typecheck
         run: pnpm -r typecheck
       - name: Test

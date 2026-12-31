@@ -161,8 +161,8 @@ describe('the organization question', () => {
 
   it('offers the account\'s other places to tap, the one it is in first, each once and at most four', () => {
     const held = { role: 'owner', chose: 'Plan Test Garage', why: 'self-chosen' } as const;
-    expect(placeQuestion(held, ['sadfgn', 'plan test garage', 'North Garage', 'South Garage', 'East Garage']).options).toEqual(['Plan Test Garage', 'sadfgn', 'North Garage', 'South Garage']);
-    expect(placeQuestion(held, ['sadfgn']).why).toContain('goes into that organization first');
+    expect(placeQuestion(held, ['Main Garage', 'plan test garage', 'North Garage', 'South Garage', 'East Garage']).options).toEqual(['Plan Test Garage', 'Main Garage', 'North Garage', 'South Garage']);
+    expect(placeQuestion(held, ['Main Garage']).why).toContain('goes into that organization first');
     // A place whose name starts with the chosen one's is another place, and is offered.
     expect(placeQuestion({ role: 'owner', chose: 'Acme', why: 'self-chosen' }, ['Acme - Staging']).options).toEqual(['Acme', 'Acme - Staging']);
   });
