@@ -1,6 +1,8 @@
 # Proov
 
-![Proov](apps/marketing/site/og.png)
+![Proov reviewing a finished scan](docs/media/demo.gif)
+
+<sub>A real scan of academybugs.com, a public site built with deliberate bugs for testers to practice on.</sub>
 
 Proov tests a website or web app the way a senior QA engineer would, and reports **only bugs it can prove are real**. You give it a URL. It crawls the site, signs in like a real user, fills every form case by case, walks the app's main tasks with an AI agent, and returns a report where every finding comes with a screenshot, a video and the exact steps to reproduce it.
 
@@ -12,6 +14,16 @@ Proov tests a website or web app the way a senior QA engineer would, and reports
 - **Proof, not guesses**: a finding is re-checked on the live page before it is reported, so false alarms stay out of the report.
 - **Checks beyond functionality**: accessibility (axe), Arabic and RTL layout, performance on a slow phone, consent and trackers, third-party outages.
 - **Outputs**: a dashboard and reports in English and Arabic, monitoring, pull-request previews, a Playwright test download and an MCP server for AI tools.
+
+## Screenshots
+
+**Scan summary**: the go-live verdict, score, bugs by severity, and what to fix first.
+
+![Scan summary](docs/media/scan-summary.png)
+
+**Finding detail**: how it was verified, how to fix it, and the steps to see it.
+
+![Finding detail](docs/media/finding-detail.png)
 
 ## Tech stack
 
